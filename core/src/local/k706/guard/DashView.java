@@ -459,12 +459,62 @@ public class DashView extends View {
             if (Car.g1() && Car.handbrake) hint.add("Handbremse");
             if (Car.g1() && Car.belt) hint.add("Gurt");
             // Wischwasser: bewusst KEINE Anzeige auf HOME (Rohsignal bleibt in der Diagnose)
-            if (!crit.isEmpty()) { pill(c, crit, t.crit, 1); return false; }
             float a = UpdateToast.alpha(now);
+            // v2.5.8 Herstelleremblem: blendet bei temporaeren Statusmeldungen sanft aus und danach wieder ein
+            boolean busy = !crit.isEmpty() || a >= 0 || !hint.isEmpty();
+            boolean fading = logo(c, now, busy ? 0f : 1f);
+            if (!crit.isEmpty()) { pill(c, crit, t.crit, 1); return fading; }
             if (a >= 0) { toast(c, a); return true; }
-            if (!hint.isEmpty()) { pill(c, hint, t.hint, 1); return false; }
+            if (!hint.isEmpty()) { pill(c, hint, t.hint, 1); return fading; }
             bonus(c);
-            return false;
+            return fading;
+        }
+
+        // ------------------------------------------------------------------ VW-Emblem (Astra-Vorgabe v2.5.8)
+        // Mitte (640, 42), 44 x 44 (618,20)-(662,64); Nacht #F6F8F9 @72 %, Tag #142025 @65 %; immer monochrom,
+        // kein Chrom/Schatten/Glow/Hintergrund, keine Animation ausser sanftem Ausblenden bei Statusmeldungen.
+        static final float LOGO_CX = 640, LOGO_CY = 42, LOGO_R = 22;
+        private final Path logoPath = new Path(), logoClip = new Path();
+        private float logoVis = -1; private long logoT;
+
+        static boolean logoOn(SharedPreferences p) { return p.getBoolean("oem_logo", true); }
+
+        private boolean logo(Canvas c, long now, float target) {
+            if (!logoOn(prefs)) { logoVis = -1; return false; }
+            if (logoVis < 0) { logoVis = target; logoT = now; }
+            float dt = Math.max(0, Math.min(100, now - logoT)); logoT = now;
+            float step = dt / 220f;
+            if (logoVis < target) logoVis = Math.min(target, logoVis + step); else if (logoVis > target) logoVis = Math.max(target, logoVis - step);
+            if (logoVis > 0.001f) drawEmblem(c, LOGO_CX, LOGO_CY, LOGO_R, t.night ? 0xF6F8F9 : 0x142025, (t.night ? 0.72f : 0.65f) * logoVis);
+            return logoVis != target;
+        }
+
+        /** Flaches VW-Emblem: Ring + V oben + W unten, Strichstaerke ~6 % des Durchmessers, transparent. */
+        void drawEmblem(Canvas c, float cx, float cy, float rOuter, int rgb, float alpha) {
+            float sw = rOuter * 0.12f, r = rOuter - sw / 2;     // Ring liegt innen in der 44-px-Box
+            stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setStrokeJoin(Paint.Join.MITER);
+            stroke.setStrokeWidth(sw);
+            stroke.setColor(0xFF000000 | rgb); stroke.setAlpha(Math.round(255 * alpha));
+            c.drawCircle(cx, cy, r, stroke);
+            float ri = r - sw * 0.5f;                            // Buchstaben enden am Innenrand des Rings
+            logoPath.reset();
+            // V: Arme vom Ring zur Spitze knapp unter der Mitte
+            logoPath.moveTo(cx - 0.50f * ri, cy - 0.87f * ri);
+            logoPath.lineTo(cx, cy + 0.16f * ri);
+            logoPath.lineTo(cx + 0.50f * ri, cy - 0.87f * ri);
+            // W: aeussere Striche parallel zum V, Mitte als Spitze unter der V-Spitze
+            logoPath.moveTo(cx - 0.95f * ri, cy - 0.30f * ri);
+            logoPath.lineTo(cx - 0.40f * ri, cy + 0.88f * ri);
+            logoPath.lineTo(cx, cy + 0.40f * ri);
+            logoPath.lineTo(cx + 0.40f * ri, cy + 0.88f * ri);
+            logoPath.lineTo(cx + 0.95f * ri, cy - 0.30f * ri);
+            c.save();
+            c.clipRect(cx - ri, cy - ri, cx + ri, cy + ri);
+            logoClip.reset(); logoClip.addCircle(cx, cy, ri, Path.Direction.CW);
+            c.clipPath(logoClip);
+            c.drawPath(logoPath, stroke);
+            c.restore();
+            stroke.setAlpha(255); stroke.setStrokeCap(Paint.Cap.ROUND); stroke.setStrokeJoin(Paint.Join.MITER);
         }
 
         private void pill(Canvas c, List<String> s, int color, float alpha) {
@@ -498,7 +548,8 @@ public class DashView extends View {
                 String[] dirs = {"N", "NO", "O", "SO", "S", "SW", "W", "NW"};
                 int b = Math.round(Car.gpsBearing) % 360;
                 txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(24); txt.setColor(t.text2);
-                c.drawText(dirs[Math.round(b / 45f) % 8] + " " + b + "°", 640, 50, txt);
+                // v2.5.8: Mitte gehoert dem Emblem; Kurs rechts daneben (bei ausgeschaltetem Logo weiter mittig)
+                c.drawText(dirs[Math.round(b / 45f) % 8] + " " + b + "°", logoOn(prefs) ? 770 : 640, 50, txt);
             }
         }
         private static String doorText(int d) {
@@ -1230,9 +1281,20 @@ public class DashView extends View {
                 fill.setColor(0xFFFFFFFF); c.drawCircle(kx, y + 20, 17, fill);
                 stroke.setColor(0xFF142025); stroke.setStrokeWidth(3); c.drawCircle(kx, y + 20, 17, stroke);
             }
-            button(c, 40, 636, 632, 712, "Standard wiederherstellen",
-                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").apply());
-            button(c, 648, 636, 1236, 712, "Fertig", () -> mode = SETTINGS);
+            button(c, 40, 636, 440, 712, "Standard",
+                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").apply());
+            // Herstellerlogo ein/aus (Standard: an)
+            boolean lg = logoOn(prefs);
+            int hb = hitBox.size();
+            fill.setColor(pressed == hb ? t.pressed : t.tile);
+            c.drawRoundRect(456, 636, 840, 712, 21, 21, fill);
+            drawEmblem(c, 494, 674, 18, t.night ? 0xF6F8F9 : 0x142025, lg ? (t.night ? 0.72f : 0.65f) : 0.25f);
+            txt.setTypeface(regular); txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
+            c.drawText("Herstellerlogo", 528, 683, txt);
+            fill.setColor(lg ? t.accent : t.track); c.drawRoundRect(740, 656, 812, 692, 18, 18, fill);
+            fill.setColor(lg ? t.bg : t.text2); c.drawCircle(lg ? 794 : 758, 674, 13, fill);
+            hit(456, 636, 840, 712, () -> prefs.edit().putBoolean("oem_logo", !logoOn(prefs)).apply());
+            button(c, 856, 636, 1236, 712, "Fertig", () -> mode = SETTINGS);
         }
 
         private void group(Canvas c, float l, float tp, float rt, float b, String title) {

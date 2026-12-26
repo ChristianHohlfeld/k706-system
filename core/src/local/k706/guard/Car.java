@@ -197,6 +197,32 @@ final class Car {
         else if (fastMs < targetMs) fastMs = targetMs;
     }
 
+    /**
+     * v2.5.5 (Chris: "121, 0, 121, 122 ganz schnell"): Bei 10 Hz kommen vereinzelt Frames mit gueltiger
+     * Pruefsumme, aber unmoeglichen Werten (z. B. Tempo 0 mitten in 121 km/h). Ein Sprung, der physikalisch
+     * nicht geht (> 60 km/h pro s oder > 10.000 U/min pro s gegenueber dem letzten akzeptierten Wert),
+     * wird verworfen – ausser der naechste Frame bestaetigt ihn (dann war es ein echter Sprung, z. B. nach
+     * einer Luecke). Nur Lesen/Filtern, keine Anfrage aendert sich.
+     */
+    static volatile long glitchRejected;
+    private static long accT; private static float accRpm = -1, accSpeed = -1;
+    private static float pendRpm = -1, pendSpeed = -1;
+
+    private static boolean plausible(long t, float r, float v) {
+        long dt = t - accT;
+        if (accT == 0 || dt > 1_500 || accSpeed < 0) { accept(t, r, v); return true; }
+        float sec = Math.max(0.05f, dt / 1000f);
+        boolean ok = Math.abs(v - accSpeed) / sec <= 60f && Math.abs(r - accRpm) / sec <= 10_000f;
+        if (ok) { accept(t, r, v); return true; }
+        // bestaetigt der zweite Frame in Folge denselben neuen Wert? -> echter Sprung
+        if (pendSpeed >= 0 && Math.abs(v - pendSpeed) < 3f && Math.abs(r - pendRpm) < 300f) { accept(t, r, v); return true; }
+        pendSpeed = v; pendRpm = r;
+        glitchRejected++;
+        return false;
+    }
+
+    private static void accept(long t, float r, float v) { accT = t; accRpm = r; accSpeed = v; pendSpeed = -1; pendRpm = -1; }
+
     // ---------------------------------------------------------------- Parser
     private static void onMcu(byte[] b) {
         if (b.length < 2) return;
@@ -240,8 +266,11 @@ final class Car {
                     lastGroup1 = lastDoors = SystemClock.elapsedRealtime();
                     if (len >= 6) body1Extra = (u(f, d + 2) << 24) | (u(f, d + 3) << 16) | (u(f, d + 4) << 8) | u(f, d + 5);
                 } else if (sub == 2 && len >= 13) {
-                    rpm = u(f, d + 1) * 256 + u(f, d + 2);
-                    speed = (u(f, d + 3) * 256 + u(f, d + 4)) * 0.01f;
+                    float nRpm = u(f, d + 1) * 256 + u(f, d + 2);
+                    float nSpeed = (u(f, d + 3) * 256 + u(f, d + 4)) * 0.01f;
+                    if (!plausible(lastCan, nRpm, nSpeed)) break;      // v2.5.5: Ausreisser-Frame verwerfen
+                    rpm = nRpm;
+                    speed = nSpeed;
                     volt = (u(f, d + 5) * 256 + u(f, d + 6)) * 0.01f;
                     outTemp = (short) ((u(f, d + 7) << 8) | u(f, d + 8)) * 0.1f;
                     odo = ((long) u(f, d + 9) << 16) | (u(f, d + 10) << 8) | u(f, d + 11);

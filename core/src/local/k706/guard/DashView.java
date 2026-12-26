@@ -261,7 +261,32 @@ public class DashView extends View {
         static int themeChoice(SharedPreferences p) { return p.getInt("theme", 0); }
 
         /** Auto folgt dem Android-Nachtmodus (Konfiguration, kein Binder); manuell Hell/Dunkel. */
+        // v2.5.5 Theme-Editor: Akzentfarbe waehlbar (Prefs "accent"); Warnfarben/Text/Flaechen bleiben.
+        static final String[] ACCENT_NAMES = {"CRT-Grün", "Türkis", "Bernstein", "Blau", "Magenta", "Weiß"};
+        static final int[][] ACCENTS = {   // Nacht: Akzent, Akzent 2, gedrueckt | Tag: Akzent, Akzent 2, gedrueckt
+                {0xFF69FF76, 0xFF3BD95A, 0xFF294536, 0xFF087438, 0xFF168348, 0xFFD6EBDD},
+                {0xFF80CBC4, 0xFF4DB6AC, 0xFF3E5054, 0xFF006F69, 0xFF00897B, 0xFFD2E7E5},
+                {0xFFFFC46B, 0xFFF0A030, 0xFF4A3B22, 0xFF8A5A00, 0xFFA86B00, 0xFFF2E3CC},
+                {0xFF64B5F6, 0xFF42A5F5, 0xFF2A3F55, 0xFF0B5FA5, 0xFF1976D2, 0xFFD3E3F3},
+                {0xFFF48FB1, 0xFFEC6A9A, 0xFF4A2F3B, 0xFFA0285A, 0xFFC2185B, 0xFFF3D6E1},
+                {0xFFE8EEF0, 0xFFB0BEC5, 0xFF3E4A50, 0xFF142025, 0xFF37474F, 0xFFD5DDE0}};
+        private static final Pal[] DERIVED = new Pal[ACCENTS.length * 2];
+
+        static Pal withAccent(Pal b, int idx) {
+            if (idx <= 0 || idx >= ACCENTS.length) return b;
+            int k = idx * 2 + (b.night ? 0 : 1);
+            if (DERIVED[k] != null) return DERIVED[k];
+            int[] a = ACCENTS[idx]; int o = b.night ? 0 : 3;
+            int acc = a[o], acc2 = a[o + 1], pr = a[o + 2];
+            return DERIVED[k] = new Pal(b.night, b.bg, b.tile, pr, b.toast, b.text, b.text2, acc, b.track, b.tick, b.divider,
+                    b.over, b.hint, b.crit, (acc & 0x00FFFFFF) | 0x70000000, acc & 0x00FFFFFF, acc2);
+        }
+
         static Pal palette(Context c) {
+            return withAccent(basePalette(c), Prefs.get(c).getInt("accent", 0));
+        }
+
+        static Pal basePalette(Context c) {
             int ch = themeChoice(Prefs.get(c));
             if (ch == 1) return DAY;
             if (ch == 2) return NIGHT;
@@ -577,7 +602,8 @@ public class DashView extends View {
             // Drehzahl als Zahl: laeuft mit dem Band (10er-Schritte, ruhig lesbar)
             big.setTypeface(regular); big.setTextSize(80); big.setLetterSpacing(-2f / 80f);
             big.setTextAlign(Paint.Align.RIGHT); big.setColor(valid ? t.text : t.text2);
-            c.drawText(valid ? fmtInt(Math.round(rpmVis / 10f) * 10) : "—", RPM_X, RPM_Y, big);
+            rpmHyst = valid ? hyst(rpmHyst, rpmVis, 10f, 6f) : Integer.MIN_VALUE;
+            c.drawText(valid ? fmtInt(rpmHyst) : "—", RPM_X, RPM_Y, big);
             big.setLetterSpacing(0);
             return anim;
         }
@@ -592,7 +618,8 @@ public class DashView extends View {
                 float lv = Live.speed.at(nowE);
                 if (!Float.isNaN(lv)) { sp = lv; speedAnim = Live.speed.moving(nowE); }
             }
-            int v = sp < 0 ? Integer.MIN_VALUE : Math.round(sp);
+            spHyst = sp < 0 ? Integer.MIN_VALUE : hyst(spHyst, sp, 1f, 0.3f);
+            int v = spHyst;
             int L = SpeedLimit.shown();
             String s = v == Integer.MIN_VALUE ? "—" : String.valueOf(v);
             if (v != spShown) {
@@ -721,13 +748,15 @@ public class DashView extends View {
             if (Float.isNaN(tgt)) { tgt = 0; tgtKw = 0; }
             float dt = tqT == 0 || !animate ? 1f : Math.min(0.25f, (now - tqT) / 1000f);
             tqT = now;
-            float u = 1f - (float) Math.exp(-dt / 0.09f);
+            float u = 1f - (float) Math.exp(-dt / 0.22f);   // v2.5.5: ruhiger (vorher 90 ms)
             tqVis += (tgt - tqVis) * u; kwVis += (tgtKw - kwVis) * u;
             boolean anim = animate && (Math.abs(tgt - tqVis) > 0.4f || Math.abs(tgtKw - kwVis) > 0.2f);
             if (ok && Torque.nm > maxTq) maxTq = Torque.nm;
             // Zahlen in festen Spalten (rechtsbuendig), damit nichts springt
-            String n = ok ? String.valueOf(Math.round(tqVis)).replace('-', '−') : "—";
-            String kw = ok ? String.valueOf(Math.round(kwVis)).replace('-', '−') : "—";
+            nmHyst = ok ? hyst(nmHyst, tqVis, 1f, 3f) : Integer.MIN_VALUE;
+            kwHyst = ok ? hyst(kwHyst, kwVis, 1f, 0.8f) : Integer.MIN_VALUE;
+            String n = ok ? String.valueOf(nmHyst).replace('-', '−') : "—";
+            String kw = ok ? String.valueOf(kwHyst).replace('-', '−') : "—";
             txt.setTypeface(bold); txt.setTextSize(30); txt.setColor(ok ? t.text : t.text2); txt.setTextAlign(Paint.Align.RIGHT);
             c.drawText(n, LD_NM, LD_Y, txt);
             c.drawText(kw, LD_KW, LD_Y, txt);
@@ -981,7 +1010,8 @@ public class DashView extends View {
         private void settings(Canvas c) {
             subHeader(c, "Einstellungen", () -> mode = HOME);
             // links: Anzeige + Startziele
-            group(c, 40, 108, 632, 260, "Anzeige");
+            int acc = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
+            group(c, 40, 108, 632, 356, "Anzeige · Akzent " + ACCENT_NAMES[acc]);
             int ch = themeChoice(prefs);
             String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
             for (int i = 0; i < 3; i++) {
@@ -989,23 +1019,32 @@ public class DashView extends View {
                 final int v = val[i];
                 boolean on = ch == v;
                 fill.setColor(on ? t.accent : t.bg);
-                c.drawRoundRect(x, 164, x + 168, 236, 18, 18, fill);
+                c.drawRoundRect(x, 160, x + 168, 224, 18, 18, fill);
                 txt.setTextSize(28); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(on ? t.bg : t.text);
-                c.drawText(opts[i], x + 84, 210, txt);
-                hit(x, 164, x + 168, 236, () -> prefs.edit().putInt("theme", v).apply());
+                c.drawText(opts[i], x + 84, 202, txt);
+                hit(x, 160, x + 168, 224, () -> prefs.edit().putInt("theme", v).apply());
             }
-            group(c, 40, 276, 632, 620, "Startziele");
+            // Theme-Editor: Akzentfarben als Farbfelder (wirkt sofort auf Band, Kurve, Tank, Regler, Touch)
+            for (int i = 0; i < ACCENTS.length; i++) {
+                float x = 64 + i * 92, y = 244;
+                final int a = i;
+                int col = ACCENTS[i][t.night ? 0 : 3];
+                if (i == acc) { stroke.setColor(t.text); stroke.setStrokeWidth(3); c.drawRoundRect(x - 5, y - 5, x + 77, y + 81, 20, 20, stroke); }
+                fill.setColor(col); c.drawRoundRect(x, y, x + 72, y + 76, 16, 16, fill);
+                hit(x - 6, y - 6, x + 84, y + 84, () -> prefs.edit().putInt("accent", a).apply());
+            }
+            group(c, 40, 372, 632, 620, "Startziele");
             for (int i = 0; i < 3; i++) {
-                float y = 332 + i * 96;
+                float y = 422 + i * 66;
                 final int slot = i;
-                fill.setColor(t.bg); c.drawRoundRect(64, y, 608, y + 80, 18, 18, fill);
+                fill.setColor(t.bg); c.drawRoundRect(64, y, 608, y + 60, 16, 16, fill);
                 txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
-                c.drawText(TILE_LABEL[i], 88, y + 50, txt);
+                c.drawText(TILE_LABEL[i], 88, y + 39, txt);
                 String p = target[i];
-                txt.setTextSize(28); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(p == null || p.isEmpty() ? t.hint : t.text);
+                txt.setTextSize(26); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(p == null || p.isEmpty() ? t.hint : t.text);
                 String lab = p == null || p.isEmpty() ? "nicht zugeordnet" : labels.containsKey(p) ? labels.get(p) : p;
-                c.drawText(cut(lab, 300), 584, y + 51, txt);
-                hit(64, y, 608, y + 80, () -> { pickSlot = slot; mode = PICK; page = 0; loadApps(); });
+                c.drawText(cut(lab, 300), 584, y + 40, txt);
+                hit(64, y, 608, y + 60, () -> { pickSlot = slot; mode = PICK; page = 0; loadApps(); });
             }
             // rechts: Fahrzeugdaten + Datenquellen + Aktionen
             group(c, 648, 108, 1240, 360, "Fahrzeugdaten");
@@ -1317,6 +1356,17 @@ public class DashView extends View {
             try { return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); }
             catch (Exception e) { return pkg; }
         }
+
+        /**
+         * v2.5.5 Hysterese: die angezeigte Stufe wechselt erst, wenn der Wert die Stufengrenze um "band"
+         * ueberschreitet -> kein Flackern 121/122 bei 10 Hz, aber jede echte Aenderung sofort.
+         */
+        static int hyst(int shown, float v, float step, float band) {
+            int n = Math.round(v / step) * Math.round(step);
+            if (shown == Integer.MIN_VALUE) return n;
+            return Math.abs(v - shown) > step * 0.5f + band ? n : shown;
+        }
+        private int spHyst = Integer.MIN_VALUE, rpmHyst = Integer.MIN_VALUE, nmHyst = Integer.MIN_VALUE, kwHyst = Integer.MIN_VALUE;
 
         private static String fmt1(float v) { return String.format(Locale.GERMANY, "%.1f", v); }
         private static String fmtInt(int v) { return String.format(Locale.GERMANY, "%,d", v); }

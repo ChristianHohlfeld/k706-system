@@ -71,7 +71,7 @@ public class DashView extends View {
         invalidate();
     }
 
-    void onHidden() { shown = false; p.pressed = -1; }
+    void onHidden() { shown = false; p.release(false); p.clearFade(); }
 
     void setSystemBarPersistent(boolean b) {
         if (b == sysBarPersistent) return;
@@ -156,7 +156,9 @@ public class DashView extends View {
     /** Zurueck-Taste: Unterseite schliessen. @return true, wenn etwas geschlossen wurde. */
     boolean back() {
         if (p.mode == Painter.HOME) return false;
-        p.mode = p.mode == Painter.DIAG || p.mode == Painter.PICK || p.mode == Painter.THEME ? Painter.SETTINGS : Painter.HOME;
+        // v2.5.13: Cockpit-Designs -> Theme-Editor (Entwurf wird verworfen)
+        p.mode = p.mode == Painter.DESIGNS ? Painter.THEME
+                : p.mode == Painter.DIAG || p.mode == Painter.PICK || p.mode == Painter.THEME ? Painter.SETTINGS : Painter.HOME;
         invalidate();
         return true;
     }
@@ -164,7 +166,7 @@ public class DashView extends View {
     // ==========================================================================================
     /** Zeichnet den Zustand; auch offscreen nutzbar (Http /dash.png). */
     static final class Painter {
-        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5;
+        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6;
 
         /** Zentrale, unveraenderliche Palette je Modus (ASTRA v2.5, opak, Alpha FF). */
         static final class Pal {
@@ -185,6 +187,21 @@ public class DashView extends View {
         static final Pal DAY = new Pal(false, 0xFFEBEFF0, 0xFFFFFFFF, 0xFFD6EBDD, 0xFFFFFFFF, 0xFF142025, 0xFF45575E,
                 0xFF087438, 0xFFB8C6C9, 0xFF5D747A, 0xFFC4D0D3, 0xFF462C1B, 0xFF9B4800, 0xFFB32624, 0x70087438, 0x00087438, 0xFF168348);
         static final int SIGN_RING = 0xFFD53339, SIGN_IN = 0xFFFFFFFF, SIGN_NUM = 0xFF14181B;
+        // v2.5.13 Cockpit-Designs (Astra, Spezifikation 4.3): je Design und Licht eine feste, flache UI-Palette.
+        // over/hint/crit aus den Grundpaletten. Index [Design 1..3][0 Tag, 1 Nacht] – nicht die Modus-IDs.
+        private static Pal preset(boolean n, int bg, int tile, int pressed, int toast, int text, int text2, int accent, int track,
+                                  int tick, int divider, int histTop, int histBot, int accent2) {
+            Pal b = n ? NIGHT : DAY;
+            return new Pal(n, bg, tile, pressed, toast, text, text2, accent, track, tick, divider, b.over, b.hint, b.crit, histTop, histBot, accent2);
+        }
+        static final Pal[][] PRESET = {
+                null,
+                {preset(false, 0xFFF1EDF8, 0xFFFFFFFF, 0xFFE9D9CF, 0xFFFFFCFF, 0xFF241D38, 0xFF534964, 0xFF8B4F2C, 0xFFCBC1D8, 0xFF77558F, 0xFFAF9FB9, 0x55A565D2, 0x00A565D2, 0xFF6850BB),
+                 preset(true, 0xFF101020, 0xFF25203B, 0xFF473952, 0xFF312947, 0xFFFCF8FC, 0xFFCBC3D9, 0xFFFFD6A8, 0xFF4B425E, 0xFFBFA9D7, 0xFF565067, 0x55CA93F3, 0x00C391E9, 0xFF9786EE)},
+                {preset(false, 0xFFF1F2F1, 0xFFFFFFFF, 0xFFF1E2CA, 0xFFFFFFFF, 0xFF15191F, 0xFF46515B, 0xFF985600, 0xFFB7C1C9, 0xFF596675, 0xFF9FA9B1, 0x60D59013, 0x02D59013, 0xFFE99900),
+                 preset(true, 0xFF101216, 0xFF1B1F25, 0xFF3C3420, 0xFF272D34, 0xFFF7F9FA, 0xFFB4BCC6, 0xFFFFD128, 0xFF333A41, 0xFF848B92, 0xFF38404A, 0x60FFCD21, 0x02FFCD21, 0xFFFFE555)},
+                {preset(false, 0xFFF1F1E9, 0xFFFFFFFF, 0xFFD9EDE5, 0xFFFFFFFF, 0xFF122D30, 0xFF4A6263, 0xFF007D71, 0xFFBCCFC9, 0xFF667F7B, 0xFFAEBDB8, 0x60189D85, 0x02189D85, 0xFF29AA88),
+                 preset(true, 0xFF101E20, 0xFF1C3434, 0xFF284B46, 0xFF223F3E, 0xFFF0F9F6, 0xFFB0CBC5, 0xFF65DEC3, 0xFF36504C, 0xFF91B4AC, 0xFF39554E, 0x604DCEB9, 0x024DCEB9, 0xFF7DFAD3)}};
         static final int BG = NIGHT.bg;
         static final String[] THEME_NAMES = {"Auto", "Hell", "Dunkel"};
 
@@ -201,7 +218,7 @@ public class DashView extends View {
         final Paint big = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG),
                 fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG),
                 histFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final Typeface regular, bold;
+        final Typeface regular, bold, medium;
         final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.GERMANY);
         float k = 1, ox, oy, ly0;
         boolean interactive;
@@ -239,6 +256,7 @@ public class DashView extends View {
             prefs = Prefs.get(ctx);
             regular = Typeface.create("sans-serif", Typeface.NORMAL);
             bold = Typeface.create("sans-serif", Typeface.BOLD);
+            medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
             big.setTypeface(bold);
             big.setFontFeatureSettings("tnum");
             txt.setTypeface(regular);
@@ -343,9 +361,23 @@ public class DashView extends View {
                     b.over, b.hint, b.crit, (acc & 0x00FFFFFF) | 0x70000000, acc & 0x00FFFFFF, acc2);
         }
 
+        /** v2.5.13: zentraler Resolver – Helligkeit aus basePalette, dann genau ein Slot (cockpit_day / cockpit_night). */
         static Pal palette(Context c) {
             SharedPreferences p = Prefs.get(c);
-            return derive(basePalette(c), p.getInt("accent", 0), p.getInt("surface", 0), p.getInt("accent_custom", DEFAULT_CUSTOM));
+            Pal base = basePalette(c);
+            int st = styleFor(p, base.night);
+            return st == CockpitStyle.CUSTOM ? derive(base, p.getInt("accent", 0), p.getInt("surface", 0), p.getInt("accent_custom", DEFAULT_CUSTOM))
+                    : PRESET[st][base.night ? 1 : 0];
+        }
+
+        /** Gespeicherte Design-ID eines Slots; fehlend, ungueltig oder falscher Typ -> 0 Eigen (nur dieser Slot). Schreibt nie. */
+        static int slotId(SharedPreferences p, String key) {
+            try { return CockpitStyle.sanitize(p.getInt(key, CockpitStyle.CUSTOM)); }
+            catch (ClassCastException e) { return CockpitStyle.CUSTOM; }
+        }
+
+        static int styleFor(SharedPreferences p, boolean night) {
+            return CockpitStyle.resolve(night, slotId(p, CockpitStyle.DAY_KEY), slotId(p, CockpitStyle.NIGHT_KEY));
         }
 
         static Pal basePalette(Context c) {
@@ -386,10 +418,27 @@ public class DashView extends View {
         /** Nur Offscreen-Vorschau (/dash.png?limit=NN): Schild erzwingen, um die Ueberschreitungsdarstellung zu pruefen. */
         int previewLimit;
 
+        /** v2.5.13: wirksames Design dieses Bildes (0 Eigen, 1..3 Preset) – genau einmal je Bild aufgeloest. */
+        int style = CockpitStyle.CUSTOM;
+        private int gestureKey = Integer.MIN_VALUE;
+
         long draw(Canvas c, int w, int h, boolean animate, int sysTop) {
-            t = forced != null ? forced : palette(ctx);
+            // Eine Aufloesung je Bild: Helligkeit (forced hat Vorrang), dann Slot, dann Palette. Keine Prefs-Schreibvorgaenge.
+            Pal base = forced != null ? forced : basePalette(ctx);
+            style = styleFor(prefs, base.night);
+            t = style == CockpitStyle.CUSTOM
+                    ? (forced != null ? forced : derive(base, prefs.getInt("accent", 0), prefs.getInt("surface", 0), prefs.getInt("accent_custom", DEFAULT_CUSTOM)))
+                    : PRESET[style][base.night ? 1 : 0];
             c.drawColor(t.bg);
             boolean headless = sysTop > 0;
+            // Wechsel von Seite, Inset oder Helligkeit waehrend einer Geste: Druck verwerfen, keine Aktion aus alter Geometrie
+            int gk = mode * 4 + (headless ? 2 : 0) + (t.night ? 1 : 0);
+            if (gk != gestureKey) {
+                if (gestureKey != Integer.MIN_VALUE && (pressed >= 0 || dragSlider >= 0)) release(false);
+                if (gestureKey != Integer.MIN_VALUE) clearFade();
+                gestureKey = gk;
+            }
+            if (mode != DESIGNS && thumbs != null) releaseThumbs();
             ly0 = headless ? 80 : 0;
             float availH = h - sysTop, logH = 720 - ly0;
             k = Math.min(w / 1280f, availH / logH);
@@ -402,7 +451,11 @@ public class DashView extends View {
             long now = SystemClock.uptimeMillis();
             long next = 1000 - System.currentTimeMillis() % 1000 + 5;   // Uhr / Gueltigkeiten
             boolean anim = false;
-            if (mode == HOME) {
+            if (mode == HOME && style != CockpitStyle.CUSTOM) {
+                anim |= presetHome(c, now, animate, headless);
+                next = Math.min(next, presetNext);
+            } else if (mode == HOME) {
+                if (psStatic != null || ck != null || psWanted != -1) { psStatic = null; psAccent = null; psKey = -1; psWanted = -1; psBuild++; ck = null; }
                 if (animate) { ensureLayers(); c.drawBitmap(staticLayer, 0, 0, null); }
                 else drawStatic(c);
                 if (!headless) anim |= header(c, now);
@@ -419,12 +472,14 @@ public class DashView extends View {
                 anim |= right(c, now, animate);
                 anim |= tiles(c, now);
             } else {
-                if (!headless) header(c, now);
+                fadeTile = -1;      // v2.5.13: Rueckblende einer HOME-Kachel endet mit dem Seitenwechsel (kein Dauer-Animationszweig)
+                if (!headless && mode != DESIGNS) header(c, now);
                 if (mode == APPS || mode == PICK) appGrid(c, now);
                 else if (mode == SETTINGS) settings(c);
                 else if (mode == THEME) themeEditor(c);
+                else if (mode == DESIGNS) designs(c, headless);
                 else diag(c);
-                anim |= fadeTile >= 0 || pressed >= 0;
+                anim |= pressed >= 0;
             }
             c.restore();
             return anim && animate ? 0 : next;
@@ -529,7 +584,12 @@ public class DashView extends View {
         /** Bonus: ruhiger GPS-Kurs (v2.5.4: Drehmoment/Leistung sitzt jetzt als Lastanzeige unter dem Tempo). */
         private void bonus(Canvas c) {
             // GPS-Kurs nur bei hasBearing, Fix <= 2 s, >= 10 km/h, Kursgenauigkeit <= 20 Grad
-            if (Car.fixFresh(2_000) && Car.gpsBearing >= 0 && Car.gpsSpeed >= 10 && Car.gpsBearingAcc >= 0 && Car.gpsBearingAcc <= 20) {
+            boolean course = Car.fixFresh(2_000) && Car.gpsBearing >= 0 && Car.gpsSpeed >= 10 && Car.gpsBearingAcc >= 0 && Car.gpsBearingAcc <= 20;
+            if (mode == HOME && style != CockpitStyle.CUSTOM && ck != null) {   // v2.5.13: Presets zeigen den Kurs links
+                if (course) ck.course(c, Car.gpsBearing);
+                return;
+            }
+            if (course) {
                 String[] dirs = {"N", "NO", "O", "SO", "S", "SW", "W", "NW"};
                 int b = Math.round(Car.gpsBearing) % 360;
                 txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(24); txt.setColor(t.text2);
@@ -650,6 +710,157 @@ public class DashView extends View {
             c.restore();
             txt.setTypeface(regular); txt.setTextSize(23); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
             c.drawText(TILE_LABEL[i], cx, 653, txt);
+        }
+
+        // ------------------------------------------------------------------ Cockpit-Designs (v2.5.13, Astra)
+        /** Zeichenprofil des aktiven Presets (nur UI- bzw. Offscreen-Painter, nie geteilt). */
+        private Cockpit ck;
+        /** Aktives Layerpaar des Presets und Schluessel (Design, Licht, Schriftgeneration, Version). */
+        private Bitmap psStatic, psAccent;
+        private int psKey = -1, psWanted = -1, psBuild;
+        private long presetNext;
+        private boolean fontsAsked;
+
+        private int presetKey(int st, boolean night) { return (Cockpit.Fonts.gen * 8 + st * 2 + (night ? 1 : 0)) * 31 + versionText.hashCode(); }
+
+        /** Layer fuer das aktive Preset im Hintergrund aufbauen; nur vollstaendige, aktuelle Paare werden uebernommen. */
+        private void requestPresetLayers(final int key) {
+            if (psWanted == key) return;
+            psWanted = key;
+            final int gen = ++psBuild, st = style; final boolean n = t.night; final Pal pal = t; final String ver = versionText;
+            Cockpit.Fonts.EXEC.execute(() -> {
+                try {
+                    Cockpit b = new Cockpit(st, n, pal, ver);
+                    final Bitmap s = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+                    final Bitmap a = Bitmap.createBitmap(1280, 320, Bitmap.Config.ARGB_8888);
+                    b.drawStatic(new Canvas(s));
+                    b.drawAccent(new Canvas(a));
+                    Cockpit.Fonts.UI.post(() -> {
+                        if (gen != psBuild) return;          // veraltet (Design, Licht oder Schrift inzwischen anders)
+                        psStatic = s; psAccent = a; psKey = key;
+                        DashView.dataChanged();
+                    });
+                } catch (RuntimeException | OutOfMemoryError e) {
+                    android.util.Log.w("K706Dash", "Cockpit-Layer", e);
+                }
+            });
+        }
+
+        private boolean presetHome(Canvas c, long now, boolean animate, boolean headless) {
+            if (staticLayer != null) { staticLayer = null; accentLayer = null; layerPal = null; }   // nur ein aktives Paar
+            if (!fontsAsked || ck == null || ck.style != style) { Cockpit.Fonts.need(ctx, style); fontsAsked = true; }
+            if (ck == null || ck.style != style || ck.night != t.night || ck.fontGen != Cockpit.Fonts.gen || ck.pal != t)
+                ck = new Cockpit(style, t.night, t, versionText);
+            int key = presetKey(style, t.night);
+            boolean layered = false;
+            if (animate) {
+                if (psKey == key && psStatic != null) { c.drawBitmap(psStatic, 0, 0, null); layered = true; }
+                else requestPresetLayers(key);        // bis dahin: leichte Grundflaeche mit Live-Daten
+            } else ck.drawStatic(c);
+            boolean anim = false;
+            presetNext = Long.MAX_VALUE;
+            if (!headless) anim |= presetHeader(c, now);
+            // Genau ein Warnzustand je Bild (7.1)
+            long nowE = SystemClock.elapsedRealtime();
+            LimitWarn.State ls = limitState(nowE);
+            LimitGate.Frame fr = ls.frame;
+            boolean over = fr.warning;
+            int signLimit = over ? fr.limit : ls.sign;
+            boolean showSign = CockpitStyle.signVisible(over, signOnlyOver(), signLimit);
+            boolean strong = over && overStrong();
+            int warnArgb = overColor();
+            if (ls.until > nowE) presetNext = Math.min(presetNext, ls.until - nowE + 5);
+            // Drehzahl (wie Bestand)
+            boolean rpmValid = Car.g2show() && Car.rpm >= 0;
+            float lv = animate ? Live.rpm.at(nowE) : Car.rpm;
+            if (Float.isNaN(lv)) lv = Car.rpm;
+            rpmVis = rpmValid ? lv : -1;
+            anim |= rpmValid && animate && Live.rpm.moving(nowE);
+            rpmHyst = rpmValid ? hyst(rpmHyst, rpmVis, 10f, 6f) : Integer.MIN_VALUE;
+            // Tempo: Animation rein visuell; Warnung ausschliesslich aus fr
+            float sp = Car.displaySpeed();
+            boolean gps = Car.displaySpeedGps();
+            boolean spValid = sp >= 0;
+            if (spValid && !gps && animate) {
+                float lsp = Live.speed.at(nowE);
+                if (!Float.isNaN(lsp)) { sp = lsp; anim |= Live.speed.moving(nowE); }
+            }
+            spHyst = spValid ? hyst(spHyst, sp, 1f, 0.3f) : Integer.MIN_VALUE;
+            int v = spHyst; float bandSp = sp;
+            if (v != Integer.MIN_VALUE && fr.speed != LimitGate.MISSING) {
+                if (over) { v = fr.speed; bandSp = fr.speed; }
+                else if (fr.limit > 0 && fr.speed <= fr.limit) { if (v > fr.limit) v = fr.limit; if (bandSp > fr.limit) bandSp = fr.limit; }
+            }
+            int mark = overColorIdx() == 0 ? SIGN_RING : warnArgb;
+            ck.band(c, layered ? psAccent : null, spValid, bandSp, over, fr.limit, fr.speed, strong, warnArgb, mark);
+            ck.scaleLabels(c, spValid ? 20 * (int) (Math.min(Cockpit.SCALE_MAX, Math.max(0f, bandSp)) / 20f) : -1);
+            ck.speed(c, v == Integer.MIN_VALUE ? LimitGate.MISSING : v, gps, strong, warnArgb, over);
+            if (showSign) ck.sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone);
+            // links: Drehzahl + 30 s
+            ck.rpm(c, rpmValid, rpmHyst);
+            int n = histCopy(nowE);
+            if (n > 0) {
+                ck.history(c, nowE, hT, hV, n, gapMaxCached, nowE - hT[n - 1] <= Car.SHOW_1HZ);
+                long step = Math.round(30000.0 / ck.histW());
+                presetNext = Math.min(presetNext, step - SystemClock.uptimeMillis() % step + 1);
+            }
+            // Mitte: Last
+            anim |= loadStep(now, animate);
+            ck.load(c, loadOk, nmHyst, kwHyst, tqVis, maxTq, loadOk || Math.abs(tqVis) > 0.5f, t.hint);
+            // rechts: Aussentemperatur, Tank (Liter nur bei gueltigem G2, Gauge nur mit Kapazitaet)
+            boolean g2 = Car.g2show();
+            boolean tOk = g2 && !Float.isNaN(Car.outTemp) && Car.outTemp > -60 && Car.outTemp < 80;
+            ck.temp(c, tOk, tOk ? Car.outTemp : 0);
+            float fuel = g2 && Car.fuel >= 0 && Car.fuel < 120 ? Car.fuel : -1;
+            float frac = tankStep(fuel, tankCapacity(), now, animate);
+            anim |= tankMoving;
+            ck.tank(c, fuel >= 0 ? Math.round(fuel) : -1, frac);
+            anim |= presetTiles(c, now);
+            return anim;
+        }
+
+        private int overColorIdx() { int i = prefs.getInt("over_color", 0); return i < 0 || i > 2 ? 0 : i; }
+
+        private boolean presetHeader(Canvas c, long now) {
+            long min = System.currentTimeMillis() / 60_000;
+            if (min != clockMin) { clockText = clock.format(new Date()); clockMin = min; }
+            ck.clock(c, clockText);
+            boolean anim = slot(c, now);                  // Meldungen > Update > Hinweise > Logo/Kurs (Bestand)
+            String g = GuardService.status();
+            boolean paused = g.startsWith("Pause");
+            boolean wifiOk = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot");
+            ck.status(c, Car.displayVolt(), t.hint, wifiOk || paused, g.contains("Tailscale: an"), Car.fixFresh(5_000));
+            hit(880, 0, 1280, 80, () -> mode = mode == SETTINGS ? HOME : SETTINGS);
+            return anim;
+        }
+
+        /** Vier unveraenderte Treffer; gedrueckt Akzent 16 %, Rueckblende 120 ms linear. */
+        private boolean presetTiles(Canvas c, long now) {
+            boolean anim = false;
+            for (int i = 0; i < 4; i++) {
+                float[] b = TILES[i];
+                if (pressed >= 0 && pressed == hitBox.size()) ck.tileOverlay(c, i, 1f);
+                else if (fadeTile == i) {
+                    float u = Math.min(1f, (now - fadeStart) / 120f);
+                    ck.tileOverlay(c, i, 1f - u);
+                    if (u >= 1f) fadeTile = -1; else anim = true;
+                }
+                final int idx = i;
+                hit(b[0], b[1], b[2], b[3], () -> openTile(idx));
+            }
+            return anim;
+        }
+
+        /** Proben der letzten 31,5 s kopieren; Lueckenstatistik nur je neuer Probe (wie Bestand). */
+        private int histCopy(long nowE) {
+            int n = Car.rpmLog.copy(nowE - 31_500, hT, hV);
+            long lastT = n == 0 ? -1 : hT[n - 1];
+            if (lastT != gapStatsFor) {
+                float[] st = Car.rpmLog.stats(30_000);
+                gapMaxCached = Math.max(1500f, st == null ? 1500f : st[1] * 1.5f);
+                gapStatsFor = lastT;
+            }
+            return n;
         }
 
         // ------------------------------------------------------------------ Drehzahlband
@@ -869,18 +1080,8 @@ public class DashView extends View {
          * Links vom Nullstrich = Schub (Motorbremse, Schubabschaltung), rechts = Zug.
          */
         private boolean load(Canvas c, long now, boolean animate) {
-            boolean ok = Torque.valid();
-            float tgt = ok ? Torque.nm : 0, tgtKw = ok ? Torque.kw : 0;
-            if (Float.isNaN(tgt)) { tgt = 0; tgtKw = 0; }
-            float dt = tqT == 0 || !animate ? 1f : Math.min(0.25f, (now - tqT) / 1000f);
-            tqT = now;
-            float u = 1f - (float) Math.exp(-dt / 0.22f);   // v2.5.5: ruhiger (vorher 90 ms)
-            tqVis += (tgt - tqVis) * u; kwVis += (tgtKw - kwVis) * u;
-            boolean anim = animate && (Math.abs(tgt - tqVis) > 0.4f || Math.abs(tgtKw - kwVis) > 0.2f);
-            if (ok && Torque.nm > maxTq) maxTq = Torque.nm;
-            // Zahlen in festen Spalten (rechtsbuendig), damit nichts springt
-            nmHyst = ok ? hyst(nmHyst, tqVis, 1f, 3f) : Integer.MIN_VALUE;
-            kwHyst = ok ? hyst(kwHyst, kwVis, 1f, 0.8f) : Integer.MIN_VALUE;
+            boolean anim = loadStep(now, animate);
+            boolean ok = loadOk;
             String n = ok ? String.valueOf(nmHyst).replace('-', '−') : "—";
             String kw = ok ? String.valueOf(kwHyst).replace('-', '−') : "—";
             txt.setTypeface(bold); txt.setTextSize(30); txt.setColor(ok ? t.text : t.text2); txt.setTextAlign(Paint.Align.RIGHT);
@@ -902,6 +1103,26 @@ public class DashView extends View {
             return anim;
         }
 
+        private boolean loadOk;
+
+        /** v2.5.13: Datenschritt der Lastanzeige (einmal je Bild, fuer Eigen und Presets gemeinsam). */
+        private boolean loadStep(long now, boolean animate) {
+            boolean ok = Torque.valid();
+            float tgt = ok ? Torque.nm : 0, tgtKw = ok ? Torque.kw : 0;
+            if (Float.isNaN(tgt)) { tgt = 0; tgtKw = 0; }
+            float dt = tqT == 0 || !animate ? 1f : Math.min(0.25f, (now - tqT) / 1000f);
+            tqT = now;
+            float u = 1f - (float) Math.exp(-dt / 0.22f);   // v2.5.5: ruhiger (vorher 90 ms)
+            tqVis += (tgt - tqVis) * u; kwVis += (tgtKw - kwVis) * u;
+            boolean anim = animate && (Math.abs(tgt - tqVis) > 0.4f || Math.abs(tgtKw - kwVis) > 0.2f);
+            if (ok && Torque.nm > maxTq) maxTq = Torque.nm;
+            // Zahlen in festen Spalten (rechtsbuendig), damit nichts springt
+            nmHyst = ok ? hyst(nmHyst, tqVis, 1f, 3f) : Integer.MIN_VALUE;
+            kwHyst = ok ? hyst(kwHyst, kwVis, 1f, 0.8f) : Integer.MIN_VALUE;
+            loadOk = ok;
+            return anim;
+        }
+
         // ------------------------------------------------------------------ rechte Spalte
         private boolean right(Canvas c, long now, boolean animate) {
             boolean g2 = Car.g2show();
@@ -915,7 +1136,18 @@ public class DashView extends View {
             txt.setTypeface(regular); txt.setTextSize(23); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(fuel >= 0 ? t.text : t.text2);
             c.drawText(fuel >= 0 ? Math.round(fuel) + " L" : "— L", 1228, 405, txt);
             float cap = tankCapacity();
-            boolean anim = false;
+            float frac = tankStep(fuel, cap, now, animate);
+            boolean anim = tankMoving;
+            if (frac >= 0) anim |= tank(c, frac, now, animate);
+            else tank(c, -1, now, false);
+            return anim;
+        }
+
+        private boolean tankMoving;
+
+        /** v2.5.13: Fuellstands-Interpolation (450 ms, e = 1-(1-u)^2), gemeinsam fuer Eigen und Presets. @return Anteil oder -1 */
+        private float tankStep(float fuel, float cap, long now, boolean animate) {
+            tankMoving = false;
             if (fuel >= 0 && cap > 0 && fuel <= cap + 3) {
                 if (fuel != tankTo) {
                     tankFrom = tankVis < 0 || !animate ? fuel : tankVis; tankTo = fuel; tankAnim = now;
@@ -923,13 +1155,11 @@ public class DashView extends View {
                 float u = Math.min(1f, (now - tankAnim) / 450f);
                 float e = 1f - (1f - u) * (1f - u);
                 tankVis = tankFrom + (tankTo - tankFrom) * e;
-                anim = u < 1f;
-                anim |= tank(c, Math.min(1f, tankVis / cap), now, animate);
-            } else {
-                tankVis = -1; tankTo = -1;
-                tank(c, -1, now, false);
+                tankMoving = u < 1f;
+                return Math.min(1f, tankVis / cap);
             }
-            return anim;
+            tankVis = -1; tankTo = -1;
+            return -1;
         }
 
         // ------------------------------------------------------------------ Tank mit Schwapp-Physik
@@ -1164,7 +1394,8 @@ public class DashView extends View {
             txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
             c.drawText("Theme-Editor", 204, 284, txt);
             txt.setTextSize(20); txt.setColor(t.text2);
-            c.drawText(ACCENT_NAMES[acc] + " · " + SURFACE_NAMES[t.night ? 0 : 1][surf], 204, 312, txt);
+            c.drawText(style != CockpitStyle.CUSTOM ? Cockpit.NAMES[style] + " · " + (t.night ? "Nacht" : "Tag")
+                    : ACCENT_NAMES[acc] + " · " + SURFACE_NAMES[t.night ? 0 : 1][surf], 204, 312, txt);
             txt.setTextSize(36); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent);
             c.drawText("›", 584, 302, txt);
             hit(64, 248, 608, 328, () -> mode = THEME);
@@ -1211,7 +1442,9 @@ public class DashView extends View {
             float f = Math.max(0f, Math.min(1f, (x - SL_X0) / (SL_X1 - SL_X0)));
             float[] hsv = new float[3]; Color.colorToHSV(prefs.getInt("accent_custom", DEFAULT_CUSTOM), hsv);
             if (i == 0) hsv[0] = f * 359.9f; else hsv[i] = f;
-            prefs.edit().putInt("accent_custom", Color.HSVToColor(hsv)).putInt("accent", CUSTOM).apply();
+            SharedPreferences.Editor ed = prefs.edit().putInt("accent_custom", Color.HSVToColor(hsv)).putInt("accent", CUSTOM);
+            if (dragSlot != null) ed.putInt(dragSlot, CockpitStyle.CUSTOM);   // v2.5.13: bedienter Slot wird Eigen
+            ed.apply();
         }
 
         /** Ziehen auf einem Farbregler; true = behandelt. */
@@ -1227,8 +1460,14 @@ public class DashView extends View {
             int acc = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
             int surf = Math.max(0, Math.min(NSURF - 1, prefs.getInt("surface", 0)));
             int ni = t.night ? 0 : 1;
+            // v2.5.13: aktives Cockpit-Design; Flaeche/Akzent/HSV stellen den gerade wirksamen Slot auf Eigen
+            final boolean preset = style != CockpitStyle.CUSTOM;
+            final String slotKey = t.night ? CockpitStyle.NIGHT_KEY : CockpitStyle.DAY_KEY;
             // Modus
             group(c, 40, 108, 632, 252, "Modus");
+            txt.setTypeface(medium); txt.setTextSize(21); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(preset ? t.accent : t.text2);
+            c.drawText(Cockpit.NAMES[style], 605, 148, txt);
+            txt.setTypeface(regular);
             int ch = themeChoice(prefs);
             String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
             for (int i = 0; i < 3; i++) {
@@ -1242,12 +1481,12 @@ public class DashView extends View {
                 hit(x, 164, x + 168, 228, () -> prefs.edit().putInt("theme", v).apply());
             }
             // Flaeche
-            group(c, 40, 268, 632, 620, "Fläche (" + (t.night ? "Dunkel" : "Hell") + ")");
+            group(c, 40, 268, 632, 620, preset ? "Fläche · Auswahl aktiviert Eigen" : "Fläche (" + (t.night ? "Dunkel" : "Hell") + ")");
             for (int i = 0; i < NSURF; i++) {
                 float y = 322 + i * 55;
                 final int sv = i;
                 int[] f = SURFACES[ni][i];
-                boolean on = i == surf;
+                boolean on = i == surf && !preset;
                 fill.setColor(f[0]); c.drawRoundRect(64, y, 608, y + 48, 14, 14, fill);
                 fill.setColor(f[1]); c.drawRoundRect(80, y + 8, 220, y + 40, 9, 9, fill);
                 fill.setColor(t.accent); c.drawRoundRect(96, y + 21, 184, y + 29, 4, 4, fill);
@@ -1257,7 +1496,7 @@ public class DashView extends View {
                     stroke.setColor(t.accent); stroke.setStrokeWidth(4); c.drawRoundRect(62, y - 2, 610, y + 50, 16, 16, stroke);
                     txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", 584, y + 35, txt);
                 }
-                hit(64, y, 608, y + 48, () -> prefs.edit().putInt("surface", sv).apply());
+                hit(64, y, 608, y + 48, () -> prefs.edit().putInt("surface", sv).putInt(slotKey, CockpitStyle.CUSTOM).apply());
             }
             // Ueberschreitung: Warnfarbe + Toleranz (eigene Farbe, nie Akzent)
             txt.setTextSize(20); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
@@ -1280,18 +1519,18 @@ public class DashView extends View {
             hit(488, 548, 608, 594, () -> prefs.edit().putInt("over_style", overStrong() ? 0 : 1).apply());
             // Akzentfarbe: 8 Felder (4 x 2) + Farbwaehler fuer "Eigene"
             int custom = prefs.getInt("accent_custom", DEFAULT_CUSTOM);
-            group(c, 648, 108, 1240, 620, "Akzentfarbe · Band, Kurve, Tank, Regler");
+            group(c, 648, 108, 1240, 620, preset ? "Akzentfarbe · Auswahl aktiviert Eigen" : "Akzentfarbe · Band, Kurve, Tank, Regler");
             for (int i = 0; i < ACCENTS.length; i++) {
                 int col = i % 4, row = i / 4;
                 float x = 672 + col * 140, y = 164 + row * 108;
                 final int a = i;
-                boolean on = i == acc;
+                boolean on = i == acc && !preset;
                 fill.setColor(t.bg); c.drawRoundRect(x, y, x + 128, y + 98, 16, 16, fill);
                 fill.setColor(accentColor(i, t.night, custom)); c.drawRoundRect(x + 14, y + 14, x + 114, y + 52, 12, 12, fill);
                 txt.setTextSize(ACCENT_NAMES[i].length() > 10 ? 16 : 18); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(on ? t.text : t.text2);
                 c.drawText(cut(ACCENT_NAMES[i], 122), x + 64, y + 82, txt);
                 if (on) { stroke.setColor(t.text); stroke.setStrokeWidth(4); c.drawRoundRect(x - 2, y - 2, x + 130, y + 100, 18, 18, stroke); }
-                hit(x, y, x + 128, y + 98, () -> prefs.edit().putInt("accent", a).apply());
+                hit(x, y, x + 128, y + 98, () -> prefs.edit().putInt("accent", a).putInt(slotKey, CockpitStyle.CUSTOM).apply());
             }
             // Farbwaehler (HSV): Farbton, Saettigung, Helligkeit – Tippen oder Ziehen, setzt "Eigene"
             float[] hsv = new float[3]; Color.colorToHSV(custom, hsv);
@@ -1320,8 +1559,10 @@ public class DashView extends View {
                 fill.setColor(0xFFFFFFFF); c.drawCircle(kx, y + 20, 17, fill);
                 stroke.setColor(0xFF142025); stroke.setStrokeWidth(3); c.drawCircle(kx, y + 20, 17, stroke);
             }
-            button(c, 40, 636, 440, 712, "Standard",
-                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").remove("over_color").remove("over_tol").remove("over_style").remove("limit_sign").apply());
+            button(c, 40, 636, 232, 712, "Standard", 24,
+                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").remove("over_color").remove("over_tol").remove("over_style").remove("limit_sign")
+                            .remove(CockpitStyle.DAY_KEY).remove(CockpitStyle.NIGHT_KEY).apply());
+            button(c, 248, 636, 440, 712, "Designs", 24, this::openDesigns);
             // Herstellerlogo ein/aus (Standard: an)
             boolean lg = logoOn(prefs);
             int hb = hitBox.size();
@@ -1334,6 +1575,136 @@ public class DashView extends View {
             fill.setColor(lg ? t.bg : t.text2); c.drawCircle(lg ? 794 : 758, 674, 13, fill);
             hit(456, 636, 840, 712, () -> prefs.edit().putBoolean("oem_logo", !logoOn(prefs)).apply());
             button(c, 856, 636, 1236, 712, "Fertig", () -> mode = SETTINGS);
+        }
+
+        // ------------------------------------------------------------------ Cockpit-Designs (v2.5.13, Spezifikation 4.2)
+        private Bitmap[] thumbs;                 // 256 x 144, nur bei geoeffneter Seite; Index Design*2 + Nacht
+        private volatile int thumbGen;
+        private int thumbFor = -1;
+        private int draftDay, draftNight;        // Entwurf: erst "Uebernehmen" schreibt
+        private final Path cardClip = new Path();
+        private final RectF cardRect = new RectF();
+
+        void openDesigns() {
+            draftDay = slotId(prefs, CockpitStyle.DAY_KEY);
+            draftNight = slotId(prefs, CockpitStyle.NIGHT_KEY);
+            Cockpit.Fonts.needAll(ctx);
+            mode = DESIGNS;
+        }
+
+        private void releaseThumbs() { thumbs = null; thumbFor = -1; thumbGen++; }
+
+        /** Miniaturen der Normalszene je Design und Licht im Hintergrund (eingefrorene Werte, keine Live-Daten). */
+        private void ensureThumbs() {
+            final boolean logo = logoOn(prefs);
+            int key = Cockpit.Fonts.gen * 2 + (logo ? 1 : 0);
+            if (thumbs == null) thumbs = new Bitmap[8];
+            if (thumbFor == key) return;
+            thumbFor = key;
+            final int gen = ++thumbGen;
+            final Bitmap[] target = thumbs;
+            final String ver = versionText;
+            Cockpit.Fonts.EXEC.execute(() -> {
+                VwEmblem em = new VwEmblem();
+                for (int st = 1; st <= 3; st++) for (int n = 0; n < 2; n++) {
+                    if (gen != thumbGen) return;
+                    try {
+                        final Bitmap bm = Bitmap.createBitmap(256, 144, Bitmap.Config.ARGB_8888);
+                        Canvas cv = new Canvas(bm);
+                        cv.scale(0.2f, 0.2f);
+                        new Cockpit(st, n == 1, PRESET[st][n], ver).preview(cv, logo, em);
+                        final int idx = st * 2 + n;
+                        Cockpit.Fonts.UI.post(() -> {
+                            if (gen == thumbGen && thumbs == target) { target[idx] = bm; DashView.dataChanged(); }
+                        });
+                    } catch (RuntimeException | OutOfMemoryError e) {
+                        android.util.Log.w("K706Dash", "Miniatur", e);
+                        return;
+                    }
+                }
+            });
+        }
+
+        private void designs(Canvas c, boolean headless) {
+            ensureThumbs();
+            if (!headless) {   // eigene Kopfzeile; bei eingeblendeter QF-Leiste samt Treffern weglassen
+                int hb = hitBox.size();
+                if (pressed == hb) { fill.setColor(t.pressed); c.drawRoundRect(24, 8, 96, 80, 21, 21, fill); }
+                stroke.setColor(t.text); stroke.setStrokeWidth(3.5f);
+                c.drawLine(66, 30, 54, 44, stroke); c.drawLine(54, 44, 66, 58, stroke);
+                hit(24, 8, 96, 80, () -> mode = THEME);
+                txt.setTypeface(bold); txt.setTextSize(28); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
+                c.drawText("Cockpit-Designs", 112, 54, txt);
+                txt.setTypeface(regular); txt.setTextSize(22); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.text2);
+                int th = themeChoice(prefs);
+                c.drawText(THEME_NAMES[th < 0 || th > 2 ? 0 : th] + " · Vorschau", 1236, 52, txt);
+            }
+            designRow(c, 136, false);
+            designRow(c, 410, true);
+            int hb = hitBox.size();
+            fill.setColor(pressed == hb ? t.pressed : t.tile);
+            c.drawRoundRect(40, 636, 632, 712, 21, 21, fill);
+            txt.setTypeface(regular); txt.setTextSize(26); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+            c.drawText("Abbrechen", 336, 684, txt);
+            hit(40, 636, 632, 712, () -> mode = THEME);
+            hb = hitBox.size();
+            fill.setColor(pressed == hb ? blend(t.accent, t.bg, 0.25f) : t.accent);
+            c.drawRoundRect(648, 636, 1240, 712, 21, 21, fill);
+            txt.setTypeface(bold); txt.setColor(t.bg);
+            c.drawText("Übernehmen", 944, 684, txt);
+            txt.setTypeface(regular);
+            hit(648, 636, 1240, 712, () -> {
+                prefs.edit().putInt(CockpitStyle.DAY_KEY, draftDay).putInt(CockpitStyle.NIGHT_KEY, draftNight).apply();
+                mode = THEME;
+            });
+        }
+
+        private void designRow(Canvas c, float y, final boolean night) {
+            txt.setTypeface(bold); txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
+            c.drawText(night ? "Nacht" : "Tag", 40, y - 15, txt);
+            txt.setTypeface(regular); txt.setTextSize(20); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.text2);
+            c.drawText(night ? "Dunkel" : "Hell", 1240, y - 15, txt);
+            int sel = night ? draftNight : draftDay;
+            for (int i = 0; i < 4; i++) {
+                final int id = i;
+                float x = 40 + 304 * i;
+                int hb = hitBox.size();
+                fill.setColor(pressed == hb ? t.pressed : t.tile);
+                c.drawRoundRect(x, y, x + 288, y + 196, 18, 18, fill);
+                float px = x + 16, py = y + 10;
+                Bitmap th = i == 0 || thumbs == null ? null : thumbs[i * 2 + (night ? 1 : 0)];
+                if (th != null) {
+                    cardRect.set(px, py, px + 256, py + 144);
+                    cardClip.reset(); cardClip.addRoundRect(cardRect, 10, 10, Path.Direction.CW);
+                    c.save(); c.clipPath(cardClip); c.drawBitmap(th, px, py, null); c.restore();
+                } else {
+                    Pal e = i == 0 ? derive(night ? NIGHT : DAY, prefs.getInt("accent", 0), prefs.getInt("surface", 0), prefs.getInt("accent_custom", DEFAULT_CUSTOM))
+                            : PRESET[i][night ? 1 : 0];
+                    miniature(c, px, py, e);
+                }
+                txt.setTypeface(bold); txt.setTextSize(22); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(i == sel ? t.accent : t.text);
+                c.drawText(Cockpit.NAMES[i], x + 20, y + 182, txt);
+                txt.setTypeface(regular);
+                if (i == sel) {
+                    stroke.setColor(t.accent); stroke.setStrokeWidth(4);
+                    c.drawRoundRect(x + 2, y + 2, x + 286, y + 194, 16, 16, stroke);
+                    stroke.setStrokeWidth(3);
+                    c.drawLine(x + 242, y + 174, x + 248, y + 180, stroke);
+                    c.drawLine(x + 248, y + 180, x + 260, y + 167, stroke);
+                }
+                hit(x, y, x + 288, y + 196, () -> { if (night) draftNight = id; else draftDay = id; });
+            }
+        }
+
+        /** Vereinfachte Vorschau (Eigen bzw. Platzhalter bis die Miniatur fertig ist): Hintergrund, Spur, Akzent, Kachel, 108. */
+        private void miniature(Canvas c, float px, float py, Pal e) {
+            fill.setColor(e.bg); c.drawRoundRect(px, py, px + 256, py + 144, 10, 10, fill);
+            fill.setColor(e.tile); c.drawRoundRect(px + 12, py + 112, px + 244, py + 134, 6, 6, fill);
+            stroke.setStrokeWidth(8); stroke.setColor(e.track); c.drawLine(px + 20, py + 30, px + 236, py + 30, stroke);
+            stroke.setColor(e.accent); c.drawLine(px + 20, py + 30, px + 20 + 216 * 0.6f, py + 30, stroke);
+            txt.setTypeface(bold); txt.setTextSize(50); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(e.text);
+            c.drawText("108", px + 128, py + 94, txt);
+            txt.setTypeface(regular);
         }
 
         private void group(Canvas c, float l, float tp, float rt, float b, String title) {
@@ -1350,11 +1721,13 @@ public class DashView extends View {
             c.drawText(cut(v, 400), x + 144, y, txt);
         }
 
-        private void button(Canvas c, float l, float tp, float rt, float b, String label, Runnable a) {
+        private void button(Canvas c, float l, float tp, float rt, float b, String label, Runnable a) { button(c, l, tp, rt, b, label, 26, a); }
+
+        private void button(Canvas c, float l, float tp, float rt, float b, String label, float size, Runnable a) {
             int hb = hitBox.size();
             fill.setColor(pressed == hb ? t.pressed : t.tile);
             c.drawRoundRect(l, tp, rt, b, 21, 21, fill);
-            txt.setTextSize(26); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+            txt.setTypeface(regular); txt.setTextSize(size); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
             c.drawText(label, (l + rt) / 2, (tp + b) / 2 + 9, txt);
             hit(l, tp, rt, b, a);
         }
@@ -1543,11 +1916,13 @@ public class DashView extends View {
         /** Letzte Touch-Position (logisch) – fuer Schieberegler im Farbwaehler. */
         float tapX, tapY;
         private int dragSlider = -1;
+        private String dragSlot;
 
         void down(float x, float y) {
             tapX = x; tapY = y;
             pressed = hitIndex(x, y);
             dragSlider = mode == THEME ? sliderAt(x, y) : -1;
+            dragSlot = t.night ? CockpitStyle.NIGHT_KEY : CockpitStyle.DAY_KEY;   // beim Druecken aktiver Slot
             if (dragSlider >= 0) { setSlider(dragSlider, x); pressed = -1; }
             fadeTile = -1;
         }

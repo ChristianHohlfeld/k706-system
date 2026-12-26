@@ -155,7 +155,7 @@ public class DashView extends View {
     /** Zurueck-Taste: Unterseite schliessen. @return true, wenn etwas geschlossen wurde. */
     boolean back() {
         if (p.mode == Painter.HOME) return false;
-        p.mode = p.mode == Painter.DIAG || p.mode == Painter.PICK ? Painter.SETTINGS : Painter.HOME;
+        p.mode = p.mode == Painter.DIAG || p.mode == Painter.PICK || p.mode == Painter.THEME ? Painter.SETTINGS : Painter.HOME;
         invalidate();
         return true;
     }
@@ -163,7 +163,7 @@ public class DashView extends View {
     // ==========================================================================================
     /** Zeichnet den Zustand; auch offscreen nutzbar (Http /dash.png). */
     static final class Painter {
-        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4;
+        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5;
 
         /** Zentrale, unveraenderliche Palette je Modus (ASTRA v2.5, opak, Alpha FF). */
         static final class Pal {
@@ -262,7 +262,7 @@ public class DashView extends View {
 
         /** Auto folgt dem Android-Nachtmodus (Konfiguration, kein Binder); manuell Hell/Dunkel. */
         // v2.5.5 Theme-Editor: Akzentfarbe waehlbar (Prefs "accent"); Warnfarben/Text/Flaechen bleiben.
-        static final String[] ACCENT_NAMES = {"CRT-Grün", "Türkis", "Bernstein", "Blau", "Magenta", "Weiß"};
+        static final String[] ACCENT_NAMES = {"CRT-Grün", "Türkis", "Bernstein", "Blau", "Magenta", "Neutral"};
         static final int[][] ACCENTS = {   // Nacht: Akzent, Akzent 2, gedrueckt | Tag: Akzent, Akzent 2, gedrueckt
                 {0xFF69FF76, 0xFF3BD95A, 0xFF294536, 0xFF087438, 0xFF168348, 0xFFD6EBDD},
                 {0xFF80CBC4, 0xFF4DB6AC, 0xFF3E5054, 0xFF006F69, 0xFF00897B, 0xFFD2E7E5},
@@ -270,20 +270,35 @@ public class DashView extends View {
                 {0xFF64B5F6, 0xFF42A5F5, 0xFF2A3F55, 0xFF0B5FA5, 0xFF1976D2, 0xFFD3E3F3},
                 {0xFFF48FB1, 0xFFEC6A9A, 0xFF4A2F3B, 0xFFA0285A, 0xFFC2185B, 0xFFF3D6E1},
                 {0xFFE8EEF0, 0xFFB0BEC5, 0xFF3E4A50, 0xFF142025, 0xFF37474F, 0xFFD5DDE0}};
-        private static final Pal[] DERIVED = new Pal[ACCENTS.length * 2];
+        // v2.5.6 Theme-Editor: Flaechenfarben (Prefs "surface") je Modus: Hintergrund, Kachel, Toast, Bandspur, Trenner.
+        static final String[][] SURFACE_NAMES = {{"Graphit", "Schwarz", "Marine"}, {"Standard", "Warm", "Kühl"}};
+        static final int[][][] SURFACES = {
+                {{0xFF20272B, 0xFF2D363B, 0xFF334247, 0xFF4B595F, 0xFF435157},
+                 {0xFF000000, 0xFF15191C, 0xFF22292D, 0xFF333B40, 0xFF2A3236},
+                 {0xFF121A24, 0xFF1E2835, 0xFF2A3747, 0xFF3A4859, 0xFF2E3B4A}},
+                {{0xFFEBEFF0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFB8C6C9, 0xFFC4D0D3},
+                 {0xFFF1ECE3, 0xFFFFFCF6, 0xFFFFFCF6, 0xFFCBC1B2, 0xFFD6CDBF},
+                 {0xFFE3EAF0, 0xFFF8FBFD, 0xFFF8FBFD, 0xFFB3C3D0, 0xFFC0CEDA}}};
+        private static final Pal[] DERIVED = new Pal[ACCENTS.length * 3 * 2];
 
-        static Pal withAccent(Pal b, int idx) {
-            if (idx <= 0 || idx >= ACCENTS.length) return b;
-            int k = idx * 2 + (b.night ? 0 : 1);
+        static Pal withAccent(Pal b, int idx) { return derive(b, idx, 0); }
+
+        static Pal derive(Pal b, int idx, int surf) {
+            if (idx < 0 || idx >= ACCENTS.length) idx = 0;
+            if (surf < 0 || surf >= 3) surf = 0;
+            if (idx == 0 && surf == 0) return b;
+            int k = (idx * 3 + surf) * 2 + (b.night ? 0 : 1);
             if (DERIVED[k] != null) return DERIVED[k];
             int[] a = ACCENTS[idx]; int o = b.night ? 0 : 3;
             int acc = a[o], acc2 = a[o + 1], pr = a[o + 2];
-            return DERIVED[k] = new Pal(b.night, b.bg, b.tile, pr, b.toast, b.text, b.text2, acc, b.track, b.tick, b.divider,
+            int[] f = SURFACES[b.night ? 0 : 1][surf];
+            return DERIVED[k] = new Pal(b.night, f[0], f[1], pr, f[2], b.text, b.text2, acc, f[3], b.tick, f[4],
                     b.over, b.hint, b.crit, (acc & 0x00FFFFFF) | 0x70000000, acc & 0x00FFFFFF, acc2);
         }
 
         static Pal palette(Context c) {
-            return withAccent(basePalette(c), Prefs.get(c).getInt("accent", 0));
+            SharedPreferences p = Prefs.get(c);
+            return derive(basePalette(c), p.getInt("accent", 0), p.getInt("surface", 0));
         }
 
         static Pal basePalette(Context c) {
@@ -354,6 +369,7 @@ public class DashView extends View {
                 if (!headless) header(c, now);
                 if (mode == APPS || mode == PICK) appGrid(c, now);
                 else if (mode == SETTINGS) settings(c);
+                else if (mode == THEME) themeEditor(c);
                 else diag(c);
                 anim |= fadeTile >= 0 || pressed >= 0;
             }
@@ -1011,7 +1027,8 @@ public class DashView extends View {
             subHeader(c, "Einstellungen", () -> mode = HOME);
             // links: Anzeige + Startziele
             int acc = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
-            group(c, 40, 108, 632, 356, "Anzeige · Akzent " + ACCENT_NAMES[acc]);
+            int surf = Math.max(0, Math.min(2, prefs.getInt("surface", 0)));
+            group(c, 40, 108, 632, 356, "Anzeige");
             int ch = themeChoice(prefs);
             String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
             for (int i = 0; i < 3; i++) {
@@ -1024,15 +1041,17 @@ public class DashView extends View {
                 c.drawText(opts[i], x + 84, 202, txt);
                 hit(x, 160, x + 168, 224, () -> prefs.edit().putInt("theme", v).apply());
             }
-            // Theme-Editor: Akzentfarben als Farbfelder (wirkt sofort auf Band, Kurve, Tank, Regler, Touch)
-            for (int i = 0; i < ACCENTS.length; i++) {
-                float x = 64 + i * 92, y = 244;
-                final int a = i;
-                int col = ACCENTS[i][t.night ? 0 : 3];
-                if (i == acc) { stroke.setColor(t.text); stroke.setStrokeWidth(3); c.drawRoundRect(x - 5, y - 5, x + 77, y + 81, 20, 20, stroke); }
-                fill.setColor(col); c.drawRoundRect(x, y, x + 72, y + 76, 16, 16, fill);
-                hit(x - 6, y - 6, x + 84, y + 84, () -> prefs.edit().putInt("accent", a).apply());
-            }
+            // Theme-Editor (eigene Seite): aktuelle Auswahl als Vorschau, Tippen oeffnet den Editor
+            fill.setColor(t.bg); c.drawRoundRect(64, 248, 608, 328, 18, 18, fill);
+            fill.setColor(t.accent); c.drawRoundRect(84, 266, 128, 310, 12, 12, fill);
+            fill.setColor(t.tile); c.drawRoundRect(140, 266, 184, 310, 12, 12, fill);
+            txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
+            c.drawText("Theme-Editor", 204, 284, txt);
+            txt.setTextSize(20); txt.setColor(t.text2);
+            c.drawText(ACCENT_NAMES[acc] + " · " + SURFACE_NAMES[t.night ? 0 : 1][surf], 204, 312, txt);
+            txt.setTextSize(36); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent);
+            c.drawText("›", 584, 302, txt);
+            hit(64, 248, 608, 328, () -> mode = THEME);
             group(c, 40, 372, 632, 620, "Startziele");
             for (int i = 0; i < 3; i++) {
                 float y = 422 + i * 66;
@@ -1061,6 +1080,66 @@ public class DashView extends View {
             c.drawText("Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 594, txt);
             button(c, 648, 636, 1236, 712, "Diagnose", () -> { mode = DIAG; readUpdateStatus(); });
             button(c, 40, 636, 632, 712, "Android-Einstellungen", () -> { mode = HOME; launch("com.android.settings", null); });
+        }
+
+        // ------------------------------------------------------------------ Theme-Editor (v2.5.6)
+        private void themeEditor(Canvas c) {
+            subHeader(c, "Theme-Editor", () -> mode = SETTINGS);
+            int acc = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
+            int surf = Math.max(0, Math.min(2, prefs.getInt("surface", 0)));
+            int ni = t.night ? 0 : 1;
+            // Modus
+            group(c, 40, 108, 632, 252, "Modus");
+            int ch = themeChoice(prefs);
+            String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
+            for (int i = 0; i < 3; i++) {
+                float x = 64 + i * 184;
+                final int v = val[i];
+                boolean on = ch == v;
+                fill.setColor(on ? t.accent : t.bg);
+                c.drawRoundRect(x, 164, x + 168, 228, 18, 18, fill);
+                txt.setTextSize(28); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(on ? t.bg : t.text);
+                c.drawText(opts[i], x + 84, 206, txt);
+                hit(x, 164, x + 168, 228, () -> prefs.edit().putInt("theme", v).apply());
+            }
+            // Flaeche
+            group(c, 40, 268, 632, 620, "Fläche (" + (t.night ? "Dunkel" : "Hell") + ")");
+            for (int i = 0; i < 3; i++) {
+                float y = 324 + i * 96;
+                final int sv = i;
+                int[] f = SURFACES[ni][i];
+                boolean on = i == surf;
+                fill.setColor(f[0]); c.drawRoundRect(64, y, 608, y + 80, 18, 18, fill);
+                fill.setColor(f[1]); c.drawRoundRect(84, y + 16, 236, y + 64, 12, 12, fill);
+                fill.setColor(t.accent); c.drawRoundRect(100, y + 34, 200, y + 46, 6, 6, fill);
+                txt.setTextSize(28); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.night ? 0xFFF6F8F9 : 0xFF142025);
+                c.drawText(SURFACE_NAMES[ni][i], 264, y + 50, txt);
+                if (on) {
+                    stroke.setColor(t.accent); stroke.setStrokeWidth(4); c.drawRoundRect(62, y - 2, 610, y + 82, 20, 20, stroke);
+                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", 584, y + 52, txt);
+                }
+                hit(64, y, 608, y + 80, () -> prefs.edit().putInt("surface", sv).apply());
+            }
+            // Akzentfarbe
+            group(c, 648, 108, 1240, 620, "Akzentfarbe · Band, Kurve, Tank, Regler");
+            for (int i = 0; i < ACCENTS.length; i++) {
+                int col = i % 2, row = i / 2;
+                float x = 672 + col * 284, y = 164 + row * 148;
+                final int a = i;
+                boolean on = i == acc;
+                fill.setColor(t.bg); c.drawRoundRect(x, y, x + 260, y + 132, 18, 18, fill);
+                fill.setColor(ACCENTS[i][t.night ? 0 : 3]); c.drawRoundRect(x + 20, y + 20, x + 240, y + 72, 14, 14, fill);
+                txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(on ? t.text : t.text2);
+                c.drawText(ACCENT_NAMES[i], x + 20, y + 110, txt);
+                if (on) {
+                    stroke.setColor(t.text); stroke.setStrokeWidth(4); c.drawRoundRect(x - 2, y - 2, x + 262, y + 134, 20, 20, stroke);
+                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", x + 240, y + 110, txt);
+                }
+                hit(x, y, x + 260, y + 132, () -> prefs.edit().putInt("accent", a).apply());
+            }
+            button(c, 40, 636, 632, 712, "Standard wiederherstellen",
+                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).apply());
+            button(c, 648, 636, 1236, 712, "Fertig", () -> mode = SETTINGS);
         }
 
         private void group(Canvas c, float l, float tp, float rt, float b, String title) {

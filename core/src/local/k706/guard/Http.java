@@ -56,10 +56,11 @@ final class Http {
             Bitmap bm = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
             DashView.Painter p = new DashView.Painter(app);
             // Vorschau ohne Eingriff in den Vordergrund: /dash.png?mode=apps|settings|diag&theme=day|night
-            if (path.contains("theme=day")) p.forced = DashView.Painter.DAY;
-            else if (path.contains("theme=night")) p.forced = DashView.Painter.NIGHT;
+            if (path.contains("theme=day")) p.forced = DashView.Painter.derive(DashView.Painter.DAY, Prefs.get(app).getInt("accent", 0), Prefs.get(app).getInt("surface", 0));
+            else if (path.contains("theme=night")) p.forced = DashView.Painter.derive(DashView.Painter.NIGHT, Prefs.get(app).getInt("accent", 0), Prefs.get(app).getInt("surface", 0));
             if (path.contains("mode=apps")) { p.mode = DashView.Painter.APPS; p.loadAppsNow(); }
             else if (path.contains("mode=settings")) p.mode = DashView.Painter.SETTINGS;
+            else if (path.contains("mode=theme")) p.mode = DashView.Painter.THEME;
             else if (path.contains("mode=diag")) p.mode = DashView.Painter.DIAG;
             p.draw(new Canvas(bm), 1280, 720, false, 0);
             ByteArrayOutputStream png = new ByteArrayOutputStream();
@@ -126,7 +127,7 @@ final class Http {
         end(b); b.append(",\"limit\":{");
         kv(b, "shown", SpeedLimit.shown()); kv(b, "zone", SpeedLimit.zone); kv(b, "status", SpeedLimit.status);
         kv(b, "index", SpeedLimit.indexOk); kv(b, "datenstand", SpeedLimit.datenstand); kv(b, "matches", SpeedLimit.matches);
-        kv(b, "ambiguous", SpeedLimit.ambiguous); kv(b, "trace", SpeedLimit.traceText);
+        kv(b, "ambiguous", SpeedLimit.ambiguous); kv(b, "trace", SpeedLimit.traceText); kv(b, "projectedM", SpeedLimit.projectedM);
         end(b); b.append(",\"rates\":{");
         kv(b, "glitchRejected", Car.glitchRejected); kv(b, "pollMs", Car.fastMs); kv(b, "pollReq", Car.fastReq); kv(b, "pollResp", Car.fastResp);
         rate(b, "rpm4102", Car.rpmLog); rate(b, "steer26", Car.steerLog); rate(b, "gnss", Car.fixLog);

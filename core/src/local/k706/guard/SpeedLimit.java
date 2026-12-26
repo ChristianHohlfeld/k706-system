@@ -29,6 +29,7 @@ final class SpeedLimit {
     static volatile long at;                      // Messzeit des Fixes, der das Limit stuetzt
     static volatile String status = "kein Index", meta = "", datenstand = "", abdeckung = "";
     static volatile boolean indexOk;
+    static volatile float projectedM;
     static volatile int matches, ambiguous;
 
     private static File root;
@@ -72,6 +73,15 @@ final class SpeedLimit {
         float course = l.getBearing();
         boolean still = kmh >= 0 && kmh < 3;
 
+        // v2.5.6: Latenz ausgleichen – Position entlang des Kurses um (Fixalter + 0,3 s Verarbeitung/Anzeige)
+        // vorausprojizieren. Bei 130 km/h sind das ~40 m: der Wechsel an der Schildposition kommt nicht mehr zu spaet.
+        if (useCourse && kmh >= 30) {
+            double lagS = Math.min(1.5, (SystemClock.elapsedRealtime() - fixT) / 1000.0 + 0.3);
+            double m = kmh / 3.6 * lagS, br = Math.toRadians(course);
+            la += m * Math.cos(br) / 110_540.0;
+            lo += m * Math.sin(br) / (111_320.0 * Math.cos(Math.toRadians(la)));
+            projectedM = (float) m;
+        } else projectedM = 0;
         List<Way> cand = near(la, lo);
         if (cand == null) { clear("keine Abdeckung"); return; }
         double cosLat = Math.cos(Math.toRadians(la));
@@ -115,14 +125,19 @@ final class SpeedLimit {
         for (Object[] s : scored) if ((double) s[1] < bestScore) { bestScore = (double) s[1]; best = (Way) s[0]; bestVal = (int) s[2]; }
         for (Object[] s : scored) if ((int) s[2] != bestVal && (double) s[1] < otherScore) otherScore = (double) s[1];
         if (otherScore - bestScore < 8) { ambiguous++; clear("mehrdeutig"); log(best.id, bestVal, bestScore, otherScore - bestScore, kmh); return; }
+        boolean continuing = cur != null && (best.id == cur.id || connected(cur, best));
         cur = best; lost = 0;
         if (still && curWay >= 0 && best.id != curWay) { clear("Stillstand, Segment unklar"); return; }
 
         int show = bestVal >= 1 && bestVal <= 250 ? bestVal : -1;   // none/signals/walk/bedingt -> kein Schild
         if (limit > 0 && show != limit) { limit = -1; zone = false; }   // Widerspruch -> sofort neutral
-        if (best.id == candWay && show == candVal) candCount++; else { candWay = best.id; candVal = show; candCount = 1; }
+        // Bestaetigung nach Wert (nicht nach Weg-ID): Wegwechsel mit gleichem Limit unterbricht die Anzeige nicht.
+        if (show == candVal) candCount++; else { candWay = best.id; candVal = show; candCount = 1; }
         curWay = best.id;
-        if (candCount >= 2 && show > 0) {
+        // Nahtloser Uebergang auf einen verbundenen Folgeabschnitt mit klarer Zuordnung: 1 Fix genuegt (Echtzeit
+        // bei hoher Geschwindigkeit); sonst wie bisher 2 aufeinanderfolgende eindeutige Zuordnungen.
+        boolean clear1 = continuing && otherScore - bestScore >= 15 && bestScore <= 12;
+        if ((candCount >= 2 || clear1) && show > 0) {
             limit = show;
             zone = (best.flags & 1) != 0 && show <= 30;
             at = fixT;

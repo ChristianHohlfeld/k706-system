@@ -14,7 +14,7 @@ import java.net.*;
 import java.util.*;
 
 /**
- * K706-Systemdienst (einziger eigener Prozess): Reparatur/Waechter (WLAN, Tailscale, Launcher),
+ * K706-Systemdienst (einziger Prozess, teilt ihn mit dem Homescreen DashActivity): Reparatur/Waechter (WLAN, Tailscale, Launcher),
  * Fahrzeugdaten direkt vom MCU/CAN (Car), Root-Systemschicht ueber lokalen adbd (Root),
  * Server-Endpunkt fuer Tailscale (Http). Das Dashboard (DashActivity) liest dieselben Daten.
  */
@@ -36,6 +36,9 @@ public class GuardService extends Service {
     private boolean tsUiShown;
     private static volatile String state = "";
     static volatile String rootStatus = "noch nicht";
+    /** Zeitpunkt (ms seit Boot), zu dem die Firewall nach dem Start erstmals stand. */
+    static volatile long fwSecuredAt;
+    static String fwAt() { return fwSecuredAt == 0 ? "noch nicht" : (fwSecuredAt / 1000) + " s nach Boot"; }
     private long lastRoot;
 
     static String status() { return state; }
@@ -83,7 +86,9 @@ public class GuardService extends Service {
         catch (RuntimeException e) { Log.w(TAG, "job", e); }
         log("Dienst gestartet");
         Car.start(this);
+        SelfUpdate.start(this);              // Selbst-Update direkt von GitHub Releases
         Http.start(this);
+        EngineSound.start(this);                  // Add-on, tut nichts solange k706_fft != 1
         h.post(loop);
     }
 
@@ -112,14 +117,29 @@ public class GuardService extends Service {
         if (lastAlarm == 0 || now - lastAlarm > ALARM / 2) { armAlarm(now); lastAlarm = now; }
         if (lastRoot == 0 || now - lastRoot > 10 * 60_000) {
             lastRoot = now;
-            new Thread(() -> { String r = Root.baseline(); if (!r.equals(rootStatus)) log("Systemschicht: " + r); rootStatus = r; }, "root").start();
+            final android.content.SharedPreferences p = Prefs.get(this);
+            final boolean provision = p.getInt("provisioned", 0) != BuildInfo.CODE;
+            final String admins = Settings.Global.getString(getContentResolver(), "k706_adb_peer");
+            new Thread(() -> {
+                String r = Root.baseline(admins, provision);
+                if ("ok".equals(r)) {
+                    if (fwSecuredAt == 0) fwSecuredAt = SystemClock.elapsedRealtime();
+                    if (provision) p.edit().putInt("provisioned", BuildInfo.CODE).apply();
+                }
+                if (!r.equals(rootStatus)) log("Systemschicht: " + r);
+                rootStatus = r;
+            }, "root").start();
         }
         boolean accOff = "false".equals(prop("sys.qf.is.acc.on"));
         boolean airplane = Settings.Global.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
         if (accOff || airplane) { show(accOff ? "Pause: Zuendung aus" : "Pause: Flugmodus"); return; }
         if (now < quietUntil) return;
-        String home = checkHome(now), w = checkWifi(now), ts = checkTailscale(now);
+        String home = safeHome(now), w = checkWifi(now), ts = checkTailscale(now);
         show("WLAN: " + w + " | Tailscale: " + ts + " | Home: " + home);
+    }
+
+    private String safeHome(long now) {
+        try { return checkHome(now); } catch (RuntimeException e) { Log.w(TAG, "home", e); return "?"; }
     }
 
     // ---- WLAN ----------------------------------------------------------------
@@ -215,19 +235,43 @@ public class GuardService extends Service {
         return false;
     }
 
-    // ---- Launcher ----------------------------------------------------------------
+    // ---- Launcher (v2.4) ----------------------------------------------------------
+    /**
+     * Gewuenschter Startbildschirm: K706 selbst. Lawnchair bleibt installiert und ist nur noch
+     * Rueckfall, wenn (a) die K706-UI in 10 min >= 3x abgestuerzt ist oder (b) bewusst gewaehlt:
+     *   adb shell settings put global k706_home lawnchair   (zurueck: settings delete global k706_home)
+     * Der Waechter erzwingt also nicht mehr Lawnchair, sondern den bewusst gewaehlten Launcher.
+     */
+    static final String SELF_HOME = "local.k706.guard/.DashActivity";
+    private long lastHomeFix;
+
+    String wantedHome() {
+        String opt = Settings.Global.getString(getContentResolver(), "k706_home");
+        if ("lawnchair".equals(opt) || Prefs.recentCrashes(Prefs.get(this)) >= 3 || !homeUsable(getPackageName()))
+            return homeUsable(HOME) ? HOME : getPackageName();
+        return getPackageName();
+    }
+
     private String checkHome(long now) {
+        String want = wantedHome();
         String cur = prop("persist.sys.qf.launcher");
-        if (homeUsable(cur)) return "ok";
-        if (!homeUsable(HOME)) return "Lawnchair fehlt";
-        if (lastHome != 0 && now - lastHome < 15_000) return "wird repariert";
-        lastHome = now;
-        log("Launcher '" + cur + "' nicht startbar, setze " + HOME);
-        // Herstellerweg: setzt Property UND car.config, haelt also ueber Neustarts.
-        sendBroadcast(new Intent("com.qf.action.SET_LAUNCHER").putExtra("packageName", HOME));
-        h.postDelayed(() -> launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        ResolveInfo ri = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+        String resolved = ri == null || ri.activityInfo == null ? "" : ri.activityInfo.packageName;
+        if (want.equals(cur) && want.equals(resolved)) return want.equals(HOME) ? "Lawnchair (Rueckfall)" : "K706";
+        if (lastHomeFix != 0 && now - lastHomeFix < 30_000) return "wird gesetzt";
+        lastHomeFix = now;
+        final String comp = want.equals(HOME) ? HOME + "/" + HOME_ACT : SELF_HOME;
+        log("Startbildschirm: gewuenscht " + want + ", QF " + cur + ", Android " + resolved + " -> setze " + comp);
+        // Herstellerweg (Property + car.config, haelt ueber Neustarts) UND Android-Standard-Home.
+        if (!want.equals(cur)) sendBroadcast(new Intent("com.qf.action.SET_LAUNCHER").putExtra("packageName", want));
+        if (!want.equals(resolved)) new Thread(() -> {
+            try { log("set-home-activity: " + Root.sh("cmd package set-home-activity " + comp)); }
+            catch (Exception e) { log("set-home-activity fehlgeschlagen: " + e.getMessage()); }
+        }, "home").start();
+        if (want.equals(HOME)) h.postDelayed(() -> launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setClassName(HOME, HOME_ACT)), 2000);
-        return "wird repariert";
+        return "wird gesetzt";
     }
 
     private boolean homeUsable(String pkg) {

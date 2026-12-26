@@ -1,0 +1,65 @@
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK (platform 29, build-tools 34)
+        run: |
+          SDK=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-29" "build-tools;34.0.0" >/dev/null
+          echo "ANDROID_JAR=$SDK/platforms/android-29/android.jar" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$SDK/build-tools/34.0.0" >> "$GITHUB_ENV"
+      - name: Build and sign with the fixed key
+        env:
+          K706_KEYSTORE_BASE64: ${{ secrets.K706_KEYSTORE_BASE64 }}
+          K706_KEYSTORE_PASSWORD: ${{ secrets.K706_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$K706_KEYSTORE_BASE64" || { echo "::error::secret K706_KEYSTORE_BASE64 fehlt"; exit 1; }
+          W="$RUNNER_TEMP/build"; mkdir -p "$W/cls"
+          echo "$K706_KEYSTORE_BASE64" | base64 -d > "$W/guard.jks"
+          javac -encoding UTF-8 -Xlint:-options -source 8 -target 8 -bootclasspath "$ANDROID_JAR:$BUILD_TOOLS/core-lambda-stubs.jar" -d "$W/cls" core/src/local/k706/guard/*.java
+          "$BUILD_TOOLS/d8" --release --min-api 28 --lib "$ANDROID_JAR" --output "$W" $(find "$W/cls" -name '*.class')
+          "$BUILD_TOOLS/aapt2" link -o "$W/u.apk" -I "$ANDROID_JAR" --manifest core/AndroidManifest.xml
+          python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"a",zipfile.ZIP_DEFLATED); z.write(sys.argv[2],"classes.dex"); z.close()' "$W/u.apk" "$W/classes.dex"
+          "$BUILD_TOOLS/zipalign" -f 4 "$W/u.apk" "$W/a.apk"
+          mkdir -p dist
+          "$BUILD_TOOLS/apksigner" sign --ks "$W/guard.jks" --ks-pass "pass:$K706_KEYSTORE_PASSWORD" --out dist/k706-core.apk "$W/a.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs dist/k706-core.apk
+          rm -f "$W/guard.jks"
+          B=$("$BUILD_TOOLS/aapt2" dump badging dist/k706-core.apk)
+          VC=$(printf '%s\n' "$B" | grep -m1 -oE "versionCode='[0-9]+'" | grep -oE '[0-9]+')
+          VN=$(printf '%s\n' "$B" | grep -m1 -oE "versionName='[^']*'" | cut -d"'" -f2)
+          (cd dist && sha256sum k706-core.apk > SHA256SUMS)
+          SHA=$(cut -d' ' -f1 dist/SHA256SUMS)
+          printf '{"versionCode":%s,"versionName":"%s","commit":"%s","sha256":"%s"}\n' "$VC" "$VN" "$GITHUB_SHA" "$SHA" > dist/release.json
+          echo "VC=$VC" >> "$GITHUB_ENV"; echo "VN=$VN" >> "$GITHUB_ENV"
+          cat dist/release.json
+      - name: Publish release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${GITHUB_SHA}. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst."
+          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit latest --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${GITHUB_SHA::8})" --notes "$NOTES" --target "$GITHUB_SHA" --latest
+          else
+            gh release create latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${GITHUB_SHA::8})" --notes "$NOTES" --target "$GITHUB_SHA" --latest
+          fi
+          gh release view latest --repo "$GITHUB_REPOSITORY"

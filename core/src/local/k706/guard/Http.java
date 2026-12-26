@@ -11,8 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * Server-Seite des Systems: winziger HTTP-Endpunkt auf Port 8706, nur Loopback + Tailscale
- * (zusaetzlich per iptables abgesichert, siehe Root.BASELINE).
+ * Server-Seite des Systems: winziger HTTP-Endpunkt auf 127.0.0.1:8706 (v2.4: nur Loopback; mag liest
+ * ueber "adb forward"; zusaetzlich per iptables abgesichert, siehe Root.firewall).
  *   GET /state     -> JSON mit allen Live-Werten
  *   GET /dash.png  -> das Dashboard, auf dem Geraet offscreen gerendert (1280x720)
  */
@@ -27,7 +27,7 @@ final class Http {
             while (true) {
                 try (ServerSocket ss = new ServerSocket()) {
                     ss.setReuseAddress(true);
-                    ss.bind(new InetSocketAddress(PORT));
+                    ss.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT));   // v2.4: nur Loopback
                     while (true) {
                         Socket s = ss.accept();
                         if (!allowed(s.getInetAddress())) { s.close(); continue; }
@@ -43,18 +43,7 @@ final class Http {
         t.start();
     }
 
-    private static boolean allowed(InetAddress a) {
-        if (a.isLoopbackAddress()) return true;
-        byte[] b = a.getAddress();
-        if (b.length == 16 && isMapped(b)) b = new byte[]{b[12], b[13], b[14], b[15]};
-        if (b.length == 4) return (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64;          // 100.64.0.0/10
-        return (b[0] & 0xff) == 0xfd && (b[1] & 0xff) == 0x7a && (b[2] & 0xff) == 0x11 && (b[3] & 0xff) == 0x5c; // fd7a:115c::/32
-    }
-
-    private static boolean isMapped(byte[] b) {
-        for (int i = 0; i < 10; i++) if (b[i] != 0) return false;
-        return (b[10] & 0xff) == 0xff && (b[11] & 0xff) == 0xff;
-    }
+    private static boolean allowed(InetAddress a) { return a.isLoopbackAddress(); }
 
     private static void serve(Context app, Socket s) throws IOException {
         s.setSoTimeout(5000);
@@ -72,6 +61,10 @@ final class Http {
             bm.recycle();
             head(o, "image/png", png.size());
             png.writeTo(o);
+        } else if (path.startsWith("/fft-bench")) {
+            byte[] j = Fft.bench(EngineSound.N, 500).getBytes(StandardCharsets.UTF_8);
+            head(o, "application/json; charset=utf-8", j.length);
+            o.write(j);
         } else {
             byte[] j = json().getBytes(StandardCharsets.UTF_8);
             head(o, "application/json; charset=utf-8", j.length);
@@ -90,7 +83,20 @@ final class Http {
         StringBuilder b = new StringBuilder("{");
         kv(b, "time", System.currentTimeMillis());
         kv(b, "guard", GuardService.status());
+        kv(b, "version", BuildInfo.VERSION); kv(b, "versionCode", BuildInfo.CODE);
         kv(b, "rootBaseline", GuardService.rootStatus);
+        kv(b, "firewallSecuredAtBootMs", GuardService.fwSecuredAt);
+        kv(b, "home", GuardService.prop("persist.sys.qf.launcher"));
+        b.append("\"ui\":{");
+        kv(b, "drawP95Ms", DashView.drawP95Ms); kv(b, "drawMaxMs", DashView.drawMaxMs); kv(b, "frames", DashView.framesDrawn);
+        kv(b, "lastToast", UpdateToast.last); kv(b, "lastToastWall", UpdateToast.lastShownWall);
+        end(b); b.append(",\"fresh\":{");
+        kv(b, "speedSource", Car.speedSource());
+        kv(b, "group2AgeMs", Car.age(Car.lastGroup2)); kv(b, "group2Valid", Car.g2());
+        kv(b, "group1AgeMs", Car.age(Car.lastGroup1)); kv(b, "group1Valid", Car.g1());
+        kv(b, "group3AgeMs", Car.age(Car.lastGroup3)); kv(b, "group3Valid", Car.g3());
+        kv(b, "doorsAgeMs", Car.age(Car.lastDoors)); kv(b, "doorsValid", Car.doorsFresh());
+        end(b); b.append(",");
         b.append("\"can\":{");
         kv(b, "live", Car.canLive()); kv(b, "ageMs", Car.lastCan == 0 ? -1 : now - Car.lastCan);
         kv(b, "frames", Car.canFrames); kv(b, "box", Car.canVersion);
@@ -101,6 +107,12 @@ final class Http {
         kv(b, "oilWarn", Car.oilWarn); kv(b, "battWarn", Car.battWarn);
         kv(b, "body1ExtraHex", Integer.toHexString(Car.body1Extra)); kv(b, "swcKey", Car.swcKey);
         kv(b, "acSeen", Car.acSeen); kv(b, "radarSeen", Car.radarSeen);
+        b.append("\"framesSeen\":{");
+        synchronized (Car.seen) { for (java.util.Map.Entry<String, String> e : Car.seen.entrySet()) kv(b, e.getKey(), e.getValue()); }
+        end(b);
+        end(b); b.append(",\"fft\":{");
+        kv(b, "state", EngineSound.state); kv(b, "result", EngineSound.result); kv(b, "lastFftUs", EngineSound.lastFftUs);
+        kv(b, "peakHz", EngineSound.peakHz); kv(b, "order", EngineSound.order); kv(b, "rpmSynced", EngineSound.synced);
         end(b); b.append(",\"mcu\":{");
         kv(b, "status", Car.status); kv(b, "voltV", Car.mcuVolt); kv(b, "reverse", Car.mcuReverse);
         kv(b, "handbrake", Car.mcuHandbrake); kv(b, "light", Car.mcuLight); kv(b, "acc", Car.mcuAcc);

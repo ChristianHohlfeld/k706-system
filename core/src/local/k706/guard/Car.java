@@ -32,7 +32,9 @@ final class Car {
     static volatile boolean acPower, acAc, acAuto, acRecirc, acDual, acDefrost, acRearDefrost;
     static volatile String acLeft = "", acRight = "", canVersion = "";
     static volatile int acFan = -1, swcKey = -1;
-    static volatile long lastCan, lastGroup2, canFrames;
+    /** Typ[/Sub] -> "Laenge:Rohdaten" des zuletzt empfangenen Frames. */
+    static final java.util.TreeMap<String, String> seen = new java.util.TreeMap<>();
+    static volatile long lastCan, lastGroup1, lastGroup2, lastGroup3, lastDoors, canFrames;
 
     // ---- MCU direkt ----
     static volatile float mcuVolt = -1;
@@ -41,6 +43,7 @@ final class Car {
 
     // ---- GPS ----
     static volatile float gpsSpeed = -1, gpsAcc = -1, gpsBearing = -1;
+    static volatile double gpsLat = Double.NaN, gpsLon = Double.NaN;
     static volatile double gpsAlt = Double.NaN;
     static volatile int satsUsed, satsSeen;
     static volatile long lastFix;
@@ -164,6 +167,11 @@ final class Car {
         if ((byte) (s ^ 0xff) != f[3 + len]) return;     // Pruefsumme falsch -> verwerfen
         lastCan = SystemClock.elapsedRealtime();
         canFrames++;
+        // Passive Inventur aller empfangenen Frame-Typen (fuer die Drehmoment-/Motorlast-Pruefung).
+        String key = String.format(Locale.ROOT, "%02x%s", type, type == 0x41 && len > 0 ? "/" + String.format(Locale.ROOT, "%02x", u(f, 3)) : "");
+        StringBuilder hx = new StringBuilder();
+        for (int i = 3; i < 3 + len; i++) hx.append(String.format(Locale.ROOT, "%02x", f[i] & 0xff));
+        synchronized (seen) { seen.put(key, len + ":" + hx); }
         final int d = 3;
         switch (type) {
             case 0x41:
@@ -172,6 +180,7 @@ final class Car {
                     int x = u(f, d + 1);
                     doors = (doors < 0 ? 0 : doors & 0x20) | (x & 0x1f);
                     handbrake = (x & 0x20) != 0; washer = (x & 0x40) != 0; belt = (x & 0x80) != 0;
+                    lastGroup1 = lastDoors = SystemClock.elapsedRealtime();
                     if (len >= 6) body1Extra = (u(f, d + 2) << 24) | (u(f, d + 3) << 16) | (u(f, d + 4) << 8) | u(f, d + 5);
                 } else if (sub == 2 && len >= 13) {
                     rpm = u(f, d + 1) * 256 + u(f, d + 2);
@@ -184,6 +193,7 @@ final class Car {
                 } else if (sub == 3 && len >= 2) {
                     int x = u(f, d + 1);
                     oilWarn = (x & 0x80) != 0; battWarn = (x & 0x40) != 0;
+                    lastGroup3 = lastCan;
                 }
                 break;
             case 0x16:
@@ -214,6 +224,7 @@ final class Car {
                 if (len >= 2) {
                     int x = u(f, d + 1);
                     doors = x & 0x3f;
+                    lastDoors = lastCan;
                 }
                 break;
             case 0x26:
@@ -262,6 +273,7 @@ final class Car {
                     gpsAcc = l.hasAccuracy() ? l.getAccuracy() : -1;
                     gpsBearing = l.hasBearing() ? l.getBearing() : -1;
                     gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
+                    gpsLat = l.getLatitude(); gpsLon = l.getLongitude();
                 }
                 @Override public void onStatusChanged(String p, int s, Bundle e) {}
                 @Override public void onProviderEnabled(String p) {}
@@ -291,12 +303,26 @@ final class Car {
     static boolean gpsLive() { return lastFix != 0 && SystemClock.elapsedRealtime() - lastFix < 5000; }
 
     /** Beste Geschwindigkeit: CAN (Tacho-Wert) wenn frisch, sonst GPS. */
+    /**
+     * Datenvertrag (v2.4): zyklische 1-Hz-Werte gelten nach 3 ausgebliebenen Abfragen als veraltet,
+     * die 3-s-Gruppen (Tueren/Warnungen) nach 3 ausgebliebenen Zyklen. Veraltet -> Anzeige "–".
+     */
+    static final long STALE_1HZ = 3_500, STALE_3S = 10_000;
+    static boolean fresh(long t, long max) { return t != 0 && SystemClock.elapsedRealtime() - t < max; }
+    static boolean g1() { return fresh(lastGroup1, STALE_3S); }
+    static boolean g2() { return fresh(lastGroup2, STALE_1HZ); }
+    static boolean g3() { return fresh(lastGroup3, STALE_3S); }
+    static boolean doorsFresh() { return doors >= 0 && fresh(lastDoors, STALE_3S); }
+    static long age(long t) { return t == 0 ? -1 : SystemClock.elapsedRealtime() - t; }
+    /** Quelle der angezeigten Geschwindigkeit: "CAN", "GPS" oder "" (keine). */
+    static String speedSource() { return g2() && speed >= 0 ? "CAN" : gpsLive() && gpsSpeed >= 0 ? "GPS" : ""; }
+
     static float bestSpeed() {
-        if (lastGroup2 != 0 && SystemClock.elapsedRealtime() - lastGroup2 < 4000 && speed >= 0) return speed;
+        if (g2() && speed >= 0) return speed;
         return gpsLive() ? gpsSpeed : -1;
     }
 
-    static float bestVolt() { return volt > 0 && canLive() ? volt : mcuVolt; }
+    static float bestVolt() { return volt > 0 && g2() ? volt : fresh(lastMcu, 10_000) ? mcuVolt : -1; }
 
     static String summary() {
         return String.format(Locale.ROOT, "MCU %s | CAN %s (%d Frames, Box %s) | %.0f km/h %.0f U/min %.1f V %.1f°C Tank %.0f L km %d Tueren %s | GPS %s %d/%d Sat",

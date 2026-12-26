@@ -4,7 +4,7 @@ cd "$(dirname "$0")"; T=/home/chris/k706-fix-20261226/tools
 export JAVA_HOME=$(ls -d "$T"/dl-jdk/jdk-17*) ; export PATH=$JAVA_HOME/bin:$PATH
 BT=$T/dl-bt/android-14; AJ=$T/dl-plat/android-10/android.jar
 rm -rf build; mkdir -p build/cls
-javac -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ":"$BT/core-lambda-stubs.jar" -d build/cls src/local/k706/guard/*.java
+javac -encoding UTF-8 -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ":"$BT/core-lambda-stubs.jar" -d build/cls src/local/k706/guard/*.java
 "$BT/d8" --release --min-api 28 --lib "$AJ" --output build $(find build/cls -name '*.class')
 "$BT/aapt2" link -o build/u.apk -I "$AJ" --manifest AndroidManifest.xml
 python3 -I -c "import zipfile;z=zipfile.ZipFile(\"build/u.apk\",\"a\",zipfile.ZIP_DEFLATED);z.write(\"build/classes.dex\",\"classes.dex\");z.close()"

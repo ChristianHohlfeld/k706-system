@@ -130,6 +130,7 @@ final class Http {
         kv(b, "shown", SpeedLimit.shown()); kv(b, "zone", SpeedLimit.zone); kv(b, "status", SpeedLimit.status); kv(b, "held", SpeedLimit.held);
         kv(b, "index", SpeedLimit.indexOk); kv(b, "datenstand", SpeedLimit.datenstand); kv(b, "matches", SpeedLimit.matches);
         kv(b, "ambiguous", SpeedLimit.ambiguous); kv(b, "trace", SpeedLimit.traceText); kv(b, "projectedM", SpeedLimit.projectedM);
+        kv(b, "warnFreigabe", SpeedLimit.why); kv(b, "warn", LimitWarn.describe(android.os.SystemClock.elapsedRealtime()));
         end(b); b.append(",\"rates\":{");
         kv(b, "glitchRejected", Car.glitchRejected); kv(b, "pollMs", Car.fastMs); kv(b, "pollReq", Car.fastReq); kv(b, "pollResp", Car.fastResp);
         rate(b, "rpm4102", Car.rpmLog); rate(b, "steer26", Car.steerLog); rate(b, "gnss", Car.fixLog);

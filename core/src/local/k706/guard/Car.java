@@ -282,6 +282,7 @@ final class Car {
                     fastResp++;
                     Live.rpm.sample(lastCan, rpm);
                     Live.speed.sample(lastCan, speed);
+                    try { LimitWarn.onCan(lastCan, speed); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
                     try { Torque.onCan(lastCan, rpm, speed, outTemp, fuel); } catch (Throwable e) { Log.w(TAG, "torque", e); }
                     DashView.dataChanged();
                 } else if (sub == 3 && len >= 2) {
@@ -387,6 +388,7 @@ final class Car {
                     fixLog.add(ft, gpsSpeed);
                     try { Torque.onGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
                     try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
+                    try { LimitWarn.onGps(ft, gpsSpeed, gpsAcc, l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
                     DashView.dataChanged();
                 }
                 @Override public void onStatusChanged(String p, int s, Bundle e) {}

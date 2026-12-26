@@ -293,12 +293,11 @@ public class DashView extends View {
         // v2.5.10 Ueberschreitung: eigene Warnfarbe (unabhaengig vom Akzent) + Toleranz, im Theme-Editor waehlbar
         static final String[] OVER_NAMES = {"Rot", "Gelb", "Magenta"};
         static final int[][] OVER_COLORS = {{0xFFFF453A, 0xFFD70015}, {0xFFFFD60A, 0xFF9A7400}, {0xFFFF2D92, 0xFFC2006B}};
-        static final int[] OVER_TOL = {0, 3, 5, 10};
         int overColor() { int i = prefs.getInt("over_color", 0); return OVER_COLORS[i < 0 || i > 2 ? 0 : i][t.night ? 0 : 1]; }
-        int overTol() { int i = prefs.getInt("over_tol", 0); return OVER_TOL[i < 0 || i > 3 ? 0 : i]; }
+        /** v2.5.12: strikte Warnregel ohne Toleranz (alter Wert "over_tol" wird ignoriert). Schild: 0 = immer (Standard), 1 = nur bei Ueberschreitung. */
+        boolean signOnlyOver() { return prefs.getInt("limit_sign", 0) == 1; }
         /** v2.5.11: Darstellungsstaerke der Ueberschreitung – 0 = dezent (Standard), 1 = deutlich (wie 2.5.10). */
         boolean overStrong() { return prefs.getInt("over_style", 0) == 1; }
-        private boolean overState;
         static int accentColor(int idx, boolean night, int custom) {
             return idx == CUSTOM ? custom | 0xFF000000 : ACCENTS[idx][night ? 0 : 3];
         }
@@ -407,8 +406,12 @@ public class DashView extends View {
                 if (animate) { ensureLayers(); c.drawBitmap(staticLayer, 0, 0, null); }
                 else drawStatic(c);
                 if (!headless) anim |= header(c, now);
-                anim |= rpmBand(c, now, animate);
-                anim |= speed(c, now, animate);
+                // v2.5.12: Tempowarnung genau einmal je Bild lesen und an Bogen, Zahl und Schild weiterreichen
+                long nowE = SystemClock.elapsedRealtime();
+                LimitWarn.State ls = limitState(nowE);
+                anim |= rpmBand(c, now, animate, ls);
+                anim |= speed(c, now, animate, ls);
+                if (ls.until > nowE) next = Math.min(next, ls.until - nowE + 5);   // Ablauf ohne Callback neu zeichnen
                 anim |= load(c, now, animate);
                 boolean histLive = history(c);
                 // Verlauf: 364 px / 30 s -> genau 1 px je 82 ms; gleichmaessig ohne Dauer-60-fps
@@ -481,11 +484,10 @@ public class DashView extends View {
             return fading;
         }
 
-        // ------------------------------------------------------------------ VW-Emblem (Astra-Vorgabe v2.5.8)
-        // Mitte (640, 42), 44 x 44 (618,20)-(662,64); Nacht #F6F8F9 @72 %, Tag #142025 @65 %; immer monochrom,
+        // ------------------------------------------------------------------ VW-Emblem (Astra, Neugestaltung v2.5.12)
+        // VwEmblem: flaches Abzeichen 48 x 48 um (640, 42), Nacht #F6F8F9 @80 %, Tag #142025 @70 %; immer monochrom,
         // kein Chrom/Schatten/Glow/Hintergrund, keine Animation ausser sanftem Ausblenden bei Statusmeldungen.
-        static final float LOGO_CX = 640, LOGO_CY = 42, LOGO_R = 22;
-        private final Path logoPath = new Path(), logoClip = new Path();
+        private final VwEmblem emblem = new VwEmblem();
         private float logoVis = -1; private long logoT;
 
         static boolean logoOn(SharedPreferences p) { return p.getBoolean("oem_logo", true); }
@@ -496,36 +498,8 @@ public class DashView extends View {
             float dt = Math.max(0, Math.min(100, now - logoT)); logoT = now;
             float step = dt / 220f;
             if (logoVis < target) logoVis = Math.min(target, logoVis + step); else if (logoVis > target) logoVis = Math.max(target, logoVis - step);
-            if (logoVis > 0.001f) drawEmblem(c, LOGO_CX, LOGO_CY, LOGO_R, t.night ? 0xF6F8F9 : 0x142025, (t.night ? 0.72f : 0.65f) * logoVis);
+            if (logoVis > 0.001f) emblem.draw(c, t.night, logoVis);
             return logoVis != target;
-        }
-
-        /** Flaches VW-Emblem: Ring + V oben + W unten, Strichstaerke ~6 % des Durchmessers, transparent. */
-        void drawEmblem(Canvas c, float cx, float cy, float rOuter, int rgb, float alpha) {
-            float sw = rOuter * 0.12f, r = rOuter - sw / 2;     // Ring liegt innen in der 44-px-Box
-            stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setStrokeJoin(Paint.Join.MITER);
-            stroke.setStrokeWidth(sw);
-            stroke.setColor(0xFF000000 | rgb); stroke.setAlpha(Math.round(255 * alpha));
-            c.drawCircle(cx, cy, r, stroke);
-            float ri = r - sw * 0.5f;                            // Buchstaben enden am Innenrand des Rings
-            logoPath.reset();
-            // V: Arme vom Ring zur Spitze knapp unter der Mitte
-            logoPath.moveTo(cx - 0.50f * ri, cy - 0.87f * ri);
-            logoPath.lineTo(cx, cy + 0.16f * ri);
-            logoPath.lineTo(cx + 0.50f * ri, cy - 0.87f * ri);
-            // W: aeussere Striche parallel zum V, Mitte als Spitze unter der V-Spitze
-            logoPath.moveTo(cx - 0.95f * ri, cy - 0.30f * ri);
-            logoPath.lineTo(cx - 0.40f * ri, cy + 0.88f * ri);
-            logoPath.lineTo(cx, cy + 0.40f * ri);
-            logoPath.lineTo(cx + 0.40f * ri, cy + 0.88f * ri);
-            logoPath.lineTo(cx + 0.95f * ri, cy - 0.30f * ri);
-            c.save();
-            c.clipRect(cx - ri, cy - ri, cx + ri, cy + ri);
-            logoClip.reset(); logoClip.addCircle(cx, cy, ri, Path.Direction.CW);
-            c.clipPath(logoClip);
-            c.drawPath(logoPath, stroke);
-            c.restore();
-            stroke.setAlpha(255); stroke.setStrokeCap(Paint.Cap.ROUND); stroke.setStrokeJoin(Paint.Join.MITER);
         }
 
         private void pill(Canvas c, List<String> s, int color, float alpha) {
@@ -679,7 +653,18 @@ public class DashView extends View {
         }
 
         // ------------------------------------------------------------------ Drehzahlband
-        private boolean rpmBand(Canvas c, long now, boolean animate) {
+        /**
+         * v2.5.12: Live-Zustand oder – nur in der Offscreen-Vorschau (/dash.png?limit=NN) – ein lokaler Zustand,
+         * der den Live-Filter weder aendert noch fortschreibt.
+         */
+        private LimitWarn.State limitState(long nowE) {
+            if (previewLimit <= 0) return LimitWarn.current(nowE);
+            float sp = Car.displaySpeed();
+            LimitGate.Frame f = new LimitGate.Frame(sp >= 0 ? Math.round(sp) : LimitGate.MISSING, previewLimit, true);
+            return new LimitWarn.State(f, previewLimit, false, false, -1, LimitGate.NONE, "Vorschau");
+        }
+
+        private boolean rpmBand(Canvas c, long now, boolean animate, LimitWarn.State ls) {
             long nowE = SystemClock.elapsedRealtime();
             // Drehzahl (Zahl Mitte): Spiel-Interpolation
             boolean valid = Car.g2show() && Car.rpm >= 0;
@@ -691,8 +676,8 @@ public class DashView extends View {
             float sp = Car.displaySpeed();
             boolean spValid = sp >= 0;
             if (spValid && !Car.displaySpeedGps() && animate) {
-                float ls = Live.speed.at(nowE);
-                if (!Float.isNaN(ls)) { sp = ls; anim |= Live.speed.moving(nowE); }
+                float lsp = Live.speed.at(nowE);
+                if (!Float.isNaN(lsp)) { sp = lsp; anim |= Live.speed.moving(nowE); }
             }
             float tv = spValid ? unit(sp) : 0;
             if (spValid) {
@@ -702,11 +687,11 @@ public class DashView extends View {
                 else { fill.setColor(t.accent); c.drawPath(band, fill); separators(c); }
                 c.restore();
             }
-            // Tempolimit als feine Marke auf dem Band
-            int L = previewLimit > 0 ? previewLimit : SpeedLimit.shown();
-            if (L > 0) {
+            // Tempolimit-Marke auf dem Band: v2.5.12 nur bei aktiver Warnung (und nur innerhalb der Skala)
+            int L = ls.frame.limit;
+            if (ls.frame.warning && L <= BAND_MAX) {
                 float tl = unit(L), x = bx(tl), y = by(tl);
-                stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(SIGN_RING); stroke.setStrokeWidth(3);
+                stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(overColor()); stroke.setStrokeWidth(3);
                 c.drawLine(x, y - 12, x, y + 12, stroke);
                 stroke.setStrokeCap(Paint.Cap.ROUND);
             }
@@ -726,18 +711,27 @@ public class DashView extends View {
         }
 
         // ------------------------------------------------------------------ Tempo + Limit
-        private boolean speed(Canvas c, long now, boolean animate) {
+        private boolean speed(Canvas c, long now, boolean animate, LimitWarn.State ls) {
             float sp = Car.displaySpeed();
             boolean gps = Car.displaySpeedGps();
             long nowE = SystemClock.elapsedRealtime();
             boolean speedAnim = false;
             if (sp >= 0 && !gps && animate) {
-                float lv = Live.speed.at(nowE);
+                float lv = Live.speed.at(nowE);      // nur Animation, nie Grundlage der Warnung
                 if (!Float.isNaN(lv)) { sp = lv; speedAnim = Live.speed.moving(nowE); }
             }
             spHyst = sp < 0 ? Integer.MIN_VALUE : hyst(spHyst, sp, 1f, 0.3f);
             int v = spHyst;
-            int L = previewLimit > 0 ? previewLimit : SpeedLimit.shown();
+            // v2.5.12 (Astra): eine Zahl. Bei aktiver Warnung zeigt die Ziffer den gemessenen Wert (= Limit + Delta);
+            // ohne Warnung darf die Animation nie ueber ein Limit laufen, das der Messwert nicht ueberschreitet.
+            LimitGate.Frame fr = ls.frame;
+            boolean over = fr.warning;
+            if (v != Integer.MIN_VALUE && fr.speed != LimitGate.MISSING) {
+                if (over) v = fr.speed;
+                else if (fr.limit > 0 && fr.speed <= fr.limit && v > fr.limit) v = fr.limit;
+            }
+            int L = over ? fr.limit : ls.sign;
+            boolean showSign = L > 0 && (over || !signOnlyOver());
             String s = v == Integer.MIN_VALUE ? "—" : String.valueOf(v);
             if (v != spShown) {
                 boolean fast = now - spChange < 300 || spShown == Integer.MIN_VALUE || !animate;
@@ -748,18 +742,13 @@ public class DashView extends View {
             }
             float e = 1f;                       // v2.5.1: sofort, ohne Aufhellung (Wert laeuft bereits weich)
             boolean anim = speedAnim;
-            int tol = overTol();
-            if (L <= 0 || v == Integer.MIN_VALUE) overState = false;
-            else if (!overState && v >= L + tol + 1) overState = true;          // 2 km/h Hysterese gegen Flackern
-            else if (overState && v <= L + tol - 1) overState = false;
-            boolean over = overState, eq = L > 0 && v == L;
             int warn = overColor();
             boolean strong = overStrong();
-            // dezent: Tempozahl bleibt in Textfarbe; Hinweis nur ueber Band, Strich, feinen Ring und "+N"
+            // dezent (Standard): Tempozahl bleibt in Textfarbe; Hinweis nur ueber Band, Strich, feinen Ring und "+N"
             int numColor = v == Integer.MIN_VALUE ? t.text2 : over && strong ? warn : t.text;
-            if (over) {   // Band zwischen Limit und Tempo in Warnfarbe (dezent: halbtransparent)
+            if (over && fr.limit <= BAND_MAX) {   // Band zwischen Limit und Tempo in Warnfarbe (dezent: halbtransparent)
                 c.save();
-                c.clipRect(bx(unit(L)), 0, bx(unit(v)) - 3, 320);
+                c.clipRect(bx(unit(fr.limit)), 0, bx(unit(fr.speed)) - 3, 320);
                 fill.setColor(warn); if (!strong) fill.setAlpha(150);
                 c.drawPath(band, fill);
                 fill.setAlpha(255);
@@ -780,17 +769,15 @@ public class DashView extends View {
             txt.setTypeface(regular); txt.setTextSize(30); txt.setTextAlign(Paint.Align.CENTER);
             txt.setColor(over && strong ? warn : t.text2);
             c.drawText(gps ? "km/h · GPS" : "km/h", SPX, 479, txt);
-            if (L > 0) {
-                if (v != Integer.MIN_VALUE) {
-                    fill.setColor(over ? warn : eq ? t.text : t.tick);
-                    c.drawRect(SPX - 31, over && strong ? 437 : 439, SPX + 31, over && strong ? 445 : 443, fill);
-                }
-                sign(c, L, over ? v - L : 0, warn, strong);
+            if (over) {   // Warnstrich unter der Zahl nur bei Ueberschreitung (kein Gleichheits-Unterstrich mehr)
+                fill.setColor(warn);
+                c.drawRect(SPX - 31, strong ? 437 : 439, SPX + 31, strong ? 445 : 443, fill);
             }
+            if (showSign) sign(c, L, fr.excess, warn, strong, !over && ls.signHeld, ls.zone);
             return anim;
         }
 
-        private void sign(Canvas c, int L, int overBy, int warn, boolean strong) {
+        private void sign(Canvas c, int L, int overBy, int warn, boolean strong, boolean held, boolean zone) {
             if (overBy > 0) {   // Ueberschreitung: Warnring um das Schild (statisch, kein Blinken; dezent = fein)
                 stroke.setColor(warn); stroke.setStrokeWidth(strong ? 7 : 3); c.drawCircle(SGX, 372, strong ? 54 : 51, stroke);
             }
@@ -805,8 +792,8 @@ public class DashView extends View {
                 txt.setTypeface(bold); txt.setTextSize(strong ? 26 : 21); txt.setColor(warn);
                 c.drawText("+" + overBy, SGX, strong ? 455 : 450, txt);
                 txt.setTypeface(regular); txt.setTextSize(18); txt.setColor(t.text2);
-            } else c.drawText(SpeedLimit.held ? "OSM ·" : "OSM", SGX, 445, txt);
-            if (SpeedLimit.zone) c.drawText("Zone", SGX, 469, txt);
+            } else c.drawText(held ? "OSM ·" : "OSM", SGX, 445, txt);
+            if (zone) c.drawText("Zone", SGX, 469, txt);
         }
 
         static final long HIST_STEP_MS = 82;
@@ -1282,11 +1269,11 @@ public class DashView extends View {
                 if (i == oc) { stroke.setColor(t.text); stroke.setStrokeWidth(3); c.drawCircle(x + 22, 570, 24, stroke); }
                 hit(x - 4, 544, x + 48, 598, () -> prefs.edit().putInt("over_color", ov).apply());
             }
-            int ti = Math.max(0, Math.min(3, prefs.getInt("over_tol", 0)));
+            // v2.5.12: keine Toleranz mehr (Warnung immer ab sichtbarem Limit + 1); stattdessen Schildmodus
             fill.setColor(t.bg); c.drawRoundRect(356, 548, 476, 594, 14, 14, fill);
             txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(20); txt.setColor(t.text);
-            c.drawText("ab +" + OVER_TOL[ti], 416, 578, txt);
-            hit(356, 548, 476, 594, () -> prefs.edit().putInt("over_tol", (prefs.getInt("over_tol", 0) + 1) % OVER_TOL.length).apply());
+            c.drawText(signOnlyOver() ? "Nur drüber" : "Schild ein", 416, 578, txt);
+            hit(356, 548, 476, 594, () -> prefs.edit().putInt("limit_sign", signOnlyOver() ? 0 : 1).apply());
             fill.setColor(t.bg); c.drawRoundRect(488, 548, 608, 594, 14, 14, fill);
             txt.setColor(t.text);
             c.drawText(overStrong() ? "Deutlich" : "Dezent", 548, 578, txt);
@@ -1334,13 +1321,13 @@ public class DashView extends View {
                 stroke.setColor(0xFF142025); stroke.setStrokeWidth(3); c.drawCircle(kx, y + 20, 17, stroke);
             }
             button(c, 40, 636, 440, 712, "Standard",
-                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").remove("over_color").remove("over_tol").remove("over_style").apply());
+                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").remove("over_color").remove("over_tol").remove("over_style").remove("limit_sign").apply());
             // Herstellerlogo ein/aus (Standard: an)
             boolean lg = logoOn(prefs);
             int hb = hitBox.size();
             fill.setColor(pressed == hb ? t.pressed : t.tile);
             c.drawRoundRect(456, 636, 840, 712, 21, 21, fill);
-            drawEmblem(c, 494, 674, 18, t.night ? 0xF6F8F9 : 0x142025, lg ? (t.night ? 0.72f : 0.65f) : 0.25f);
+            emblem.draw(c, 494, 674, 40, t.night ? 0xF6F8F9 : 0x142025, lg ? (t.night ? 0.80f : 0.70f) : 0.25f);
             txt.setTypeface(regular); txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
             c.drawText("Herstellerlogo", 528, 683, txt);
             fill.setColor(lg ? t.accent : t.track); c.drawRoundRect(740, 656, 812, 692, 18, 18, fill);
@@ -1392,8 +1379,9 @@ public class DashView extends View {
             // v2.5.9: Rueckfahrkamera-Umschaltung (QF persist.sys.backcar_func) – aus, bis eine Kamera verbaut ist
             l.add("Rückfahrkamera-Umschaltung: " + ("false".equals(GuardService.prop("persist.sys.backcar_func")) ? "aus (Anzeige bleibt)" : "an")
                     + " · R-Gang " + (Car.mcuReverse == 1 ? "ja" : Car.mcuReverse == 0 ? "nein" : "–") + " · ändern: QF › Rückwärts › Backcar-Funktion");
-            l.add("Tempolimit: " + SpeedLimit.status + " · Anzeige " + (SpeedLimit.shown() > 0 ? SpeedLimit.shown() + " km/h" : "aus")
+            l.add("Tempolimit: " + SpeedLimit.status + " · Schild " + (SpeedLimit.shown() > 0 ? SpeedLimit.shown() + " km/h" : "aus")
                     + " · Index " + (SpeedLimit.indexOk ? SpeedLimit.datenstand : "fehlt") + " · " + SpeedLimit.matches + " Zuordnungen, " + SpeedLimit.ambiguous + " mehrdeutig");
+            l.add("Tempowarnung: " + LimitWarn.describe(SystemClock.elapsedRealtime()));
             l.add("Drehmoment: " + Torque.describe());
             l.add(String.format(Locale.GERMANY, "Render: p50 %.2f · p95 %.2f · p99 %.2f ms · Frameabstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %d Bilder",
                     workP50, workP95, workP99, gapP50, gapP95, missedPct, framesDrawn));

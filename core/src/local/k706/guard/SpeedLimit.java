@@ -16,17 +16,25 @@ import java.util.*;
  * Index: <externer App-Ordner>/osm/{meta.txt, tiles/<iy>_<ix>.bin}, erzeugt auf mag mit
  * ops/osm-speed-index.py, per ADB uebertragen und atomar umbenannt (osm.new -> osm).
  *
- * Zuordnung je neuem Fix (Car-Thread, nie aus onDraw): Fixalter <= 2 s, Genauigkeit <= 15 m,
+ * Zuordnung je neuem Fix (GPS-Callback, nie aus onDraw): Fixalter <= 2 s, Genauigkeit <= 15 m,
  * Kandidaten <= 20 m, Kurs (bei >= 10 km/h und Kursgenauigkeit <= 20 Grad) gegen Segmentrichtung,
- * Einbahn-Pruefung, Konsistenz ueber die letzten 3 Positionen, Eindeutigkeit gegenueber
- * Kandidaten mit anderem Limit. Neues Limit erst nach 2 gleichen Zuordnungen; Widerspruch -> sofort aus.
+ * Einbahn-Pruefung, Konsistenz ueber die letzten Positionen (Vorgaenger an der gemeinsamen Grenze zaehlt mit),
+ * Eindeutigkeit gegenueber Kandidaten mit anderem Limit.
+ *
+ * v2.5.12 (Astra-Review) – drei getrennte Werte:
+ *  - Kandidat: Wertwechsel oder Ende erst nach 2 zeitlich aufeinanderfolgenden (<= 2 s), eindeutigen Fixes auf
+ *    derselben Route; kein 1-Fix-Wechsel mehr. Lockerung/Ende erst nach gemessenem Ueberqueren der Grenze.
+ *  - limit (bestaetigt): bleibt fuer das neutrale Schild stehen, bis ein neues Limit / Ende bestaetigt ist oder
+ *    2 km ohne Stuetze gefahren wurden – Strecke jetzt aus CAN- bzw. GPS-Tempo, auch ohne GPS-Callback.
+ *  - usable (Warnfreigabe): nur mit eindeutiger Stuetze < 3 s und < 75 m, ohne Widerspruch. Mehrdeutige Treffer
+ *    stuetzen nicht. Nach hartem Verlust zwei frische eindeutige Fixes, auch wenn der alte Wert wieder auftaucht.
  */
 final class SpeedLimit {
     static final float TILE = 0.02f;
-    /** Anzeige: limit > 0 nur wenn eindeutig; -1 = kein Schild. */
+    /** Bestaetigtes Limit fuer das Schild: > 0 nur nach bestaetigter Zuordnung; -1 = kein Schild. */
     static volatile int limit = -1;
     static volatile boolean zone;
-    static volatile long at;                      // Messzeit des Fixes, der das Limit stuetzt
+    static volatile long at;                      // Messzeit des Fixes, der das Limit zuletzt eindeutig stuetzte
     static volatile String status = "kein Index", meta = "", datenstand = "", abdeckung = "";
     static volatile boolean indexOk;
     static volatile float projectedM;
@@ -39,10 +47,15 @@ final class SpeedLimit {
     };
     private static final double[][] hist = new double[5][];   // lat, lon, t
     private static int histN;
-    private static int candWay = -1, candVal = -1, candCount, curWay = -1;
+    private static int candVal = -1, candCount, curWay = -1;
+    private static Way candW; private static long candT;
     /** v2.5.1: aktuell befahrener Weg (Geometrie) fuer die Konnektivitaetspruefung; lost = Fixes ohne ihn. */
     private static Way cur;
     private static int lost;
+    /** v2.5.12: zuletzt befahrene, zusammenhaengende Wege (juengster zuerst) fuer die Historienpruefung. */
+    private static final Way[] chain = new Way[3];
+    /** v2.5.12: Weg, der das bestaetigte Limit zuletzt gestuetzt hat (Grenzueberquerung bei Lockerung). */
+    private static Way limitWay;
     /** Letzte Zuordnungen fuer Diagnose/Verifikation: "Weg-ID Wert Distanz Abstand-zum-Zweiten Status". */
     static final ArrayDeque<String> trace = new ArrayDeque<>();
     static volatile String traceText = "";
@@ -51,42 +64,103 @@ final class SpeedLimit {
         int id, fwd, bwd, flags; int[] lat, lon;
     }
 
-    /** Anzeigewert nur bei frischem stuetzenden Fix (<= 2 s). */
-    /**
-     * v2.5.10 "dominant": Das Schild bleibt stehen, bis ein NEUES Limit bestaetigt ist (Wechsel z. B. 60 -> 120),
-     * ein Ende ("none") bestaetigt ist oder 2 km ohne jede Bestaetigung gefahren wurden. GPS-Luecken, Mehrdeutigkeit,
-     * fehlende OSM-Werte, bedingte Limits oder Stillstand loeschen es nicht mehr.
-     */
+    /** Neutrales Schild: bestaetigtes Limit (1-250), sonst -1. */
     static int shown() {
-        if (limit <= 0 || limit > 250) return -1;
-        return limit;
+        int l = limit;
+        return l <= 0 || l > 250 ? -1 : l;
     }
 
     static final float STALE_M = 2_000;
     private static float sinceSupportM;
-    private static long lastFixT;
-    static volatile boolean held;                // true = gehaltenes Schild (letzte Bestaetigung liegt zurueck)
+    static volatile boolean held;                // true = Schild gehalten (fuer die Warnung derzeit nicht freigegeben)
 
-    /** Status ohne das Schild zu loeschen. */
+    // ---- v2.5.12 Warnfreigabe
+    private static long trustedAt, lastSupportT, generation;
+    private static double trustM;
+    private static boolean trustUnknown = true, conflict = true;
+    private static int reTrust;
+    private static String conflictWhy = "kein Limit";
+    static volatile String why = "kein Limit";
+
+    /** Ein konsistenter Auszug fuer LimitWarn (unter dem Klassen-Lock erzeugt). */
+    static final class Snap {
+        final int limit, sign; final boolean usable, held, zone; final long generation, usableUntil; final String why;
+        Snap(int limit, int sign, boolean usable, boolean held, boolean zone, long generation, long usableUntil, String why) {
+            this.limit = limit; this.sign = sign; this.usable = usable; this.held = held; this.zone = zone;
+            this.generation = generation; this.usableUntil = usableUntil; this.why = why;
+        }
+    }
+
+    static synchronized Snap snap(long now) {
+        int l = shown();
+        boolean u = l > 0 && !trustUnknown && LimitGate.usable(now, trustedAt, trustM, indexOk, true, conflict);
+        String w = u ? "frei" : !indexOk ? "kein Index" : l <= 0 ? "kein Limit" : conflict ? conflictWhy
+                : trustUnknown ? "Strecke unbestimmt" : now - trustedAt >= LimitGate.TRUST_MS ? "Stütze > 3 s"
+                : trustM >= LimitGate.TRUST_M ? "≥ 75 m ohne Stütze" : "gesperrt";
+        why = w;
+        held = l > 0 && !u;
+        return new Snap(u ? l : -1, l, u, held, zone && l > 0, generation, u ? trustedAt + LimitGate.TRUST_MS : -1, w);
+    }
+
+    /**
+     * Gefahrene Strecke aus zwei aufeinanderfolgenden echten Tempo-Messungen (CAN bevorzugt, sonst GPS).
+     * Luecke > 2 s oder fehlende Vormessung -> Strecke seit der Stuetze unbestimmt -> Freigabe zurueck.
+     */
+    static synchronized void onSpeed(long t0, float v0, long t1, float v1) {
+        if (!(v1 >= 0)) return;
+        if (t0 <= 0 || !(v0 >= 0) || t1 <= t0 || t1 - t0 > 2_000) {
+            if (t1 > trustedAt) trustUnknown = true;
+            if (t0 > 0 && t1 > t0) sinceSupportM += v1 / 3.6f * Math.min(10_000, t1 - t0) / 1000f;
+        } else {
+            float m = (v0 + v1) / 2f / 3.6f * (t1 - t0) / 1000f;
+            sinceSupportM += m;
+            if (t1 > trustedAt) trustM += m;
+        }
+        if (limit > 0 && sinceSupportM > STALE_M) {
+            limit = -1; zone = false; held = false; limitWay = null;
+            hardLoss("abgelaufen (2 km ohne Bestätigung)");
+            status = "abgelaufen (2 km ohne Bestätigung)";
+        }
+    }
+
+    /** Befahrenen Weg setzen; Kette nur fortfuehren, wenn der neue Weg direkt anschliesst. */
+    private static void setCur(Way w) {
+        if (cur == null || lost >= 3 || (w != cur && !connected(cur, w))) Arrays.fill(chain, null);
+        if (chain[0] != w) { System.arraycopy(chain, 0, chain, 1, chain.length - 1); chain[0] = w; }
+        cur = w; lost = 0;
+    }
+
+    private static void trust(long t) { trustedAt = t; trustM = 0; trustUnknown = false; }
+
+    /** Harter Verlust: Warnung sofort aus, Wiederfreigabe erst nach 2 frischen eindeutigen Stuetzen. */
+    private static void hardLoss(String w) {
+        if (!conflict) generation++;
+        conflict = true; conflictWhy = w; reTrust = 0;
+    }
+
+    /** Eindeutige Stuetze fuer das bestaetigte Limit. */
+    private static void support(long fixT, Way w) {
+        sinceSupportM = 0; at = fixT; limitWay = w; matches++;
+        if (conflict) {
+            reTrust = fixT > lastSupportT && fixT - lastSupportT <= 2_000 ? reTrust + 1 : 1;
+            if (reTrust >= 2) { conflict = false; trust(fixT); }
+        } else trust(fixT);
+        lastSupportT = fixT;
+    }
+
+    /** Status ohne das Schild zu loeschen (weiche Luecke: weder Stuetze noch Widerspruch). */
     private static void hold(String why) {
         status = limit > 0 ? why + " · halte " + limit : why;
-        held = limit > 0;
         candCount = 0;
     }
 
     static synchronized void onFix(Context c, Location l, long fixT) {
         checkIndex(c);
         if (!indexOk) { clear("kein Index"); return; }
-        // gefahrene Strecke seit der letzten Bestaetigung (GPS-Tempo x Zeit, Luecken bis 10 s)
-        if (lastFixT > 0 && l.hasSpeed()) {
-            float dt = Math.min(10_000, Math.max(0, fixT - lastFixT)) / 1000f;
-            sinceSupportM += l.getSpeed() * dt;
-        }
-        lastFixT = fixT;
-        if (limit > 0 && sinceSupportM > STALE_M) { limit = -1; zone = false; held = false; status = "abgelaufen (2 km ohne Bestätigung)"; }
         if (SystemClock.elapsedRealtime() - fixT > 2_000) { hold("Fix zu alt"); cur = null; lost = 0; return; }
         if (!l.hasAccuracy() || l.getAccuracy() > 15) { hold("Genauigkeit > 15 m"); return; }
         double la = l.getLatitude(), lo = l.getLongitude();
+        final double rawLa = la, rawLo = lo;
         System.arraycopy(hist, 0, hist, 1, hist.length - 1);
         hist[0] = new double[]{la, lo, fixT};
         histN = Math.min(hist.length, histN + 1);
@@ -96,8 +170,8 @@ final class SpeedLimit {
         float course = l.getBearing();
         boolean still = kmh >= 0 && kmh < 3;
 
-        // v2.5.6: Latenz ausgleichen – Position entlang des Kurses um (Fixalter + 0,3 s Verarbeitung/Anzeige)
-        // vorausprojizieren. Bei 130 km/h sind das ~40 m: der Wechsel an der Schildposition kommt nicht mehr zu spaet.
+        // v2.5.6: Latenz ausgleichen – Position entlang des Kurses um (Fixalter + 0,3 s) vorausprojizieren.
+        // v2.5.12: nur fuer die Kandidatensuche; Lockerung/Ende erst nach gemessenem Ueberqueren (rawLa/rawLo).
         if (useCourse && kmh >= 30) {
             double lagS = Math.min(1.5, (SystemClock.elapsedRealtime() - fixT) / 1000.0 + 0.3);
             double m = kmh / 3.6 * lagS, br = Math.toRadians(course);
@@ -106,7 +180,7 @@ final class SpeedLimit {
             projectedM = (float) m;
         } else projectedM = 0;
         List<Way> cand = near(la, lo);
-        if (cand == null) { hold("keine Abdeckung"); cur = null; lost = 0; return; }
+        if (cand == null) { hold("keine Abdeckung"); hardLoss("keine Abdeckung"); cur = null; lost = 0; return; }
         double cosLat = Math.cos(Math.toRadians(la));
         Way best = null; double bestScore = 1e9; int bestVal = -1;
         // zweitbester Kandidat mit ANDEREM Wert
@@ -128,11 +202,15 @@ final class SpeedLimit {
             // Konnektivitaet: solange der bisherige Weg noch plausibel ist, nur ihn oder direkt verbundene
             // Wege (gemeinsamer Knoten) zulassen -> kein Sprung auf Parallelstrasse, Bruecke oder Rampe ohne Abzweig.
             if (cur != null && lost < 3 && w.id != cur.id && !connected(cur, w)) continue;
-            // Konsistenz mit vorherigen Positionen (parallele Fahrbahnen, Abfahrten)
+            // Konsistenz mit vorherigen Positionen. v2.5.12: bei einem direkt anschliessenden Folgeabschnitt duerfen
+            // Punkte vor der gemeinsamen Grenze auf dem Vorgaenger liegen (kein kuenstliches Verwerfen des neuen Wegs).
+            boolean onChain = cur != null && lost < 3;
             double cons = 0; int cn = 0;
             for (int i = 1; i < histN; i++) {
                 if (fixT - hist[i][2] > 6_000) break;
-                cons += nearest(w, hist[i][0], hist[i][1], cosLat)[0]; cn++;
+                double dh = nearest(w, hist[i][0], hist[i][1], cosLat)[0];
+                if (onChain) for (Way p : chain) if (p != null && p != w) dh = Math.min(dh, nearest(p, hist[i][0], hist[i][1], cosLat)[0]);
+                cons += dh; cn++;
             }
             if (cn > 0) { cons /= cn; if (cons > 25) continue; }
             int val = forward ? w.fwd : w.bwd;
@@ -143,50 +221,60 @@ final class SpeedLimit {
         if (scored.isEmpty()) {
             lost++;
             if (lost >= 3) cur = null;
-            hold("keine Strasse eindeutig"); log(-1, -1, 0, 0, kmh); return;
+            hold("keine Strasse eindeutig"); hardLoss("keine Strasse eindeutig"); log(-1, -1, 0, 0, kmh); return;
         }
         for (Object[] s : scored) if ((double) s[1] < bestScore) { bestScore = (double) s[1]; best = (Way) s[0]; bestVal = (int) s[2]; }
         for (Object[] s : scored) if ((int) s[2] != bestVal && (double) s[1] < otherScore) otherScore = (double) s[1];
         if (otherScore - bestScore < 8) {
             ambiguous++;
-            // mehrdeutig, aber der beste Kandidat traegt das angezeigte Limit -> zaehlt als Stuetze
-            if (limit > 0 && bestVal == limit) { sinceSupportM = 0; at = fixT; }
+            // v2.5.12: mehrdeutig stuetzt nie; konkurrierender Wert -> keine Warnung auf altem Wert
+            if (limit > 0 && bestVal != limit) hardLoss("mehrdeutig");
             hold("mehrdeutig"); log(best.id, bestVal, bestScore, otherScore - bestScore, kmh); return; }
-        boolean continuing = cur != null && (best.id == cur.id || connected(cur, best));
-        cur = best; lost = 0;
+        setCur(best);
         if (still && curWay >= 0 && best.id != curWay) { hold("Stillstand, Segment unklar"); return; }
 
         int show = bestVal >= 1 && bestVal <= 250 ? bestVal : -1;   // none/signals/walk/bedingt -> kein Schild
-        // v2.5.10: kein sofortiges Neutralisieren bei Widerspruch – der neue Wert muss sich erst bestaetigen.
         int key = show > 0 ? show : bestVal == 251 ? 251 : -1;
-        // Bestaetigung nach Wert (nicht nach Weg-ID): Wegwechsel mit gleichem Limit unterbricht die Anzeige nicht.
-        if (key == candVal) candCount++; else { candWay = best.id; candVal = key; candCount = 1; }
+        // Kandidatenserie: gleicher Wert, zeitlich aufeinanderfolgend (neuer Zeitstempel, <= 2 s) und auf derselben
+        // Route (gleicher oder direkt verbundener Weg). Lange Luecke, Doppel-Zeitstempel oder Sprung -> neue Serie.
+        boolean series = key == candVal && candW != null && fixT > candT && fixT - candT <= 2_000
+                && (best.id == candW.id || connected(candW, best));
+        if (series) candCount++; else { candVal = key; candCount = 1; }
+        candW = best; candT = fixT;
         curWay = best.id;
-        // Nahtloser Uebergang auf einen verbundenen Folgeabschnitt mit klarer Zuordnung: 1 Fix genuegt (Echtzeit
-        // bei hoher Geschwindigkeit); sonst wie bisher 2 aufeinanderfolgende eindeutige Zuordnungen.
-        boolean clear1 = continuing && otherScore - bestScore >= 15 && bestScore <= 12;
-        boolean confirmed = candCount >= 2 || clear1;
-        if (show > 0 && show == limit) {                 // Stuetze fuer das angezeigte Schild
-            at = fixT; sinceSupportM = 0; held = false; matches++;
+        // Lockerung (hoeheres Limit) oder Ende erst, wenn die gemessene (nicht projizierte) Position den alten Weg
+        // tatsaechlich verlassen hat.
+        boolean crossed = true;
+        if (limit > 0 && limitWay != null && limitWay.id != best.id && (key == 251 || show > limit)) {
+            double cosRaw = Math.cos(Math.toRadians(rawLa));
+            crossed = nearest(best, rawLa, rawLo, cosRaw)[0] <= nearest(limitWay, rawLa, rawLo, cosRaw)[0];
+        }
+        boolean confirmed = candCount >= 2 && crossed;
+        if (show > 0 && show == limit) {                 // eindeutige Stuetze fuer das angezeigte Schild
+            support(fixT, best);
             zone = (best.flags & 1) != 0 && show <= 30;
-            status = "zugeordnet";
-        } else if (confirmed && show > 0) {              // bestaetigter Wechsel auf ein neues Limit
+            status = conflict ? "bestätige erneut " + show : "zugeordnet";
+        } else if (confirmed && show > 0) {              // bestaetigter Wechsel auf ein neues Limit (atomar)
             limit = show;
             zone = (best.flags & 1) != 0 && show <= 30;
-            at = fixT; sinceSupportM = 0; held = false;
-            matches++;
+            generation++;
+            conflict = false; reTrust = 0;
+            support(fixT, best);
             status = "zugeordnet";
         } else if (confirmed && bestVal == 251 && limit > 0) {   // bestaetigtes Ende: kein Limit mehr
-            limit = -1; zone = false; held = false;
+            limit = -1; zone = false; held = false; limitWay = null;
+            hardLoss("kein Limit (none)");
             status = "kein Limit (none)";
         } else if (limit > 0) {
-            held = true;
-            status = (show > 0 ? "bestätige " + show : bestVal == 251 ? "bestätige Ende" : bestVal == 252 ? "Wechselzeichen" : bestVal == 254 ? "bedingt/unklar"
-                    : bestVal == 253 ? "Schrittgeschwindigkeit" : "Limit fehlt in OSM") + " · halte " + limit;
+            // Widerspruch zum bestaetigten Wert: Schild bleibt (Chris), Warnung ruht bis zur Klaerung
+            String w = show > 0 ? "bestätige " + show : bestVal == 251 ? "bestätige Ende" : bestVal == 252 ? "Wechselzeichen" : bestVal == 254 ? "bedingt/unklar"
+                    : bestVal == 253 ? "Schrittgeschwindigkeit" : "Limit fehlt in OSM";
+            hardLoss(w);
+            status = w + " · halte " + limit;
         } else if (show <= 0) {
             status = bestVal == 251 ? "kein Limit (none)" : bestVal == 252 ? "Wechselzeichen" : bestVal == 253 ? "Schrittgeschwindigkeit"
                     : bestVal == 254 ? "bedingt/unklar" : "Limit fehlt in OSM";
-        } else status = "bestaetige";
+        } else status = "bestätige " + show;
         log(best.id, bestVal, bestScore, otherScore - bestScore, kmh);
     }
 
@@ -209,6 +297,7 @@ final class SpeedLimit {
 
     private static void clear(String why) {
         limit = -1; zone = false; held = false; sinceSupportM = 0; status = why; candCount = 0; curWay = -1;
+        limitWay = null; trustedAt = 0; hardLoss(why);
         if ("Fix zu alt".equals(why) || "kein Index".equals(why) || "keine Abdeckung".equals(why)) { cur = null; lost = 0; }
     }
 

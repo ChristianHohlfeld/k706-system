@@ -1,0 +1,25 @@
+name: build-check
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: |
+          for f in ops/*.sh core/build.sh k706_server.sh mic/*.sh rollback/schritt1-guard/build.sh; do
+            bash -n "$f" && echo "ok $f"
+          done
+      - name: No binaries, keys or logs committed
+        run: |
+          bad=$(git ls-files | grep -Ei '\.(apk|wav|jsonl|jks|keystore|idsig|dex)$' || true)
+          if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+      - name: Core sources and manifest present
+        run: |
+          test -f core/AndroidManifest.xml
+          test -n "$(find core/src -name '*.java')"
+          grep -q 'package="local.k706.guard"' core/AndroidManifest.xml

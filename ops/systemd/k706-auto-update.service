@@ -1,0 +1,7 @@
+[Unit]
+Description=K706 auto-update: pull origin/main and deploy to the K706 over Tailscale
+
+[Service]
+Type=oneshot
+ExecStart=/home/chris/k706-system/ops/auto-update.sh
+TimeoutStartSec=300

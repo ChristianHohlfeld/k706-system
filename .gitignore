@@ -1,0 +1,22 @@
+# build output / binaries
+*.apk
+*.apk.idsig
+*.dex
+*.class
+*.jar
+build/
+out/
+# recordings and logs
+*.wav
+*.jsonl
+*.log
+# signing keys (stay local on mag only)
+*.keystore
+*.jks
+# runtime state of the auto-updater
+.last_deployed_sha
+.last_failed_sha
+.auto-update.lock
+.deploy-backup/
+# screenshots
+*.png

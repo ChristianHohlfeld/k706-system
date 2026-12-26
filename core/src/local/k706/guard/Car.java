@@ -1,0 +1,307 @@
+package local.k706.guard;
+
+import android.content.Context;
+import android.location.*;
+import android.os.*;
+import android.util.Log;
+import java.util.Locale;
+
+/**
+ * Direkter Fahrzeugdaten-Pfad: QF-Framework-Binder "mcu_service" (android.qf.mcu.IMcuManager).
+ * Wir registrieren uns selbst als IMcuListener und bekommen jeden MCU-Frame, darunter die
+ * durchgereichten CAN-Box-Frames (MCU-Kommando 0x41, CAN-Box-Protokoll Kopf 0x2E, VW PQ35).
+ *
+ * Schreibrichtung: ausschliesslich Lese-Anfragen 0x90 an die CAN-Box ("schick mir Gruppe X").
+ * Es gibt in dieser Klasse keinen Pfad, der Steuer- oder Einstellbefehle erzeugt.
+ */
+final class Car {
+    static final String TAG = "K706Car";
+    private static final String MCU_IFACE = "android.qf.mcu.IMcuManager";
+    private static final String LISTENER_IFACE = "android.qf.mcu.IMcuListener";
+    private static final int TX_REGISTER = 2, TX_SEND_CAN = 25;
+
+    // ---- CAN (ueber CAN-Box) ----
+    static volatile float speed = -1, rpm = -1, volt = -1, outTemp = Float.NaN, fuel = -1, steerDeg = Float.NaN;
+    static volatile long odo = -1;
+    /** Bits: 0 VL, 1 VR, 2 HL, 3 HR, 4 Heckklappe, 5 Motorhaube; -1 = unbekannt. */
+    static volatile int doors = -1;
+    static volatile boolean belt, washer, handbrake, oilWarn, battWarn;
+    static volatile int body1Extra = -1;           // 41/01 Byte 5..8, noch nicht dekodiert
+    static final int[] radar = new int[8];          // VL3 VL2 VR2 VR3 | HL2 HL3 HR3 HR2 (Hersteller-Reihenfolge)
+    static volatile boolean radarSeen, acSeen;
+    static volatile boolean acPower, acAc, acAuto, acRecirc, acDual, acDefrost, acRearDefrost;
+    static volatile String acLeft = "", acRight = "", canVersion = "";
+    static volatile int acFan = -1, swcKey = -1;
+    static volatile long lastCan, lastGroup2, canFrames;
+
+    // ---- MCU direkt ----
+    static volatile float mcuVolt = -1;
+    static volatile int mcuHandbrake = -1, mcuReverse = -1, mcuLight = -1, mcuAcc = -1;
+    static volatile long lastMcu;
+
+    // ---- GPS ----
+    static volatile float gpsSpeed = -1, gpsAcc = -1, gpsBearing = -1;
+    static volatile double gpsAlt = Double.NaN;
+    static volatile int satsUsed, satsSeen;
+    static volatile long lastFix;
+
+    private static Handler h;
+    private static IBinder mcu;
+    private static Context app;
+    private static int tick;
+    static volatile String status = "startet";
+
+    static synchronized void start(Context c) {
+        if (h != null) return;
+        app = c.getApplicationContext();
+        HandlerThread t = new HandlerThread("car");
+        t.start();
+        h = new Handler(t.getLooper());
+        h.post(Car::connect);
+        h.post(poll);
+        h.post(Car::startGps);
+    }
+
+    // ---------------------------------------------------------------- MCU-Binder
+    private static final Binder listener = new Binder() {
+        @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+            if (code != 1) return super.onTransact(code, data, reply, flags);
+            data.enforceInterface(LISTENER_IFACE);
+            final byte[] b = data.createByteArray();
+            if (reply != null) reply.writeNoException();
+            // Der Hersteller-Dienst haelt beim Verteilen ein globales Lock: sofort zurueck, spaeter parsen.
+            if (b != null && h != null) h.post(() -> onMcu(b));
+            return true;
+        }
+    };
+
+    private static void connect() {
+        try {
+            IBinder b = (IBinder) Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class).invoke(null, "mcu_service");
+            if (b == null) throw new IllegalStateException("mcu_service fehlt");
+            Parcel d = Parcel.obtain(), r = Parcel.obtain();
+            try {
+                d.writeInterfaceToken(MCU_IFACE);
+                d.writeStrongBinder(listener);
+                d.writeString(app.getPackageName());
+                b.transact(TX_REGISTER, d, r, 0);
+                r.readException();
+            } finally { d.recycle(); r.recycle(); }
+            b.linkToDeath(() -> { mcu = null; status = "MCU-Dienst weg, verbinde neu"; h.postDelayed(Car::connect, 3000); }, 0);
+            mcu = b;
+            status = "verbunden";
+            Log.i(TAG, "mcu_service Listener registriert");
+            query(0x30, 0x00);           // CAN-Box-Version
+        } catch (Throwable e) {
+            status = "MCU: " + e;
+            Log.w(TAG, "connect", e);
+            h.postDelayed(Car::connect, 5000);
+        }
+    }
+
+    /** Lese-Anfrage an die CAN-Box: 2E 90 02 <gruppe> <sub> <cs>. Nur 0x90 – nichts anderes. */
+    private static void query(int group, int sub) {
+        IBinder b = mcu;
+        if (b == null) return;
+        byte[] f = {0x2e, (byte) 0x90, 0x02, (byte) group, (byte) sub, 0};
+        int s = 0;
+        for (int i = 1; i < 5; i++) s += f[i] & 0xff;
+        f[5] = (byte) (s ^ 0xff);
+        Parcel d = Parcel.obtain(), r = Parcel.obtain();
+        try {
+            d.writeInterfaceToken(MCU_IFACE);
+            d.writeByteArray(f);
+            d.writeInt(f.length);
+            b.transact(TX_SEND_CAN, d, r, 0);
+            r.readException();
+        } catch (Exception e) {
+            Log.w(TAG, "query", e);
+        } finally { d.recycle(); r.recycle(); }
+    }
+
+    private static final Runnable poll = new Runnable() {
+        @Override public void run() {
+            try {
+                if (!"false".equals(GuardService.prop("sys.qf.is.acc.on"))) {
+                    tick++;
+                    query(0x41, 0x02);                      // Drehzahl, Tempo, Spannung, Aussentemp, km, Tank
+                    query(0x26, 0x00);                      // Lenkwinkel
+                    if (tick % 3 == 0) { query(0x41, 0x01); query(0x41, 0x03); }
+                    if (tick % 10 == 0) query(0x21, 0x00);  // Klima (antwortet nur mit Climatronic)
+                    if (canVersion.isEmpty() && tick % 15 == 0) query(0x30, 0x00);
+                }
+                gpsWatchdog();
+            } catch (Throwable t) { Log.w(TAG, "poll", t); }
+            h.postDelayed(this, 1000);
+        }
+    };
+
+    // ---------------------------------------------------------------- Parser
+    private static void onMcu(byte[] b) {
+        if (b.length < 2) return;
+        int cmd = b[0] & 0xff;
+        lastMcu = SystemClock.elapsedRealtime();
+        switch (cmd) {
+            case 0x41: if (b.length >= 5 && b[1] == 0x2e) can(java.util.Arrays.copyOfRange(b, 1, b.length)); break;
+            case 0x29: mcuVolt = (b[1] & 0xff) / 10f; break;     // Bordspannung am Radio, 0x8C = 14,0 V
+            case 0x22: mcuLight = b[1] & 0xff; break;
+            case 0x23: mcuHandbrake = b[1] & 0xff; break;
+            case 0x24: mcuAcc = b[1] & 0xff; break;
+            case 0x28: mcuReverse = b[1] & 0xff; break;
+            default:
+        }
+    }
+
+    private static int u(byte[] f, int i) { return f[i] & 0xff; }
+
+    /** f = CAN-Box-Frame: 2E typ len daten... cs. Daten beginnen bei Index 3 (wie Herstellerparser). */
+    private static void can(byte[] f) {
+        int type = u(f, 1), len = u(f, 2);
+        if (f.length < 4 + len) return;
+        int s = 0;
+        for (int i = 1; i < 3 + len; i++) s += f[i] & 0xff;
+        if ((byte) (s ^ 0xff) != f[3 + len]) return;     // Pruefsumme falsch -> verwerfen
+        lastCan = SystemClock.elapsedRealtime();
+        canFrames++;
+        final int d = 3;
+        switch (type) {
+            case 0x41:
+                int sub = u(f, d);
+                if (sub == 1 && len >= 2) {
+                    int x = u(f, d + 1);
+                    doors = (doors < 0 ? 0 : doors & 0x20) | (x & 0x1f);
+                    handbrake = (x & 0x20) != 0; washer = (x & 0x40) != 0; belt = (x & 0x80) != 0;
+                    if (len >= 6) body1Extra = (u(f, d + 2) << 24) | (u(f, d + 3) << 16) | (u(f, d + 4) << 8) | u(f, d + 5);
+                } else if (sub == 2 && len >= 13) {
+                    rpm = u(f, d + 1) * 256 + u(f, d + 2);
+                    speed = (u(f, d + 3) * 256 + u(f, d + 4)) * 0.01f;
+                    volt = (u(f, d + 5) * 256 + u(f, d + 6)) * 0.01f;
+                    outTemp = (short) ((u(f, d + 7) << 8) | u(f, d + 8)) * 0.1f;
+                    odo = ((long) u(f, d + 9) << 16) | (u(f, d + 10) << 8) | u(f, d + 11);
+                    fuel = u(f, d + 12);
+                    lastGroup2 = lastCan;
+                } else if (sub == 3 && len >= 2) {
+                    int x = u(f, d + 1);
+                    oilWarn = (x & 0x80) != 0; battWarn = (x & 0x40) != 0;
+                }
+                break;
+            case 0x16:
+                if (len >= 2) speed = (u(f, d) + u(f, d + 1) * 256) / 16f;
+                break;
+            case 0x20:
+                if (len >= 1) swcKey = u(f, d);
+                break;
+            case 0x21:
+                if (len >= 5) {
+                    int a = u(f, d), w = u(f, d + 1);
+                    acPower = (a & 0x80) != 0; acAc = (a & 0x40) != 0; acRecirc = (a & 0x20) != 0;
+                    acAuto = (a & 0x08) != 0; acDual = (a & 0x04) != 0; acDefrost = (a & 0x02) != 0;
+                    acRearDefrost = (a & 0x01) != 0; acFan = w & 0x0f;
+                    acLeft = temp(f[d + 2]); acRight = temp(f[d + 3]);
+                    // Leere Frames (alles 0) kommen auch ohne Climatronic -> nur echte Klimadaten zeigen.
+                    if ((a | w | u(f, d + 2) | u(f, d + 3)) != 0) acSeen = true;
+                }
+                break;
+            case 0x22: case 0x23:
+                if (len >= 4) {
+                    int o = type == 0x23 ? 0 : 4;
+                    synchronized (radar) { for (int i = 0; i < 4; i++) radar[o + i] = u(f, d + i); }
+                    radarSeen = true;
+                }
+                break;
+            case 0x24:
+                if (len >= 2) {
+                    int x = u(f, d + 1);
+                    doors = x & 0x3f;
+                }
+                break;
+            case 0x26:
+                if (len >= 2) {
+                    int raw = (short) ((u(f, d + 1) << 8) | u(f, d));
+                    steerDeg = -raw / 10f;                  // Vorzeichen wie Herstellerparser; Skala 0,1 Grad (Annahme)
+                }
+                break;
+            case 0x30:
+                canVersion = new String(f, d, len, java.nio.charset.StandardCharsets.US_ASCII).replace("\0", "").trim();
+                break;
+            default:
+        }
+    }
+
+    private static String temp(byte b) {
+        if (b == 0) return "LO";
+        if (b == 31) return "HI";
+        return String.format(Locale.GERMANY, "%.1f", b / 2f + 17.5f);
+    }
+
+    // ---------------------------------------------------------------- GPS
+    private static LocationListener ll;
+    private static GnssStatus.Callback gnssCb;
+    private static long lastGpsKick;
+
+    /** Watchdog: der QF-Energiemanager entfernt GPS-Auftraege gelegentlich -> neu anmelden. */
+    private static void gpsWatchdog() {
+        long now = SystemClock.elapsedRealtime();
+        if (gpsLive() || satsUsed < 4 || now - lastGpsKick < 15_000) return;
+        lastGpsKick = now;
+        try { if (ll != null) app.getSystemService(LocationManager.class).removeUpdates(ll); } catch (RuntimeException ignored) {}
+        Log.i(TAG, "GPS-Auftrag neu angemeldet");
+        startGps();
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private static void startGps() {
+        try {
+            LocationManager lm = app.getSystemService(LocationManager.class);
+            ll = new LocationListener() {
+                @Override public void onLocationChanged(Location l) {
+                    if (!LocationManager.GPS_PROVIDER.equals(l.getProvider())) return;
+                    lastFix = SystemClock.elapsedRealtime();
+                    gpsSpeed = l.hasSpeed() ? l.getSpeed() * 3.6f : -1;
+                    gpsAcc = l.hasAccuracy() ? l.getAccuracy() : -1;
+                    gpsBearing = l.hasBearing() ? l.getBearing() : -1;
+                    gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
+                }
+                @Override public void onStatusChanged(String p, int s, Bundle e) {}
+                @Override public void onProviderEnabled(String p) {}
+                @Override public void onProviderDisabled(String p) {}
+            };
+            // Passiv: bekommt die Fixes, die das Werks-System ohnehin anfordert (der QF-Energiemanager
+            // entzieht Hintergrund-Apps den aktiven GPS-Auftrag). Aktiv zusaetzlich, falls erlaubt.
+            lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0, 0, ll, h.getLooper());
+            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, ll, h.getLooper()); }
+            catch (RuntimeException e) { Log.w(TAG, "gps aktiv", e); }
+            if (gnssCb != null) return;
+            lm.registerGnssStatusCallback(gnssCb = new GnssStatus.Callback() {
+                @Override public void onSatelliteStatusChanged(GnssStatus s) {
+                    int used = 0;
+                    for (int i = 0; i < s.getSatelliteCount(); i++) if (s.usedInFix(i)) used++;
+                    satsUsed = used; satsSeen = s.getSatelliteCount();
+                }
+            }, h);
+        } catch (Throwable e) {
+            Log.w(TAG, "gps", e);
+            h.postDelayed(Car::startGps, 30_000);
+        }
+    }
+
+    // ---------------------------------------------------------------- Hilfen
+    static boolean canLive() { return lastCan != 0 && SystemClock.elapsedRealtime() - lastCan < 5000; }
+    static boolean gpsLive() { return lastFix != 0 && SystemClock.elapsedRealtime() - lastFix < 5000; }
+
+    /** Beste Geschwindigkeit: CAN (Tacho-Wert) wenn frisch, sonst GPS. */
+    static float bestSpeed() {
+        if (lastGroup2 != 0 && SystemClock.elapsedRealtime() - lastGroup2 < 4000 && speed >= 0) return speed;
+        return gpsLive() ? gpsSpeed : -1;
+    }
+
+    static float bestVolt() { return volt > 0 && canLive() ? volt : mcuVolt; }
+
+    static String summary() {
+        return String.format(Locale.ROOT, "MCU %s | CAN %s (%d Frames, Box %s) | %.0f km/h %.0f U/min %.1f V %.1f°C Tank %.0f L km %d Tueren %s | GPS %s %d/%d Sat",
+                status, canLive() ? "live" : "still", canFrames, canVersion.isEmpty() ? "?" : canVersion,
+                speed, rpm, bestVolt(), outTemp, fuel, odo, doors < 0 ? "?" : Integer.toBinaryString(doors),
+                gpsLive() ? "Fix" : "kein Fix", satsUsed, satsSeen);
+    }
+}

@@ -5,7 +5,6 @@ Description=Run K706 auto-update every 2 minutes
 OnBootSec=1min
 OnUnitActiveSec=2min
 AccuracySec=10s
-Persistent=true
 
 [Install]
 WantedBy=timers.target

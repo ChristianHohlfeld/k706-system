@@ -52,17 +52,40 @@ final class SpeedLimit {
     }
 
     /** Anzeigewert nur bei frischem stuetzenden Fix (<= 2 s). */
+    /**
+     * v2.5.10 "dominant": Das Schild bleibt stehen, bis ein NEUES Limit bestaetigt ist (Wechsel z. B. 60 -> 120),
+     * ein Ende ("none") bestaetigt ist oder 2 km ohne jede Bestaetigung gefahren wurden. GPS-Luecken, Mehrdeutigkeit,
+     * fehlende OSM-Werte, bedingte Limits oder Stillstand loeschen es nicht mehr.
+     */
     static int shown() {
         if (limit <= 0 || limit > 250) return -1;
-        if (at == 0 || SystemClock.elapsedRealtime() - at > 2_000) return -1;
         return limit;
+    }
+
+    static final float STALE_M = 2_000;
+    private static float sinceSupportM;
+    private static long lastFixT;
+    static volatile boolean held;                // true = gehaltenes Schild (letzte Bestaetigung liegt zurueck)
+
+    /** Status ohne das Schild zu loeschen. */
+    private static void hold(String why) {
+        status = limit > 0 ? why + " · halte " + limit : why;
+        held = limit > 0;
+        candCount = 0;
     }
 
     static synchronized void onFix(Context c, Location l, long fixT) {
         checkIndex(c);
         if (!indexOk) { clear("kein Index"); return; }
-        if (SystemClock.elapsedRealtime() - fixT > 2_000) { clear("Fix zu alt"); return; }
-        if (!l.hasAccuracy() || l.getAccuracy() > 15) { clear("Genauigkeit > 15 m"); return; }
+        // gefahrene Strecke seit der letzten Bestaetigung (GPS-Tempo x Zeit, Luecken bis 10 s)
+        if (lastFixT > 0 && l.hasSpeed()) {
+            float dt = Math.min(10_000, Math.max(0, fixT - lastFixT)) / 1000f;
+            sinceSupportM += l.getSpeed() * dt;
+        }
+        lastFixT = fixT;
+        if (limit > 0 && sinceSupportM > STALE_M) { limit = -1; zone = false; held = false; status = "abgelaufen (2 km ohne Bestätigung)"; }
+        if (SystemClock.elapsedRealtime() - fixT > 2_000) { hold("Fix zu alt"); cur = null; lost = 0; return; }
+        if (!l.hasAccuracy() || l.getAccuracy() > 15) { hold("Genauigkeit > 15 m"); return; }
         double la = l.getLatitude(), lo = l.getLongitude();
         System.arraycopy(hist, 0, hist, 1, hist.length - 1);
         hist[0] = new double[]{la, lo, fixT};
@@ -83,7 +106,7 @@ final class SpeedLimit {
             projectedM = (float) m;
         } else projectedM = 0;
         List<Way> cand = near(la, lo);
-        if (cand == null) { clear("keine Abdeckung"); return; }
+        if (cand == null) { hold("keine Abdeckung"); cur = null; lost = 0; return; }
         double cosLat = Math.cos(Math.toRadians(la));
         Way best = null; double bestScore = 1e9; int bestVal = -1;
         // zweitbester Kandidat mit ANDEREM Wert
@@ -120,29 +143,46 @@ final class SpeedLimit {
         if (scored.isEmpty()) {
             lost++;
             if (lost >= 3) cur = null;
-            clear("keine Strasse eindeutig"); log(-1, -1, 0, 0, kmh); return;
+            hold("keine Strasse eindeutig"); log(-1, -1, 0, 0, kmh); return;
         }
         for (Object[] s : scored) if ((double) s[1] < bestScore) { bestScore = (double) s[1]; best = (Way) s[0]; bestVal = (int) s[2]; }
         for (Object[] s : scored) if ((int) s[2] != bestVal && (double) s[1] < otherScore) otherScore = (double) s[1];
-        if (otherScore - bestScore < 8) { ambiguous++; clear("mehrdeutig"); log(best.id, bestVal, bestScore, otherScore - bestScore, kmh); return; }
+        if (otherScore - bestScore < 8) {
+            ambiguous++;
+            // mehrdeutig, aber der beste Kandidat traegt das angezeigte Limit -> zaehlt als Stuetze
+            if (limit > 0 && bestVal == limit) { sinceSupportM = 0; at = fixT; }
+            hold("mehrdeutig"); log(best.id, bestVal, bestScore, otherScore - bestScore, kmh); return; }
         boolean continuing = cur != null && (best.id == cur.id || connected(cur, best));
         cur = best; lost = 0;
-        if (still && curWay >= 0 && best.id != curWay) { clear("Stillstand, Segment unklar"); return; }
+        if (still && curWay >= 0 && best.id != curWay) { hold("Stillstand, Segment unklar"); return; }
 
         int show = bestVal >= 1 && bestVal <= 250 ? bestVal : -1;   // none/signals/walk/bedingt -> kein Schild
-        if (limit > 0 && show != limit) { limit = -1; zone = false; }   // Widerspruch -> sofort neutral
+        // v2.5.10: kein sofortiges Neutralisieren bei Widerspruch – der neue Wert muss sich erst bestaetigen.
+        int key = show > 0 ? show : bestVal == 251 ? 251 : -1;
         // Bestaetigung nach Wert (nicht nach Weg-ID): Wegwechsel mit gleichem Limit unterbricht die Anzeige nicht.
-        if (show == candVal) candCount++; else { candWay = best.id; candVal = show; candCount = 1; }
+        if (key == candVal) candCount++; else { candWay = best.id; candVal = key; candCount = 1; }
         curWay = best.id;
         // Nahtloser Uebergang auf einen verbundenen Folgeabschnitt mit klarer Zuordnung: 1 Fix genuegt (Echtzeit
         // bei hoher Geschwindigkeit); sonst wie bisher 2 aufeinanderfolgende eindeutige Zuordnungen.
         boolean clear1 = continuing && otherScore - bestScore >= 15 && bestScore <= 12;
-        if ((candCount >= 2 || clear1) && show > 0) {
+        boolean confirmed = candCount >= 2 || clear1;
+        if (show > 0 && show == limit) {                 // Stuetze fuer das angezeigte Schild
+            at = fixT; sinceSupportM = 0; held = false; matches++;
+            zone = (best.flags & 1) != 0 && show <= 30;
+            status = "zugeordnet";
+        } else if (confirmed && show > 0) {              // bestaetigter Wechsel auf ein neues Limit
             limit = show;
             zone = (best.flags & 1) != 0 && show <= 30;
-            at = fixT;
+            at = fixT; sinceSupportM = 0; held = false;
             matches++;
             status = "zugeordnet";
+        } else if (confirmed && bestVal == 251 && limit > 0) {   // bestaetigtes Ende: kein Limit mehr
+            limit = -1; zone = false; held = false;
+            status = "kein Limit (none)";
+        } else if (limit > 0) {
+            held = true;
+            status = (show > 0 ? "bestätige " + show : bestVal == 251 ? "bestätige Ende" : bestVal == 252 ? "Wechselzeichen" : bestVal == 254 ? "bedingt/unklar"
+                    : bestVal == 253 ? "Schrittgeschwindigkeit" : "Limit fehlt in OSM") + " · halte " + limit;
         } else if (show <= 0) {
             status = bestVal == 251 ? "kein Limit (none)" : bestVal == 252 ? "Wechselzeichen" : bestVal == 253 ? "Schrittgeschwindigkeit"
                     : bestVal == 254 ? "bedingt/unklar" : "Limit fehlt in OSM";
@@ -168,7 +208,7 @@ final class SpeedLimit {
     }
 
     private static void clear(String why) {
-        limit = -1; zone = false; status = why; candCount = 0; curWay = -1;
+        limit = -1; zone = false; held = false; sinceSupportM = 0; status = why; candCount = 0; curWay = -1;
         if ("Fix zu alt".equals(why) || "kein Index".equals(why) || "keine Abdeckung".equals(why)) { cur = null; lost = 0; }
     }
 

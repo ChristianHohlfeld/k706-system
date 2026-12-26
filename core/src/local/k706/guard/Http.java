@@ -61,6 +61,8 @@ final class Http {
             if (path.contains("mode=apps")) { p.mode = DashView.Painter.APPS; p.loadAppsNow(); }
             else if (path.contains("mode=settings")) p.mode = DashView.Painter.SETTINGS;
             else if (path.contains("mode=theme")) p.mode = DashView.Painter.THEME;
+            java.util.regex.Matcher lm = java.util.regex.Pattern.compile("limit=(\\d{2,3})").matcher(path);
+            if (lm.find()) p.previewLimit = Integer.parseInt(lm.group(1));
             else if (path.contains("mode=diag")) p.mode = DashView.Painter.DIAG;
             p.draw(new Canvas(bm), 1280, 720, false, 0);
             ByteArrayOutputStream png = new ByteArrayOutputStream();
@@ -125,7 +127,7 @@ final class Http {
         kv(b, "accel", Torque.accel); kv(b, "ratio", Torque.ratio); kv(b, "massKg", Torque.massNow); kv(b, "rho", Torque.rho);
         kv(b, "grade", Torque.grade); kv(b, "gradeFromGps", Torque.gradeFromGps); kv(b, "why", Torque.why);
         end(b); b.append(",\"limit\":{");
-        kv(b, "shown", SpeedLimit.shown()); kv(b, "zone", SpeedLimit.zone); kv(b, "status", SpeedLimit.status);
+        kv(b, "shown", SpeedLimit.shown()); kv(b, "zone", SpeedLimit.zone); kv(b, "status", SpeedLimit.status); kv(b, "held", SpeedLimit.held);
         kv(b, "index", SpeedLimit.indexOk); kv(b, "datenstand", SpeedLimit.datenstand); kv(b, "matches", SpeedLimit.matches);
         kv(b, "ambiguous", SpeedLimit.ambiguous); kv(b, "trace", SpeedLimit.traceText); kv(b, "projectedM", SpeedLimit.projectedM);
         end(b); b.append(",\"rates\":{");

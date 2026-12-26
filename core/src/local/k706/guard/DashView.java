@@ -290,6 +290,13 @@ public class DashView extends View {
                  {0xFFE3EAF0, 0xFFF8FBFD, 0xFFF8FBFD, 0xFFB3C3D0, 0xFFC0CEDA},
                  {0xFFF4ECED, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFCDB8BC, 0xFFD9C6CA}}};
         static final int NSURF = 4, DEFAULT_CUSTOM = 0xFF4FC3F7;
+        // v2.5.10 Ueberschreitung: eigene Warnfarbe (unabhaengig vom Akzent) + Toleranz, im Theme-Editor waehlbar
+        static final String[] OVER_NAMES = {"Rot", "Gelb", "Magenta"};
+        static final int[][] OVER_COLORS = {{0xFFFF453A, 0xFFD70015}, {0xFFFFD60A, 0xFF9A7400}, {0xFFFF2D92, 0xFFC2006B}};
+        static final int[] OVER_TOL = {0, 3, 5, 10};
+        int overColor() { int i = prefs.getInt("over_color", 0); return OVER_COLORS[i < 0 || i > 2 ? 0 : i][t.night ? 0 : 1]; }
+        int overTol() { int i = prefs.getInt("over_tol", 0); return OVER_TOL[i < 0 || i > 3 ? 0 : i]; }
+        private boolean overState;
         static int accentColor(int idx, boolean night, int custom) {
             return idx == CUSTOM ? custom | 0xFF000000 : ACCENTS[idx][night ? 0 : 3];
         }
@@ -375,6 +382,8 @@ public class DashView extends View {
          */
         /** Nur Offscreen-Vorschau (Http /dash.png?theme=day): erzwungene Palette. */
         Pal forced;
+        /** Nur Offscreen-Vorschau (/dash.png?limit=NN): Schild erzwingen, um die Ueberschreitungsdarstellung zu pruefen. */
+        int previewLimit;
 
         long draw(Canvas c, int w, int h, boolean animate, int sysTop) {
             t = forced != null ? forced : palette(ctx);
@@ -692,7 +701,7 @@ public class DashView extends View {
                 c.restore();
             }
             // Tempolimit als feine Marke auf dem Band
-            int L = SpeedLimit.shown();
+            int L = previewLimit > 0 ? previewLimit : SpeedLimit.shown();
             if (L > 0) {
                 float tl = unit(L), x = bx(tl), y = by(tl);
                 stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(SIGN_RING); stroke.setStrokeWidth(3);
@@ -726,7 +735,7 @@ public class DashView extends View {
             }
             spHyst = sp < 0 ? Integer.MIN_VALUE : hyst(spHyst, sp, 1f, 0.3f);
             int v = spHyst;
-            int L = SpeedLimit.shown();
+            int L = previewLimit > 0 ? previewLimit : SpeedLimit.shown();
             String s = v == Integer.MIN_VALUE ? "—" : String.valueOf(v);
             if (v != spShown) {
                 boolean fast = now - spChange < 300 || spShown == Integer.MIN_VALUE || !animate;
@@ -737,8 +746,19 @@ public class DashView extends View {
             }
             float e = 1f;                       // v2.5.1: sofort, ohne Aufhellung (Wert laeuft bereits weich)
             boolean anim = speedAnim;
-            boolean over = L > 0 && v != Integer.MIN_VALUE && v > L, eq = L > 0 && v == L;
-            int numColor = v == Integer.MIN_VALUE ? t.text2 : over ? t.over : t.text;
+            int tol = overTol();
+            if (L <= 0 || v == Integer.MIN_VALUE) overState = false;
+            else if (!overState && v >= L + tol + 1) overState = true;          // 2 km/h Hysterese gegen Flackern
+            else if (overState && v <= L + tol - 1) overState = false;
+            boolean over = overState, eq = L > 0 && v == L;
+            int warn = overColor();
+            int numColor = v == Integer.MIN_VALUE ? t.text2 : over ? warn : t.text;
+            if (over) {   // Band zwischen Limit und Tempo in Warnfarbe
+                c.save();
+                c.clipRect(bx(unit(L)), 0, bx(unit(v)) - 3, 320);
+                fill.setColor(warn); c.drawPath(band, fill);
+                c.restore();
+            }
             big.setTypeface(bold); big.setTextSize(198); big.setLetterSpacing(-6f / 198f); big.setTextAlign(Paint.Align.LEFT);
             float[] wds = new float[s.length()];
             big.getTextWidths(s, wds);
@@ -752,19 +772,22 @@ public class DashView extends View {
             }
             big.setAlpha(255); big.setLetterSpacing(0);
             txt.setTypeface(regular); txt.setTextSize(30); txt.setTextAlign(Paint.Align.CENTER);
-            txt.setColor(over ? t.hint : t.text2);
+            txt.setColor(over ? warn : t.text2);
             c.drawText(gps ? "km/h · GPS" : "km/h", SPX, 479, txt);
             if (L > 0) {
                 if (v != Integer.MIN_VALUE) {
-                    fill.setColor(over ? t.hint : eq ? t.text : t.tick);
-                    c.drawRect(SPX - 31, 439, SPX + 31, 443, fill);
+                    fill.setColor(over ? warn : eq ? t.text : t.tick);
+                    c.drawRect(SPX - 31, over ? 437 : 439, SPX + 31, over ? 445 : 443, fill);
                 }
-                sign(c, L);
+                sign(c, L, over ? v - L : 0, warn);
             }
             return anim;
         }
 
-        private void sign(Canvas c, int L) {
+        private void sign(Canvas c, int L, int overBy, int warn) {
+            if (overBy > 0) {   // Ueberschreitung: Warnring um das Schild (statisch, kein Blinken)
+                stroke.setColor(warn); stroke.setStrokeWidth(7); c.drawCircle(SGX, 372, 54, stroke);
+            }
             fill.setColor(SIGN_RING); c.drawCircle(SGX, 372, 44, fill);
             fill.setColor(SIGN_IN); c.drawCircle(SGX, 372, 36, fill);
             big.setTypeface(bold); big.setColor(SIGN_NUM); big.setTextAlign(Paint.Align.CENTER); big.setLetterSpacing(0);
@@ -772,7 +795,11 @@ public class DashView extends View {
             big.setTextSize(three ? 32 : 40);
             c.drawText(String.valueOf(L), SGX, three ? 383 : 386, big);
             txt.setTypeface(regular); txt.setTextSize(18); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
-            c.drawText("OSM", SGX, 445, txt);
+            if (overBy > 0) {
+                txt.setTypeface(bold); txt.setTextSize(26); txt.setColor(warn);
+                c.drawText("+" + overBy, SGX, 455, txt);
+                txt.setTypeface(regular); txt.setTextSize(18); txt.setColor(t.text2);
+            } else c.drawText(SpeedLimit.held ? "OSM ·" : "OSM", SGX, 445, txt);
             if (SpeedLimit.zone) c.drawText("Zone", SGX, 469, txt);
         }
 
@@ -1224,21 +1251,36 @@ public class DashView extends View {
             // Flaeche
             group(c, 40, 268, 632, 620, "Fläche (" + (t.night ? "Dunkel" : "Hell") + ")");
             for (int i = 0; i < NSURF; i++) {
-                float y = 318 + i * 74;
+                float y = 322 + i * 55;
                 final int sv = i;
                 int[] f = SURFACES[ni][i];
                 boolean on = i == surf;
-                fill.setColor(f[0]); c.drawRoundRect(64, y, 608, y + 64, 16, 16, fill);
-                fill.setColor(f[1]); c.drawRoundRect(80, y + 12, 220, y + 52, 10, 10, fill);
-                fill.setColor(t.accent); c.drawRoundRect(96, y + 27, 184, y + 37, 5, 5, fill);
-                txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.night ? 0xFFF6F8F9 : 0xFF142025);
-                c.drawText(SURFACE_NAMES[ni][i], 248, y + 42, txt);
+                fill.setColor(f[0]); c.drawRoundRect(64, y, 608, y + 48, 14, 14, fill);
+                fill.setColor(f[1]); c.drawRoundRect(80, y + 8, 220, y + 40, 9, 9, fill);
+                fill.setColor(t.accent); c.drawRoundRect(96, y + 21, 184, y + 29, 4, 4, fill);
+                txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.night ? 0xFFF6F8F9 : 0xFF142025);
+                c.drawText(SURFACE_NAMES[ni][i], 248, y + 33, txt);
                 if (on) {
-                    stroke.setColor(t.accent); stroke.setStrokeWidth(4); c.drawRoundRect(62, y - 2, 610, y + 66, 18, 18, stroke);
-                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", 584, y + 43, txt);
+                    stroke.setColor(t.accent); stroke.setStrokeWidth(4); c.drawRoundRect(62, y - 2, 610, y + 50, 16, 16, stroke);
+                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", 584, y + 35, txt);
                 }
-                hit(64, y, 608, y + 64, () -> prefs.edit().putInt("surface", sv).apply());
+                hit(64, y, 608, y + 48, () -> prefs.edit().putInt("surface", sv).apply());
             }
+            // Ueberschreitung: Warnfarbe + Toleranz (eigene Farbe, nie Akzent)
+            txt.setTextSize(20); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText("Über Limit", 64, 576, txt);
+            int oc = Math.max(0, Math.min(2, prefs.getInt("over_color", 0)));
+            for (int i = 0; i < 3; i++) {
+                float x = 176 + i * 58; final int ov = i;
+                fill.setColor(OVER_COLORS[i][t.night ? 0 : 1]); c.drawCircle(x + 22, 570, 18, fill);
+                if (i == oc) { stroke.setColor(t.text); stroke.setStrokeWidth(3); c.drawCircle(x + 22, 570, 24, stroke); }
+                hit(x - 4, 544, x + 48, 598, () -> prefs.edit().putInt("over_color", ov).apply());
+            }
+            int ti = Math.max(0, Math.min(3, prefs.getInt("over_tol", 0)));
+            fill.setColor(t.bg); c.drawRoundRect(360, 548, 608, 594, 14, 14, fill);
+            txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(20); txt.setColor(t.text);
+            c.drawText("ab Limit +" + OVER_TOL[ti] + " km/h", 484, 578, txt);
+            hit(360, 548, 608, 594, () -> prefs.edit().putInt("over_tol", (prefs.getInt("over_tol", 0) + 1) % OVER_TOL.length).apply());
             // Akzentfarbe: 8 Felder (4 x 2) + Farbwaehler fuer "Eigene"
             int custom = prefs.getInt("accent_custom", DEFAULT_CUSTOM);
             group(c, 648, 108, 1240, 620, "Akzentfarbe · Band, Kurve, Tank, Regler");
@@ -1282,7 +1324,7 @@ public class DashView extends View {
                 stroke.setColor(0xFF142025); stroke.setStrokeWidth(3); c.drawCircle(kx, y + 20, 17, stroke);
             }
             button(c, 40, 636, 440, 712, "Standard",
-                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").apply());
+                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").remove("oem_logo").remove("over_color").remove("over_tol").apply());
             // Herstellerlogo ein/aus (Standard: an)
             boolean lg = logoOn(prefs);
             int hb = hitBox.size();

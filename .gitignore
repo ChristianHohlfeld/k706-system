@@ -17,6 +17,9 @@ out/
 .last_deployed_sha
 .last_failed_sha
 .auto-update.lock
+.auto-update.lastmsg
+.deploy-hold
 .deploy-backup/
+auto-update.log.tmp
 # screenshots
 *.png

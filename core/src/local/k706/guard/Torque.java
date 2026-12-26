@@ -64,24 +64,46 @@ final class Torque {
         }
     }
 
+    // Fenster der letzten echten 0x41/02-Proben (v2.5.1: bis 10 Hz)
+    private static final long[] wt = new long[64];
+    private static final float[] wv = new float[64], wr = new float[64];
+    private static int wn;
+
+    /**
+     * a = Steigung der Regressionsgeraden v(t) ueber ~1 s (statt Zweipunkt-Differenz): bei 10 Hz deutlich
+     * rauschaermer. Gang-/Kupplungspruefung: U/min pro km/h am Fensteranfang und -ende innerhalb 4 %.
+     */
     static synchronized void onCan(long t, float rpm, float vKmh, float outC, float fuelL) {
         config();
         if (pT != 0 && t > pT) dist += (t - pT) / 1000.0 * (vKmh + Math.max(0, pV)) / 2 / 3.6;
         if (gradeFromGps && t - gradeAt > 60_000) { grade = 0; gradeFromGps = false; }
-        long dtMs = t - pT;
-        float r0 = pRpm, v0 = pV;
+        if (pT != 0 && t - pT > 2500) wn = 0;                    // Luecke -> Fenster neu
         pT = t; pRpm = rpm; pV = vKmh;
-        if (r0 < 0 || v0 < 0) { invalid("erste Probe"); return; }
-        if (dtMs < 400 || dtMs > 2500) { invalid("Probenabstand " + dtMs + " ms"); return; }
-        if (vKmh < 10 || v0 < 10) { invalid("unter 10 km/h"); return; }
-        if (rpm < 900 || r0 < 900) { invalid("Leerlauf/unter 900 U/min"); return; }
-        float q0 = r0 / v0, q1 = rpm / vKmh;
+        if (wn == wt.length) { System.arraycopy(wt, 1, wt, 0, wn - 1); System.arraycopy(wv, 1, wv, 0, wn - 1); System.arraycopy(wr, 1, wr, 0, wn - 1); wn--; }
+        wt[wn] = t; wv[wn] = vKmh; wr[wn] = rpm; wn++;
+        int i0 = 0;
+        while (i0 < wn - 1 && t - wt[i0] > 1_000) i0++;
+        int m0 = wn - i0;
+        long span = t - wt[i0];
+        if (m0 < 2 || span < 400) { invalid("sammelt Proben"); return; }
+        float vMin = 1e9f, rMin = 1e9f;
+        double st = 0, sv = 0, stt = 0, stv = 0, sr = 0;
+        for (int i = i0; i < wn; i++) {
+            double x = (wt[i] - t) / 1000.0;
+            st += x; sv += wv[i]; stt += x * x; stv += x * wv[i]; sr += wr[i];
+            vMin = Math.min(vMin, wv[i]); rMin = Math.min(rMin, wr[i]);
+        }
+        if (vMin < 10) { invalid("unter 10 km/h"); return; }
+        if (rMin < 900) { invalid("Leerlauf/unter 900 U/min"); return; }
+        float q0 = wr[i0] / wv[i0], q1 = rpm / vKmh;
         if (Math.abs(q1 - q0) / q0 > 0.04f) { invalid("Schalten/Kupplung"); return; }
+        double den = m0 * stt - st * st;
+        if (Math.abs(den) < 1e-9) { invalid("Fenster"); return; }
+        float a = (float) ((m0 * stv - st * sv) / den) / 3.6f;   // m/s^2
+        float v = (float) (sv / m0) / 3.6f;
+        float w = (float) (sr / m0) * (float) (2 * Math.PI / 60);
+        float dt = span / 1000f;
 
-        float dt = dtMs / 1000f;
-        float v = (v0 + vKmh) / 2 / 3.6f;                       // m/s, Intervallmitte
-        float a = (vKmh - v0) / 3.6f / dt;                      // m/s^2
-        float w = (r0 + rpm) / 2 * (float) (2 * Math.PI / 60);  // rad/s
         float i = w * rdyn / v;                                  // Gesamtuebersetzung
         float m = mass + load + (fuelL >= 0 && fuelL < 90 ? fuelL * 0.745f : 30);
         float delta = 1 + (jWheels + jEng * i * i) / (m * rdyn * rdyn);
@@ -94,7 +116,7 @@ final class Torque {
         float pw = f * v;
         float tq = pw >= 0 ? pw / (w * eta) : pw * eta / w;
         // Unsicherheit: Tacho-Aufloesung/Quantisierung (+-0,1 km/h je Probe) + Steigung +-1 % + Parameter 5 %
-        float sa = (0.14f / 3.6f) / dt;
+        float sa = (0.14f / 3.6f) / dt / (float) Math.sqrt(Math.max(1, m0 / 2f));
         float sT = (float) Math.sqrt(sq(m * delta * sa * rdyn / i / eta) + sq(m * G * 0.01f * rdyn / i / eta) + sq(0.05f * tq));
 
         lastN = Math.min(3, lastN + 1);

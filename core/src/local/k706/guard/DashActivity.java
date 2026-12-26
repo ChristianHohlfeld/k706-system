@@ -90,6 +90,17 @@ public class DashActivity extends Activity {
         v.invalidate();
     }
 
+    /**
+     * v2.5.1: Home-Taste zuverlaessig. Android/QF liefert einen erneuten HOME- oder LAUNCHER-Intent an die
+     * laufende singleTask-Instanz (onNewIntent) – vorher ignoriert, deshalb blieb z. B. das App-Raster offen.
+     */
+    @Override protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        if (v != null) v.goHome();
+        immersive();
+    }
+
     /** Als Startbildschirm: Zurueck schliesst nur Unterseiten, verlaesst den Homescreen nie. */
     @Override public void onBackPressed() { v.back(); }
 

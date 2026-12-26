@@ -39,6 +39,12 @@ final class SpeedLimit {
     private static final double[][] hist = new double[5][];   // lat, lon, t
     private static int histN;
     private static int candWay = -1, candVal = -1, candCount, curWay = -1;
+    /** v2.5.1: aktuell befahrener Weg (Geometrie) fuer die Konnektivitaetspruefung; lost = Fixes ohne ihn. */
+    private static Way cur;
+    private static int lost;
+    /** Letzte Zuordnungen fuer Diagnose/Verifikation: "Weg-ID Wert Distanz Abstand-zum-Zweiten Status". */
+    static final ArrayDeque<String> trace = new ArrayDeque<>();
+    static volatile String traceText = "";
 
     static final class Way {
         int id, fwd, bwd, flags; int[] lat, lon;
@@ -86,6 +92,9 @@ final class SpeedLimit {
                 if ((w.flags & 2) != 0 && !forward) continue;   // Einbahn gegen Zeichenrichtung
                 if ((w.flags & 4) != 0 && forward) continue;
             } else if (!still && kmh >= 10) continue;          // Fahrt ohne brauchbaren Kurs: nicht raten
+            // Konnektivitaet: solange der bisherige Weg noch plausibel ist, nur ihn oder direkt verbundene
+            // Wege (gemeinsamer Knoten) zulassen -> kein Sprung auf Parallelstrasse, Bruecke oder Rampe ohne Abzweig.
+            if (cur != null && lost < 3 && w.id != cur.id && !connected(cur, w)) continue;
             // Konsistenz mit vorherigen Positionen (parallele Fahrbahnen, Abfahrten)
             double cons = 0; int cn = 0;
             for (int i = 1; i < histN; i++) {
@@ -98,10 +107,15 @@ final class SpeedLimit {
             double score = d + hd * 0.3 + cons * 0.5;
             scored.add(new Object[]{w, score, val});
         }
-        if (scored.isEmpty()) { clear("keine Strasse eindeutig"); return; }
+        if (scored.isEmpty()) {
+            lost++;
+            if (lost >= 3) cur = null;
+            clear("keine Strasse eindeutig"); log(-1, -1, 0, 0, kmh); return;
+        }
         for (Object[] s : scored) if ((double) s[1] < bestScore) { bestScore = (double) s[1]; best = (Way) s[0]; bestVal = (int) s[2]; }
         for (Object[] s : scored) if ((int) s[2] != bestVal && (double) s[1] < otherScore) otherScore = (double) s[1];
-        if (otherScore - bestScore < 8) { ambiguous++; clear("mehrdeutig"); return; }
+        if (otherScore - bestScore < 8) { ambiguous++; clear("mehrdeutig"); log(best.id, bestVal, bestScore, otherScore - bestScore, kmh); return; }
+        cur = best; lost = 0;
         if (still && curWay >= 0 && best.id != curWay) { clear("Stillstand, Segment unklar"); return; }
 
         int show = bestVal >= 1 && bestVal <= 250 ? bestVal : -1;   // none/signals/walk/bedingt -> kein Schild
@@ -118,10 +132,29 @@ final class SpeedLimit {
             status = bestVal == 251 ? "kein Limit (none)" : bestVal == 252 ? "Wechselzeichen" : bestVal == 253 ? "Schrittgeschwindigkeit"
                     : bestVal == 254 ? "bedingt/unklar" : "Limit fehlt in OSM";
         } else status = "bestaetige";
+        log(best.id, bestVal, bestScore, otherScore - bestScore, kmh);
+    }
+
+    private static boolean connected(Way a, Way b) {
+        for (int i = 0; i < a.lat.length; i++)
+            for (int j = 0; j < b.lat.length; j++)
+                if (a.lat[i] == b.lat[j] && a.lon[i] == b.lon[j]) return true;
+        return false;
+    }
+
+    private static void log(int way, int val, double score, double margin, float kmh) {
+        String e = String.format(Locale.ROOT, "%d %s %.0f %s %.0fkmh %s", way, val < 0 ? "-" : String.valueOf(val), score,
+                margin > 1e8 ? "eind" : String.format(Locale.ROOT, "%.0f", margin), kmh, status);
+        synchronized (trace) {
+            trace.addLast(e);
+            while (trace.size() > 30) trace.removeFirst();
+            traceText = String.join(" | ", trace);
+        }
     }
 
     private static void clear(String why) {
         limit = -1; zone = false; status = why; candCount = 0; curWay = -1;
+        if ("Fix zu alt".equals(why) || "kein Index".equals(why) || "keine Abdeckung".equals(why)) { cur = null; lost = 0; }
     }
 
     /** Distanz (m) des Punkts zur Linie und Segmentrichtung (Grad, Zeichenrichtung). */

@@ -144,6 +144,14 @@ public class DashView extends View {
 
     @Override public boolean performClick() { return super.performClick(); }
 
+    /** Home-Taste (physisch oder Navigationsleiste): immer zurueck aufs Cockpit, Unterseiten/Druck verwerfen. */
+    void goHome() {
+        p.mode = Painter.HOME;
+        p.pressed = -1;
+        p.clearFade();
+        invalidate();
+    }
+
     /** Zurueck-Taste: Unterseite schliessen. @return true, wenn etwas geschlossen wurde. */
     boolean back() {
         if (p.mode == Painter.HOME) return false;
@@ -160,27 +168,30 @@ public class DashView extends View {
         /** Zentrale, unveraenderliche Palette je Modus (ASTRA v2.5, opak, Alpha FF). */
         static final class Pal {
             final int bg, tile, pressed, toast, text, text2, accent, track, tick, divider, over, hint, crit,
-                    histTop, histBot;
+                    histTop, histBot, accent2;
             final boolean night;
             Pal(boolean night, int bg, int tile, int pressed, int toast, int text, int text2, int accent, int track, int tick,
-                int divider, int over, int hint, int crit, int histTop, int histBot) {
+                int divider, int over, int hint, int crit, int histTop, int histBot, int accent2) {
+                this.accent2 = accent2;
                 this.night = night; this.bg = bg; this.tile = tile; this.pressed = pressed; this.toast = toast; this.text = text;
                 this.text2 = text2; this.accent = accent; this.track = track; this.tick = tick; this.divider = divider;
                 this.over = over; this.hint = hint; this.crit = crit; this.histTop = histTop; this.histBot = histBot;
             }
         }
-        static final Pal NIGHT = new Pal(true, 0xFF20272B, 0xFF2D363B, 0xFF3E5054, 0xFF334247, 0xFFF6F8F9, 0xFFC0C9CD,
-                0xFF80CBC4, 0xFF4B595F, 0xFFA4B3B9, 0xFF435157, 0xFFFFE3C0, 0xFFFFC16B, 0xFFFF8686, 0x7080CBC4, 0x0080CBC4);
-        static final Pal DAY = new Pal(false, 0xFFEBEFF0, 0xFFFFFFFF, 0xFFD2E7E5, 0xFFFFFFFF, 0xFF142025, 0xFF45575E,
-                0xFF006F69, 0xFFB8C6C9, 0xFF5D747A, 0xFFC4D0D3, 0xFF462C1B, 0xFF9B4800, 0xFFB32624, 0x70006F69, 0x00006F69);
+        // v2.5.1: CRT-Phosphorgruen nur fuer Drehzahlband, Live-Kurve, Tankfuellung, aktive Regler, Touch-Feedback
+        static final Pal NIGHT = new Pal(true, 0xFF20272B, 0xFF2D363B, 0xFF294536, 0xFF334247, 0xFFF6F8F9, 0xFFC0C9CD,
+                0xFF69FF76, 0xFF4B595F, 0xFFA4B3B9, 0xFF435157, 0xFFFFE3C0, 0xFFFFC16B, 0xFFFF8686, 0x7069FF76, 0x0069FF76, 0xFF3BD95A);
+        static final Pal DAY = new Pal(false, 0xFFEBEFF0, 0xFFFFFFFF, 0xFFD6EBDD, 0xFFFFFFFF, 0xFF142025, 0xFF45575E,
+                0xFF087438, 0xFFB8C6C9, 0xFF5D747A, 0xFFC4D0D3, 0xFF462C1B, 0xFF9B4800, 0xFFB32624, 0x70087438, 0x00087438, 0xFF168348);
         static final int SIGN_RING = 0xFFD53339, SIGN_IN = 0xFFFFFFFF, SIGN_NUM = 0xFF14181B;
         static final int BG = NIGHT.bg;
         static final String[] THEME_NAMES = {"Auto", "Hell", "Dunkel"};
 
         // Feste Geometrie (Spec Abschnitt 3 / 8)
-        static final float[][] TILES = {{40, 532, 328, 672}, {344, 532, 632, 672}, {648, 532, 936, 672}, {952, 532, 1240, 672}};
-        static final String[] TILE_LABEL = {"Browser", "Grokbot", "Navigation", "Apps"};
-        static final String[] TARGET_KEY = {"tgt_browser", "tgt_grok", "tgt_nav"};
+        static final float[][] TILES = {{40, 572, 328, 672}, {344, 572, 632, 672}, {648, 572, 936, 672}, {952, 572, 1240, 672}};
+        static final String[] TILE_LABEL = {"Browser", "Grokbot", "YouTube", "Apps"};
+        static final String[] TARGET_KEY = {"tgt_browser", "tgt_grok", "tgt_youtube"};
+        static final String YOUTUBE = "com.google.android.youtube";
         static final String GROK = "ai.x.grok.bot", NAV_FALLBACK = "com.google.android.apps.maps";
 
         final Context ctx;
@@ -387,7 +398,7 @@ public class DashView extends View {
             fill.setColor(t.toast); fill.setAlpha(al);
             c.drawRoundRect(464, 14, 816, 70, 28, 28, fill);
             fill.setAlpha(255);
-            stroke.setColor(t.accent); stroke.setAlpha(al); stroke.setStrokeWidth(3.2f);
+            stroke.setColor(t.text); stroke.setAlpha(al); stroke.setStrokeWidth(3.2f);
             // Haken 25 px um (504, 42)
             c.drawLine(493, 43, 501, 51, stroke);
             c.drawLine(501, 51, 516, 34, stroke);
@@ -420,7 +431,7 @@ public class DashView extends View {
                     float frac = Math.max(0, Math.min(1, Torque.nm / Math.max(150f, maxTq)));
                     maxTq = Math.max(maxTq, Torque.nm);
                     fill.setColor(t.track); c.drawRoundRect(x, 40, 790, 44, 2, 2, fill);
-                    if (Torque.nm > 0) { fill.setColor(t.accent); c.drawRoundRect(x, 40, x + (790 - x) * frac, 44, 2, 2, fill); }
+                    if (Torque.nm > 0) { fill.setColor(t.text2); c.drawRoundRect(x, 40, x + (790 - x) * frac, 44, 2, 2, fill); }
                 }
                 txt.setTypeface(regular);
                 return;
@@ -524,35 +535,25 @@ public class DashView extends View {
         private void tile(Canvas c, int i, int bgc, int ic) {
             float[] b = TILES[i];
             fill.setColor(bgc);
-            c.drawRoundRect(b[0], b[1], b[2], b[3], 21, 21, fill);
+            c.drawRoundRect(b[0], b[1], b[2], b[3], 16, 16, fill);
             float cx = (b[0] + b[2]) / 2;
-            tileIcon(c, i, cx, 578, ic, bgc);
-            txt.setTypeface(regular); txt.setTextSize(26); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
-            c.drawText(TILE_LABEL[i], cx, 641, txt);
+            c.save();
+            c.scale(36f / 44f, 36f / 44f, cx, 605);          // Zeichenflaeche 44 -> Icon 36 x 36
+            tileIcon(c, i, cx, 605, ic, bgc);
+            c.restore();
+            txt.setTypeface(regular); txt.setTextSize(23); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+            c.drawText(TILE_LABEL[i], cx, 653, txt);
         }
 
         // ------------------------------------------------------------------ Drehzahlband
         private boolean rpmBand(Canvas c, long now, boolean animate) {
+            // v2.5.1: Spiel-Interpolation (Live): Dynamik schaetzen, fein weiterfuehren, Korrektur weich einblenden
+            long nowE = SystemClock.elapsedRealtime();
             boolean valid = Car.g2show() && Car.rpm >= 0;
-            boolean anim = false;
-            if (!valid) { rpmVis = -1; rpmFrom = rpmTo = -1; rpmSampleT = -1; }
-            else {
-                long st = Car.lastGroup2;
-                if (st != rpmSampleT) {
-                    boolean jump = !animate || rpmVis < 0 || rpmSession != Car.session;
-                    float[] s = Car.rpmLog.stats(15_000);
-                    float period = s == null ? 1000 : Math.max(50, s[0]);
-                    rpmDur = Math.min(180f, 0.8f * period);
-                    rpmFrom = jump ? Car.rpm : rpmVis;     // exakt am sichtbaren Zustand neu ansetzen
-                    rpmTo = Car.rpm;
-                    rpmAnimStart = now;
-                    rpmSampleT = st; rpmSession = Car.session;
-                }
-                float u = Math.max(0f, Math.min(1f, (now - rpmAnimStart) / Math.max(1f, rpmDur)));
-                float eased = 1f - (1f - u) * (1f - u);
-                rpmVis = rpmFrom + (rpmTo - rpmFrom) * eased;
-                anim = u < 1f;
-            }
+            float lv = animate ? Live.rpm.at(nowE) : Car.rpm;
+            if (Float.isNaN(lv)) lv = Car.rpm;
+            rpmVis = valid ? lv : -1;
+            boolean anim = valid && animate && Live.rpm.moving(nowE);
             float tv = valid ? unit(rpmVis) : 0;
             if (valid) {
                 c.save();
@@ -567,10 +568,10 @@ public class DashView extends View {
                 fill.setColor(t.text);
                 c.drawRoundRect(x - 2.5f, y - 14, x + 2.5f, y + 14, 2, 2, fill);
             }
-            // Drehzahl als Zahl: letzter Messwert direkt
+            // Drehzahl als Zahl: laeuft mit dem Band (10er-Schritte, ruhig lesbar)
             big.setTypeface(regular); big.setTextSize(86); big.setLetterSpacing(-2f / 86f);
             big.setTextAlign(Paint.Align.RIGHT); big.setColor(valid ? t.text : t.text2);
-            c.drawText(valid ? fmtInt(Math.round(Car.rpm)) : "—", 760, 318, big);
+            c.drawText(valid ? fmtInt(Math.round(rpmVis / 10f) * 10) : "—", 760, 318, big);
             big.setLetterSpacing(0);
             return anim;
         }
@@ -579,6 +580,12 @@ public class DashView extends View {
         private boolean speed(Canvas c, long now, boolean animate) {
             float sp = Car.displaySpeed();
             boolean gps = Car.displaySpeedGps();
+            long nowE = SystemClock.elapsedRealtime();
+            boolean speedAnim = false;
+            if (sp >= 0 && !gps && animate) {
+                float lv = Live.speed.at(nowE);
+                if (!Float.isNaN(lv)) { sp = lv; speedAnim = Live.speed.moving(nowE); }
+            }
             int v = sp < 0 ? Integer.MIN_VALUE : Math.round(sp);
             int L = SpeedLimit.shown();
             String s = v == Integer.MIN_VALUE ? "—" : String.valueOf(v);
@@ -589,8 +596,8 @@ public class DashView extends View {
                     spChanged[i] = !fast && (s.length() != spText.length() || s.charAt(i) != spText.charAt(i));
                 spShown = v; spText = s; spChange = now;
             }
-            float e = Math.min(1f, (now - spChange) / 90f);
-            boolean anim = e < 1f;
+            float e = 1f;                       // v2.5.1: sofort, ohne Aufhellung (Wert laeuft bereits weich)
+            boolean anim = speedAnim;
             boolean over = L > 0 && v != Integer.MIN_VALUE && v > L, eq = L > 0 && v == L;
             int numColor = v == Integer.MIN_VALUE ? t.text2 : over ? t.over : t.text;
             big.setTypeface(bold); big.setTextSize(198); big.setLetterSpacing(-6f / 198f); big.setTextAlign(Paint.Align.LEFT);
@@ -610,7 +617,7 @@ public class DashView extends View {
             c.drawText(gps ? "km/h · GPS" : "km/h", 306, 479, txt);
             if (L > 0) {
                 if (v != Integer.MIN_VALUE) {
-                    fill.setColor(over ? t.hint : eq ? t.accent : t.tick);
+                    fill.setColor(over ? t.hint : eq ? t.text : t.tick);
                     c.drawRect(275, 439, 337, 443, fill);
                 }
                 sign(c, L);
@@ -695,11 +702,11 @@ public class DashView extends View {
             boolean tOk = g2 && !Float.isNaN(Car.outTemp) && Car.outTemp > -60 && Car.outTemp < 80;
             big.setColor(tOk ? t.text : t.text2);
             c.drawText(tOk ? fmt1(Car.outTemp).replace('-', '−') + " °C" : "— °C", 1000, 325, big);
-            float fuel = g2 && Car.fuel >= 0 && Car.fuel < 120 ? Car.fuel : -1;
-            big.setColor(fuel >= 0 ? t.text : t.text2);
-            c.drawText(fuel >= 0 ? Math.round(fuel) + " L" : "— L", 1000, 468, big);
             big.setLetterSpacing(0);
-            // Tankbalken nur bei bestaetigter Kapazitaet und plausiblem Inhalt
+            float fuel = g2 && Car.fuel >= 0 && Car.fuel < 120 ? Car.fuel : -1;
+            // Literwert klein neben "Tank" (die Hauptanzeige ist die Fluessigkeit)
+            txt.setTypeface(regular); txt.setTextSize(23); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(fuel >= 0 ? t.text : t.text2);
+            c.drawText(fuel >= 0 ? Math.round(fuel) + " L" : "— L", 1228, 405, txt);
             float cap = tankCapacity();
             boolean anim = false;
             if (fuel >= 0 && cap > 0 && fuel <= cap + 3) {
@@ -710,12 +717,91 @@ public class DashView extends View {
                 float e = 1f - (1f - u) * (1f - u);
                 tankVis = tankFrom + (tankTo - tankFrom) * e;
                 anim = u < 1f;
-                fill.setColor(t.track); c.drawRoundRect(1000, 489, 1228, 496, 3.5f, 3.5f, fill);
-                float wv = 228f * Math.min(1f, tankVis / cap);
-                if (wv > 0.5f) { fill.setColor(t.accent); c.drawRoundRect(1000, 489, 1000 + wv, 496, 3.5f, 3.5f, fill); }
-            } else { tankVis = -1; tankTo = -1; }
+                anim |= tank(c, Math.min(1f, tankVis / cap), now, animate);
+            } else {
+                tankVis = -1; tankTo = -1;
+                tank(c, -1, now, false);
+            }
             return anim;
         }
+
+        // ------------------------------------------------------------------ Tank mit Schwapp-Physik
+        // Seitenansicht, Fahrtrichtung nach rechts. Kein Lagesensor im K706 (nur Magnetometer): Laengs-
+        // beschleunigung aus der geschaetzten Tempo-Dynamik (CAN), Querbeschleunigung aus GPS-Gierrate.
+        // Zwei Moden als gedaempfte Feder: Neigung (Grundmode) und Welle (zweite Mode).
+        static final float TK_L = 1000, TK_T = 424, TK_R = 1228, TK_B = 500;
+        private float slTheta, slThetaV, slWave, slWaveV, slPhase, slLastAcc, slLastLat;
+        private long slLastT;
+        private final Path liquid = new Path(), surface = new Path();
+        private Shader liquidShader; private Pal liquidFor;
+
+        private boolean tank(Canvas c, float frac, long now, boolean animate) {
+            float dt = slLastT == 0 || !animate ? 0 : Math.min(0.05f, (now - slLastT) / 1000f);
+            slLastT = now;
+            long nowE = SystemClock.elapsedRealtime();
+            float aLong = 0;
+            if (Car.g2show()) { float sl = Live.speed.slopePerS(); if (!Float.isNaN(sl)) aLong = sl / 3.6f; }
+            float aLat = Car.fixFresh(3_000) && nowE - Car.latAt < 3_000 ? Car.latAcc : 0;
+            boolean moving = false;
+            if (dt > 0) {
+                // Grundmode: Traegheit -> beim Beschleunigen steigt die Fluessigkeit hinten (links), beim Bremsen
+                // vorne (rechts); Neigung visuell 2,5-fach, ~0,8 Hz. y waechst nach unten: k > 0 hebt die linke Seite.
+                float target = (float) Math.atan(aLong / 9.81f * 2.5f);
+                float w1 = (float) (2 * Math.PI * 0.8), z1 = 0.16f;
+                float acc1 = -w1 * w1 * (slTheta - target) - 2 * z1 * w1 * slThetaV;
+                slThetaV += acc1 * dt; slTheta += slThetaV * dt;
+                slTheta = Math.max(-0.38f, Math.min(0.38f, slTheta));
+                // zweite Mode: angeregt durch Ruck (Laengs) und Aenderung der Querbeschleunigung
+                float jerk = (aLong - slLastAcc) / dt, dLat = (aLat - slLastLat) / dt;
+                slLastAcc = aLong; slLastLat = aLat;
+                float w2 = (float) (2 * Math.PI * 1.7), z2 = 0.07f;
+                float force = Math.max(-40, Math.min(40, jerk * 0.6f + dLat * 0.9f));
+                float acc2 = -w2 * w2 * slWave - 2 * z2 * w2 * slWaveV + force;
+                slWaveV += acc2 * dt; slWave += slWaveV * dt;
+                slWave = Math.max(-9, Math.min(9, slWave));
+                slPhase += dt * w2;
+                moving = Math.abs(slThetaV) > 0.002f || Math.abs(slTheta - target) > 0.002f
+                        || Math.abs(slWave) > 0.15f || Math.abs(slWaveV) > 0.3f;
+            } else { slLastAcc = aLong; slLastLat = aLat; }
+            // Behaelter
+            float r = 14;
+            fill.setColor(t.tile);
+            c.drawRoundRect(TK_L, TK_T, TK_R, TK_B, r, r, fill);
+            if (frac >= 0) {
+                if (liquidFor != t) {
+                    liquidShader = new LinearGradient(0, TK_T, 0, TK_B, t.accent2, (t.accent2 & 0x00FFFFFF) | 0x8C000000, Shader.TileMode.CLAMP);
+                    liquidFor = t;
+                }
+                float in = 3, l = TK_L + in, rr = TK_R - in, tp = TK_T + in, b = TK_B - in, cx = (l + rr) / 2, wdt = rr - l;
+                float level = b - (b - tp) * frac;
+                float k = (float) Math.tan(slTheta);
+                liquid.reset(); surface.reset();
+                int seg = 24;
+                for (int i = 0; i <= seg; i++) {
+                    float x = l + wdt * i / seg;
+                    float y = level + k * (x - cx) + slWave * (float) Math.cos(Math.PI * 2 * (x - l) / wdt) * (float) Math.cos(slPhase);
+                    y = Math.max(tp, Math.min(b, y));
+                    if (i == 0) { liquid.moveTo(x, y); surface.moveTo(x, y); } else { liquid.lineTo(x, y); surface.lineTo(x, y); }
+                }
+                liquid.lineTo(rr, b); liquid.lineTo(l, b); liquid.close();
+                // Rundung per Path.op auf der CPU statt teurem AA-clipPath im RenderThread
+                if (clipPath.isEmpty()) { r2.set(l, tp, rr, b); clipPath.addRoundRect(r2, r - in, r - in, Path.Direction.CW); }
+                liquid.op(clipPath, Path.Op.INTERSECT);
+                fill.setShader(liquidShader);
+                c.drawPath(liquid, fill);
+                fill.setShader(null);
+                stroke.setColor(t.accent); stroke.setStrokeWidth(2.5f);
+                c.save();
+                c.clipRect(l + 4, tp, rr - 4, b);
+                c.drawPath(surface, stroke);
+                c.restore();
+            }
+            stroke.setColor(t.track); stroke.setStrokeWidth(2);
+            c.drawRoundRect(TK_L + 1, TK_T + 1, TK_R - 1, TK_B - 1, r - 1, r - 1, stroke);
+            return moving && animate;
+        }
+        private final RectF r2 = new RectF();
+        private final Path clipPath = new Path();
 
         /** Tankkapazitaet (Prefs "tankCap"): Standard Golf V 55 L (Werksangabe Fronttriebler). 0 = Balken aus. */
         private float tankCapacity() {
@@ -763,7 +849,8 @@ public class DashView extends View {
             for (int i = 0; i < 3; i++) {
                 String p = prefs.getString(TARGET_KEY[i], "");
                 if (!p.isEmpty() && pm.getLaunchIntentForPackage(p) != null) { target[i] = p; continue; }
-                target[i] = i == 0 ? findBrowser() : i == 1 ? (pm.getLaunchIntentForPackage(GROK) != null ? GROK : "") : findNav();
+                target[i] = i == 0 ? findBrowser() : i == 1 ? (pm.getLaunchIntentForPackage(GROK) != null ? GROK : "")
+                        : (pm.getLaunchIntentForPackage(YOUTUBE) != null ? YOUTUBE : "");
             }
             for (String p : target) if (p != null && !p.isEmpty() && !labels.containsKey(p)) labels.put(p, label(p));
         }
@@ -980,11 +1067,11 @@ public class DashView extends View {
                     fill.setColor(col);
                     for (int k2 = -1; k2 <= 1; k2++) c.drawCircle(cx + k2 * 7, cy, 2.2f, fill);
                     break;
-                case 2:   // Richtungspfeil
+                case 2:   // YouTube: abgerundeter Bildschirm + Play-Dreieck (monochrom)
+                    c.drawRoundRect(cx - 19, cy - 13, cx + 19, cy + 13, 8, 8, stroke);
                     tmpPath.reset();
-                    tmpPath.moveTo(cx + 17, cy - 17); tmpPath.lineTo(cx - 17, cy - 3); tmpPath.lineTo(cx - 1, cy + 1);
-                    tmpPath.lineTo(cx + 3, cy + 17); tmpPath.close();
-                    c.drawPath(tmpPath, stroke);
+                    tmpPath.moveTo(cx - 5, cy - 7); tmpPath.lineTo(cx + 8, cy); tmpPath.lineTo(cx - 5, cy + 7); tmpPath.close();
+                    c.drawPath(tmpPath, fill);
                     break;
                 default:  // 2x2-Raster
                     for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) {
@@ -1089,6 +1176,8 @@ public class DashView extends View {
             pressed = hitIndex(x, y);
             fadeTile = -1;
         }
+
+        void clearFade() { fadeTile = -1; }
 
         void release(boolean fire) {
             int i = pressed;

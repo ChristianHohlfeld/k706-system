@@ -55,6 +55,9 @@ final class Car {
     /** Messzeit des letzten Fixes (elapsedRealtime, ms, aus getElapsedRealtimeNanos). */
     static volatile long fixTime;
     static final Samples fixLog = new Samples(64);
+    /** Querbeschleunigung m/s^2 (rechts positiv) aus GPS-Gierrate; latAt = Messzeit. */
+    static volatile float latAcc; static volatile long latAt;
+    private static float prevBearing = -1; private static long prevBearingT;
     static volatile double gpsLat = Double.NaN, gpsLon = Double.NaN;
     static volatile double gpsAlt = Double.NaN;
     static volatile int satsUsed, satsSeen;
@@ -75,6 +78,7 @@ final class Car {
         h = new Handler(t.getLooper());
         h.post(Car::connect);
         h.post(poll);
+        h.postDelayed(fast, 500);
         h.post(Car::startGps);
     }
 
@@ -141,8 +145,7 @@ final class Car {
             try {
                 if (!"false".equals(GuardService.prop("sys.qf.is.acc.on"))) {
                     tick++;
-                    query(0x41, 0x02);                      // Drehzahl, Tempo, Spannung, Aussentemp, km, Tank
-                    query(0x26, 0x00);                      // Lenkwinkel
+                    // 0x41/02 und 0x26 laufen seit v2.5.1 im schnellen, adaptiven Takt (fast)
                     if (tick % 3 == 0) { query(0x41, 0x01); query(0x41, 0x03); }
                     if (tick % 10 == 0) query(0x21, 0x00);  // Klima (antwortet nur mit Climatronic)
                     if (canVersion.isEmpty() && tick % 15 == 0) query(0x30, 0x00);
@@ -152,6 +155,47 @@ final class Car {
             h.postDelayed(this, 1000);
         }
     };
+
+    /**
+     * v2.5.1 (Chris: "alle Echtzeitdaten so schnell wie moeglich"): Fahrdaten-Gruppe 0x41/02 und Lenkung
+     * 0x26 im schnellen Takt anfragen – weiterhin ausschliesslich Lese-Anfragen 0x90. Adaptiv: antwortet die
+     * CAN-Box nicht mehr auf mindestens 70 % der Anfragen, wird der Takt verlangsamt (bis 1.000 ms), bei
+     * stabiler Antwort wieder bis zum Ziel beschleunigt. Ziel: settings global k706_poll_ms (Standard 100).
+     */
+    static volatile int fastMs = 150, targetMs = 100;
+    static volatile long fastReq, fastResp;
+    private static long adaptReq, adaptResp, lastTargetRead;
+    private static final Runnable fast = new Runnable() {
+        @Override public void run() {
+            try {
+                if (!"false".equals(GuardService.prop("sys.qf.is.acc.on")) && mcu != null) {
+                    query(0x41, 0x02);
+                    query(0x26, 0x00);
+                    fastReq++;
+                    adapt();
+                }
+            } catch (Throwable t) { Log.w(TAG, "fast", t); }
+            h.postDelayed(this, fastMs);
+        }
+    };
+
+    private static void adapt() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastTargetRead > 30_000) {
+            lastTargetRead = now;
+            try {
+                String v = android.provider.Settings.Global.getString(app.getContentResolver(), "k706_poll_ms");
+                if (v != null) targetMs = Math.max(50, Math.min(1000, Integer.parseInt(v.trim())));
+            } catch (RuntimeException ignored) {}
+        }
+        long dq = fastReq - adaptReq;
+        if (dq < 20) return;
+        double ratio = (fastResp - adaptResp) / (double) dq;
+        adaptReq = fastReq; adaptResp = fastResp;
+        if (ratio < 0.7) fastMs = Math.min(1000, Math.round(fastMs * 1.4f));
+        else if (ratio > 0.9 && fastMs > targetMs) fastMs = Math.max(targetMs, Math.round(fastMs / 1.2f));
+        else if (fastMs < targetMs) fastMs = targetMs;
+    }
 
     // ---------------------------------------------------------------- Parser
     private static void onMcu(byte[] b) {
@@ -206,6 +250,9 @@ final class Car {
                     lastGroup2 = lastCan;
                     rpmLog.add(lastCan, rpm);
                     speedLog.add(lastCan, speed);
+                    fastResp++;
+                    Live.rpm.sample(lastCan, rpm);
+                    Live.speed.sample(lastCan, speed);
                     try { Torque.onCan(lastCan, rpm, speed, outTemp, fuel); } catch (Throwable e) { Log.w(TAG, "torque", e); }
                     DashView.dataChanged();
                 } else if (sub == 3 && len >= 2) {
@@ -301,6 +348,13 @@ final class Car {
                     gpsVAcc = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : -1;
                     gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
                     gpsLat = l.getLatitude(); gpsLon = l.getLongitude();
+                    // Gierrate aus Kursaenderung -> Querbeschleunigung (fuer die Tank-Physik; kein Sensor im K706)
+                    if (l.hasBearing() && gpsSpeed >= 10 && prevBearing >= 0 && ft - prevBearingT < 2_500) {
+                        float db = ((l.getBearing() - prevBearing + 540f) % 360f) - 180f;
+                        float yaw = (float) Math.toRadians(db) / ((ft - prevBearingT) / 1000f);
+                        latAcc = gpsSpeed / 3.6f * yaw; latAt = ft;
+                    }
+                    prevBearing = l.hasBearing() && gpsSpeed >= 10 ? l.getBearing() : -1; prevBearingT = ft;
                     fixLog.add(ft, gpsSpeed);
                     try { Torque.onGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
                     try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }

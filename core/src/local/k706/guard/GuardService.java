@@ -293,9 +293,14 @@ public class GuardService extends Service {
         getSystemService(AlarmManager.class).set(AlarmManager.ELAPSED_REALTIME, now + ALARM, p);
     }
 
+    /** v2.5.15: Methode einmal aufloesen (vorher Class.forName + getMethod bei jedem Aufruf, ~10-mal je Sekunde). */
+    private static volatile java.lang.reflect.Method propGet;
+
     static String prop(String k) {
         try {
-            return (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, k);
+            java.lang.reflect.Method m = propGet;
+            if (m == null) propGet = m = Class.forName("android.os.SystemProperties").getMethod("get", String.class);
+            return (String) m.invoke(null, k);
         } catch (Exception e) { return ""; }
     }
 

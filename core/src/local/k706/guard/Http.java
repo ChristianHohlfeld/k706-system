@@ -120,7 +120,7 @@ final class Http {
         kv(b, "body1ExtraHex", Integer.toHexString(Car.body1Extra)); kv(b, "swcKey", Car.swcKey);
         kv(b, "acSeen", Car.acSeen); kv(b, "radarSeen", Car.radarSeen);
         b.append("\"framesSeen\":{");
-        synchronized (Car.seen) { for (java.util.Map.Entry<String, String> e : Car.seen.entrySet()) kv(b, e.getKey(), e.getValue()); }
+        for (java.util.Map.Entry<String, String> e : Car.seen().entrySet()) kv(b, e.getKey(), e.getValue());
         end(b);
         end(b); b.append(",\"torque\":{");
         kv(b, "valid", Torque.valid()); kv(b, "nm", Torque.nm); kv(b, "kw", Torque.kw); kv(b, "sigmaNm", Torque.sigmaNm);

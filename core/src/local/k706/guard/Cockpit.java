@@ -146,7 +146,7 @@ final class Cockpit {
     private final Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG), sp = new Paint(Paint.ANTI_ALIAS_FLAG),
             tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG), big = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG),
             bmp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Path tmp = new Path(), warnPath = new Path(), clipPoly = new Path(), curve = new Path(), area = new Path();
+    private final Path tmp = new Path(), warnPath = new Path(), clipPoly = new Path();
     private final Path[] icons = new Path[ICON_SRC.length];
     private final Path videoPlay = new Path(), blades = new Path(), pointerPath = new Path(), blockPath = new Path(), tankBlock = new Path(), tankBlocks = new Path(), needle = new Path(),
             capsule = new Path(), porcelainBar = new Path();
@@ -157,8 +157,10 @@ final class Cockpit {
     private final android.graphics.Matrix mx = new android.graphics.Matrix();
     /** Nur die weichen Anteile (Licht bzw. Schatten); die scharfe Zeigerform wird pro Bild als Vektor gezeichnet. */
     private Bitmap pointerSprite; private float spriteCx, spriteCy;
-    /** Tankgrundspur normal / gedimmt (ungueltige Liter oder keine Gauge), Amethyst und Clubsport. */
+    /** Tankgrundspur normal / gedimmt (ungueltige Liter oder keine Gauge), Amethyst, Clubsport und Porzellan (Kapsel). */
     private int tankTrack, tankTrackDim;
+    /** Porzellan: Kapselrand normal / gedimmt. */
+    private int tankRim, tankRimDim;
     private final float[] px = new float[512], py = new float[512];
     private final boolean[] brk = new boolean[512];
     private final float[] fil = new float[14], blade = new float[8];
@@ -267,6 +269,8 @@ final class Cockpit {
             rf.set(1205, 388, 1225, 499); capsule.addRoundRect(rf, 10, 10, Path.Direction.CW);
             histFill = vertical(380, 94, col(0x60189D85), col(0x02189D85));
             tankFillShader = vertical(388, 112, col(0xFF29AA88), col(0xFF007A6F));
+            tankTrack = col(0xFFC6D8D1); tankTrackDim = dim(tankTrack);
+            tankRim = col(0xAAFFFFFF); tankRimDim = dim(tankRim);
             pointerSprite = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
             spriteCx = 32; spriteCy = 30;
             Canvas s = new Canvas(pointerSprite);
@@ -560,8 +564,6 @@ final class Cockpit {
         line(c, 992, 365, 1229, 365, 1.4f, col(0xFFB4C3BC));
         icon(c, I_TANK, 1005, 405, 30, cAcc, 1.85f);
         text(c, "Tank", 1031, 414, 24, cSub, true, LEFT, -.6f);
-        rect(c, 1205, 388, 20, 111, 10, col(0xFFC6D8D1), null);
-        rectStroke(c, 1205, 388, 20, 111, 10, col(0xAAFFFFFF), null, 1.5f);
         for (int i = 0; i <= 4; i++) line(c, 1205 - 9, 392 + i * 25.5f, 1205 - (i % 2 == 0 ? 22 : 16), 392 + i * 25.5f, 2, col(0xFF58736F), null, Paint.Cap.ROUND);
         text(c, "1", 1173, 398, 16, cSub, true, RIGHT, 0);
         text(c, "0", 1173, 499, 16, cSub, true, RIGHT, 0);
@@ -853,6 +855,10 @@ final class Cockpit {
             }
             default: {
                 numberUnit(c, s, 990, 488, 67, col, base(true), -2.6f, "L", 1081, 487, 30, 0, 1150);
+                // Kapsel als Grundspur: bei ungueltigen Litern bzw. ohne Gauge gedimmt, keine Fuellung
+                boolean on = frac >= 0;
+                rect(c, 1205, 388, 20, 111, 10, on ? tankTrack : tankTrackDim, null);
+                rectStroke(c, 1205, 388, 20, 111, 10, on ? tankRim : tankRimDim, null, 1.5f);
                 if (frac > 0) {
                     float h = 111 * frac, top = 388 + 111 * (1 - frac), r = Math.min(10, h / 2);
                     c.save(); c.clipPath(capsule);
@@ -870,17 +876,25 @@ final class Cockpit {
     private float histY() { return style == CockpitStyle.AMETHYST ? 375 : style == CockpitStyle.CLUBSPORT ? 390 : 380; }
     private float histH() { return style == CockpitStyle.PORZELLAN ? 94 : 88; }
 
-    /** Live: zeitbasierte Position, Abschnitte nur ueber echte Probenfolgen (Luecke > gapMax). */
+    /**
+     * Live: zeitbasierte Position, Abschnitte nur ueber echte Probenfolgen (Luecke > gapMax).
+     * v2.5.15: nowE kommt in ganzen Pixelschritten; solange Schritt und Proben gleich sind, werden die fertigen
+     * Pfade erneut gezeichnet statt pro Bild neu aufgebaut und neu tesselliert.
+     */
     void history(Canvas c, long nowE, long[] hT, float[] hV, int n, float gapMax, boolean fresh) {
         n = Math.min(n, px.length);
         if (n <= 0) return;
-        float x0 = histX(), w = histW(), y0 = histY(), h = histH();
-        for (int q = 0; q < n; q++) {
-            px[q] = x0 + w * (1f - (nowE - hT[q]) / 30000f);
-            py[q] = y0 + h * (1f - Math.max(0f, Math.min(1f, hV[q] / 7000f)));
-            brk[q] = q + 1 < n && hT[q + 1] - hT[q] > gapMax;
+        if (!hcValid || nowE != hcNow || n != hcN || hT[0] != hcFirst || hT[n - 1] != hcLast || gapMax != hcGap) {
+            float x0 = histX(), w = histW(), y0 = histY(), h = histH();
+            for (int q = 0; q < n; q++) {
+                px[q] = x0 + w * (1f - (nowE - hT[q]) / 30000f);
+                py[q] = y0 + h * (1f - Math.max(0f, Math.min(1f, hV[q] / 7000f)));
+                brk[q] = q + 1 < n && hT[q + 1] - hT[q] > gapMax;
+            }
+            buildHistory(n, true);
+            hcValid = true; hcNow = nowE; hcN = n; hcFirst = hT[0]; hcLast = hT[n - 1]; hcGap = gapMax;
         }
-        drawHistory(c, n, fresh, true);
+        paintHistory(c, n, fresh);
     }
 
     private static final float[] SAMPLES = {1720, 1760, 1830, 1920, 2020, 2250, 2560, 2750, 2890, 3020, 3200, 3440, 3630, 3710, 3490, 2550, 2410, 2450,
@@ -892,21 +906,33 @@ final class Cockpit {
         int n = SAMPLES.length;
         float x0 = histX(), w = histW(), y0 = histY(), h = histH();
         for (int q = 0; q < n; q++) { px[q] = x0 + w * q / (n - 1f); py[q] = y0 + h * (1 - (SAMPLES[q] - 1400) / 2700f); brk[q] = false; }
-        drawHistory(c, n, true, false);
+        hcValid = false;
+        buildHistory(n, false);
+        paintHistory(c, n, true);
     }
 
-    private void drawHistory(Canvas c, int n, boolean fresh, boolean limitCtl) {
-        float x0 = histX(), w = histW(), y0 = histY(), h = histH();
+    // v2.5.15: Verlaufs-Cache (Schluessel + Segmentpfade; Pool waechst nur bei mehr Luecken als je zuvor)
+    private boolean hcValid; private long hcNow, hcFirst, hcLast; private int hcN, hcSeg; private float hcGap;
+    private Path[] hcCurve = new Path[4], hcArea = new Path[4];
+    private int[] hcDot = new int[4];
+
+    private void buildHistory(int n, boolean limitCtl) {
+        float y0 = histY(), h = histH();
         boolean linear = style == CockpitStyle.CLUBSPORT;
-        float lw = style == CockpitStyle.PORZELLAN ? 4.5f : 3.8f;
-        c.save();
-        c.clipRect(x0 - lw / 2, y0 - 12, x0 + w + 1, y0 + h + 1);
+        hcSeg = 0;
         int i = 0;
         while (i < n) {
             int j = i;
             while (j + 1 < n && !brk[j]) j++;
+            if (hcSeg == hcCurve.length) {
+                hcCurve = java.util.Arrays.copyOf(hcCurve, hcSeg * 2); hcArea = java.util.Arrays.copyOf(hcArea, hcSeg * 2);
+                hcDot = java.util.Arrays.copyOf(hcDot, hcSeg * 2);
+            }
+            int k = hcSeg++;
             if (j > i) {
-                curve.reset(); area.reset();
+                if (hcCurve[k] == null) { hcCurve[k] = new Path(); hcArea[k] = new Path(); }
+                Path curve = hcCurve[k], area = hcArea[k];
+                curve.rewind(); area.rewind();
                 curve.moveTo(px[i], py[i]); area.moveTo(px[i], y0 + h); area.lineTo(px[i], py[i]);
                 for (int q = i + 1; q <= j; q++) {
                     if (linear) { curve.lineTo(px[q], py[q]); area.lineTo(px[q], py[q]); continue; }
@@ -919,12 +945,23 @@ final class Cockpit {
                     area.cubicTo(c1x, c1y, c2x, c2y, px[q], py[q]);
                 }
                 area.lineTo(px[j], y0 + h); area.close();
-                fill(c, area, 0, histFill);
-                stroke(c, curve, cAcc, histStroke, lw, Paint.Cap.ROUND);
-            } else {
-                dot(c, px[i], py[i], 1.75f, cAcc);
-            }
+                hcDot[k] = -1;
+            } else hcDot[k] = i;
             i = j + 1;
+        }
+    }
+
+    private void paintHistory(Canvas c, int n, boolean fresh) {
+        float x0 = histX(), w = histW(), y0 = histY(), h = histH();
+        boolean linear = style == CockpitStyle.CLUBSPORT;
+        float lw = style == CockpitStyle.PORZELLAN ? 4.5f : 3.8f;
+        c.save();
+        c.clipRect(x0 - lw / 2, y0 - 12, x0 + w + 1, y0 + h + 1);
+        for (int k = 0; k < hcSeg; k++) {
+            if (hcDot[k] < 0) {
+                fill(c, hcArea[k], 0, histFill);
+                stroke(c, hcCurve[k], cAcc, histStroke, lw, Paint.Cap.ROUND);
+            } else dot(c, px[hcDot[k]], py[hcDot[k]], 1.75f, cAcc);
         }
         c.restore();
         if (!fresh) return;

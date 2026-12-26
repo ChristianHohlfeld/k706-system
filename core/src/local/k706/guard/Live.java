@@ -102,6 +102,17 @@ final class Live {
             return extrap || corr;
         }
 
+        /**
+         * v2.5.15: Betrag der sichtbaren Aenderungsrate (Einheiten je ms) zum Zeitpunkt now – Steigung waehrend der
+         * Extrapolation plus abklingende Korrektur. Fuer den bewegungsabhaengigen Bildtakt (FramePacer).
+         */
+        synchronized float rate(long now) {
+            if (lastT == 0 || now - lastT > Car.SHOW_1HZ) return 0;
+            float r = now - lastT < horizon() ? Math.abs(slope) : 0;
+            if (offset != 0) r += Math.abs(decayed(now)) / tau;
+            return r;
+        }
+
         synchronized float slopePerS() { return slope * 1000f; }
         synchronized float periodMs() { return period; }
     }

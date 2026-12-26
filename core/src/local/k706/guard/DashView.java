@@ -41,6 +41,8 @@ public class DashView extends View {
     private final Painter p;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean shown, sysBarPersistent;
+    /** v2.5.15: genau EIN ausstehender verzoegerter Neuzeichenauftrag (vorher stapelten sich postInvalidateDelayed-Ketten). */
+    private final Runnable tick = () -> { if (shown) invalidate(); };
     private int sysTop;
     // Messwerte Renderzeit / Frameabstand (Abnahme Punkt 7)
     private final long[] workNs = new long[600], gapNs = new long[600];
@@ -71,7 +73,7 @@ public class DashView extends View {
         invalidate();
     }
 
-    void onHidden() { shown = false; p.release(false); p.clearFade(); }
+    void onHidden() { shown = false; ui.removeCallbacks(tick); p.release(false); p.clearFade(); }
 
     void setSystemBarPersistent(boolean b) {
         if (b == sysBarPersistent) return;
@@ -92,9 +94,10 @@ public class DashView extends View {
         long t1 = System.nanoTime();
         stat(t1 - t0, next == 0 && lastDrawNs != 0 ? t0 - lastDrawNs : -1);
         lastDrawNs = next == 0 ? t0 : 0;
+        ui.removeCallbacks(tick);
         if (!shown) return;                      // ausgeblendet: keine Render-Schleife
         if (next == 0) postInvalidateOnAnimation();
-        else postInvalidateDelayed(next);
+        else ui.postDelayed(tick, next);
     }
 
     private void stat(long work, long gap) {
@@ -227,7 +230,7 @@ public class DashView extends View {
         private Pal shaderFor;
 
         // Drehzahlband
-        private final Path band = new Path(), hist = new Path(), histArea = new Path();
+        private final Path band = new Path();
         private final RectF r = new RectF();
         private final long[] hT = new long[512];
         private final float[] hV = new float[512];
@@ -429,7 +432,6 @@ public class DashView extends View {
             t = style == CockpitStyle.CUSTOM
                     ? (forced != null ? forced : derive(base, prefs.getInt("accent", 0), prefs.getInt("surface", 0), prefs.getInt("accent_custom", DEFAULT_CUSTOM)))
                     : PRESET[style][base.night ? 1 : 0];
-            c.drawColor(t.bg);
             boolean headless = sysTop > 0;
             // Wechsel von Seite, Inset oder Helligkeit waehrend einer Geste: Druck verwerfen, keine Aktion aus alter Geometrie
             int gk = mode * 4 + (headless ? 2 : 0) + (t.night ? 1 : 0);
@@ -443,6 +445,14 @@ public class DashView extends View {
             float availH = h - sysTop, logH = 720 - ly0;
             k = Math.min(w / 1280f, availH / logH);
             ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
+            // v2.5.15: Grundfarbe nur, wenn der opake Vollbild-Layer die Flaeche nicht ohnehin deckt (spart eine
+            // komplette Vollbild-Fuellung je Bild). Ohne Layer, mit Systemleiste oder Randstreifen wie bisher.
+            boolean covered = animate && mode == HOME && !headless && ox <= 0.5f && oy <= 0.5f
+                    && ox + 1280 * k >= w - 0.5f && oy + 720 * k >= h - 0.5f
+                    && (style == CockpitStyle.CUSTOM ? staticLayer != null && layerPal == t
+                        : psStatic != null && psKey == presetKey(style, t.night));
+            if (!covered) c.drawColor(t.bg);
+            paceMoving = false; pacePx = 0; paceSteps = 0;
             c.save();
             c.translate(ox, oy);
             c.scale(k, k);
@@ -468,7 +478,7 @@ public class DashView extends View {
                 anim |= load(c, now, animate);
                 boolean histLive = history(c);
                 // Verlauf: 364 px / 30 s -> genau 1 px je 82 ms; gleichmaessig ohne Dauer-60-fps
-                if (histLive) next = Math.min(next, HIST_STEP_MS - SystemClock.uptimeMillis() % HIST_STEP_MS + 1);
+                if (histLive) next = Math.min(next, HIST_STEP_MS - SystemClock.elapsedRealtime() % HIST_STEP_MS + 1);
                 anim |= right(c, now, animate);
                 anim |= tiles(c, now);
             } else {
@@ -482,7 +492,29 @@ public class DashView extends View {
                 anim |= pressed >= 0;
             }
             c.restore();
-            return anim && animate ? 0 : next;
+            if (anim && animate) return 0;
+            // v2.5.15: Messwert-Bewegung (Live-Interpolation, Last, Schwappen) im bewegungsabhaengigen Takt
+            if (paceMoving && animate) next = Math.min(next, FramePacer.delay(pacePx, paceSteps));
+            return next;
+        }
+
+        /** v2.5.15: Bewegung dieses Bildes fuer den Bildtakt (siehe FramePacer). */
+        private boolean paceMoving;
+        private float pacePx, paceSteps;
+        /** Groesste Bandbewegung je km/h (Eigen 6,5 px, Designs bis ~7 px); Drehzahlzahl springt in 10er-Stufen. */
+        static final float PX_PER_KMH = 7f, RPM_STEP = 10f;
+
+        private void pace(float pxPerMs, float stepsPerMs) {
+            paceMoving = true;
+            if (pxPerMs > pacePx) pacePx = pxPerMs;
+            if (stepsPerMs > paceSteps) paceSteps = stepsPerMs;
+        }
+
+        /** Live-Signal: bewegt es sich, mit seiner sichtbaren Rate takten (statt pauschal 60 Bilder/s). */
+        private void paceLive(Live.Track tr, long nowE, float pxPerUnit, float stepsPerUnit) {
+            if (!tr.moving(nowE)) return;
+            float r = tr.rate(nowE);
+            pace(r * pxPerUnit, r * stepsPerUnit);
         }
 
         // ------------------------------------------------------------------ Kopfzeile
@@ -503,24 +535,42 @@ public class DashView extends View {
             int vc = v > 0 && (v < 11.8f || v > 15.0f) ? t.hint : t.text;
             battery(c, 920, 42, vc);
             txt.setTextSize(25); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(v > 0 ? vc : t.text2);
-            c.drawText(v > 0 ? fmt1(v) + " V" : "— V", 1021, 51, txt);
+            c.drawText(v > 0 ? voltText(v) : "— V", 1021, 51, txt);
             // WLAN / VPN / GNSS / Modus
-            String g = GuardService.status();
-            boolean paused = g.startsWith("Pause");
-            boolean wifiOk = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot");
-            boolean vpnOk = g.contains("Tailscale: an");
+            parseStatus();
             boolean gnssOk = Car.fixFresh(5_000);
-            wifi(c, 1057, 42, wifiOk || paused ? t.text : t.track);
-            lock(c, 1110, 42, vpnOk ? t.text : t.track);
+            wifi(c, 1057, 42, stWifi || stPaused ? t.text : t.track);
+            lock(c, 1110, 42, stVpn ? t.text : t.track);
             gnss(c, 1164, 42, gnssOk ? t.text : t.track);
             modeIcon(c, 1216, 42, t.text);
             hit(880, 0, 1280, 80, () -> mode = mode == SETTINGS ? HOME : SETTINGS);
             return anim;
         }
 
+        // v2.5.15: Waechterstatus nur bei neuem Text auswerten (vorher drei String-Suchen je Bild)
+        private String stFor; private boolean stPaused, stWifi, stVpn;
+        private void parseStatus() {
+            String g = GuardService.status();
+            if (g == stFor) return;
+            stFor = g;
+            stPaused = g.startsWith("Pause");
+            stWifi = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot");
+            stVpn = g.contains("Tailscale: an");
+        }
+
+        // v2.5.15: Texte nur bei Wertaenderung formatieren (String.format je Bild erzeugte Formatter-Muell)
+        private int voltKey = Integer.MIN_VALUE, rpmKey = Integer.MIN_VALUE, tempKey = Integer.MIN_VALUE, fuelKey = Integer.MIN_VALUE;
+        private String voltStr = "", rpmStr = "", tempStr = "", fuelStr = "";
+        private String voltText(float v) {
+            int key = Math.round(v * 10);
+            if (key != voltKey) { voltKey = key; voltStr = fmt1(key / 10f) + " V"; }
+            return voltStr;
+        }
+
         /** Gemeinsamer Platz [464, 14, 816, 70): kritisch > Update-Hinweis > Hinweis > Bonus (Drehmoment / GPS-Kurs). */
         private boolean slot(Canvas c, long now) {
-            List<String> crit = new ArrayList<>(), hint = new ArrayList<>();
+            List<String> crit = slotCrit, hint = slotHint;      // v2.5.15: wiederverwendet statt 2 Listen je Bild
+            crit.clear(); hint.clear();
             if (Car.g3() && Car.oilWarn) crit.add("Öldruck");
             if (Car.g3() && Car.battWarn) crit.add("Ladekontrolle");
             if (Car.mcuReverse == 1) hint.add("Rückwärtsgang");
@@ -538,6 +588,8 @@ public class DashView extends View {
             bonus(c);
             return fading;
         }
+
+        private final List<String> slotCrit = new ArrayList<>(4), slotHint = new ArrayList<>(8);
 
         // ------------------------------------------------------------------ VW-Emblem (Astra, Neugestaltung v2.5.12)
         // VwEmblem: flaches Abzeichen 48 x 48 um (640, 42), Nacht #F6F8F9 @80 %, Tag #142025 @70 %; immer monochrom,
@@ -626,8 +678,10 @@ public class DashView extends View {
                 staticLayer = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
                 accentLayer = Bitmap.createBitmap(1280, 320, Bitmap.Config.ARGB_8888);
             }
+            staticLayer.setHasAlpha(true);
             staticLayer.eraseColor(t.bg);
             drawStatic(new Canvas(staticLayer));
+            staticLayer.setHasAlpha((t.bg >>> 24) != 0xFF);   // v2.5.15: opak -> ohne Mischen zeichnen
             accentLayer.eraseColor(0);
             Canvas a = new Canvas(accentLayer);
             fill.setColor(t.accent);
@@ -734,6 +788,7 @@ public class DashView extends View {
                     final Bitmap s = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
                     final Bitmap a = Bitmap.createBitmap(1280, 320, Bitmap.Config.ARGB_8888);
                     b.drawStatic(new Canvas(s));
+                    s.setHasAlpha(false);        // v2.5.15: voll deckend -> GPU zeichnet ohne Mischen (kein Lesen des Ziels)
                     b.drawAccent(new Canvas(a));
                     Cockpit.Fonts.UI.post(() -> {
                         if (gen != psBuild) return;          // veraltet (Design, Licht oder Schrift inzwischen anders)
@@ -775,7 +830,7 @@ public class DashView extends View {
             float lv = animate ? Live.rpm.at(nowE) : Car.rpm;
             if (Float.isNaN(lv)) lv = Car.rpm;
             rpmVis = rpmValid ? lv : -1;
-            anim |= rpmValid && animate && Live.rpm.moving(nowE);
+            if (rpmValid && animate) paceLive(Live.rpm, nowE, 0, 1f / RPM_STEP);
             rpmHyst = rpmValid ? hyst(rpmHyst, rpmVis, 10f, 6f) : Integer.MIN_VALUE;
             // Tempo: Animation rein visuell; Warnung ausschliesslich aus fr
             float sp = Car.displaySpeed();
@@ -783,7 +838,7 @@ public class DashView extends View {
             boolean spValid = sp >= 0;
             if (spValid && !gps && animate) {
                 float lsp = Live.speed.at(nowE);
-                if (!Float.isNaN(lsp)) { sp = lsp; anim |= Live.speed.moving(nowE); }
+                if (!Float.isNaN(lsp)) { sp = lsp; paceLive(Live.speed, nowE, PX_PER_KMH, 1f); }
             }
             spHyst = spValid ? hyst(spHyst, sp, 1f, 0.3f) : Integer.MIN_VALUE;
             int v = spHyst; float bandSp = sp;
@@ -800,9 +855,10 @@ public class DashView extends View {
             ck.rpm(c, rpmValid, rpmHyst);
             int n = histCopy(nowE);
             if (n > 0) {
-                ck.history(c, nowE, hT, hV, n, gapMaxCached, nowE - hT[n - 1] <= Car.SHOW_1HZ);
+                // v2.5.15: Zeitachse in ganzen Pixelschritten (Cockpit baut die Pfade nur bei neuem Schritt neu auf)
                 long step = Math.round(30000.0 / ck.histW());
-                presetNext = Math.min(presetNext, step - SystemClock.uptimeMillis() % step + 1);
+                ck.history(c, nowE - nowE % step, hT, hV, n, gapMaxCached, nowE - hT[n - 1] <= Car.SHOW_1HZ);
+                presetNext = Math.min(presetNext, step - nowE % step + 1);
             }
             // Mitte: Last
             anim |= loadStep(now, animate);
@@ -826,10 +882,8 @@ public class DashView extends View {
             if (min != clockMin) { clockText = clock.format(new Date()); clockMin = min; }
             ck.clock(c, clockText);
             boolean anim = slot(c, now);                  // Meldungen > Update > Hinweise > Logo/Kurs (Bestand)
-            String g = GuardService.status();
-            boolean paused = g.startsWith("Pause");
-            boolean wifiOk = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot");
-            ck.status(c, Car.displayVolt(), t.hint, wifiOk || paused, g.contains("Tailscale: an"), Car.fixFresh(5_000));
+            parseStatus();
+            ck.status(c, Car.displayVolt(), t.hint, stWifi || stPaused, stVpn, Car.fixFresh(5_000));
             hit(880, 0, 1280, 80, () -> mode = mode == SETTINGS ? HOME : SETTINGS);
             return anim;
         }
@@ -855,10 +909,11 @@ public class DashView extends View {
         private int histCopy(long nowE) {
             int n = Car.rpmLog.copy(nowE - 31_500, hT, hV);
             long lastT = n == 0 ? -1 : hT[n - 1];
-            if (lastT != gapStatsFor) {
+            // v2.5.15: Abstandsstatistik (Sortierung ~300 Werte) hoechstens einmal je Sekunde statt je Probe
+            if (lastT != gapStatsFor && (nowE - gapStatsAt >= 1000 || gapStatsAt == 0 || n < 2)) {
                 float[] st = Car.rpmLog.stats(30_000);
                 gapMaxCached = Math.max(1500f, st == null ? 1500f : st[1] * 1.5f);
-                gapStatsFor = lastT;
+                gapStatsFor = lastT; gapStatsAt = nowE;
             }
             return n;
         }
@@ -882,13 +937,14 @@ public class DashView extends View {
             float lv = animate ? Live.rpm.at(nowE) : Car.rpm;
             if (Float.isNaN(lv)) lv = Car.rpm;
             rpmVis = valid ? lv : -1;
-            boolean anim = valid && animate && Live.rpm.moving(nowE);
+            boolean anim = false;
+            if (valid && animate) paceLive(Live.rpm, nowE, 0, 1f / RPM_STEP);
             // Band oben = Geschwindigkeit (v2.5.3), gleiche Interpolation wie die Tempozahl
             float sp = Car.displaySpeed();
             boolean spValid = sp >= 0;
             if (spValid && !Car.displaySpeedGps() && animate) {
                 float lsp = Live.speed.at(nowE);
-                if (!Float.isNaN(lsp)) { sp = lsp; anim |= Live.speed.moving(nowE); }
+                if (!Float.isNaN(lsp)) { sp = lsp; paceLive(Live.speed, nowE, PX_PER_KMH, 1f); }
             }
             float tv = spValid ? unit(sp) : 0;
             if (spValid) {
@@ -916,7 +972,8 @@ public class DashView extends View {
             big.setTypeface(regular); big.setTextSize(80); big.setLetterSpacing(-2f / 80f);
             big.setTextAlign(Paint.Align.RIGHT); big.setColor(valid ? t.text : t.text2);
             rpmHyst = valid ? hyst(rpmHyst, rpmVis, 10f, 6f) : Integer.MIN_VALUE;
-            c.drawText(valid ? fmtInt(rpmHyst) : "—", RPM_X, RPM_Y, big);
+            if (valid && rpmHyst != rpmKey) { rpmKey = rpmHyst; rpmStr = fmtInt(rpmHyst); }
+            c.drawText(valid ? rpmStr : "—", RPM_X, RPM_Y, big);
             big.setLetterSpacing(0);
             return anim;
         }
@@ -926,10 +983,9 @@ public class DashView extends View {
             float sp = Car.displaySpeed();
             boolean gps = Car.displaySpeedGps();
             long nowE = SystemClock.elapsedRealtime();
-            boolean speedAnim = false;
             if (sp >= 0 && !gps && animate) {
                 float lv = Live.speed.at(nowE);      // nur Animation, nie Grundlage der Warnung
-                if (!Float.isNaN(lv)) { sp = lv; speedAnim = Live.speed.moving(nowE); }
+                if (!Float.isNaN(lv)) { sp = lv; paceLive(Live.speed, nowE, PX_PER_KMH, 1f); }
             }
             spHyst = sp < 0 ? Integer.MIN_VALUE : hyst(spHyst, sp, 1f, 0.3f);
             int v = spHyst;
@@ -952,7 +1008,7 @@ public class DashView extends View {
                 spShown = v; spText = s; spChange = now;
             }
             float e = 1f;                       // v2.5.1: sofort, ohne Aufhellung (Wert laeuft bereits weich)
-            boolean anim = speedAnim;
+            boolean anim = false;
             int warn = overColor();
             boolean strong = overStrong();
             // dezent (Standard): Tempozahl bleibt in Textfarbe; Hinweis nur ueber Band, Strich, feinen Ring und "+N"
@@ -966,9 +1022,9 @@ public class DashView extends View {
                 c.restore();
             }
             big.setTypeface(bold); big.setTextSize(198); big.setLetterSpacing(-6f / 198f); big.setTextAlign(Paint.Align.LEFT);
-            float[] wds = new float[s.length()];
+            if (s.length() > wds.length) wds = new float[s.length()];
             big.getTextWidths(s, wds);
-            float tw = 0; for (float x : wds) tw += x;
+            float tw = 0; for (int i = 0; i < s.length(); i++) tw += wds[i];
             float x = SPX - tw / 2;
             for (int i = 0; i < s.length(); i++) {
                 big.setColor(numColor);
@@ -987,6 +1043,8 @@ public class DashView extends View {
             if (showSign) sign(c, L, fr.excess, warn, strong, !over && ls.signHeld, ls.zone);
             return anim;
         }
+
+        private float[] wds = new float[8];
 
         private void sign(Canvas c, int L, int overBy, int warn, boolean strong, boolean held, boolean zone) {
             if (overBy > 0) {   // Ueberschreitung: Warnring um das Schild (statisch, kein Blinken; dezent = fein)
@@ -1008,59 +1066,76 @@ public class DashView extends View {
         }
 
         static final long HIST_STEP_MS = 82;
-        private long gapStatsFor = -1; private float gapMaxCached = 1500f;
+        private long gapStatsFor = -1, gapStatsAt; private float gapMaxCached = 1500f;
         private long clockMin = -1; private String clockText = "";
 
         // ------------------------------------------------------------------ 30-s-Verlauf
         /** @return true, solange echte Proben im Fenster liegen (Zeitachse wandert). */
         private boolean history(Canvas c) {
             long nowE = SystemClock.elapsedRealtime();
-            int n = Car.rpmLog.copy(nowE - 31_500, hT, hV);
-            long lastT = n == 0 ? -1 : hT[n - 1];
-            if (lastT != gapStatsFor) {              // Abstandsstatistik nur je neuer Probe, nicht je Bild
-                float[] st = Car.rpmLog.stats(30_000);
-                gapMaxCached = Math.max(1500f, st == null ? 1500f : st[1] * 1.5f);
-                gapStatsFor = lastT;
-            }
-            float gapMax = gapMaxCached;
+            int n = histCopy(nowE);
             if (n == 0) return false;
             if (shaderFor != t) {
                 histFill.setShader(new LinearGradient(0, HY0 - HH, 0, HY0, t.histTop, t.histBot, Shader.TileMode.CLAMP));
                 shaderFor = t;
             }
+            // v2.5.15: Zeitachse in ganzen Pixelschritten (1 px = 82 ms, wie der Neuzeichentakt). Die Pfade werden nur
+            // neu aufgebaut, wenn sich Schritt oder Probenmenge aendern; sonst zeichnen dieselben Path-Objekte erneut
+            // (keine Neu-Tessellierung, die GPU-Pfadmasken bleiben gueltig).
+            long q = nowE - nowE % HIST_STEP_MS;
+            float gapMax = gapMaxCached;
+            if (q != hcNow || n != hcN || hT[0] != hcFirst || hT[n - 1] != hcLast || gapMax != hcGap) {
+                hcNow = q; hcN = n; hcFirst = hT[0]; hcLast = hT[n - 1]; hcGap = gapMax;
+                hcSeg = 0;
+                int i = 0;
+                while (i < n) {
+                    int j = i;
+                    while (j + 1 < n && hT[j + 1] - hT[j] <= gapMax) j++;
+                    if (hcSeg == hcLine.length) {
+                        hcLine = Arrays.copyOf(hcLine, hcSeg * 2); hcArea = Arrays.copyOf(hcArea, hcSeg * 2);
+                        hcDot = Arrays.copyOf(hcDot, hcSeg * 4);
+                    }
+                    int k = hcSeg++;
+                    if (j > i) {
+                        if (hcLine[k] == null) { hcLine[k] = new Path(); hcArea[k] = new Path(); }
+                        Path hist = hcLine[k], histArea = hcArea[k];
+                        hist.rewind(); histArea.rewind();
+                        for (int r = i; r <= j; r++) {
+                            float x = hx(q - hT[r]), y = hy(hV[r]);
+                            if (r == i) { hist.moveTo(x, y); histArea.moveTo(x, HY0); histArea.lineTo(x, y); }
+                            else { hist.lineTo(x, y); histArea.lineTo(x, y); }
+                        }
+                        histArea.lineTo(hx(q - hT[j]), HY0); histArea.close();
+                        hcDot[2 * k] = Float.NaN;
+                    } else {
+                        hcDot[2 * k] = hx(q - hT[i]); hcDot[2 * k + 1] = hy(hV[i]);
+                    }
+                    i = j + 1;
+                }
+            }
             c.save();
             c.clipRect(HX0, HY0 - HH - 12, HX1 + 1, HY0 + 1);
             stroke.setColor(t.accent); stroke.setStrokeWidth(3.5f);
-            int i = 0;
-            while (i < n) {
-                int j = i;
-                while (j + 1 < n && hT[j + 1] - hT[j] <= gapMax) j++;
-                hist.reset(); histArea.reset();
-                for (int q = i; q <= j; q++) {
-                    float x = hx(nowE - hT[q]), y = hy(hV[q]);
-                    if (q == i) { hist.moveTo(x, y); histArea.moveTo(x, HY0); histArea.lineTo(x, y); }
-                    else { hist.lineTo(x, y); histArea.lineTo(x, y); }
-                }
-                if (j > i) {
-                    histArea.lineTo(hx(nowE - hT[j]), HY0); histArea.close();
-                    c.drawPath(histArea, histFill);
-                    c.drawPath(hist, stroke);
-                } else {
-                    fill.setColor(t.accent);
-                    c.drawCircle(hx(nowE - hT[i]), hy(hV[i]), 1.75f, fill);
-                }
-                i = j + 1;
+            fill.setColor(t.accent);
+            for (int k = 0; k < hcSeg; k++) {
+                if (Float.isNaN(hcDot[2 * k])) { c.drawPath(hcArea[k], histFill); c.drawPath(hcLine[k], stroke); }
+                else c.drawCircle(hcDot[2 * k], hcDot[2 * k + 1], 1.75f, fill);
             }
             c.restore();
             // letzter frischer Punkt mit Freistellung
             long age = nowE - hT[n - 1];
             if (age <= Car.SHOW_1HZ) {
-                float x = hx(age), y = hy(hV[n - 1]);
+                float x = hx(q - hT[n - 1]), y = hy(hV[n - 1]);
                 fill.setColor(t.bg); c.drawCircle(x, y, 8, fill);
                 fill.setColor(t.accent); c.drawCircle(x, y, 5.5f, fill);
             }
             return true;
         }
+
+        // v2.5.15: Verlaufs-Cache (Eigen): Schluessel und Segmentpfade
+        private long hcNow = Long.MIN_VALUE, hcFirst, hcLast; private int hcN = -1, hcSeg; private float hcGap = -1;
+        private Path[] hcLine = new Path[4], hcArea = new Path[4];
+        private float[] hcDot = new float[8];
 
         private static float hx(long ageMs) { return HX1 - (HX1 - HX0) * ageMs / 30000f; }
         private static float hy(float rpm) { return HY0 - HH * Math.max(0f, Math.min(1f, rpm / 7000f)); }
@@ -1114,8 +1189,13 @@ public class DashView extends View {
             tqT = now;
             float u = 1f - (float) Math.exp(-dt / 0.22f);   // v2.5.5: ruhiger (vorher 90 ms)
             tqVis += (tgt - tqVis) * u; kwVis += (tgtKw - kwVis) * u;
-            boolean anim = animate && (Math.abs(tgt - tqVis) > 0.4f || Math.abs(tgtKw - kwVis) > 0.2f);
+            float dNm = Math.abs(tgt - tqVis), dKw = Math.abs(tgtKw - kwVis);
             if (ok && Torque.nm > maxTq) maxTq = Torque.nm;
+            // v2.5.15: Nachfuehrung (tau 220 ms) im bewegungsabhaengigen Takt statt pauschal am Displaytakt.
+            // Rate = Restabstand / tau; Balken <= 190 px auf maxTq (Schub 54 px auf 80 Nm), Zahlen in 1er-Stufen.
+            if (animate && (dNm > 0.4f || dKw > 0.2f))
+                pace(dNm / 220f * Math.max(190f / Math.max(1f, maxTq), 0.7f), Math.max(dNm, dKw) / 220f);
+            boolean anim = false;
             // Zahlen in festen Spalten (rechtsbuendig), damit nichts springt
             nmHyst = ok ? hyst(nmHyst, tqVis, 1f, 3f) : Integer.MIN_VALUE;
             kwHyst = ok ? hyst(kwHyst, kwVis, 1f, 0.8f) : Integer.MIN_VALUE;
@@ -1129,12 +1209,14 @@ public class DashView extends View {
             big.setTypeface(regular); big.setTextSize(57); big.setLetterSpacing(-1f / 57f); big.setTextAlign(Paint.Align.LEFT);
             boolean tOk = g2 && !Float.isNaN(Car.outTemp) && Car.outTemp > -60 && Car.outTemp < 80;
             big.setColor(tOk ? t.text : t.text2);
-            c.drawText(tOk ? fmt1(Car.outTemp).replace('-', '−') + " °C" : "— °C", 1000, 325, big);
+            if (tOk) { int key = Math.round(Car.outTemp * 10); if (key != tempKey) { tempKey = key; tempStr = fmt1(key / 10f).replace('-', '−') + " °C"; } }
+            c.drawText(tOk ? tempStr : "— °C", 1000, 325, big);
             big.setLetterSpacing(0);
             float fuel = g2 && Car.fuel >= 0 && Car.fuel < 120 ? Car.fuel : -1;
             // Literwert klein neben "Tank" (die Hauptanzeige ist die Fluessigkeit)
             txt.setTypeface(regular); txt.setTextSize(23); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(fuel >= 0 ? t.text : t.text2);
-            c.drawText(fuel >= 0 ? Math.round(fuel) + " L" : "— L", 1228, 405, txt);
+            if (fuel >= 0 && Math.round(fuel) != fuelKey) { fuelKey = Math.round(fuel); fuelStr = fuelKey + " L"; }
+            c.drawText(fuel >= 0 ? fuelStr : "— L", 1228, 405, txt);
             float cap = tankCapacity();
             float frac = tankStep(fuel, cap, now, animate);
             boolean anim = tankMoving;
@@ -1173,7 +1255,8 @@ public class DashView extends View {
         private Shader liquidShader; private Pal liquidFor;
 
         private boolean tank(Canvas c, float frac, long now, boolean animate) {
-            float dt = slLastT == 0 || !animate ? 0 : Math.min(0.05f, (now - slLastT) / 1000f);
+            // v2.5.15: bis 70 ms je Schritt (bewegungsabhaengiger Takt zeichnet ruhige Phasen mit bis zu 58 ms Abstand)
+            float dt = slLastT == 0 || !animate ? 0 : Math.min(0.07f, (now - slLastT) / 1000f);
             slLastT = now;
             long nowE = SystemClock.elapsedRealtime();
             float aLong = 0;
@@ -1199,6 +1282,9 @@ public class DashView extends View {
                 slPhase += dt * w2;
                 moving = Math.abs(slThetaV) > 0.002f || Math.abs(slTheta - target) > 0.002f
                         || Math.abs(slWave) > 0.15f || Math.abs(slWaveV) > 0.3f;
+                // sichtbare Geschwindigkeit an der Behaelterkante (halbe Breite ~111 px) fuer den Bildtakt
+                if (moving && animate) pace((Math.abs(slThetaV) + Math.abs(slTheta - target) * w1) * 0.111f
+                        + (Math.abs(slWaveV) + Math.abs(slWave) * w2) / 1000f, 0);
             } else { slLastAcc = aLong; slLastLat = aLat; }
             // Behaelter
             float r = 14;
@@ -1235,7 +1321,7 @@ public class DashView extends View {
             }
             stroke.setColor(t.track); stroke.setStrokeWidth(2);
             c.drawRoundRect(TK_L + 1, TK_T + 1, TK_R - 1, TK_B - 1, r - 1, r - 1, stroke);
-            return moving && animate;
+            return false;                 // v2.5.15: Bewegung laeuft ueber pace()
         }
         private final RectF r2 = new RectF();
         private final Path clipPath = new Path();

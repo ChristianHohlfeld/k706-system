@@ -75,7 +75,12 @@ final class EngineSound {
         state = "läuft";
         try {
             int filled = 0;
-            while (enabled(c) && !busy(c)) {
+            long checked = 0;
+            while (true) {
+                // v2.5.15: Schalter/Telefonat/Zuendung hoechstens einmal je Sekunde pruefen (vorher Settings- und
+                // AudioManager-Abfrage bei jedem Lesevorgang, also mehrmals je FFT-Fenster)
+                long now = SystemClock.elapsedRealtime();
+                if (now - checked >= 1000) { if (!enabled(c) || busy(c)) break; checked = now; }
                 int r = rec.read(buf, filled, N - filled);
                 if (r <= 0) { state = "Mikrofon liefert nichts"; break; }
                 filled += r;
@@ -124,7 +129,22 @@ final class EngineSound {
     private static float median(float[] p, int c, float[] tmp) {
         int a = Math.max(1, c - 50), b = Math.min(p.length - 1, c + 50), n = b - a;
         System.arraycopy(p, a, tmp, 0, n);
-        java.util.Arrays.sort(tmp, 0, n);
-        return tmp[n / 2];
+        return select(tmp, n, n / 2);       // v2.5.15: Auswahl statt Vollsortierung (gleiches Ergebnis, ~3x weniger Arbeit)
+    }
+
+    /** k-kleinstes Element von a[0..n) (Hoare-Auswahl, veraendert a). Entspricht sort(a, 0, n)[k]. */
+    static float select(float[] a, int n, int k) {
+        int lo = 0, hi = n - 1;
+        while (lo < hi) {
+            float pv = a[(lo + hi) >>> 1];
+            int i = lo, j = hi;
+            while (i <= j) {
+                while (a[i] < pv) i++;
+                while (a[j] > pv) j--;
+                if (i <= j) { float t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; }
+            }
+            if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k];
+        }
+        return a[k];
     }
 }

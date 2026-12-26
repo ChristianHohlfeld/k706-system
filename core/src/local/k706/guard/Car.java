@@ -32,8 +32,27 @@ final class Car {
     static volatile boolean acPower, acAc, acAuto, acRecirc, acDual, acDefrost, acRearDefrost;
     static volatile String acLeft = "", acRight = "", canVersion = "";
     static volatile int acFan = -1, swcKey = -1;
-    /** Typ[/Sub] -> "Laenge:Rohdaten" des zuletzt empfangenen Frames. */
-    static final java.util.TreeMap<String, String> seen = new java.util.TreeMap<>();
+    /**
+     * Zuletzt empfangene Rohdaten je Typ[/Sub]. v2.5.15: roh gespeichert und erst bei Abfrage (Diagnose/Http)
+     * formatiert – vorher liefen je CAN-Frame (10-20 Hz) rund 15 String.format-Aufrufe.
+     */
+    private static final android.util.SparseArray<byte[]> seenRaw = new android.util.SparseArray<>();
+
+    /** Typ[/Sub] -> "Laenge:Rohdaten" des zuletzt empfangenen Frames (sortiert, fuer Diagnose). */
+    static java.util.TreeMap<String, String> seen() {
+        java.util.TreeMap<String, String> m = new java.util.TreeMap<>();
+        synchronized (seenRaw) {
+            for (int i = 0; i < seenRaw.size(); i++) {
+                int key = seenRaw.keyAt(i);
+                byte[] d = seenRaw.valueAt(i);
+                String k = String.format(Locale.ROOT, "%02x", key >> 9) + ((key & 0x100) != 0 ? String.format(Locale.ROOT, "/%02x", key & 0xff) : "");
+                StringBuilder hx = new StringBuilder(d.length * 2);
+                for (byte x : d) hx.append(String.format(Locale.ROOT, "%02x", x & 0xff));
+                m.put(k, d.length + ":" + hx);
+            }
+        }
+        return m;
+    }
     static volatile long lastCan, lastGroup1, lastGroup2, lastGroup3, lastDoors, canFrames;
     /** v2.5: eigene Zeitmarken je Signalquelle (elapsedRealtime, ms). Ein allgemeines lastCan haelt nichts frisch. */
     static volatile long lastSpeed16, lastSteer, lastMcuVolt;
@@ -251,10 +270,12 @@ final class Car {
         lastCan = SystemClock.elapsedRealtime();
         canFrames++;
         // Passive Inventur aller empfangenen Frame-Typen (fuer die Drehmoment-/Motorlast-Pruefung).
-        String key = String.format(Locale.ROOT, "%02x%s", type, type == 0x41 && len > 0 ? "/" + String.format(Locale.ROOT, "%02x", u(f, 3)) : "");
-        StringBuilder hx = new StringBuilder();
-        for (int i = 3; i < 3 + len; i++) hx.append(String.format(Locale.ROOT, "%02x", f[i] & 0xff));
-        synchronized (seen) { seen.put(key, len + ":" + hx); }
+        int key = type == 0x41 && len > 0 ? (type << 9) | 0x100 | u(f, 3) : type << 9;
+        synchronized (seenRaw) {
+            byte[] raw = seenRaw.get(key);
+            if (raw == null || raw.length != len) { raw = new byte[len]; seenRaw.put(key, raw); }
+            System.arraycopy(f, 3, raw, 0, len);
+        }
         final int d = 3;
         switch (type) {
             case 0x41:

@@ -41,9 +41,8 @@ public class DashActivity extends Activity {
         int bg = DashView.Painter.palette(this).bg;
         w.setStatusBarColor(bg);
         w.setNavigationBarColor(bg);
+        w.getDecorView().setBackgroundColor(bg);
         setContentView(v);
-        // v2.5.15: DashView deckt das ganze Fenster selbst ab -> kein Fensterhintergrund (eine Vollbild-Fuellung je Bild weniger)
-        w.setBackgroundDrawable(null);
         w.getDecorView().setOnSystemUiVisibilityChangeListener(vis -> {
             boolean barShown = (vis & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0;
             if (barShown && visible) {
@@ -86,6 +85,7 @@ public class DashActivity extends Activity {
         int bg = DashView.Painter.palette(this).bg;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setBackgroundColor(bg);
         immersive();
         v.invalidate();
     }

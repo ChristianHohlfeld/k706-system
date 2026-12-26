@@ -37,6 +37,8 @@ final class Torque {
             rdyn = 0.308f, eta = 0.90f, jEng = 0.16f, jWheels = 3.6f;
 
     /** Ergebnis (volatile Snapshot). nm = NaN -> ungueltig. */
+    static volatile boolean braking;
+    static volatile float dragBase = 12f, dragPerRpm = 0.008f;
     static volatile float nm = Float.NaN, kw = Float.NaN, sigmaNm = Float.NaN, accel = Float.NaN,
             grade = 0, rho = 1.2f, ratio = Float.NaN, massNow = Float.NaN;
     static volatile long at;                    // elapsedRealtime des Ergebnisses
@@ -115,6 +117,13 @@ final class Torque {
         float f = m * delta * a + m * G * (crr * (float) Math.cos(th) + (float) Math.sin(th)) + 0.5f * rh * cw * area * v * v;
         float pw = f * v;
         float tq = pw >= 0 ? pw / (w * eta) : pw * eta / w;
+        // v2.5.3: Im Schub kann der Motor nur sein Schleppmoment aufnehmen (Reibung + Pumpverluste,
+        // Benziner ~ -(12 + 0,008 * U/min) Nm). Staerkere Verzoegerung kommt von der Betriebsbremse ->
+        // nicht dem Motor zuschreiben (vorher "extrem negativ" beim Bremsen hinter Vorausfahrenden).
+        float rpmAvg = w / (float) (2 * Math.PI / 60);
+        float drag = -(dragBase + dragPerRpm * rpmAvg);
+        braking = tq < drag;
+        if (braking) tq = drag;
         // Unsicherheit: Tacho-Aufloesung/Quantisierung (+-0,1 km/h je Probe) + Steigung +-1 % + Parameter 5 %
         float sa = (0.14f / 3.6f) / dt / (float) Math.sqrt(Math.max(1, m0 / 2f));
         float sT = (float) Math.sqrt(sq(m * delta * sa * rdyn / i / eta) + sq(m * G * 0.01f * rdyn / i / eta) + sq(0.05f * tq));
@@ -123,7 +132,7 @@ final class Torque {
         last3[0] = last3[1]; last3[1] = last3[2]; last3[2] = tq;
         nm = median(); kw = nm * w / 1000f; sigmaNm = sT; accel = a; rho = rh; ratio = i; massNow = m;
         at = SystemClock.elapsedRealtime();
-        why = "gueltig";
+        why = braking ? "Schub + Bremse" : "gueltig";
     }
 
     private static void invalid(String r) { why = r; lastN = 0; }
@@ -147,6 +156,7 @@ final class Torque {
         if (c == null) return;
         mass = f(c, "k706_tq_mass", 1310); load = f(c, "k706_tq_load", 80); cw = f(c, "k706_tq_cw", 0.32f);
         area = f(c, "k706_tq_area", 2.22f); crr = f(c, "k706_tq_crr", 0.011f); rdyn = f(c, "k706_tq_rdyn", 0.308f);
+        dragBase = f(c, "k706_tq_drag0", 12f); dragPerRpm = f(c, "k706_tq_drag_rpm", 0.008f);
         eta = f(c, "k706_tq_eta", 0.90f); jEng = f(c, "k706_tq_jeng", 0.16f); jWheels = f(c, "k706_tq_jwheels", 3.6f);
     }
 

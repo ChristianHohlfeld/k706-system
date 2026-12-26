@@ -272,7 +272,9 @@ public class DashView extends View {
         // ------------------------------------------------------------------ Geometrie Drehzahlband
         static float bx(float t) { return 52f + 1176f * t; }
         static float by(float t) { return 152f + 146f * (float) Math.pow(Math.max(0f, 1f - t / 0.52f), 2.8); }
-        static float unit(float rpm) { return Math.max(0f, Math.min(1f, rpm / 7000f)); }
+        /** v2.5.3: Band zeigt km/h. Skala beschriftet bis 180, Ueberlaufzone 180–200 ("drueber hinaus"). */
+        static final float BAND_MAX = 200f, BAND_LABEL_MAX = 180f;
+        static float unit(float kmh) { return Math.max(0f, Math.min(1f, kmh / BAND_MAX)); }
 
         private void buildBand() {
             band.reset();
@@ -487,26 +489,32 @@ public class DashView extends View {
 
         private void separators(Canvas c) {
             stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(t.bg); stroke.setStrokeWidth(3);
-            for (int i = 1; i <= 6; i++) { float tt = i / 7f; c.drawLine(bx(tt), by(tt) - 10, bx(tt), by(tt) + 10, stroke); }
+            for (int k = 20; k <= 180; k += 20) { float tt = unit(k); c.drawLine(bx(tt), by(tt) - 10, bx(tt), by(tt) + 10, stroke); }
             stroke.setStrokeCap(Paint.Cap.ROUND);
         }
 
         private void drawStatic(Canvas c) {
             txt.setLetterSpacing(0);
             txt.setTypeface(regular); txt.setTextSize(21); txt.setColor(t.text2); txt.setTextAlign(Paint.Align.LEFT);
-            c.drawText("× 1.000 U/min", 40, 112, txt);
+            c.drawText("km/h", 40, 112, txt);
             fill.setColor(t.track);
             c.drawPath(band, fill);
+            // Ueberlaufzone 180–200: dunklere Spur, ohne Beschriftung
+            c.save();
+            c.clipRect(bx(unit(BAND_LABEL_MAX)), 0, 1280, 320);
+            fill.setColor(t.divider);
+            c.drawPath(band, fill);
+            c.restore();
             separators(c);
-            // Teilstriche alle 200 U/min, jeder fuenfte lang + Zahl
+            // Teilstriche alle 10 km/h, alle 20 km/h lang + Zahl (bis 180)
             stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(t.tick);
             txt.setTextSize(25); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
-            for (int i = 0; i <= 35; i++) {
-                float tt = i / 35f, x = bx(tt), y = by(tt);
-                boolean major = i % 5 == 0;
+            for (int k = 0; k <= 200; k += 10) {
+                float tt = unit(k), x = bx(tt), y = by(tt);
+                boolean major = k % 20 == 0 && k <= BAND_LABEL_MAX;
                 stroke.setStrokeWidth(major ? 2f : 1.6f);
                 c.drawLine(x, y - 15, x, y - (major ? 30 : 22), stroke);
-                if (major) c.drawText(String.valueOf(i / 5), x, y - 41, txt);
+                if (major) c.drawText(String.valueOf(k), x, y - 41, txt);
             }
             txt.setTextSize(30); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
             c.drawText("U/min", 777, 318, txt);
@@ -547,23 +555,38 @@ public class DashView extends View {
 
         // ------------------------------------------------------------------ Drehzahlband
         private boolean rpmBand(Canvas c, long now, boolean animate) {
-            // v2.5.1: Spiel-Interpolation (Live): Dynamik schaetzen, fein weiterfuehren, Korrektur weich einblenden
             long nowE = SystemClock.elapsedRealtime();
+            // Drehzahl (Zahl Mitte): Spiel-Interpolation
             boolean valid = Car.g2show() && Car.rpm >= 0;
             float lv = animate ? Live.rpm.at(nowE) : Car.rpm;
             if (Float.isNaN(lv)) lv = Car.rpm;
             rpmVis = valid ? lv : -1;
             boolean anim = valid && animate && Live.rpm.moving(nowE);
-            float tv = valid ? unit(rpmVis) : 0;
-            if (valid) {
+            // Band oben = Geschwindigkeit (v2.5.3), gleiche Interpolation wie die Tempozahl
+            float sp = Car.displaySpeed();
+            boolean spValid = sp >= 0;
+            if (spValid && !Car.displaySpeedGps() && animate) {
+                float ls = Live.speed.at(nowE);
+                if (!Float.isNaN(ls)) { sp = ls; anim |= Live.speed.moving(nowE); }
+            }
+            float tv = spValid ? unit(sp) : 0;
+            if (spValid) {
                 c.save();
                 c.clipRect(0, 0, bx(tv), 320);
                 if (animate && accentLayer != null) c.drawBitmap(accentLayer, 0, 0, null);
                 else { fill.setColor(t.accent); c.drawPath(band, fill); separators(c); }
                 c.restore();
             }
+            // Tempolimit als feine Marke auf dem Band
+            int L = SpeedLimit.shown();
+            if (L > 0) {
+                float tl = unit(L), x = bx(tl), y = by(tl);
+                stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(SIGN_RING); stroke.setStrokeWidth(3);
+                c.drawLine(x, y - 12, x, y + 12, stroke);
+                stroke.setStrokeCap(Paint.Cap.ROUND);
+            }
             // Abschlussmarke 5 x 28, Radius 2
-            if (valid) {
+            if (spValid) {
                 float x = bx(tv), y = by(tv);
                 fill.setColor(t.text);
                 c.drawRoundRect(x - 2.5f, y - 14, x + 2.5f, y + 14, 2, 2, fill);

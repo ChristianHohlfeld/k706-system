@@ -2,6 +2,6 @@ package local.k706.guard;
 
 /** Versionskennung (muss zu AndroidManifest.xml passen). */
 final class BuildInfo {
-    static final String VERSION = "2.5.3";
-    static final int CODE = 28;
+    static final String VERSION = "2.5.4";
+    static final int CODE = 29;
 }

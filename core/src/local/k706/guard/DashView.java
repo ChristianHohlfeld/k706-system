@@ -218,7 +218,7 @@ public class DashView extends View {
         private int rpmSession = -1;
         private int spShown = Integer.MIN_VALUE; private String spText = ""; private long spChange; private boolean[] spChanged = new boolean[4];
         private float tankFrom = -1, tankTo = -1, tankVis = -1; private long tankAnim;
-        private boolean bonusTorqueMode;
+        private float tqVis, kwVis, maxTq = 160f; private long tqT;
         // Kacheln: gedrueckt / Rueckblenden
         int pressed = -1; private int fadeTile = -1; private long fadeStart;
         // Touchflaechen der aktuellen Ansicht (logische Koordinaten) -> Aktion
@@ -319,6 +319,7 @@ public class DashView extends View {
                 if (!headless) anim |= header(c, now);
                 anim |= rpmBand(c, now, animate);
                 anim |= speed(c, now, animate);
+                anim |= load(c, now, animate);
                 boolean histLive = history(c);
                 // Verlauf: 364 px / 30 s -> genau 1 px je 82 ms; gleichmaessig ohne Dauer-60-fps
                 if (histLive) next = Math.min(next, HIST_STEP_MS - SystemClock.uptimeMillis() % HIST_STEP_MS + 1);
@@ -410,34 +411,8 @@ public class DashView extends View {
             txt.setAlpha(255);
         }
 
-        /** Bonus: berechnetes Drehmoment (Sitzungsmodus, sobald einmal gueltig), sonst ruhiger GPS-Kurs. */
+        /** Bonus: ruhiger GPS-Kurs (v2.5.4: Drehmoment/Leistung sitzt jetzt als Lastanzeige unter dem Tempo). */
         private void bonus(Canvas c) {
-            if (Torque.valid()) bonusTorqueMode = true;
-            if (bonusTorqueMode) {
-                torqueIcon(c, 501, 42, t.text2);
-                boolean ok = Torque.valid();
-                String n = ok ? String.format(Locale.GERMANY, "%d", Math.round(Torque.nm)).replace('-', '−') : "—";
-                txt.setTextAlign(Paint.Align.LEFT); txt.setTypeface(bold); txt.setTextSize(26);
-                float x = 532;
-                txt.setColor(ok ? t.text : t.text2);
-                c.drawText(n, x, 51, txt); x += txt.measureText(n) + 6;
-                txt.setTypeface(regular); txt.setTextSize(20); txt.setColor(t.text2);
-                c.drawText("Nm", x, 51, txt); x += txt.measureText("Nm") + 18;
-                if (ok) {
-                    String kw = String.format(Locale.GERMANY, "%d", Math.round(Torque.kw)).replace('-', '−');
-                    txt.setTypeface(bold); txt.setTextSize(26); txt.setColor(t.text);
-                    c.drawText(kw, x, 51, txt); x += txt.measureText(kw) + 6;
-                    txt.setTypeface(regular); txt.setTextSize(20); txt.setColor(t.text2);
-                    c.drawText("kW", x, 51, txt); x += txt.measureText("kW") + 18;
-                    // Lastbalken: Anteil vom Hoechstwert der Sitzung, Spur 780 rechtsbuendig
-                    float frac = Math.max(0, Math.min(1, Torque.nm / Math.max(150f, maxTq)));
-                    maxTq = Math.max(maxTq, Torque.nm);
-                    fill.setColor(t.track); c.drawRoundRect(x, 40, 790, 44, 2, 2, fill);
-                    if (Torque.nm > 0) { fill.setColor(t.text2); c.drawRoundRect(x, 40, x + (790 - x) * frac, 44, 2, 2, fill); }
-                }
-                txt.setTypeface(regular);
-                return;
-            }
             // GPS-Kurs nur bei hasBearing, Fix <= 2 s, >= 10 km/h, Kursgenauigkeit <= 20 Grad
             if (Car.fixFresh(2_000) && Car.gpsBearing >= 0 && Car.gpsSpeed >= 10 && Car.gpsBearingAcc >= 0 && Car.gpsBearingAcc <= 20) {
                 String[] dirs = {"N", "NO", "O", "SO", "S", "SW", "W", "NW"};
@@ -446,8 +421,6 @@ public class DashView extends View {
                 c.drawText(dirs[Math.round(b / 45f) % 8] + " " + b + "°", 640, 50, txt);
             }
         }
-        private float maxTq;
-
         private static String doorText(int d) {
             List<String> s = new ArrayList<>();
             if ((d & 1) != 0) s.add("Fahrertür");
@@ -516,15 +489,25 @@ public class DashView extends View {
                 c.drawLine(x, y - 15, x, y - (major ? 30 : 22), stroke);
                 if (major) c.drawText(String.valueOf(k), x, y - 41, txt);
             }
-            txt.setTextSize(30); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
-            c.drawText("U/min", 777, 318, txt);
+            // v2.5.4: Drehzahl + 30-s-Verlauf links, Tempo in der Mitte
+            txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText("U/min", RPM_X + 14, RPM_Y, txt);
             // Verlaufsachse
             stroke.setColor(t.tick); stroke.setStrokeWidth(1.5f);
-            c.drawLine(521, 455, 885, 455, stroke);
-            for (int i = 0; i <= 6; i++) { float x = 521 + 364 * i / 6f; c.drawLine(x, 455, x, 461, stroke); }
+            c.drawLine(HX0, HY0, HX1, HY0, stroke);
+            for (int i = 0; i <= 6; i++) { float x = HX0 + (HX1 - HX0) * i / 6f; c.drawLine(x, HY0, x, HY0 + 6, stroke); }
             txt.setTextSize(20); txt.setColor(t.text2);
-            txt.setTextAlign(Paint.Align.LEFT); c.drawText("−30 s", 521, 488, txt);
-            txt.setTextAlign(Paint.Align.RIGHT); c.drawText("Jetzt", 885, 488, txt);
+            txt.setTextAlign(Paint.Align.LEFT); c.drawText("−30 s", HX0, HY0 + 31, txt);
+            txt.setTextAlign(Paint.Align.RIGHT); c.drawText("Jetzt", HX1, HY0 + 31, txt);
+            // Lastanzeige ("Gaspedal"): Spur, Nullstrich, Zonen
+            torqueIcon(c, LD_ICON, LD_Y - 9, t.text2);
+            fill.setColor(t.track);
+            c.drawRoundRect(LB0, LD_Y - 14, LB1, LD_Y - 4, 5, 5, fill);
+            fill.setColor(t.text2);
+            c.drawRect(LBZ - 1.5f, LD_Y - 20, LBZ + 1.5f, LD_Y + 2, fill);
+            txt.setTextSize(16); txt.setColor(t.text2);
+            txt.setTextAlign(Paint.Align.CENTER); c.drawText("Schub", (LB0 + LBZ) / 2, LD_Y + 18, txt);
+            txt.setTextAlign(Paint.Align.RIGHT); c.drawText("Zug", LB1, LD_Y + 18, txt);
             // rechte Spalte: Trenner, Symbole, Beschriftungen
             stroke.setColor(t.divider); stroke.setStrokeWidth(1.5f);
             c.drawLine(955, 239, 955, 466, stroke);
@@ -592,9 +575,9 @@ public class DashView extends View {
                 c.drawRoundRect(x - 2.5f, y - 14, x + 2.5f, y + 14, 2, 2, fill);
             }
             // Drehzahl als Zahl: laeuft mit dem Band (10er-Schritte, ruhig lesbar)
-            big.setTypeface(regular); big.setTextSize(86); big.setLetterSpacing(-2f / 86f);
+            big.setTypeface(regular); big.setTextSize(80); big.setLetterSpacing(-2f / 80f);
             big.setTextAlign(Paint.Align.RIGHT); big.setColor(valid ? t.text : t.text2);
-            c.drawText(valid ? fmtInt(Math.round(rpmVis / 10f) * 10) : "—", 760, 318, big);
+            c.drawText(valid ? fmtInt(Math.round(rpmVis / 10f) * 10) : "—", RPM_X, RPM_Y, big);
             big.setLetterSpacing(0);
             return anim;
         }
@@ -627,7 +610,7 @@ public class DashView extends View {
             float[] wds = new float[s.length()];
             big.getTextWidths(s, wds);
             float tw = 0; for (float x : wds) tw += x;
-            float x = 306 - tw / 2;
+            float x = SPX - tw / 2;
             for (int i = 0; i < s.length(); i++) {
                 big.setColor(numColor);
                 if (i < 4 && spChanged[i] && e < 1f) big.setAlpha(Math.round(255 * (0.88f + 0.12f * e)));
@@ -637,11 +620,11 @@ public class DashView extends View {
             big.setAlpha(255); big.setLetterSpacing(0);
             txt.setTypeface(regular); txt.setTextSize(30); txt.setTextAlign(Paint.Align.CENTER);
             txt.setColor(over ? t.hint : t.text2);
-            c.drawText(gps ? "km/h · GPS" : "km/h", 306, 479, txt);
+            c.drawText(gps ? "km/h · GPS" : "km/h", SPX, 479, txt);
             if (L > 0) {
                 if (v != Integer.MIN_VALUE) {
                     fill.setColor(over ? t.hint : eq ? t.text : t.tick);
-                    c.drawRect(275, 439, 337, 443, fill);
+                    c.drawRect(SPX - 31, 439, SPX + 31, 443, fill);
                 }
                 sign(c, L);
             }
@@ -649,15 +632,15 @@ public class DashView extends View {
         }
 
         private void sign(Canvas c, int L) {
-            fill.setColor(SIGN_RING); c.drawCircle(84, 372, 44, fill);
-            fill.setColor(SIGN_IN); c.drawCircle(84, 372, 36, fill);
+            fill.setColor(SIGN_RING); c.drawCircle(SGX, 372, 44, fill);
+            fill.setColor(SIGN_IN); c.drawCircle(SGX, 372, 36, fill);
             big.setTypeface(bold); big.setColor(SIGN_NUM); big.setTextAlign(Paint.Align.CENTER); big.setLetterSpacing(0);
             boolean three = L >= 100;
             big.setTextSize(three ? 32 : 40);
-            c.drawText(String.valueOf(L), 84, three ? 383 : 386, big);
+            c.drawText(String.valueOf(L), SGX, three ? 383 : 386, big);
             txt.setTypeface(regular); txt.setTextSize(18); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
-            c.drawText("OSM", 84, 445, txt);
-            if (SpeedLimit.zone) c.drawText("Zone", 84, 469, txt);
+            c.drawText("OSM", SGX, 445, txt);
+            if (SpeedLimit.zone) c.drawText("Zone", SGX, 469, txt);
         }
 
         static final long HIST_STEP_MS = 82;
@@ -678,11 +661,11 @@ public class DashView extends View {
             float gapMax = gapMaxCached;
             if (n == 0) return false;
             if (shaderFor != t) {
-                histFill.setShader(new LinearGradient(0, 332, 0, 455, t.histTop, t.histBot, Shader.TileMode.CLAMP));
+                histFill.setShader(new LinearGradient(0, HY0 - HH, 0, HY0, t.histTop, t.histBot, Shader.TileMode.CLAMP));
                 shaderFor = t;
             }
             c.save();
-            c.clipRect(521, 320, 886, 456);
+            c.clipRect(HX0, HY0 - HH - 12, HX1 + 1, HY0 + 1);
             stroke.setColor(t.accent); stroke.setStrokeWidth(3.5f);
             int i = 0;
             while (i < n) {
@@ -691,11 +674,11 @@ public class DashView extends View {
                 hist.reset(); histArea.reset();
                 for (int q = i; q <= j; q++) {
                     float x = hx(nowE - hT[q]), y = hy(hV[q]);
-                    if (q == i) { hist.moveTo(x, y); histArea.moveTo(x, 455); histArea.lineTo(x, y); }
+                    if (q == i) { hist.moveTo(x, y); histArea.moveTo(x, HY0); histArea.lineTo(x, y); }
                     else { hist.lineTo(x, y); histArea.lineTo(x, y); }
                 }
                 if (j > i) {
-                    histArea.lineTo(hx(nowE - hT[j]), 455); histArea.close();
+                    histArea.lineTo(hx(nowE - hT[j]), HY0); histArea.close();
                     c.drawPath(histArea, histFill);
                     c.drawPath(hist, stroke);
                 } else {
@@ -715,8 +698,54 @@ public class DashView extends View {
             return true;
         }
 
-        private static float hx(long ageMs) { return 885f - 364f * ageMs / 30000f; }
-        private static float hy(float rpm) { return 455f - 123f * Math.max(0f, Math.min(1f, rpm / 7000f)); }
+        private static float hx(long ageMs) { return HX1 - (HX1 - HX0) * ageMs / 30000f; }
+        private static float hy(float rpm) { return HY0 - HH * Math.max(0f, Math.min(1f, rpm / 7000f)); }
+
+        // v2.5.4 Geometrie: links Drehzahl + Verlauf, Mitte Tempo + Lastanzeige, rechts Klima/Tank
+        static final float RPM_X = 262, RPM_Y = 372;                 // Drehzahl rechtsbuendig, "U/min" daneben
+        static final float HX0 = 56, HX1 = 420, HY0 = 492, HH = 96;  // 30-s-Verlauf (364 px = 30 s)
+        static final float SPX = 640, SGX = 884;                     // Tempo Mitte, Limit-Schild rechts davon
+        static final float LD_ICON = 446, LD_NM = 532, LD_KW = 626, LD_Y = 540, LB0 = 676, LB1 = 920;
+        static final float NEG_NM = 80f;                             // Schubbereich links vom Nullstrich
+        static final float LBZ = LB0 + (LB1 - LB0) * 0.22f;          // Nullstrich
+
+        // ------------------------------------------------------------------ Lastanzeige (Nm / kW)
+        /**
+         * Echtzeit-"Gaspedal": berechnetes Drehmoment (Torque, 10 Hz) als Balken um einen Nullstrich, dazu
+         * Nm und kW. Zwischen den Proben exponentiell nachgefuehrt (tau 90 ms), damit es wie ein Zeiger laeuft.
+         * Links vom Nullstrich = Schub (Motorbremse, Schubabschaltung), rechts = Zug.
+         */
+        private boolean load(Canvas c, long now, boolean animate) {
+            boolean ok = Torque.valid();
+            float tgt = ok ? Torque.nm : 0, tgtKw = ok ? Torque.kw : 0;
+            if (Float.isNaN(tgt)) { tgt = 0; tgtKw = 0; }
+            float dt = tqT == 0 || !animate ? 1f : Math.min(0.25f, (now - tqT) / 1000f);
+            tqT = now;
+            float u = 1f - (float) Math.exp(-dt / 0.09f);
+            tqVis += (tgt - tqVis) * u; kwVis += (tgtKw - kwVis) * u;
+            boolean anim = animate && (Math.abs(tgt - tqVis) > 0.4f || Math.abs(tgtKw - kwVis) > 0.2f);
+            if (ok && Torque.nm > maxTq) maxTq = Torque.nm;
+            // Zahlen in festen Spalten (rechtsbuendig), damit nichts springt
+            String n = ok ? String.valueOf(Math.round(tqVis)).replace('-', '−') : "—";
+            String kw = ok ? String.valueOf(Math.round(kwVis)).replace('-', '−') : "—";
+            txt.setTypeface(bold); txt.setTextSize(30); txt.setColor(ok ? t.text : t.text2); txt.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(n, LD_NM, LD_Y, txt);
+            c.drawText(kw, LD_KW, LD_Y, txt);
+            txt.setTypeface(regular); txt.setTextSize(20); txt.setColor(t.text2); txt.setTextAlign(Paint.Align.LEFT);
+            c.drawText("Nm", LD_NM + 5, LD_Y, txt);
+            c.drawText("kW", LD_KW + 5, LD_Y, txt);
+            // Balken
+            if (ok || Math.abs(tqVis) > 0.5f) {
+                float xv;
+                if (tqVis >= 0) xv = LBZ + (LB1 - LBZ) * Math.min(1f, tqVis / maxTq);
+                else xv = LBZ - (LBZ - LB0) * Math.min(1f, -tqVis / NEG_NM);
+                fill.setColor(tqVis >= 0 ? t.accent : t.hint);
+                if (Math.abs(xv - LBZ) > 1) c.drawRoundRect(Math.min(xv, LBZ), LD_Y - 14, Math.max(xv, LBZ), LD_Y - 4, 5, 5, fill);
+                fill.setColor(t.text);
+                c.drawRoundRect(xv - 2.5f, LD_Y - 20, xv + 2.5f, LD_Y + 2, 2, 2, fill);
+            }
+            return anim;
+        }
 
         // ------------------------------------------------------------------ rechte Spalte
         private boolean right(Canvas c, long now, boolean animate) {

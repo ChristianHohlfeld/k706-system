@@ -126,6 +126,7 @@ public class DashView extends View {
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (p.drag(x, y)) { invalidate(); return true; }
                 if (p.pressed >= 0 && p.hitIndex(x, y) != p.pressed) { p.release(false); invalidate(); }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -262,43 +263,81 @@ public class DashView extends View {
 
         /** Auto folgt dem Android-Nachtmodus (Konfiguration, kein Binder); manuell Hell/Dunkel. */
         // v2.5.5 Theme-Editor: Akzentfarbe waehlbar (Prefs "accent"); Warnfarben/Text/Flaechen bleiben.
-        static final String[] ACCENT_NAMES = {"CRT-Grün", "Türkis", "Bernstein", "Blau", "Magenta", "Neutral"};
+        // v2.5.7: Bernstein -> Apple "Cosmic Orange" (iPhone 17 Pro) #F77E2D, neu "Burgunder" (iPhone 18 Pro) #4D1821,
+        // beide exakt aus Apples Farbfeldern (store swatch); dazu "Eigene" mit Farbwaehler (Prefs "accent_custom").
+        static final String[] ACCENT_NAMES = {"CRT-Grün", "Türkis", "Cosmic Orange", "Blau", "Magenta", "Neutral", "Burgunder", "Eigene"};
+        static final int CUSTOM = 7, ORANGE_17 = 0xFFF77E2D, BURGUNDY_18 = 0xFF4D1821;
         static final int[][] ACCENTS = {   // Nacht: Akzent, Akzent 2, gedrueckt | Tag: Akzent, Akzent 2, gedrueckt
                 {0xFF69FF76, 0xFF3BD95A, 0xFF294536, 0xFF087438, 0xFF168348, 0xFFD6EBDD},
                 {0xFF80CBC4, 0xFF4DB6AC, 0xFF3E5054, 0xFF006F69, 0xFF00897B, 0xFFD2E7E5},
-                {0xFFFFC46B, 0xFFF0A030, 0xFF4A3B22, 0xFF8A5A00, 0xFFA86B00, 0xFFF2E3CC},
+                {ORANGE_17, 0xFFD9661A, 0xFF4A3020, ORANGE_17, 0xFFD9661A, 0xFFFBE0CC},
                 {0xFF64B5F6, 0xFF42A5F5, 0xFF2A3F55, 0xFF0B5FA5, 0xFF1976D2, 0xFFD3E3F3},
                 {0xFFF48FB1, 0xFFEC6A9A, 0xFF4A2F3B, 0xFFA0285A, 0xFFC2185B, 0xFFF3D6E1},
-                {0xFFE8EEF0, 0xFFB0BEC5, 0xFF3E4A50, 0xFF142025, 0xFF37474F, 0xFFD5DDE0}};
+                {0xFFE8EEF0, 0xFFB0BEC5, 0xFF3E4A50, 0xFF142025, 0xFF37474F, 0xFFD5DDE0},
+                // Burgunder: Tag exakt #4D1821; Nacht als Fuellung/gedrueckt exakt, Linienakzent als hellere Tonung
+                // desselben Farbtons (exakt #4D1821 waere auf dunklem Grund nicht sichtbar).
+                {0xFFC24A60, 0xFF9E3247, BURGUNDY_18, BURGUNDY_18, 0xFF6E2632, 0xFFEBD3D7},
+                null};   // CUSTOM: zur Laufzeit aus Prefs
         // v2.5.6 Theme-Editor: Flaechenfarben (Prefs "surface") je Modus: Hintergrund, Kachel, Toast, Bandspur, Trenner.
-        static final String[][] SURFACE_NAMES = {{"Graphit", "Schwarz", "Marine"}, {"Standard", "Warm", "Kühl"}};
+        static final String[][] SURFACE_NAMES = {{"Graphit", "Schwarz", "Marine", "Burgunder"}, {"Standard", "Warm", "Kühl", "Rosé"}};
         static final int[][][] SURFACES = {
                 {{0xFF20272B, 0xFF2D363B, 0xFF334247, 0xFF4B595F, 0xFF435157},
                  {0xFF000000, 0xFF15191C, 0xFF22292D, 0xFF333B40, 0xFF2A3236},
-                 {0xFF121A24, 0xFF1E2835, 0xFF2A3747, 0xFF3A4859, 0xFF2E3B4A}},
+                 {0xFF121A24, 0xFF1E2835, 0xFF2A3747, 0xFF3A4859, 0xFF2E3B4A},
+                 {0xFF1C0C10, BURGUNDY_18, 0xFF5C2430, 0xFF5E3038, 0xFF4A2229}},
                 {{0xFFEBEFF0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFB8C6C9, 0xFFC4D0D3},
                  {0xFFF1ECE3, 0xFFFFFCF6, 0xFFFFFCF6, 0xFFCBC1B2, 0xFFD6CDBF},
-                 {0xFFE3EAF0, 0xFFF8FBFD, 0xFFF8FBFD, 0xFFB3C3D0, 0xFFC0CEDA}}};
-        private static final Pal[] DERIVED = new Pal[ACCENTS.length * 3 * 2];
+                 {0xFFE3EAF0, 0xFFF8FBFD, 0xFFF8FBFD, 0xFFB3C3D0, 0xFFC0CEDA},
+                 {0xFFF4ECED, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFCDB8BC, 0xFFD9C6CA}}};
+        static final int NSURF = 4, DEFAULT_CUSTOM = 0xFF4FC3F7;
+        static int accentColor(int idx, boolean night, int custom) {
+            return idx == CUSTOM ? custom | 0xFF000000 : ACCENTS[idx][night ? 0 : 3];
+        }
+        private static final Pal[] DERIVED = new Pal[ACCENTS.length * NSURF * 2];
+        private static Pal customPal; private static long customKey = -1;
 
-        static Pal withAccent(Pal b, int idx) { return derive(b, idx, 0); }
+        static int[] customAccent(int col, boolean night) {
+            float[] hsv = new float[3]; Color.colorToHSV(col, hsv);
+            float[] d = {hsv[0], hsv[1], hsv[2] * 0.82f};
+            int acc2 = Color.HSVToColor(d);
+            int pr = night ? mix(col, 0xFF20272B, 0.28f) : mix(col, 0xFFFFFFFF, 0.22f);
+            return new int[]{col | 0xFF000000, acc2, pr};
+        }
 
-        static Pal derive(Pal b, int idx, int surf) {
+        static int mix(int a, int b, float wa) {
+            int r = Math.round(Color.red(a) * wa + Color.red(b) * (1 - wa)), g = Math.round(Color.green(a) * wa + Color.green(b) * (1 - wa)),
+                    bl = Math.round(Color.blue(a) * wa + Color.blue(b) * (1 - wa));
+            return Color.rgb(r, g, bl);
+        }
+
+        static Pal withAccent(Pal b, int idx) { return derive(b, idx, 0, 0); }
+
+        static Pal derive(Pal b, int idx, int surf, int custom) {
             if (idx < 0 || idx >= ACCENTS.length) idx = 0;
-            if (surf < 0 || surf >= 3) surf = 0;
+            if (surf < 0 || surf >= NSURF) surf = 0;
             if (idx == 0 && surf == 0) return b;
-            int k = (idx * 3 + surf) * 2 + (b.night ? 0 : 1);
+            int acc, acc2, pr;
+            int[] f = SURFACES[b.night ? 0 : 1][surf];
+            if (idx == CUSTOM) {
+                long key = ((long) custom & 0xFFFFFFFFL) << 8 | surf << 1 | (b.night ? 1 : 0);
+                if (customPal != null && customKey == key) return customPal;
+                int[] a = customAccent(custom, b.night);
+                acc = a[0]; acc2 = a[1]; pr = a[2];
+                customKey = key;
+                return customPal = new Pal(b.night, f[0], f[1], pr, f[2], b.text, b.text2, acc, f[3], b.tick, f[4],
+                        b.over, b.hint, b.crit, (acc & 0x00FFFFFF) | 0x70000000, acc & 0x00FFFFFF, acc2);
+            }
+            int k = (idx * NSURF + surf) * 2 + (b.night ? 0 : 1);
             if (DERIVED[k] != null) return DERIVED[k];
             int[] a = ACCENTS[idx]; int o = b.night ? 0 : 3;
-            int acc = a[o], acc2 = a[o + 1], pr = a[o + 2];
-            int[] f = SURFACES[b.night ? 0 : 1][surf];
+            acc = a[o]; acc2 = a[o + 1]; pr = a[o + 2];
             return DERIVED[k] = new Pal(b.night, f[0], f[1], pr, f[2], b.text, b.text2, acc, f[3], b.tick, f[4],
                     b.over, b.hint, b.crit, (acc & 0x00FFFFFF) | 0x70000000, acc & 0x00FFFFFF, acc2);
         }
 
         static Pal palette(Context c) {
             SharedPreferences p = Prefs.get(c);
-            return derive(basePalette(c), p.getInt("accent", 0), p.getInt("surface", 0));
+            return derive(basePalette(c), p.getInt("accent", 0), p.getInt("surface", 0), p.getInt("accent_custom", DEFAULT_CUSTOM));
         }
 
         static Pal basePalette(Context c) {
@@ -312,8 +351,8 @@ public class DashView extends View {
         // ------------------------------------------------------------------ Geometrie Drehzahlband
         static float bx(float t) { return 52f + 1176f * t; }
         static float by(float t) { return 152f + 146f * (float) Math.pow(Math.max(0f, 1f - t / 0.52f), 2.8); }
-        /** v2.5.3: Band zeigt km/h. Skala beschriftet bis 180, Ueberlaufzone 180–200 ("drueber hinaus"). */
-        static final float BAND_MAX = 200f, BAND_LABEL_MAX = 180f;
+        /** v2.5.7: Band zeigt km/h. Skala beschriftet bis 160, darueber ein weiteres Segment 160–180 als Ueberlaufzone. */
+        static final float BAND_MAX = 180f, BAND_LABEL_MAX = 160f;
         static float unit(float kmh) { return Math.max(0f, Math.min(1f, kmh / BAND_MAX)); }
 
         private void buildBand() {
@@ -503,7 +542,7 @@ public class DashView extends View {
 
         private void separators(Canvas c) {
             stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(t.bg); stroke.setStrokeWidth(3);
-            for (int k = 20; k <= 180; k += 20) { float tt = unit(k); c.drawLine(bx(tt), by(tt) - 10, bx(tt), by(tt) + 10, stroke); }
+            for (int k = 20; k < BAND_MAX; k += 20) { float tt = unit(k); c.drawLine(bx(tt), by(tt) - 10, bx(tt), by(tt) + 10, stroke); }
             stroke.setStrokeCap(Paint.Cap.ROUND);
         }
 
@@ -513,17 +552,17 @@ public class DashView extends View {
             c.drawText("km/h", 40, 112, txt);
             fill.setColor(t.track);
             c.drawPath(band, fill);
-            // Ueberlaufzone 180–200: dunklere Spur, ohne Beschriftung
+            // Ueberlaufzone 160–180: dunklere Spur, ohne Beschriftung
             c.save();
             c.clipRect(bx(unit(BAND_LABEL_MAX)), 0, 1280, 320);
             fill.setColor(t.divider);
             c.drawPath(band, fill);
             c.restore();
             separators(c);
-            // Teilstriche alle 10 km/h, alle 20 km/h lang + Zahl (bis 180)
+            // Teilstriche alle 10 km/h, alle 20 km/h lang + Zahl (bis 160)
             stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(t.tick);
             txt.setTextSize(25); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
-            for (int k = 0; k <= 200; k += 10) {
+            for (int k = 0; k <= BAND_MAX; k += 10) {
                 float tt = unit(k), x = bx(tt), y = by(tt);
                 boolean major = k % 20 == 0 && k <= BAND_LABEL_MAX;
                 stroke.setStrokeWidth(major ? 2f : 1.6f);
@@ -925,6 +964,7 @@ public class DashView extends View {
         private void openTile(int i) {
             if (i == 3) { mode = APPS; page = 0; loadApps(); return; }
             String pkg = target[i];
+            if (MAG_PKG.equals(pkg)) { openMag(); return; }
             if (pkg == null || pkg.isEmpty() || pm.getLaunchIntentForPackage(pkg) == null) {
                 // fehlendes Ziel: Kachel bleibt, Zuordnung im Raster
                 pickSlot = i; mode = PICK; page = 0; loadApps(); return;
@@ -945,7 +985,7 @@ public class DashView extends View {
         void resolveTargets() {
             for (int i = 0; i < 3; i++) {
                 String p = prefs.getString(TARGET_KEY[i], "");
-                if (!p.isEmpty() && pm.getLaunchIntentForPackage(p) != null) { target[i] = p; continue; }
+                if (!p.isEmpty() && (MAG_PKG.equals(p) || pm.getLaunchIntentForPackage(p) != null)) { target[i] = p; continue; }
                 target[i] = i == 0 ? findBrowser() : i == 1 ? (pm.getLaunchIntentForPackage(GROK) != null ? GROK : "")
                         : (pm.getLaunchIntentForPackage(YOUTUBE) != null ? YOUTUBE : "");
             }
@@ -975,6 +1015,11 @@ public class DashView extends View {
                 String key = ri.activityInfo.packageName + "/" + ri.activityInfo.name;
                 Drawable d = icons.get(key);
                 if (d != null) { d.setBounds((int) x + 84, (int) y + 30, (int) x + 140, (int) y + 86); d.draw(c); }
+                else if (MAG_PKG.equals(ri.activityInfo.packageName)) {
+                    fill.setColor(0xFF121212); c.drawRoundRect(x + 84, y + 30, x + 140, y + 86, 14, 14, fill);
+                    txt.setTypeface(bold); txt.setTextSize(30); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.accent);
+                    c.drawText("M", x + 112, y + 69, txt);
+                }
                 txt.setTypeface(regular); txt.setTextSize(22); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
                 String lab = labels.get(key);
                 c.drawText(cut(lab == null ? ri.activityInfo.packageName : lab, 200), x + 112, y + 128, txt);
@@ -1027,7 +1072,7 @@ public class DashView extends View {
             subHeader(c, "Einstellungen", () -> mode = HOME);
             // links: Anzeige + Startziele
             int acc = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
-            int surf = Math.max(0, Math.min(2, prefs.getInt("surface", 0)));
+            int surf = Math.max(0, Math.min(NSURF - 1, prefs.getInt("surface", 0)));
             group(c, 40, 108, 632, 356, "Anzeige");
             int ch = themeChoice(prefs);
             String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
@@ -1082,11 +1127,34 @@ public class DashView extends View {
             button(c, 40, 636, 632, 712, "Android-Einstellungen", () -> { mode = HOME; launch("com.android.settings", null); });
         }
 
+        // ------------------------------------------------------------------ Farbwaehler (v2.5.7)
+        static final float SL_X0 = 800, SL_X1 = 1212, SL_Y0 = 428, SL_DY = 62;
+
+        private int sliderAt(float x, float y) {
+            if (x < SL_X0 - 24 || x > SL_X1 + 24) return -1;
+            for (int i = 0; i < 3; i++) { float sy = SL_Y0 + i * SL_DY; if (y >= sy - 6 && y < sy + 46) return i; }
+            return -1;
+        }
+
+        private void setSlider(int i, float x) {
+            float f = Math.max(0f, Math.min(1f, (x - SL_X0) / (SL_X1 - SL_X0)));
+            float[] hsv = new float[3]; Color.colorToHSV(prefs.getInt("accent_custom", DEFAULT_CUSTOM), hsv);
+            if (i == 0) hsv[0] = f * 359.9f; else hsv[i] = f;
+            prefs.edit().putInt("accent_custom", Color.HSVToColor(hsv)).putInt("accent", CUSTOM).apply();
+        }
+
+        /** Ziehen auf einem Farbregler; true = behandelt. */
+        boolean drag(float x, float y) {
+            if (dragSlider < 0 || mode != THEME) return false;
+            tapX = x; setSlider(dragSlider, x);
+            return true;
+        }
+
         // ------------------------------------------------------------------ Theme-Editor (v2.5.6)
         private void themeEditor(Canvas c) {
             subHeader(c, "Theme-Editor", () -> mode = SETTINGS);
             int acc = Math.max(0, Math.min(ACCENTS.length - 1, prefs.getInt("accent", 0)));
-            int surf = Math.max(0, Math.min(2, prefs.getInt("surface", 0)));
+            int surf = Math.max(0, Math.min(NSURF - 1, prefs.getInt("surface", 0)));
             int ni = t.night ? 0 : 1;
             // Modus
             group(c, 40, 108, 632, 252, "Modus");
@@ -1104,41 +1172,66 @@ public class DashView extends View {
             }
             // Flaeche
             group(c, 40, 268, 632, 620, "Fläche (" + (t.night ? "Dunkel" : "Hell") + ")");
-            for (int i = 0; i < 3; i++) {
-                float y = 324 + i * 96;
+            for (int i = 0; i < NSURF; i++) {
+                float y = 318 + i * 74;
                 final int sv = i;
                 int[] f = SURFACES[ni][i];
                 boolean on = i == surf;
-                fill.setColor(f[0]); c.drawRoundRect(64, y, 608, y + 80, 18, 18, fill);
-                fill.setColor(f[1]); c.drawRoundRect(84, y + 16, 236, y + 64, 12, 12, fill);
-                fill.setColor(t.accent); c.drawRoundRect(100, y + 34, 200, y + 46, 6, 6, fill);
-                txt.setTextSize(28); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.night ? 0xFFF6F8F9 : 0xFF142025);
-                c.drawText(SURFACE_NAMES[ni][i], 264, y + 50, txt);
+                fill.setColor(f[0]); c.drawRoundRect(64, y, 608, y + 64, 16, 16, fill);
+                fill.setColor(f[1]); c.drawRoundRect(80, y + 12, 220, y + 52, 10, 10, fill);
+                fill.setColor(t.accent); c.drawRoundRect(96, y + 27, 184, y + 37, 5, 5, fill);
+                txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.night ? 0xFFF6F8F9 : 0xFF142025);
+                c.drawText(SURFACE_NAMES[ni][i], 248, y + 42, txt);
                 if (on) {
-                    stroke.setColor(t.accent); stroke.setStrokeWidth(4); c.drawRoundRect(62, y - 2, 610, y + 82, 20, 20, stroke);
-                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", 584, y + 52, txt);
+                    stroke.setColor(t.accent); stroke.setStrokeWidth(4); c.drawRoundRect(62, y - 2, 610, y + 66, 18, 18, stroke);
+                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", 584, y + 43, txt);
                 }
-                hit(64, y, 608, y + 80, () -> prefs.edit().putInt("surface", sv).apply());
+                hit(64, y, 608, y + 64, () -> prefs.edit().putInt("surface", sv).apply());
             }
-            // Akzentfarbe
+            // Akzentfarbe: 8 Felder (4 x 2) + Farbwaehler fuer "Eigene"
+            int custom = prefs.getInt("accent_custom", DEFAULT_CUSTOM);
             group(c, 648, 108, 1240, 620, "Akzentfarbe · Band, Kurve, Tank, Regler");
             for (int i = 0; i < ACCENTS.length; i++) {
-                int col = i % 2, row = i / 2;
-                float x = 672 + col * 284, y = 164 + row * 148;
+                int col = i % 4, row = i / 4;
+                float x = 672 + col * 140, y = 164 + row * 108;
                 final int a = i;
                 boolean on = i == acc;
-                fill.setColor(t.bg); c.drawRoundRect(x, y, x + 260, y + 132, 18, 18, fill);
-                fill.setColor(ACCENTS[i][t.night ? 0 : 3]); c.drawRoundRect(x + 20, y + 20, x + 240, y + 72, 14, 14, fill);
-                txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(on ? t.text : t.text2);
-                c.drawText(ACCENT_NAMES[i], x + 20, y + 110, txt);
-                if (on) {
-                    stroke.setColor(t.text); stroke.setStrokeWidth(4); c.drawRoundRect(x - 2, y - 2, x + 262, y + 134, 20, 20, stroke);
-                    txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent); c.drawText("✓", x + 240, y + 110, txt);
+                fill.setColor(t.bg); c.drawRoundRect(x, y, x + 128, y + 98, 16, 16, fill);
+                fill.setColor(accentColor(i, t.night, custom)); c.drawRoundRect(x + 14, y + 14, x + 114, y + 52, 12, 12, fill);
+                txt.setTextSize(ACCENT_NAMES[i].length() > 10 ? 16 : 18); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(on ? t.text : t.text2);
+                c.drawText(cut(ACCENT_NAMES[i], 122), x + 64, y + 82, txt);
+                if (on) { stroke.setColor(t.text); stroke.setStrokeWidth(4); c.drawRoundRect(x - 2, y - 2, x + 130, y + 100, 18, 18, stroke); }
+                hit(x, y, x + 128, y + 98, () -> prefs.edit().putInt("accent", a).apply());
+            }
+            // Farbwaehler (HSV): Farbton, Saettigung, Helligkeit – Tippen oder Ziehen, setzt "Eigene"
+            float[] hsv = new float[3]; Color.colorToHSV(custom, hsv);
+            txt.setTextSize(20); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText("Eigene Farbe", 672, 410, txt);
+            fill.setColor(custom | 0xFF000000); c.drawRoundRect(1112, 388, 1216, 418, 10, 10, fill);
+            txt.setTextAlign(Paint.Align.RIGHT); txt.setTextSize(18);
+            c.drawText(String.format(Locale.ROOT, "#%06X", custom & 0xFFFFFF), 1100, 410, txt);
+            String[] sl = {"Farbton", "Sättigung", "Helligkeit"};
+            for (int i = 0; i < 3; i++) {
+                float y = SL_Y0 + i * SL_DY;
+                txt.setTextAlign(Paint.Align.LEFT); txt.setTextSize(20); txt.setColor(t.text2);
+                c.drawText(sl[i], 672, y + 27, txt);
+                int n = i == 0 ? 7 : 2; int[] cols = new int[n];
+                for (int j = 0; j < n; j++) {
+                    float f = n == 1 ? 0 : j / (float) (n - 1);
+                    cols[j] = i == 0 ? Color.HSVToColor(new float[]{f * 360f, 1f, 1f})
+                            : i == 1 ? Color.HSVToColor(new float[]{hsv[0], f, Math.max(hsv[2], 0.35f)})
+                            : Color.HSVToColor(new float[]{hsv[0], hsv[1], f});
                 }
-                hit(x, y, x + 260, y + 132, () -> prefs.edit().putInt("accent", a).apply());
+                fill.setShader(new LinearGradient(SL_X0, 0, SL_X1, 0, cols, null, Shader.TileMode.CLAMP));
+                c.drawRoundRect(SL_X0, y + 6, SL_X1, y + 34, 14, 14, fill);
+                fill.setShader(null);
+                float v = i == 0 ? hsv[0] / 360f : hsv[i];
+                float kx = SL_X0 + (SL_X1 - SL_X0) * v;
+                fill.setColor(0xFFFFFFFF); c.drawCircle(kx, y + 20, 17, fill);
+                stroke.setColor(0xFF142025); stroke.setStrokeWidth(3); c.drawCircle(kx, y + 20, 17, stroke);
             }
             button(c, 40, 636, 632, 712, "Standard wiederherstellen",
-                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).apply());
+                    () -> prefs.edit().putInt("accent", 0).putInt("surface", 0).putInt("theme", 0).remove("accent_custom").apply());
             button(c, 648, 636, 1236, 712, "Fertig", () -> mode = SETTINGS);
         }
 
@@ -1342,14 +1435,22 @@ public class DashView extends View {
         }
 
         /** HOME-Kacheln: Index 0..3 der Kacheln; sonst Index der Trefferflaeche. */
+        /** Letzte Touch-Position (logisch) – fuer Schieberegler im Farbwaehler. */
+        float tapX, tapY;
+        private int dragSlider = -1;
+
         void down(float x, float y) {
+            tapX = x; tapY = y;
             pressed = hitIndex(x, y);
+            dragSlider = mode == THEME ? sliderAt(x, y) : -1;
+            if (dragSlider >= 0) { setSlider(dragSlider, x); pressed = -1; }
             fadeTile = -1;
         }
 
         void clearFade() { fadeTile = -1; }
 
         void release(boolean fire) {
+            dragSlider = -1;
             int i = pressed;
             pressed = -1;
             if (i < 0) return;
@@ -1370,7 +1471,40 @@ public class DashView extends View {
         }
 
         // ------------------------------------------------------------------ Hilfen
+        // v2.5.7: MAG (PWA des eigenen Servers) als Eintrag im App-Raster. Die URL steht nur auf dem Geraet
+        // (files/mag_url bzw. Prefs "mag_url"), nie im Repo. Installierte WebAPK fuer die URL wird bevorzugt.
+        static final String MAG_PKG = "k706.mag";
+
+        String magUrl() {
+            String u = prefs.getString("mag_url", "");
+            try {
+                File f = new File(ctx.getExternalFilesDir(null), "mag_url");
+                if (f.isFile()) {
+                    byte[] b = new byte[512];
+                    int n; try (FileInputStream in = new FileInputStream(f)) { n = in.read(b); }
+                    String s = n > 0 ? new String(b, 0, n, "UTF-8").trim() : "";
+                    if (s.startsWith("https://") || s.startsWith("http://")) u = s;
+                }
+            } catch (Exception ignored) {}
+            return u;
+        }
+
+        private void openMag() {
+            String u = magUrl();
+            if (u.isEmpty()) { android.util.Log.w("K706Dash", "MAG-URL fehlt (files/mag_url)"); return; }
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                String pkg = null;
+                for (ResolveInfo q : pm.queryIntentActivities(i, 0))
+                    if (q.activityInfo.packageName.startsWith("org.chromium.webapk")) { pkg = q.activityInfo.packageName; break; }
+                if (pkg == null && pm.getLaunchIntentForPackage("com.android.chrome") != null) pkg = "com.android.chrome";
+                if (pkg != null) i.setPackage(pkg);
+                ctx.startActivity(i);
+            } catch (RuntimeException e) { android.util.Log.w("K706Dash", "MAG", e); }
+        }
+
         private void launch(String pkg, String act) {
+            if (MAG_PKG.equals(pkg)) { openMag(); return; }
             try {
                 Intent i = act == null ? pm.getLaunchIntentForPackage(pkg)
                         : new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(pkg, act));
@@ -1425,6 +1559,12 @@ public class DashView extends View {
                         synchronized (Painter.this) { labels.put(key, s); if (d != null) icons.put(key, d); }
                     }
                     Collections.sort(out, (a, b) -> lab.get(a).compareTo(lab.get(b)));
+                    // MAG-PWA vorn einreihen
+                    ResolveInfo mag = new ResolveInfo();
+                    mag.activityInfo = new android.content.pm.ActivityInfo();
+                    mag.activityInfo.packageName = MAG_PKG; mag.activityInfo.name = "pwa";
+                    synchronized (Painter.this) { labels.put(MAG_PKG + "/pwa", "MAG"); labels.put(MAG_PKG, "MAG"); }
+                    out.add(0, mag);
                     apps = out;
                     DashView.dataChanged();
                 } catch (RuntimeException e) { android.util.Log.w("K706Dash", "apps", e); }
@@ -1432,6 +1572,7 @@ public class DashView extends View {
         }
 
         private String label(String pkg) {
+            if (MAG_PKG.equals(pkg)) return "MAG";
             try { return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); }
             catch (Exception e) { return pkg; }
         }

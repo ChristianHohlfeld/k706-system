@@ -56,8 +56,8 @@ final class Http {
             Bitmap bm = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
             DashView.Painter p = new DashView.Painter(app);
             // Vorschau ohne Eingriff in den Vordergrund: /dash.png?mode=apps|settings|diag&theme=day|night
-            if (path.contains("theme=day")) p.forced = DashView.Painter.derive(DashView.Painter.DAY, Prefs.get(app).getInt("accent", 0), Prefs.get(app).getInt("surface", 0));
-            else if (path.contains("theme=night")) p.forced = DashView.Painter.derive(DashView.Painter.NIGHT, Prefs.get(app).getInt("accent", 0), Prefs.get(app).getInt("surface", 0));
+            if (path.contains("theme=day")) p.forced = DashView.Painter.derive(DashView.Painter.DAY, Prefs.get(app).getInt("accent", 0), Prefs.get(app).getInt("surface", 0), Prefs.get(app).getInt("accent_custom", DashView.Painter.DEFAULT_CUSTOM));
+            else if (path.contains("theme=night")) p.forced = DashView.Painter.derive(DashView.Painter.NIGHT, Prefs.get(app).getInt("accent", 0), Prefs.get(app).getInt("surface", 0), Prefs.get(app).getInt("accent_custom", DashView.Painter.DEFAULT_CUSTOM));
             if (path.contains("mode=apps")) { p.mode = DashView.Painter.APPS; p.loadAppsNow(); }
             else if (path.contains("mode=settings")) p.mode = DashView.Painter.SETTINGS;
             else if (path.contains("mode=theme")) p.mode = DashView.Painter.THEME;

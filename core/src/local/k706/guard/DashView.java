@@ -4,81 +4,150 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import java.io.File;
+import java.io.FileInputStream;
+import java.lang.ref.WeakReference;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
 /**
- * K706-Homescreen v2.4 (Referenz 1280x720, skaliert). Ein selbst gezeichneter Bildschirm im
- * Prozess des Systemdienstes – kein eigener UI-Prozess, keine Bibliotheken.
+ * K706-Homescreen v2.5 „OEM-Cockpit“ (logischer Raum 1280 x 720, skaliert). Ein selbst gezeichneter
+ * Bildschirm im Prozess des Systemdienstes – kein eigener UI-Prozess, keine Bibliotheken.
  *
- *  Kopfzeile   Uhr links · Statussymbole + Tag/Nacht-Taste rechts
- *  links       Geschwindigkeit + Drehzahl
- *  Mitte       Navigation + Schnellstart + App-Raster; bei Tuer/Klappe offen: Golf-V-Draufsicht
- *  rechts      Aussen · Bordnetz · Tank
- *  unten       Warnungen, nur wenn aktiv
+ *  Kopfzeile   Uhr · Meldungs-/Bonusplatz (Drehmoment) · Batterie + Spannung · WLAN · VPN · GNSS · Modus
+ *  oben        Drehzahlband 0–7.000 U/min (Form fest, nur Fuellung + Marke bewegen sich)
+ *  links       Tempolimit-Schild (OSM) · Geschwindigkeit
+ *  Mitte       Drehzahl + 30-s-Verlauf aus echten Proben
+ *  rechts      Aussentemperatur · Tank
+ *  unten       Browser · Grokbot · Navigation · Apps   (einzige Kacheln)
  *
- * Ereignisgesteuert: neu gezeichnet wird 1x pro Sekunde (CAN-Takt) oder bei Beruehrung.
+ * Animation am Displaytakt (postInvalidateOnAnimation) nur solange sich etwas bewegt; Daten kommen
+ * als unveraenderliche Werte aus Car (Empfang/Zeitstempel im Dienst). Keine IO/Binder in onDraw.
  */
 public class DashView extends View {
+    private static volatile WeakReference<DashView> live = new WeakReference<>(null);
     private final Painter p;
-    private final long[] frameNs = new long[240];
-    private int frameIdx, frameCount;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean shown, sysBarPersistent;
+    private int sysTop;
+    // Messwerte Renderzeit / Frameabstand (Abnahme Punkt 7)
+    private final long[] workNs = new long[600], gapNs = new long[600];
+    private int workIdx, workCnt, gapIdx, gapCnt;
+    private long lastDrawNs;
+    static volatile float workP50 = -1, workP95 = -1, workP99 = -1, gapP50 = -1, gapP95 = -1, missedPct = -1;
     static volatile float drawP95Ms = -1, drawMaxMs = -1;
-    static volatile long framesDrawn;
+    static volatile long framesDrawn, framesMissed, framesTimed;
 
     public DashView(Context c) {
         super(c);
         p = new Painter(c);
         p.interactive = true;
+        live = new WeakReference<>(this);
+        setFocusable(true);
+    }
+
+    /** Aus dem Car-Thread: neue Messung -> neu zeichnen (nur wenn sichtbar). */
+    static void dataChanged() {
+        DashView v = live.get();
+        if (v != null && v.shown) v.postInvalidateOnAnimation();
+    }
+
+    void onShown() {
+        shown = true;
+        p.onShown();
+        lastDrawNs = 0;
+        invalidate();
+    }
+
+    void onHidden() { shown = false; p.pressed = -1; }
+
+    void setSystemBarPersistent(boolean b) {
+        if (b == sysBarPersistent) return;
+        sysBarPersistent = b;
+        sysTop = b ? Math.max(24, getRootWindowInsets() == null ? 0 : getRootWindowInsets().getStableInsetTop()) : 0;
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas c) {
         long t0 = System.nanoTime();
-        boolean moving;
-        try { moving = p.draw(c, getWidth(), getHeight(), true); }
+        long next;
+        if (shown && p.mode == Painter.HOME && UpdateToast.dashStart == 0 && p.toastAllowed()) UpdateToast.takePending(getContext());
+        try { next = p.draw(c, getWidth(), getHeight(), true, sysBarPersistent ? sysTop : 0); }
         catch (RuntimeException e) {             // Zeichenfehler duerfen den Waechter nie mitreissen
             android.util.Log.e("K706Dash", "draw", e);
-            moving = false;
+            next = 1000;
         }
-        stat(System.nanoTime() - t0);
-        if (moving) postInvalidateOnAnimation();
-        else postInvalidateDelayed(1000 - SystemClock.uptimeMillis() % 1000 + 20);
+        long t1 = System.nanoTime();
+        stat(t1 - t0, next == 0 && lastDrawNs != 0 ? t0 - lastDrawNs : -1);
+        lastDrawNs = next == 0 ? t0 : 0;
+        if (!shown) return;                      // ausgeblendet: keine Render-Schleife
+        if (next == 0) postInvalidateOnAnimation();
+        else postInvalidateDelayed(next);
     }
 
-    private void stat(long ns) {
-        frameNs[frameIdx] = ns;
-        frameIdx = (frameIdx + 1) % frameNs.length;
-        if (frameCount < frameNs.length) frameCount++;
+    private void stat(long work, long gap) {
+        workNs[workIdx] = work; workIdx = (workIdx + 1) % workNs.length; if (workCnt < workNs.length) workCnt++;
+        if (gap > 0) {
+            gapNs[gapIdx] = gap; gapIdx = (gapIdx + 1) % gapNs.length; if (gapCnt < gapNs.length) gapCnt++;
+            framesTimed++;
+            if (gap > 25_900_000L) framesMissed++;       // > 1,5 Vsync-Perioden (58 Hz) -> verpasst
+        }
         framesDrawn++;
-        if (framesDrawn % 30 != 0 && frameCount > 30) return;
-        long[] s = Arrays.copyOf(frameNs, frameCount);
-        Arrays.sort(s);
-        drawP95Ms = s[(int) Math.min(s.length - 1, Math.ceil(s.length * 0.95) - 1)] / 1e6f;
-        drawMaxMs = s[s.length - 1] / 1e6f;
+        if (framesDrawn % 30 != 0 && workCnt > 30) return;
+        long[] s = Arrays.copyOf(workNs, workCnt); Arrays.sort(s);
+        workP50 = pct(s, 0.50); workP95 = pct(s, 0.95); workP99 = pct(s, 0.99);
+        drawP95Ms = workP95; drawMaxMs = s[s.length - 1] / 1e6f;
+        if (gapCnt > 0) {
+            long[] g = Arrays.copyOf(gapNs, gapCnt); Arrays.sort(g);
+            gapP50 = pct(g, 0.50); gapP95 = pct(g, 0.95);
+            missedPct = framesTimed == 0 ? 0 : 100f * framesMissed / framesTimed;
+        }
     }
+
+    private static float pct(long[] s, double q) { return s[(int) Math.min(s.length - 1, Math.max(0, Math.ceil(s.length * q) - 1))] / 1e6f; }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        if (e.getAction() != MotionEvent.ACTION_UP) return true;
-        p.tap(getContext(), (e.getX() - p.ox) / p.k, (e.getY() - p.oy) / p.k);
-        performClick();
-        invalidate();
-        return true;
+        float x = p.toLogicalX(e.getX()), y = p.toLogicalY(e.getY());
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                p.down(x, y);
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (p.pressed >= 0 && p.hitIndex(x, y) != p.pressed) { p.release(false); invalidate(); }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (p.pressed >= 0 && p.hitIndex(x, y) == p.pressed) { performClick(); p.release(true); }
+                else p.release(false);
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                p.release(false);
+                invalidate();
+                return true;
+            default:
+                return true;
+        }
     }
 
     @Override public boolean performClick() { return super.performClick(); }
 
-    /** Zurueck-Taste: Overlay schliessen. @return true, wenn etwas geschlossen wurde. */
+    /** Zurueck-Taste: Unterseite schliessen. @return true, wenn etwas geschlossen wurde. */
     boolean back() {
         if (p.mode == Painter.HOME) return false;
-        p.mode = Painter.HOME;
+        p.mode = p.mode == Painter.DIAG || p.mode == Painter.PICK ? Painter.SETTINGS : Painter.HOME;
         invalidate();
         return true;
     }
@@ -86,564 +155,962 @@ public class DashView extends View {
     // ==========================================================================================
     /** Zeichnet den Zustand; auch offscreen nutzbar (Http /dash.png). */
     static final class Painter {
-        static final int HOME = 0, APPS = 1, DIAG = 2;
+        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4;
 
-        /** Farbsatz. Nacht: Astra-Hintergrund #101419. Kontrastziel >= 4,5:1 fuer alle Texte. */
-        static final class Theme {
-            final int bg, surface, text, text2, line, accent, warn, bad, okc;
-            Theme(int bg, int surface, int text, int text2, int line, int accent, int warn, int bad, int okc) {
-                this.bg = bg; this.surface = surface; this.text = text; this.text2 = text2; this.line = line;
-                this.accent = accent; this.warn = warn; this.bad = bad; this.okc = okc;
+        /** Zentrale, unveraenderliche Palette je Modus (ASTRA v2.5, opak, Alpha FF). */
+        static final class Pal {
+            final int bg, tile, pressed, toast, text, text2, accent, track, tick, divider, over, hint, crit,
+                    histTop, histBot;
+            final boolean night;
+            Pal(boolean night, int bg, int tile, int pressed, int toast, int text, int text2, int accent, int track, int tick,
+                int divider, int over, int hint, int crit, int histTop, int histBot) {
+                this.night = night; this.bg = bg; this.tile = tile; this.pressed = pressed; this.toast = toast; this.text = text;
+                this.text2 = text2; this.accent = accent; this.track = track; this.tick = tick; this.divider = divider;
+                this.over = over; this.hint = hint; this.crit = crit; this.histTop = histTop; this.histBot = histBot;
             }
         }
-        //                              bg          surface     text        text2       line        accent      warn        bad         ok
-        static final Theme NIGHT = new Theme(0xFF101419, 0xFF1A2129, 0xFFF2F5F8, 0xFFA9B4C0, 0xFF3A4652, 0xFF4FC3F7, 0xFFFFB300, 0xFFFF6B6B, 0xFF66BB6A);
-        static final Theme DAY   = new Theme(0xFFF2F4F6, 0xFFFFFFFF, 0xFF0D1217, 0xFF46515C, 0xFFC4CCD4, 0xFF0369A8, 0xFF9A5B00, 0xFFC62828, 0xFF2E7D32);
+        static final Pal NIGHT = new Pal(true, 0xFF20272B, 0xFF2D363B, 0xFF3E5054, 0xFF334247, 0xFFF6F8F9, 0xFFC0C9CD,
+                0xFF80CBC4, 0xFF4B595F, 0xFFA4B3B9, 0xFF435157, 0xFFFFE3C0, 0xFFFFC16B, 0xFFFF8686, 0x7080CBC4, 0x0080CBC4);
+        static final Pal DAY = new Pal(false, 0xFFEBEFF0, 0xFFFFFFFF, 0xFFD2E7E5, 0xFFFFFFFF, 0xFF142025, 0xFF45575E,
+                0xFF006F69, 0xFFB8C6C9, 0xFF5D747A, 0xFFC4D0D3, 0xFF462C1B, 0xFF9B4800, 0xFFB32624, 0x70006F69, 0x00006F69);
+        static final int SIGN_RING = 0xFFD53339, SIGN_IN = 0xFFFFFFFF, SIGN_NUM = 0xFF14181B;
         static final int BG = NIGHT.bg;
-
         static final String[] THEME_NAMES = {"Auto", "Hell", "Dunkel"};
-        static final String NAV_FALLBACK = "com.google.android.apps.maps";
-        /** Schnellstart: Paket, (optionale) Activity, Beschriftung. Nur Installiertes wird gezeigt. */
-        static final String[][] QUICK = {
-                {"com.android.fmradio.ext", null, "Radio"},
-                {"com.qf.bluetooth", "com.qf.bluetooth.BluetoothActivity", "Telefon"},
-                {"com.qf.musicplayer", null, "Musik"},
-        };
+
+        // Feste Geometrie (Spec Abschnitt 3 / 8)
+        static final float[][] TILES = {{40, 532, 328, 672}, {344, 532, 632, 672}, {648, 532, 936, 672}, {952, 532, 1240, 672}};
+        static final String[] TILE_LABEL = {"Browser", "Grokbot", "Navigation", "Apps"};
+        static final String[] TARGET_KEY = {"tgt_browser", "tgt_grok", "tgt_nav"};
+        static final String GROK = "ai.x.grok.bot", NAV_FALLBACK = "com.google.android.apps.maps";
 
         final Context ctx;
         final PackageManager pm;
         final SharedPreferences prefs;
         final Paint big = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG),
-                fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG),
+                histFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Typeface regular, bold;
         final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.GERMANY);
-        float k = 1, ox, oy;
+        float k = 1, ox, oy, ly0;
         boolean interactive;
-        int mode = HOME, page;
-        Theme t = NIGHT;
+        int mode = HOME, page, pickSlot;
+        Pal t = NIGHT;
+        private Pal shaderFor;
 
-        private float vSpeed = -1, vRpm = -1;
-        private long lastFrame, lastOpen, washerSince;
-        private final Path carBody = new Path(), glassF = new Path(), glassR = new Path(), tmp = new Path();
+        // Drehzahlband
+        private final Path band = new Path(), hist = new Path(), histArea = new Path();
         private final RectF r = new RectF();
-        private final Map<String, Drawable> icons = new HashMap<>();
-        private String navPkg;
-        private List<String[]> quick;
-        private List<ResolveInfo> apps;
-        // Touchflaechen der aktuellen Ansicht (Referenzkoordinaten) -> Aktion
+        private final long[] hT = new long[512];
+        private final float[] hV = new float[512];
+        // Animationszustand
+        private long rpmSampleT = -1, rpmAnimStart; private float rpmFrom = -1, rpmTo = -1, rpmVis = -1, rpmDur = 180;
+        private int rpmSession = -1;
+        private int spShown = Integer.MIN_VALUE; private String spText = ""; private long spChange; private boolean[] spChanged = new boolean[4];
+        private float tankFrom = -1, tankTo = -1, tankVis = -1; private long tankAnim;
+        private boolean bonusTorqueMode;
+        // Kacheln: gedrueckt / Rueckblenden
+        int pressed = -1; private int fadeTile = -1; private long fadeStart;
+        // Touchflaechen der aktuellen Ansicht (logische Koordinaten) -> Aktion
         private final List<float[]> hitBox = new ArrayList<>();
         private final List<Runnable> hitAct = new ArrayList<>();
+        // Ziele / Apps (aufgeloest ausserhalb onDraw)
+        private final String[] target = new String[3];
+        private volatile List<ResolveInfo> apps;
+        private final Map<String, Drawable> icons = new HashMap<>();
+        private final Map<String, String> labels = new HashMap<>();
+        private String versionText = "";
+        private String updateStatus = "";
 
         Painter(Context c) {
             ctx = c.getApplicationContext();
             pm = ctx.getPackageManager();
             prefs = Prefs.get(ctx);
-            Typeface regular = Typeface.create("sans-serif", Typeface.NORMAL);
-            Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-            big.setTypeface(regular);
+            regular = Typeface.create("sans-serif", Typeface.NORMAL);
+            bold = Typeface.create("sans-serif", Typeface.BOLD);
+            big.setTypeface(bold);
             big.setFontFeatureSettings("tnum");
-            txt.setTypeface(medium);
+            txt.setTypeface(regular);
             txt.setFontFeatureSettings("tnum");
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStrokeJoin(Paint.Join.ROUND);
-            buildCar();
+            buildBand();
+            try {
+                PackageInfo pi = pm.getPackageInfo(ctx.getPackageName(), 0);
+                String vn = pi.versionName == null ? BuildInfo.VERSION : pi.versionName.trim();
+                while (vn.startsWith("v") || vn.startsWith("V")) vn = vn.substring(1);
+                versionText = "v" + vn;
+            } catch (Exception e) { versionText = "v" + BuildInfo.VERSION; }
+            resolveTargets();
         }
 
-        private float ease(float cur, float target, float dt, float tau) {
-            if (target < 0) return -1;
-            if (cur < 0) return target;
-            float n = cur + (target - cur) * (1f - (float) Math.exp(-dt / tau));
-            return Math.abs(n - target) < 0.3f ? target : n;
+        void onShown() { resolveTargets(); }
+
+        // ------------------------------------------------------------------ Thema
+        static int themeChoice(SharedPreferences p) { return p.getInt("theme", 0); }
+
+        /** Auto folgt dem Android-Nachtmodus (Konfiguration, kein Binder); manuell Hell/Dunkel. */
+        static Pal palette(Context c) {
+            int ch = themeChoice(Prefs.get(c));
+            if (ch == 1) return DAY;
+            if (ch == 2) return NIGHT;
+            Configuration cf = c.getApplicationContext().getResources().getConfiguration();
+            return (cf.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_NO ? DAY : NIGHT;
         }
 
-        /** @return true, solange noch animiert wird. */
-        boolean draw(Canvas c, int w, int h, boolean animate) {
-            long now = SystemClock.uptimeMillis();
-            float dt = lastFrame == 0 || !animate ? 10f : Math.min(0.25f, (now - lastFrame) / 1000f);
-            lastFrame = now;
-            float tSpeed = Car.bestSpeed(), tRpm = Car.g2() && Car.rpm >= 0 ? Car.rpm : -1;
-            // Kein Nachlaufen/Animieren: Werte springen im CAN-Takt (1 Hz) -> 1 Bild pro Sekunde, minimale Last.
-            vSpeed = tSpeed;
-            vRpm = tRpm;
-            boolean moving = false;
+        // ------------------------------------------------------------------ Geometrie Drehzahlband
+        static float bx(float t) { return 52f + 1176f * t; }
+        static float by(float t) { return 152f + 146f * (float) Math.pow(Math.max(0f, 1f - t / 0.52f), 2.8); }
+        static float unit(float rpm) { return Math.max(0f, Math.min(1f, rpm / 7000f)); }
 
-            t = theme();
+        private void buildBand() {
+            band.reset();
+            for (int i = 0; i <= 224; i++) {
+                float tt = i / 224f;
+                if (i == 0) band.moveTo(bx(tt), by(tt) - 9); else band.lineTo(bx(tt), by(tt) - 9);
+            }
+            for (int i = 224; i >= 0; i--) { float tt = i / 224f; band.lineTo(bx(tt), by(tt) + 9); }
+            band.close();
+        }
+
+        // ------------------------------------------------------------------ Transformation
+        float toLogicalX(float sx) { return (sx - ox) / k; }
+        float toLogicalY(float sy) { return (sy - oy) / k + ly0; }
+
+        /**
+         * @param sysTop  >0: QF-Systemleiste dauerhaft sichtbar -> eigene Kopfzeile unterdruecken, Rest darunter einpassen
+         * @return 0 = naechstes Bild am Displaytakt, sonst Verzoegerung in ms bis zum naechsten noetigen Bild
+         */
+        /** Nur Offscreen-Vorschau (Http /dash.png?theme=day): erzwungene Palette. */
+        Pal forced;
+
+        long draw(Canvas c, int w, int h, boolean animate, int sysTop) {
+            t = forced != null ? forced : palette(ctx);
             c.drawColor(t.bg);
-            k = Math.min(w / 1280f, h / 720f);
-            ox = (w - 1280 * k) / 2; oy = (h - 720 * k) / 2;
+            boolean headless = sysTop > 0;
+            ly0 = headless ? 80 : 0;
+            float availH = h - sysTop, logH = 720 - ly0;
+            k = Math.min(w / 1280f, availH / logH);
+            ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
             c.save();
             c.translate(ox, oy);
             c.scale(k, k);
+            c.translate(0, -ly0);
             hitBox.clear(); hitAct.clear();
-            top(c);
-            if (mode == APPS) appGrid(c);
-            else if (mode == DIAG) diag(c);
-            else {
-                speed(c);
-                center(c);
-                values(c);
-                warnings(c);
+            long now = SystemClock.uptimeMillis();
+            long next = 1000 - System.currentTimeMillis() % 1000 + 5;   // Uhr / Gueltigkeiten
+            boolean anim = false;
+            if (mode == HOME) {
+                if (animate) { ensureLayers(); c.drawBitmap(staticLayer, 0, 0, null); }
+                else drawStatic(c);
+                if (!headless) anim |= header(c, now);
+                anim |= rpmBand(c, now, animate);
+                anim |= speed(c, now, animate);
+                boolean histLive = history(c);
+                // Verlauf: 364 px / 30 s -> genau 1 px je 82 ms; gleichmaessig ohne Dauer-60-fps
+                if (histLive) next = Math.min(next, HIST_STEP_MS - SystemClock.uptimeMillis() % HIST_STEP_MS + 1);
+                anim |= right(c, now, animate);
+                anim |= tiles(c, now);
+            } else {
+                if (!headless) header(c, now);
+                if (mode == APPS || mode == PICK) appGrid(c, now);
+                else if (mode == SETTINGS) settings(c);
+                else diag(c);
+                anim |= fadeTile >= 0 || pressed >= 0;
             }
             c.restore();
-            return moving;
-        }
-
-        // ------------------------------------------------------------------ Tag / Nacht
-        static int themeChoice(SharedPreferences p) { return p.getInt("theme", 0); }
-
-        /** Auto: MCU-Beleuchtungssignal, falls je gemeldet; sonst Sonnenstand am GPS-Ort; sonst Uhrzeit. */
-        Theme theme() {
-            int choice = themeChoice(prefs);
-            if (choice == 1) return DAY;
-            if (choice == 2) return NIGHT;
-            return autoNight() ? NIGHT : DAY;
-        }
-
-        static String autoSource() {
-            if (Car.mcuLight >= 0) return "MCU-Licht";
-            if (!Double.isNaN(Car.gpsLat)) return "Sonnenstand";
-            return "Uhrzeit";
-        }
-
-        static boolean autoNight() {
-            if (Car.mcuLight >= 0) return Car.mcuLight != 0;
-            Calendar cal = Calendar.getInstance();
-            if (!Double.isNaN(Car.gpsLat)) return sunElevation(cal, Car.gpsLat, Car.gpsLon) < -2;
-            int hr = cal.get(Calendar.HOUR_OF_DAY);
-            return hr < 7 || hr >= 18;
-        }
-
-        /** Sonnenhoehe in Grad (NOAA-Naeherung, +-1 Grad genuegt fuer Tag/Nacht). */
-        static double sunElevation(Calendar cal, double lat, double lon) {
-            double day = cal.get(Calendar.DAY_OF_YEAR);
-            double utcH = (cal.getTimeInMillis() / 3600_000.0) % 24;
-            double g = 2 * Math.PI / 365 * (day - 1 + (utcH - 12) / 24);
-            double decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g)
-                    + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
-            double eqt = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g)
-                    - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
-            double solarMin = utcH * 60 + eqt + 4 * lon;
-            double ha = Math.toRadians(solarMin / 4 - 180);
-            double la = Math.toRadians(lat);
-            double cz = Math.sin(la) * Math.sin(decl) + Math.cos(la) * Math.cos(decl) * Math.cos(ha);
-            return 90 - Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, cz))));
+            return anim && animate ? 0 : next;
         }
 
         // ------------------------------------------------------------------ Kopfzeile
-        private void top(Canvas c) {
-            txt.setColor(t.text); txt.setTextSize(30); txt.setTextAlign(Paint.Align.LEFT);
-            c.drawText(clock.format(new Date()), 40, 50, txt);
-            if (mode != HOME) {
-                txt.setColor(t.text2); txt.setTextSize(22);
-                c.drawText(mode == APPS ? "Apps" : "Diagnose", 140, 50, txt);
+        private boolean header(Canvas c, long now) {
+            txt.setLetterSpacing(0);
+            txt.setTypeface(bold); txt.setColor(t.text); txt.setTextSize(32); txt.setTextAlign(Paint.Align.LEFT);
+            long min = System.currentTimeMillis() / 60_000;
+            if (min != clockMin) { clockText = clock.format(new Date()); clockMin = min; }
+            c.drawText(clockText, 40, 53, txt);
+            txt.setTypeface(regular);
+            boolean anim = false;
+            if (mode == HOME) anim = slot(c, now);
+            else {
+                // Unterseiten: Zurueckflaeche [24, 8, 96, 80) + Titel x112 y54
             }
-
-            // Tag/Nacht-Taste ganz rechts (80 x 72)
-            int ch = themeChoice(prefs);
-            float bx = 1200;
-            stroke.setStrokeWidth(2.5f); stroke.setColor(t.text);
-            c.drawCircle(bx, 30, 11, stroke);
-            fill.setColor(t.text);
-            r.set(bx - 11, 19, bx + 11, 41);
-            c.drawArc(r, 90, 180, true, fill);
-            txt.setColor(t.text2); txt.setTextSize(18); txt.setTextAlign(Paint.Align.CENTER);
-            c.drawText(THEME_NAMES[ch], bx, 64, txt);
-            hit(1150, 0, 1280, 76, () -> prefs.edit().putInt("theme", (themeChoice(prefs) + 1) % 3).apply());
-
-            // Status: gesund = kleines Symbol, Fehler = Klartext
+            // Batterie + Spannung
+            float v = Car.displayVolt();
+            int vc = v > 0 && (v < 11.8f || v > 15.0f) ? t.hint : t.text;
+            battery(c, 920, 42, vc);
+            txt.setTextSize(25); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(v > 0 ? vc : t.text2);
+            c.drawText(v > 0 ? fmt1(v) + " V" : "— V", 1021, 51, txt);
+            // WLAN / VPN / GNSS / Modus
             String g = GuardService.status();
-            List<String> err = new ArrayList<>();
             boolean paused = g.startsWith("Pause");
             boolean wifiOk = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot");
             boolean vpnOk = g.contains("Tailscale: an");
-            if (!paused && !g.isEmpty()) {
-                if (!wifiOk) err.add("WLAN " + part(g, "WLAN: "));
-                if (!vpnOk) err.add("Tailscale " + part(g, "Tailscale: "));
-            }
-            if (!Car.canLive()) err.add(Car.lastCan == 0 ? "Fahrzeugdaten fehlen" : "Fahrzeugdaten veraltet");
-            float x = 1130;
-            txt.setTextAlign(Paint.Align.RIGHT); txt.setTextSize(20);
-            for (String e : err) {
-                txt.setColor(t.warn);
-                c.drawText(e, x, 46, txt);
-                float tw = txt.measureText(e);
-                fill.setColor(t.warn);
-                c.drawCircle(x - tw - 12, 39, 4, fill);
-                x -= tw + 36;
-            }
-            stroke.setColor(t.text2); fill.setColor(t.text2);
-            if (Car.gpsLive()) { pin(c, x - 10, 38); x -= 44; }
-            if (vpnOk) { lock(c, x - 10, 38); x -= 44; }
-            if (wifiOk) { wifiIcon(c, x - 12, 46); x -= 44; }
-            hit(Math.min(x, 900), 0, 1140, 76, () -> mode = mode == DIAG ? HOME : DIAG);
+            boolean gnssOk = Car.fixFresh(5_000);
+            wifi(c, 1057, 42, wifiOk || paused ? t.text : t.track);
+            lock(c, 1110, 42, vpnOk ? t.text : t.track);
+            gnss(c, 1164, 42, gnssOk ? t.text : t.track);
+            modeIcon(c, 1216, 42, t.text);
+            hit(880, 0, 1280, 80, () -> mode = mode == SETTINGS ? HOME : SETTINGS);
+            return anim;
         }
 
-        private static String part(String g, String key) {
-            int i = g.indexOf(key);
-            if (i < 0) return "?";
-            int e = g.indexOf(" |", i);
-            return g.substring(i + key.length(), e < 0 ? g.length() : e);
+        /** Gemeinsamer Platz [464, 14, 816, 70): kritisch > Update-Hinweis > Hinweis > Bonus (Drehmoment / GPS-Kurs). */
+        private boolean slot(Canvas c, long now) {
+            List<String> crit = new ArrayList<>(), hint = new ArrayList<>();
+            if (Car.g3() && Car.oilWarn) crit.add("Öldruck");
+            if (Car.g3() && Car.battWarn) crit.add("Ladekontrolle");
+            if (Car.mcuReverse == 1) hint.add("Rückwärtsgang");
+            if (Car.doorsFresh() && (Car.doors & 0x3f) != 0) hint.add(doorText(Car.doors));
+            if (Car.g1() && Car.handbrake) hint.add("Handbremse");
+            if (Car.g1() && Car.belt) hint.add("Gurt");
+            // Wischwasser: bewusst KEINE Anzeige auf HOME (Rohsignal bleibt in der Diagnose)
+            if (!crit.isEmpty()) { pill(c, crit, t.crit, 1); return false; }
+            float a = UpdateToast.alpha(now);
+            if (a >= 0) { toast(c, a); return true; }
+            if (!hint.isEmpty()) { pill(c, hint, t.hint, 1); return false; }
+            bonus(c);
+            return false;
         }
 
-        private void wifiIcon(Canvas c, float x, float y) {
-            stroke.setStrokeWidth(2.5f);
-            for (int i = 1; i <= 3; i++) {
-                float rr = i * 6.5f;
-                r.set(x - rr, y - rr, x + rr, y + rr);
-                c.drawArc(r, 225, 90, false, stroke);
-            }
-            c.drawCircle(x, y - 1, 2.2f, fill);
+        private void pill(Canvas c, List<String> s, int color, float alpha) {
+            fill.setColor(t.toast);
+            c.drawRoundRect(464, 14, 816, 70, 28, 28, fill);
+            txt.setTypeface(bold); txt.setTextSize(22); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(color);
+            String m = s.get(0) + (s.size() > 1 ? "  · +" + (s.size() - 1) : "");
+            c.drawText(cut(m, 320), 640, 50, txt);
+            txt.setTypeface(regular);
         }
 
-        private void lock(Canvas c, float x, float y) {
-            stroke.setStrokeWidth(2.5f);
-            r.set(x - 6, y - 14, x + 6, y - 2);
-            c.drawArc(r, 180, 180, false, stroke);
-            c.drawLine(x - 6, y - 8, x - 6, y - 3, stroke);
-            c.drawLine(x + 6, y - 8, x + 6, y - 3, stroke);
-            c.drawRoundRect(x - 9, y - 3, x + 9, y + 10, 2.5f, 2.5f, fill);
+        private void toast(Canvas c, float a) {
+            int al = Math.round(255 * a);
+            fill.setColor(t.toast); fill.setAlpha(al);
+            c.drawRoundRect(464, 14, 816, 70, 28, 28, fill);
+            fill.setAlpha(255);
+            stroke.setColor(t.accent); stroke.setAlpha(al); stroke.setStrokeWidth(3.2f);
+            // Haken 25 px um (504, 42)
+            c.drawLine(493, 43, 501, 51, stroke);
+            c.drawLine(501, 51, 516, 34, stroke);
+            stroke.setAlpha(255);
+            txt.setTextSize(22); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text); txt.setAlpha(al);
+            c.drawText(cut(UpdateToast.dashText, 280), 658, 50, txt);
+            txt.setAlpha(255);
         }
 
-        private void pin(Canvas c, float x, float y) {
-            stroke.setStrokeWidth(2.5f);
-            c.drawCircle(x, y - 3, 8, stroke);
-            c.drawCircle(x, y - 3, 2.5f, fill);
-            c.drawLine(x, y + 5, x, y + 11, stroke);
-        }
-
-        // ------------------------------------------------------------------ Tempo + Drehzahl
-        private void speed(Canvas c) {
-            float cx = 220;
-            big.setColor(t.text); big.setTextSize(136); big.setTextAlign(Paint.Align.CENTER);
-            c.drawText(vSpeed < 0 ? "–" : String.valueOf(Math.round(vSpeed)), cx, 290, big);
-            txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(24);
-            String src = Car.speedSource();
-            txt.setColor(t.text2);
-            c.drawText("km/h", cx, 332, txt);
-            if (src.equals("GPS")) {                      // Fallback-Quelle sichtbar kennzeichnen
-                txt.setTextSize(20); txt.setColor(t.accent);
-                c.drawText("Quelle GPS", cx, 362, txt);
-            }
-            // Drehzahl
-            big.setTextSize(52);
-            String rpm = vRpm < 0 ? "–" : String.format(Locale.GERMANY, "%,d", Math.round(vRpm / 10f) * 10);
-            c.drawText(rpm, cx, 468, big);
-            txt.setColor(t.text2); txt.setTextSize(24);
-            c.drawText("U/min", cx, 502, txt);
-            float x0 = 80, x1 = 360, y = 530;
-            stroke.setStrokeWidth(6); stroke.setColor(t.line);
-            c.drawLine(x0, y, x1, y, stroke);
-            if (vRpm >= 0) {
-                stroke.setColor(vRpm > 5500 ? t.warn : t.accent);
-                c.drawLine(x0, y, x0 + (x1 - x0) * Math.min(1f, vRpm / 7000f), y, stroke);
-            }
-        }
-
-        // ------------------------------------------------------------------ Mitte
-        private void center(Canvas c) {
-            long now = SystemClock.uptimeMillis();
-            boolean open = Car.doorsFresh() && (Car.doors & 0x3f) != 0;
-            if (open) lastOpen = now;
-            if (open || (lastOpen != 0 && now - lastOpen < 4000)) { car(c, open); return; }
-            navAndApps(c);
-        }
-
-        private void navAndApps(Canvas c) {
-            if (navPkg == null) navPkg = findNav();
-            if (quick == null) quick = findQuick();
-            // Navigation – grosse Kachel
-            float l = 450, rgt = 830;
-            fill.setColor(t.surface);
-            c.drawRoundRect(l, 110, rgt, 320, 20, 20, fill);
-            if (!navPkg.isEmpty()) {
-                icon(c, navPkg, l + 36, 160, 104);
-                txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text); txt.setTextSize(32);
-                c.drawText("Navigation", l + 170, 205, txt);
-                txt.setColor(t.text2); txt.setTextSize(22);
-                c.drawText(label(navPkg), l + 170, 242, txt);
-                final String pk = navPkg;
-                hit(l, 110, rgt, 320, () -> launch(pk, null));
-            } else {
-                txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2); txt.setTextSize(24);
-                c.drawText("Keine Navigations-App installiert", (l + rgt) / 2, 222, txt);
-            }
-            // FFT-Add-on: eine ruhige Textzeile, nur wenn aktiviert
-            if (!EngineSound.result.isEmpty()) {
-                txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(21);
-                txt.setColor(EngineSound.synced ? t.warn : t.text2);
-                c.drawText(EngineSound.result, (l + rgt) / 2, 545, txt);
-            }
-            // Schnellstart + Apps (je >= 80 x 80)
-            int n = quick.size() + 1;
-            float gap = 16, tw = (rgt - l - gap * (n - 1)) / n, y0 = 340, y1 = 500;
-            for (int i = 0; i < n; i++) {
-                float x = l + i * (tw + gap);
-                fill.setColor(t.surface);
-                c.drawRoundRect(x, y0, x + tw, y1, 20, 20, fill);
-                txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text); txt.setTextSize(21);
-                if (i < quick.size()) {
-                    final String[] q = quick.get(i);
-                    icon(c, q[0], x + tw / 2 - 30, y0 + 28, 60);
-                    c.drawText(q[2], x + tw / 2, y1 - 26, txt);
-                    hit(x, y0, x + tw, y1, () -> launch(q[0], q[1]));
-                } else {
-                    gridIcon(c, x + tw / 2, y0 + 58);
-                    c.drawText("Apps", x + tw / 2, y1 - 26, txt);
-                    hit(x, y0, x + tw, y1, () -> { mode = APPS; page = 0; apps = null; });
+        /** Bonus: berechnetes Drehmoment (Sitzungsmodus, sobald einmal gueltig), sonst ruhiger GPS-Kurs. */
+        private void bonus(Canvas c) {
+            if (Torque.valid()) bonusTorqueMode = true;
+            if (bonusTorqueMode) {
+                torqueIcon(c, 501, 42, t.text2);
+                boolean ok = Torque.valid();
+                String n = ok ? String.format(Locale.GERMANY, "%d", Math.round(Torque.nm)).replace('-', '−') : "—";
+                txt.setTextAlign(Paint.Align.LEFT); txt.setTypeface(bold); txt.setTextSize(26);
+                float x = 532;
+                txt.setColor(ok ? t.text : t.text2);
+                c.drawText(n, x, 51, txt); x += txt.measureText(n) + 6;
+                txt.setTypeface(regular); txt.setTextSize(20); txt.setColor(t.text2);
+                c.drawText("Nm", x, 51, txt); x += txt.measureText("Nm") + 18;
+                if (ok) {
+                    String kw = String.format(Locale.GERMANY, "%d", Math.round(Torque.kw)).replace('-', '−');
+                    txt.setTypeface(bold); txt.setTextSize(26); txt.setColor(t.text);
+                    c.drawText(kw, x, 51, txt); x += txt.measureText(kw) + 6;
+                    txt.setTypeface(regular); txt.setTextSize(20); txt.setColor(t.text2);
+                    c.drawText("kW", x, 51, txt); x += txt.measureText("kW") + 18;
+                    // Lastbalken: Anteil vom Hoechstwert der Sitzung, Spur 780 rechtsbuendig
+                    float frac = Math.max(0, Math.min(1, Torque.nm / Math.max(150f, maxTq)));
+                    maxTq = Math.max(maxTq, Torque.nm);
+                    fill.setColor(t.track); c.drawRoundRect(x, 40, 790, 44, 2, 2, fill);
+                    if (Torque.nm > 0) { fill.setColor(t.accent); c.drawRoundRect(x, 40, x + (790 - x) * frac, 44, 2, 2, fill); }
                 }
-            }
-        }
-
-        private void gridIcon(Canvas c, float cx, float cy) {
-            fill.setColor(t.text);
-            for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
-                c.drawRoundRect(cx + i * 20 - 6, cy + j * 20 - 6, cx + i * 20 + 6, cy + j * 20 + 6, 3, 3, fill);
-        }
-
-        // ------------------------------------------------------------------ Golf-V-Draufsicht
-        /** Eigene Pfade, Laenge 330 x Breite 150 (Golf V: 4,20 m x 1,76 m), Front oben. */
-        private void buildCar() {
-            Path b = carBody;
-            b.moveTo(0, 0);
-            b.cubicTo(40, 0, 66, 6, 72, 30);          // Frontstossfaenger rechts
-            b.cubicTo(76, 60, 76, 90, 76, 120);
-            b.lineTo(76, 290);
-            b.cubicTo(76, 312, 70, 326, 52, 330);     // Heck rechts
-            b.lineTo(-52, 330);
-            b.cubicTo(-70, 326, -76, 312, -76, 290);
-            b.lineTo(-76, 120);
-            b.cubicTo(-76, 90, -76, 60, -72, 30);
-            b.cubicTo(-66, 6, -40, 0, 0, 0);
-            b.close();
-            glassF.moveTo(-56, 104); glassF.cubicTo(-20, 92, 20, 92, 56, 104);
-            glassF.lineTo(62, 150); glassF.lineTo(-62, 150); glassF.close();
-            glassR.moveTo(-60, 272); glassR.lineTo(60, 272); glassR.lineTo(54, 304);
-            glassR.cubicTo(20, 310, -20, 310, -54, 304); glassR.close();
-        }
-
-        private void car(Canvas c, boolean open) {
-            int d = Car.doors < 0 ? 0 : Car.doors;
-            float cx = 640, top = 108;
-            c.save();
-            c.translate(cx, top);
-            // Spiegel
-            fill.setColor(t.surface);
-            c.drawRoundRect(-92, 104, -74, 124, 6, 6, fill);
-            c.drawRoundRect(74, 104, 92, 124, 6, 6, fill);
-            fill.setColor(t.surface);
-            c.drawPath(carBody, fill);
-            stroke.setStrokeWidth(3); stroke.setColor(t.line);
-            c.drawPath(carBody, stroke);
-            // Scheiben + Dach
-            fill.setColor(t.line);
-            c.drawPath(glassF, fill);
-            c.drawPath(glassR, fill);
-            stroke.setStrokeWidth(2);
-            c.drawLine(-62, 150, -60, 272, stroke);
-            c.drawLine(62, 150, 60, 272, stroke);
-            // Motorhaube (Bit 5) / Heckklappe (Bit 4)
-            boolean hood = (d & 0x20) != 0, hatch = (d & 0x10) != 0;
-            stroke.setStrokeWidth(hood ? 6 : 2); stroke.setColor(hood ? t.warn : t.line);
-            c.drawLine(-64, 96, 64, 96, stroke);
-            if (hood) { fill.setColor((t.warn & 0x00FFFFFF) | 0x40000000); c.drawRect(-64, 20, 64, 96, fill); }
-            stroke.setStrokeWidth(hatch ? 6 : 2); stroke.setColor(hatch ? t.warn : t.line);
-            c.drawLine(-60, 268, 60, 268, stroke);
-            if (hatch) { fill.setColor((t.warn & 0x00FFFFFF) | 0x40000000); c.drawRect(-58, 268, 58, 326, fill); }
-            // Tueren: Scharnier vorn, Fluegel oeffnet nach aussen
-            door(c, -1, 116, 200, (d & 1) != 0);
-            door(c, 1, 116, 200, (d & 2) != 0);
-            door(c, -1, 202, 270, (d & 4) != 0);
-            door(c, 1, 202, 270, (d & 8) != 0);
-            c.restore();
-
-            // Klartext (Farbe ist nie das einzige Merkmal)
-            String msg;
-            if (!open) msg = "Alles geschlossen";
-            else {
-                List<String> s = new ArrayList<>();
-                if ((d & 1) != 0) s.add("Fahrertür");
-                if ((d & 2) != 0) s.add("Beifahrertür");
-                if ((d & 4) != 0) s.add("Tür hinten links");
-                if ((d & 8) != 0) s.add("Tür hinten rechts");
-                if (hatch) s.add("Heckklappe");
-                if (hood) s.add("Motorhaube");
-                msg = join(s) + " offen";
-            }
-            txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(24);
-            txt.setColor(open ? t.warn : t.text2);
-            c.drawText(msg, cx, top + 330 + 46, txt);
-        }
-
-        private void door(Canvas c, int side, float y0, float y1, boolean open) {
-            float x = side * 76;
-            if (!open) {
-                stroke.setStrokeWidth(2); stroke.setColor(t.line);
-                c.drawLine(x - side * 2, y1, x + side * 2, y1, stroke);
+                txt.setTypeface(regular);
                 return;
             }
-            double a = Math.toRadians(50);
-            float len = y1 - y0;
-            stroke.setStrokeWidth(8); stroke.setColor(t.warn);
-            c.drawLine(x, y0, x + side * (float) (Math.sin(a) * len), y0 + (float) (Math.cos(a) * len), stroke);
-        }
-
-        private static String join(List<String> s) {
-            if (s.size() <= 1) return s.isEmpty() ? "" : s.get(0);
-            if (s.size() > 2) return s.size() + " Öffnungen";
-            return s.get(0) + " und " + s.get(1);
-        }
-
-        // ------------------------------------------------------------------ Werte rechts
-        private void values(Canvas c) {
-            float vb = Car.bestVolt();
-            boolean g2 = Car.g2();
-            value(c, 210, "Außen", g2 && !Float.isNaN(Car.outTemp) ? fmt1(Car.outTemp) : "–", "°C", t.text);
-            value(c, 360, "Bordnetz", vb > 0 ? fmt1(vb) : "–", "V", vb > 0 && (vb < 11.8f || vb > 15.0f) ? t.warn : t.text);
-            float fuel = g2 ? Car.fuel : -1;
-            value(c, 510, "Tank", fuel >= 0 ? String.valueOf(Math.round(fuel)) : "–", "L", fuel >= 0 && fuel < 8 ? t.warn : t.text);
-        }
-
-        private void value(Canvas c, float base, String label, String v, String unit, int color) {
-            float x = 900;
-            txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2); txt.setTextSize(21);
-            c.drawText(label, x, base - 62, txt);
-            big.setTextAlign(Paint.Align.LEFT); big.setColor(color); big.setTextSize(54);
-            c.drawText(v, x, base, big);
-            float w = big.measureText(v);
-            txt.setTextSize(24);
-            c.drawText(unit, x + w + 10, base, txt);
-        }
-
-        private static String fmt1(float v) { return String.format(Locale.GERMANY, "%.1f", v); }
-
-        // ------------------------------------------------------------------ Warnungen (nur aktiv)
-        private void warnings(Canvas c) {
-            List<String> w = new ArrayList<>();
-            List<Integer> col = new ArrayList<>();
-            long now = SystemClock.uptimeMillis();
-            if (Car.mcuReverse == 1) { w.add("Rückwärtsgang"); col.add(t.accent); }
-            if (Car.g3() && Car.oilWarn) { w.add("! Öldruck"); col.add(t.bad); }
-            if (Car.g3() && Car.battWarn) { w.add("! Ladekontrolle"); col.add(t.bad); }
-            if (Car.g1() && Car.handbrake) { w.add("Handbremse"); col.add(t.warn); }
-            if (Car.g1() && Car.belt) { w.add("Gurt"); col.add(t.warn); }
-            boolean washer = Car.g1() && Car.washer;
-            if (washer && washerSince == 0) washerSince = now;
-            if (!washer) washerSince = 0;
-            boolean washerCompact = washer && now - washerSince > 10_000;   // nach 10 s kompakt, nie ganz weg
-            if (washer && !washerCompact) { w.add("Waschwasser nachfüllen"); col.add(t.warn); }
-            if (w.isEmpty() && !washerCompact) return;
-            txt.setTextSize(22); txt.setTextAlign(Paint.Align.CENTER);
-            float pad = 44, gap = 16, total = 0;
-            for (String s : w) total += txt.measureText(s) + pad + gap;
-            float x = 640 - total / 2, y0 = 612, y1 = 664;
-            for (int i = 0; i < w.size(); i++) {
-                float tw = txt.measureText(w.get(i)) + pad;
-                int cc = col.get(i);
-                fill.setColor((cc & 0x00FFFFFF) | 0x30000000);
-                c.drawRoundRect(x, y0, x + tw, y1, 26, 26, fill);
-                txt.setColor(cc);
-                c.drawText(w.get(i), x + tw / 2, y0 + 34, txt);
-                x += tw + gap;
-            }
-            if (washerCompact) {                       // kompakt: kleines Symbol + Kurztext rechts unten
-                txt.setTextSize(20); txt.setColor(t.warn); txt.setTextAlign(Paint.Align.RIGHT);
-                c.drawText("Waschwasser", 1240, 652, txt);
-                fill.setColor(t.warn);
-                c.drawCircle(1240 - txt.measureText("Waschwasser") - 14, 645, 5, fill);
+            // GPS-Kurs nur bei hasBearing, Fix <= 2 s, >= 10 km/h, Kursgenauigkeit <= 20 Grad
+            if (Car.fixFresh(2_000) && Car.gpsBearing >= 0 && Car.gpsSpeed >= 10 && Car.gpsBearingAcc >= 0 && Car.gpsBearingAcc <= 20) {
+                String[] dirs = {"N", "NO", "O", "SO", "S", "SW", "W", "NW"};
+                int b = Math.round(Car.gpsBearing) % 360;
+                txt.setTextAlign(Paint.Align.CENTER); txt.setTextSize(24); txt.setColor(t.text2);
+                c.drawText(dirs[Math.round(b / 45f) % 8] + " " + b + "°", 640, 50, txt);
             }
         }
+        private float maxTq;
 
-        // ------------------------------------------------------------------ App-Raster
-        private static final int COLS = 6, ROWS = 3;
+        private static String doorText(int d) {
+            List<String> s = new ArrayList<>();
+            if ((d & 1) != 0) s.add("Fahrertür");
+            if ((d & 2) != 0) s.add("Beifahrertür");
+            if ((d & 4) != 0) s.add("Tür hinten links");
+            if ((d & 8) != 0) s.add("Tür hinten rechts");
+            if ((d & 0x10) != 0) s.add("Heckklappe");
+            if ((d & 0x20) != 0) s.add("Motorhaube");
+            if (s.size() > 1) return s.size() + " Öffnungen offen";
+            return s.isEmpty() ? "" : s.get(0) + " offen";
+        }
 
-        private void appGrid(Canvas c) {
-            if (apps == null) apps = findApps();
-            int per = COLS * ROWS, pages = Math.max(1, (apps.size() + per - 1) / per);
+        boolean toastAllowed() {
+            if (Car.mcuReverse == 1) return false;
+            if (Car.g3() && (Car.oilWarn || Car.battWarn)) return false;
+            return !(Car.g2show() && Car.speed > 5);       // Fahrt (CAN-Tempo): nachholen
+        }
+
+        // ------------------------------------------------------------------ statische Ebene
+        private Bitmap staticLayer, accentLayer;
+        private Pal layerPal;
+
+        /** Statische Teile einmal je Thema in Bitmaps: spart Pfad-Tessellierung und Text in jedem Bild. */
+        private void ensureLayers() {
+            if (staticLayer != null && layerPal == t) return;
+            if (staticLayer == null) {
+                staticLayer = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+                accentLayer = Bitmap.createBitmap(1280, 320, Bitmap.Config.ARGB_8888);
+            }
+            staticLayer.eraseColor(t.bg);
+            drawStatic(new Canvas(staticLayer));
+            accentLayer.eraseColor(0);
+            Canvas a = new Canvas(accentLayer);
+            fill.setColor(t.accent);
+            a.drawPath(band, fill);
+            separators(a);
+            layerPal = t;
+        }
+
+        private void separators(Canvas c) {
+            stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(t.bg); stroke.setStrokeWidth(3);
+            for (int i = 1; i <= 6; i++) { float tt = i / 7f; c.drawLine(bx(tt), by(tt) - 10, bx(tt), by(tt) + 10, stroke); }
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        private void drawStatic(Canvas c) {
+            txt.setLetterSpacing(0);
+            txt.setTypeface(regular); txt.setTextSize(21); txt.setColor(t.text2); txt.setTextAlign(Paint.Align.LEFT);
+            c.drawText("× 1.000 U/min", 40, 112, txt);
+            fill.setColor(t.track);
+            c.drawPath(band, fill);
+            separators(c);
+            // Teilstriche alle 200 U/min, jeder fuenfte lang + Zahl
+            stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(t.tick);
+            txt.setTextSize(25); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+            for (int i = 0; i <= 35; i++) {
+                float tt = i / 35f, x = bx(tt), y = by(tt);
+                boolean major = i % 5 == 0;
+                stroke.setStrokeWidth(major ? 2f : 1.6f);
+                c.drawLine(x, y - 15, x, y - (major ? 30 : 22), stroke);
+                if (major) c.drawText(String.valueOf(i / 5), x, y - 41, txt);
+            }
+            txt.setTextSize(30); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText("U/min", 777, 318, txt);
+            // Verlaufsachse
+            stroke.setColor(t.tick); stroke.setStrokeWidth(1.5f);
+            c.drawLine(521, 455, 885, 455, stroke);
+            for (int i = 0; i <= 6; i++) { float x = 521 + 364 * i / 6f; c.drawLine(x, 455, x, 461, stroke); }
+            txt.setTextSize(20); txt.setColor(t.text2);
+            txt.setTextAlign(Paint.Align.LEFT); c.drawText("−30 s", 521, 488, txt);
+            txt.setTextAlign(Paint.Align.RIGHT); c.drawText("Jetzt", 885, 488, txt);
+            // rechte Spalte: Trenner, Symbole, Beschriftungen
+            stroke.setColor(t.divider); stroke.setStrokeWidth(1.5f);
+            c.drawLine(955, 239, 955, 466, stroke);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            thermo(c, 1012, 254, t.text2);
+            pump(c, 1012, 397, t.text2);
+            txt.setTextSize(23); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText("Außen", 1040, 262, txt);
+            c.drawText("Tank", 1040, 405, txt);
+            // Startkacheln im Ruhezustand
+            for (int i = 0; i < 4; i++) tile(c, i, t.tile, t.text);
+            txt.setTextSize(18); txt.setColor(t.text2); txt.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(versionText, 1240, 705, txt);
+        }
+
+        private void tile(Canvas c, int i, int bgc, int ic) {
+            float[] b = TILES[i];
+            fill.setColor(bgc);
+            c.drawRoundRect(b[0], b[1], b[2], b[3], 21, 21, fill);
+            float cx = (b[0] + b[2]) / 2;
+            tileIcon(c, i, cx, 578, ic, bgc);
+            txt.setTypeface(regular); txt.setTextSize(26); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+            c.drawText(TILE_LABEL[i], cx, 641, txt);
+        }
+
+        // ------------------------------------------------------------------ Drehzahlband
+        private boolean rpmBand(Canvas c, long now, boolean animate) {
+            boolean valid = Car.g2show() && Car.rpm >= 0;
+            boolean anim = false;
+            if (!valid) { rpmVis = -1; rpmFrom = rpmTo = -1; rpmSampleT = -1; }
+            else {
+                long st = Car.lastGroup2;
+                if (st != rpmSampleT) {
+                    boolean jump = !animate || rpmVis < 0 || rpmSession != Car.session;
+                    float[] s = Car.rpmLog.stats(15_000);
+                    float period = s == null ? 1000 : Math.max(50, s[0]);
+                    rpmDur = Math.min(180f, 0.8f * period);
+                    rpmFrom = jump ? Car.rpm : rpmVis;     // exakt am sichtbaren Zustand neu ansetzen
+                    rpmTo = Car.rpm;
+                    rpmAnimStart = now;
+                    rpmSampleT = st; rpmSession = Car.session;
+                }
+                float u = Math.max(0f, Math.min(1f, (now - rpmAnimStart) / Math.max(1f, rpmDur)));
+                float eased = 1f - (1f - u) * (1f - u);
+                rpmVis = rpmFrom + (rpmTo - rpmFrom) * eased;
+                anim = u < 1f;
+            }
+            float tv = valid ? unit(rpmVis) : 0;
+            if (valid) {
+                c.save();
+                c.clipRect(0, 0, bx(tv), 320);
+                if (animate && accentLayer != null) c.drawBitmap(accentLayer, 0, 0, null);
+                else { fill.setColor(t.accent); c.drawPath(band, fill); separators(c); }
+                c.restore();
+            }
+            // Abschlussmarke 5 x 28, Radius 2
+            if (valid) {
+                float x = bx(tv), y = by(tv);
+                fill.setColor(t.text);
+                c.drawRoundRect(x - 2.5f, y - 14, x + 2.5f, y + 14, 2, 2, fill);
+            }
+            // Drehzahl als Zahl: letzter Messwert direkt
+            big.setTypeface(regular); big.setTextSize(86); big.setLetterSpacing(-2f / 86f);
+            big.setTextAlign(Paint.Align.RIGHT); big.setColor(valid ? t.text : t.text2);
+            c.drawText(valid ? fmtInt(Math.round(Car.rpm)) : "—", 760, 318, big);
+            big.setLetterSpacing(0);
+            return anim;
+        }
+
+        // ------------------------------------------------------------------ Tempo + Limit
+        private boolean speed(Canvas c, long now, boolean animate) {
+            float sp = Car.displaySpeed();
+            boolean gps = Car.displaySpeedGps();
+            int v = sp < 0 ? Integer.MIN_VALUE : Math.round(sp);
+            int L = SpeedLimit.shown();
+            String s = v == Integer.MIN_VALUE ? "—" : String.valueOf(v);
+            if (v != spShown) {
+                boolean fast = now - spChange < 300 || spShown == Integer.MIN_VALUE || !animate;
+                Arrays.fill(spChanged, false);
+                for (int i = 0; i < s.length() && i < 4; i++)
+                    spChanged[i] = !fast && (s.length() != spText.length() || s.charAt(i) != spText.charAt(i));
+                spShown = v; spText = s; spChange = now;
+            }
+            float e = Math.min(1f, (now - spChange) / 90f);
+            boolean anim = e < 1f;
+            boolean over = L > 0 && v != Integer.MIN_VALUE && v > L, eq = L > 0 && v == L;
+            int numColor = v == Integer.MIN_VALUE ? t.text2 : over ? t.over : t.text;
+            big.setTypeface(bold); big.setTextSize(198); big.setLetterSpacing(-6f / 198f); big.setTextAlign(Paint.Align.LEFT);
+            float[] wds = new float[s.length()];
+            big.getTextWidths(s, wds);
+            float tw = 0; for (float x : wds) tw += x;
+            float x = 306 - tw / 2;
+            for (int i = 0; i < s.length(); i++) {
+                big.setColor(numColor);
+                if (i < 4 && spChanged[i] && e < 1f) big.setAlpha(Math.round(255 * (0.88f + 0.12f * e)));
+                c.drawText(s, i, i + 1, x, 424, big);
+                x += wds[i];
+            }
+            big.setAlpha(255); big.setLetterSpacing(0);
+            txt.setTypeface(regular); txt.setTextSize(30); txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(over ? t.hint : t.text2);
+            c.drawText(gps ? "km/h · GPS" : "km/h", 306, 479, txt);
+            if (L > 0) {
+                if (v != Integer.MIN_VALUE) {
+                    fill.setColor(over ? t.hint : eq ? t.accent : t.tick);
+                    c.drawRect(275, 439, 337, 443, fill);
+                }
+                sign(c, L);
+            }
+            return anim;
+        }
+
+        private void sign(Canvas c, int L) {
+            fill.setColor(SIGN_RING); c.drawCircle(84, 372, 44, fill);
+            fill.setColor(SIGN_IN); c.drawCircle(84, 372, 36, fill);
+            big.setTypeface(bold); big.setColor(SIGN_NUM); big.setTextAlign(Paint.Align.CENTER); big.setLetterSpacing(0);
+            boolean three = L >= 100;
+            big.setTextSize(three ? 32 : 40);
+            c.drawText(String.valueOf(L), 84, three ? 383 : 386, big);
+            txt.setTypeface(regular); txt.setTextSize(18); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
+            c.drawText("OSM", 84, 445, txt);
+            if (SpeedLimit.zone) c.drawText("Zone", 84, 469, txt);
+        }
+
+        static final long HIST_STEP_MS = 82;
+        private long gapStatsFor = -1; private float gapMaxCached = 1500f;
+        private long clockMin = -1; private String clockText = "";
+
+        // ------------------------------------------------------------------ 30-s-Verlauf
+        /** @return true, solange echte Proben im Fenster liegen (Zeitachse wandert). */
+        private boolean history(Canvas c) {
+            long nowE = SystemClock.elapsedRealtime();
+            int n = Car.rpmLog.copy(nowE - 31_500, hT, hV);
+            long lastT = n == 0 ? -1 : hT[n - 1];
+            if (lastT != gapStatsFor) {              // Abstandsstatistik nur je neuer Probe, nicht je Bild
+                float[] st = Car.rpmLog.stats(30_000);
+                gapMaxCached = Math.max(1500f, st == null ? 1500f : st[1] * 1.5f);
+                gapStatsFor = lastT;
+            }
+            float gapMax = gapMaxCached;
+            if (n == 0) return false;
+            if (shaderFor != t) {
+                histFill.setShader(new LinearGradient(0, 332, 0, 455, t.histTop, t.histBot, Shader.TileMode.CLAMP));
+                shaderFor = t;
+            }
+            c.save();
+            c.clipRect(521, 320, 886, 456);
+            stroke.setColor(t.accent); stroke.setStrokeWidth(3.5f);
+            int i = 0;
+            while (i < n) {
+                int j = i;
+                while (j + 1 < n && hT[j + 1] - hT[j] <= gapMax) j++;
+                hist.reset(); histArea.reset();
+                for (int q = i; q <= j; q++) {
+                    float x = hx(nowE - hT[q]), y = hy(hV[q]);
+                    if (q == i) { hist.moveTo(x, y); histArea.moveTo(x, 455); histArea.lineTo(x, y); }
+                    else { hist.lineTo(x, y); histArea.lineTo(x, y); }
+                }
+                if (j > i) {
+                    histArea.lineTo(hx(nowE - hT[j]), 455); histArea.close();
+                    c.drawPath(histArea, histFill);
+                    c.drawPath(hist, stroke);
+                } else {
+                    fill.setColor(t.accent);
+                    c.drawCircle(hx(nowE - hT[i]), hy(hV[i]), 1.75f, fill);
+                }
+                i = j + 1;
+            }
+            c.restore();
+            // letzter frischer Punkt mit Freistellung
+            long age = nowE - hT[n - 1];
+            if (age <= Car.SHOW_1HZ) {
+                float x = hx(age), y = hy(hV[n - 1]);
+                fill.setColor(t.bg); c.drawCircle(x, y, 8, fill);
+                fill.setColor(t.accent); c.drawCircle(x, y, 5.5f, fill);
+            }
+            return true;
+        }
+
+        private static float hx(long ageMs) { return 885f - 364f * ageMs / 30000f; }
+        private static float hy(float rpm) { return 455f - 123f * Math.max(0f, Math.min(1f, rpm / 7000f)); }
+
+        // ------------------------------------------------------------------ rechte Spalte
+        private boolean right(Canvas c, long now, boolean animate) {
+            boolean g2 = Car.g2show();
+            big.setTypeface(regular); big.setTextSize(57); big.setLetterSpacing(-1f / 57f); big.setTextAlign(Paint.Align.LEFT);
+            boolean tOk = g2 && !Float.isNaN(Car.outTemp) && Car.outTemp > -60 && Car.outTemp < 80;
+            big.setColor(tOk ? t.text : t.text2);
+            c.drawText(tOk ? fmt1(Car.outTemp).replace('-', '−') + " °C" : "— °C", 1000, 325, big);
+            float fuel = g2 && Car.fuel >= 0 && Car.fuel < 120 ? Car.fuel : -1;
+            big.setColor(fuel >= 0 ? t.text : t.text2);
+            c.drawText(fuel >= 0 ? Math.round(fuel) + " L" : "— L", 1000, 468, big);
+            big.setLetterSpacing(0);
+            // Tankbalken nur bei bestaetigter Kapazitaet und plausiblem Inhalt
+            float cap = tankCapacity();
+            boolean anim = false;
+            if (fuel >= 0 && cap > 0 && fuel <= cap + 3) {
+                if (fuel != tankTo) {
+                    tankFrom = tankVis < 0 || !animate ? fuel : tankVis; tankTo = fuel; tankAnim = now;
+                }
+                float u = Math.min(1f, (now - tankAnim) / 450f);
+                float e = 1f - (1f - u) * (1f - u);
+                tankVis = tankFrom + (tankTo - tankFrom) * e;
+                anim = u < 1f;
+                fill.setColor(t.track); c.drawRoundRect(1000, 489, 1228, 496, 3.5f, 3.5f, fill);
+                float wv = 228f * Math.min(1f, tankVis / cap);
+                if (wv > 0.5f) { fill.setColor(t.accent); c.drawRoundRect(1000, 489, 1000 + wv, 496, 3.5f, 3.5f, fill); }
+            } else { tankVis = -1; tankTo = -1; }
+            return anim;
+        }
+
+        /** Tankkapazitaet (Prefs "tankCap"): Standard Golf V 55 L (Werksangabe Fronttriebler). 0 = Balken aus. */
+        private float tankCapacity() {
+            return prefs.getFloat("tankCap", 55f);
+        }
+
+        // ------------------------------------------------------------------ Startkacheln
+        private boolean tiles(Canvas c, long now) {
+            boolean anim = false;
+            for (int i = 0; i < 4; i++) {
+                float[] b = TILES[i];
+                if (pressed >= 0 && pressed == hitBox.size()) tile(c, i, t.pressed, t.accent);
+                else if (fadeTile == i) {
+                    float u = Math.min(1f, (now - fadeStart) / 120f);
+                    tile(c, i, blend(t.pressed, t.tile, u), blend(t.accent, t.text, u));
+                    if (u >= 1f) fadeTile = -1; else anim = true;
+                }
+                final int idx = i;
+                hit(b[0], b[1], b[2], b[3], () -> openTile(idx));
+            }
+            return anim;
+        }
+
+        private void openTile(int i) {
+            if (i == 3) { mode = APPS; page = 0; loadApps(); return; }
+            String pkg = target[i];
+            if (pkg == null || pkg.isEmpty() || pm.getLaunchIntentForPackage(pkg) == null) {
+                // fehlendes Ziel: Kachel bleibt, Zuordnung im Raster
+                pickSlot = i; mode = PICK; page = 0; loadApps(); return;
+            }
+            if (i == 1) {
+                String url = prefs.getString("grokUrl", "");
+                if (!url.isEmpty()) {
+                    try {
+                        ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return;
+                    } catch (RuntimeException ignored) {}
+                }
+            }
+            launch(pkg, null);
+        }
+
+        void resolveTargets() {
+            for (int i = 0; i < 3; i++) {
+                String p = prefs.getString(TARGET_KEY[i], "");
+                if (!p.isEmpty() && pm.getLaunchIntentForPackage(p) != null) { target[i] = p; continue; }
+                target[i] = i == 0 ? findBrowser() : i == 1 ? (pm.getLaunchIntentForPackage(GROK) != null ? GROK : "") : findNav();
+            }
+            for (String p : target) if (p != null && !p.isEmpty() && !labels.containsKey(p)) labels.put(p, label(p));
+        }
+
+        // ------------------------------------------------------------------ App-Raster (5 x 3)
+        private void appGrid(Canvas c, long now) {
+            subHeader(c, mode == PICK ? "Ziel für " + TILE_LABEL[pickSlot] : "Apps", () -> mode = mode == PICK ? SETTINGS : HOME);
+            List<ResolveInfo> l = apps;
+            if (l == null) {
+                txt.setTextSize(24); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
+                c.drawText("Apps werden geladen …", 640, 360, txt);
+                return;
+            }
+            int per = 15, pages = Math.max(1, (l.size() + per - 1) / per);
             page = Math.min(page, pages - 1);
-            float x0 = 70, y0 = 100, cw = (1210 - x0) / COLS, chh = 168;
             for (int i = 0; i < per; i++) {
                 int idx = page * per + i;
-                if (idx >= apps.size()) break;
-                final ResolveInfo ri = apps.get(idx);
-                float x = x0 + (i % COLS) * cw, y = y0 + (i / COLS) * chh;
-                String pkg = ri.activityInfo.packageName;
-                icon(c, pkg + "/" + ri.activityInfo.name, x + cw / 2 - 36, y + 14, 72);
-                txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text); txt.setTextSize(20);
-                c.drawText(cut(String.valueOf(ri.loadLabel(pm)), cw - 16), x + cw / 2, y + 122, txt);
-                hit(x, y, x + cw, y + chh, () -> {
-                    mode = HOME;
-                    launch(ri.activityInfo.packageName, ri.activityInfo.name);
+                if (idx >= l.size()) break;
+                final ResolveInfo ri = l.get(idx);
+                float x = 40 + (i % 5) * 244, y = 108 + (i / 5) * 176;
+                int hb = hitBox.size();
+                boolean pr = pressed == hb;
+                fill.setColor(pr ? t.pressed : t.tile);
+                c.drawRoundRect(x, y, x + 224, y + 160, 21, 21, fill);
+                String key = ri.activityInfo.packageName + "/" + ri.activityInfo.name;
+                Drawable d = icons.get(key);
+                if (d != null) { d.setBounds((int) x + 84, (int) y + 30, (int) x + 140, (int) y + 86); d.draw(c); }
+                txt.setTypeface(regular); txt.setTextSize(22); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+                String lab = labels.get(key);
+                c.drawText(cut(lab == null ? ri.activityInfo.packageName : lab, 200), x + 112, y + 128, txt);
+                hit(x, y, x + 224, y + 160, () -> {
+                    if (mode == PICK) {
+                        prefs.edit().putString(TARGET_KEY[pickSlot], ri.activityInfo.packageName).apply();
+                        resolveTargets();
+                        mode = SETTINGS;
+                    } else {
+                        mode = HOME;
+                        launch(ri.activityInfo.packageName, ri.activityInfo.name);
+                    }
                 });
             }
-            // Fusszeile: Seiten, Startbildschirm-Rueckweg, Schliessen (je >= 80 x 80)
-            float fy = 620;
-            txt.setTextSize(22);
-            button(c, 40, fy, 200, "Schließen", () -> mode = HOME);
             if (pages > 1) {
-                button(c, 480, fy, 100, "‹", () -> page = Math.max(0, page - 1));
-                txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
-                c.drawText((page + 1) + " / " + pages, 640, fy + 50, txt);
-                button(c, 700, fy, 100, "›", () -> page = Math.min(pages - 1, page + 1));
+                navBtn(c, 520, "‹", page > 0, () -> page = Math.max(0, page - 1));
+                txt.setTextSize(24); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
+                c.drawText((page + 1) + " / " + pages, 640, 681, txt);
+                final int last = pages - 1;
+                navBtn(c, 680, "›", page < last, () -> page = Math.min(last, page + 1));
             }
-            button(c, 1000, fy, 240, "Lawnchair öffnen", () -> { mode = HOME; launch(GuardService.HOME, GuardService.HOME_ACT); });
         }
 
-        private void button(Canvas c, float x, float y, float w, String label, Runnable a) {
-            fill.setColor(t.surface);
-            c.drawRoundRect(x, y, x + w, y + 80, 20, 20, fill);
-            txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text); txt.setTextSize(label.length() == 1 ? 40 : 22);
-            c.drawText(label, x + w / 2, y + (label.length() == 1 ? 54 : 48), txt);
-            hit(x, y, x + w, y + 80, a);
+        private void navBtn(Canvas c, float x, String s, boolean on, Runnable a) {
+            int hb = hitBox.size();
+            fill.setColor(pressed == hb ? t.pressed : t.tile);
+            c.drawRoundRect(x, 636, x + 80, 712, 21, 21, fill);
+            stroke.setColor(on ? t.text : t.track); stroke.setStrokeWidth(3.5f);
+            float cx = x + 40, d = s.equals("‹") ? 1 : -1;
+            c.drawLine(cx + 6 * d, 662, cx - 6 * d, 674, stroke);
+            c.drawLine(cx - 6 * d, 674, cx + 6 * d, 686, stroke);
+            hit(x, 636, x + 80, 712, on ? a : () -> {});
+        }
+
+        private void subHeader(Canvas c, String title, Runnable back) {
+            // Unterseiten verdecken den Meldungsplatz: Zurueckflaeche + Titel
+            fill.setColor(t.bg); c.drawRect(24, 0, 860, 80, fill);
+            int hb = hitBox.size();
+            if (pressed == hb) { fill.setColor(t.pressed); c.drawRoundRect(24, 8, 96, 80, 21, 21, fill); }
+            stroke.setColor(t.text); stroke.setStrokeWidth(3.5f);
+            c.drawLine(66, 30, 54, 44, stroke); c.drawLine(54, 44, 66, 58, stroke);
+            hit(24, 8, 96, 80, back);
+            txt.setTypeface(bold); txt.setTextSize(28); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
+            c.drawText(title, 112, 54, txt);
+            txt.setTypeface(regular);
+        }
+
+        // ------------------------------------------------------------------ Einstellungen
+        private void settings(Canvas c) {
+            subHeader(c, "Einstellungen", () -> mode = HOME);
+            // links: Anzeige + Startziele
+            group(c, 40, 108, 632, 260, "Anzeige");
+            int ch = themeChoice(prefs);
+            String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
+            for (int i = 0; i < 3; i++) {
+                float x = 64 + i * 184;
+                final int v = val[i];
+                boolean on = ch == v;
+                fill.setColor(on ? t.accent : t.bg);
+                c.drawRoundRect(x, 164, x + 168, 236, 18, 18, fill);
+                txt.setTextSize(28); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(on ? t.bg : t.text);
+                c.drawText(opts[i], x + 84, 210, txt);
+                hit(x, 164, x + 168, 236, () -> prefs.edit().putInt("theme", v).apply());
+            }
+            group(c, 40, 276, 632, 620, "Startziele");
+            for (int i = 0; i < 3; i++) {
+                float y = 332 + i * 96;
+                final int slot = i;
+                fill.setColor(t.bg); c.drawRoundRect(64, y, 608, y + 80, 18, 18, fill);
+                txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+                c.drawText(TILE_LABEL[i], 88, y + 50, txt);
+                String p = target[i];
+                txt.setTextSize(28); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(p == null || p.isEmpty() ? t.hint : t.text);
+                String lab = p == null || p.isEmpty() ? "nicht zugeordnet" : labels.containsKey(p) ? labels.get(p) : p;
+                c.drawText(cut(lab, 300), 584, y + 51, txt);
+                hit(64, y, 608, y + 80, () -> { pickSlot = slot; mode = PICK; page = 0; loadApps(); });
+            }
+            // rechts: Fahrzeugdaten + Datenquellen + Aktionen
+            group(c, 648, 108, 1240, 360, "Fahrzeugdaten");
+            float y = 196;
+            line(c, 672, y, "Drehmoment", Torque.valid() ? String.format(Locale.GERMANY, "%d Nm · %d kW", Math.round(Torque.nm), Math.round(Torque.kw)) : "— (" + Torque.why + ")");
+            line(c, 672, y + 48, "Modell", String.format(Locale.GERMANY, "%.0f kg · cw %.2f · A %.2f m²", Torque.mass + Torque.load, Torque.cw, Torque.area));
+            line(c, 672, y + 96, "Tank", String.format(Locale.GERMANY, "Kapazität %.0f L", tankCapacity()));
+            line(c, 672, y + 144, "Quelle", "CAN 41/02 · GPS · MCU 0x29");
+            group(c, 648, 376, 1240, 620, "Datenquellen");
+            line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
+            line(c, 672, 512, "Stand", SpeedLimit.datenstand.isEmpty() ? "kein Index" : SpeedLimit.datenstand + " · " + SpeedLimit.abdeckung);
+            txt.setTextSize(20); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText("openstreetmap.org/copyright · Lizenz ODbL 1.0", 672, 560, txt);
+            c.drawText("Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 594, txt);
+            button(c, 648, 636, 1236, 712, "Diagnose", () -> { mode = DIAG; readUpdateStatus(); });
+            button(c, 40, 636, 632, 712, "Android-Einstellungen", () -> { mode = HOME; launch("com.android.settings", null); });
+        }
+
+        private void group(Canvas c, float l, float tp, float rt, float b, String title) {
+            fill.setColor(t.tile);
+            c.drawRoundRect(l, tp, rt, b, 21, 21, fill);
+            txt.setTypeface(regular); txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText(title, l + 24, tp + 40, txt);
+        }
+
+        private void line(Canvas c, float x, float y, String k, String v) {
+            txt.setTextSize(22); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+            c.drawText(k, x, y, txt);
+            txt.setTextSize(26); txt.setColor(t.text);
+            c.drawText(cut(v, 400), x + 144, y, txt);
+        }
+
+        private void button(Canvas c, float l, float tp, float rt, float b, String label, Runnable a) {
+            int hb = hitBox.size();
+            fill.setColor(pressed == hb ? t.pressed : t.tile);
+            c.drawRoundRect(l, tp, rt, b, 21, 21, fill);
+            txt.setTextSize(26); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text);
+            c.drawText(label, (l + rt) / 2, (tp + b) / 2 + 9, txt);
+            hit(l, tp, rt, b, a);
         }
 
         // ------------------------------------------------------------------ Diagnose
         private void diag(Canvas c) {
+            subHeader(c, "Diagnose", () -> mode = SETTINGS);
             List<String> l = new ArrayList<>();
             l.add("Wächter: " + GuardService.status());
-            l.add("Systemschicht: " + GuardService.rootStatus + " · Firewall gesetzt " + GuardService.fwAt());
-            l.add(String.format(Locale.GERMANY, "CAN: %s · Alter %s · %d Frames · Box %s",
-                    Car.canLive() ? "live" : "still", ms(Car.age(Car.lastCan)), Car.canFrames, Car.canVersion.isEmpty() ? "?" : Car.canVersion));
-            l.add("Gruppen-Alter: Tempo/Werte " + ms(Car.age(Car.lastGroup2)) + " · Türen " + ms(Car.age(Car.lastGroup1))
-                    + " · Warnlampen " + ms(Car.age(Car.lastGroup3)));
-            l.add(String.format(Locale.GERMANY, "Roh (nicht validiert): Lenkwinkel %.1f · Body1 %s · Klima %s · km %d",
-                    Car.steerDeg, Integer.toHexString(Car.body1Extra), Car.acSeen ? "Daten" : "unbekannt", Car.odo));
-            l.add(String.format(Locale.GERMANY, "GPS: %s · %d/%d Sat · %.1f km/h", Car.gpsLive() ? "Fix" : "kein Fix",
-                    Car.satsUsed, Car.satsSeen, Car.gpsSpeed));
-            l.add("Thema: " + THEME_NAMES[themeChoice(prefs)] + " · Auto-Quelle " + autoSource()
-                    + (Car.mcuLight >= 0 ? " (" + Car.mcuLight + ")" : ""));
-            l.add(String.format(Locale.GERMANY, "Zeichnen: p95 %.2f ms · max %.2f ms · %d Frames", drawP95Ms, drawMaxMs, framesDrawn));
-            l.add("Startbildschirm: " + GuardService.prop("persist.sys.qf.launcher") + " · Version " + BuildInfo.VERSION);
-            l.add("Update-Toast: " + (UpdateToast.last.isEmpty() ? "–" : UpdateToast.last));
-            txt.setTextAlign(Paint.Align.LEFT); txt.setTextSize(21);
+            l.add("Systemschicht: " + GuardService.rootStatus + " · Firewall " + GuardService.fwAt());
+            l.add(String.format(Locale.GERMANY, "CAN: %s · Alter %s · %d Frames · Box %s · Sitzung %d",
+                    Car.canLive() ? "live" : "still", ms(Car.age(Car.lastCan)), Car.canFrames, Car.canVersion.isEmpty() ? "?" : Car.canVersion, Car.session));
+            l.add("41/02 Drehzahl/Tempo/Werte: Alter " + ms(Car.age(Car.lastGroup2)) + " · " + rate(Car.rpmLog) + (Car.g2show() ? " · gültig" : " · ungültig"));
+            l.add("0x16 Tempo (nur Diagnose): " + (Car.lastSpeed16 == 0 ? "–" : String.format(Locale.GERMANY, "%.1f km/h, Alter %s", Car.speed16, ms(Car.age(Car.lastSpeed16)))));
+            l.add(String.format(Locale.GERMANY, "0x26 Lenkung (unkalibriert, Skala angenommen): %.1f° · %s", Car.steerDeg, rate(Car.steerLog)));
+            l.add("Spannung: " + Car.voltSource() + String.format(Locale.GERMANY, " · CAN %.2f V · MCU %.1f V (Alter %s)", Car.volt, Car.mcuVolt, ms(Car.age(Car.lastMcuVolt))));
+            l.add("Türen " + ms(Car.age(Car.lastGroup1)) + " · Warnlampen " + ms(Car.age(Car.lastGroup3))
+                    + " · Wischwasser roh: " + (Car.g1() ? (Car.washer ? "niedrig" : "ok") : "–"));
+            l.add(String.format(Locale.GERMANY, "GPS: %s · Alter %s · ±%.0f m · Kurs ±%.0f° · %d/%d Sat · %s",
+                    Car.fixFresh(5000) ? "Fix" : "kein Fix", ms(Car.fixTime == 0 ? -1 : SystemClock.elapsedRealtime() - Car.fixTime),
+                    Car.gpsAcc, Car.gpsBearingAcc, Car.satsUsed, Car.satsSeen, rate(Car.fixLog)));
+            l.add("Tempolimit: " + SpeedLimit.status + " · Anzeige " + (SpeedLimit.shown() > 0 ? SpeedLimit.shown() + " km/h" : "aus")
+                    + " · Index " + (SpeedLimit.indexOk ? SpeedLimit.datenstand : "fehlt") + " · " + SpeedLimit.matches + " Zuordnungen, " + SpeedLimit.ambiguous + " mehrdeutig");
+            l.add("Drehmoment: " + Torque.describe());
+            l.add(String.format(Locale.GERMANY, "Render: p50 %.2f · p95 %.2f · p99 %.2f ms · Frameabstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %d Bilder",
+                    workP50, workP95, workP99, gapP50, gapP95, missedPct, framesDrawn));
+            l.add("Motorgeräusch (FFT): " + EngineSound.state + (EngineSound.result.isEmpty() ? "" : " · " + EngineSound.result));
+            l.add("Update: " + (updateStatus.isEmpty() ? "–" : updateStatus) + " · Hinweis " + (UpdateToast.last.isEmpty() ? "–" : UpdateToast.last));
+            l.add("Startbildschirm: " + GuardService.prop("persist.sys.qf.launcher") + " · " + versionText + " (" + BuildInfo.CODE + ")"
+                    + " · Abstürze 10 min: " + Prefs.recentCrashes(prefs));
+            txt.setTypeface(regular); txt.setTextAlign(Paint.Align.LEFT); txt.setTextSize(20);
             float y = 120;
             for (String s : l) {
                 txt.setColor(t.text);
-                c.drawText(cut(s, 1180), 50, y, txt);
-                y += 44;
+                c.drawText(cut(s, 1200), 40, y, txt);
+                y += 38;
             }
-            button(c, 40, 620, 200, "Schließen", () -> mode = HOME);
-            button(c, 1000, 620, 240, "Einstellungen", () -> { mode = HOME; launch("com.android.settings", null); });
+        }
+
+        private void readUpdateStatus() {
+            try {
+                File f = new File(ctx.createDeviceProtectedStorageContext().getFilesDir(), "update/status.txt");
+                if (!f.isFile()) { updateStatus = "kein Status"; return; }
+                try (FileInputStream in = new FileInputStream(f)) {
+                    byte[] b = new byte[512]; int n = in.read(b);
+                    String s = new String(b, 0, Math.max(0, n), "UTF-8").trim();
+                    int sp = s.indexOf(' ');
+                    updateStatus = sp > 0 ? s.substring(sp + 1) : s;
+                }
+            } catch (Exception e) { updateStatus = "Status unlesbar"; }
+        }
+
+        private static String rate(Car.Samples s) {
+            float[] st = s.stats(60_000);
+            if (st == null) return "keine Rate";
+            return String.format(Locale.GERMANY, "%.2f Hz · Abstand p50 %.0f / p95 %.0f ms", st[2], st[0], st[1]);
         }
 
         private static String ms(long v) { return v < 0 ? "–" : v < 10_000 ? v + " ms" : (v / 1000) + " s"; }
 
-        // ------------------------------------------------------------------ Hilfen
+        // ------------------------------------------------------------------ Symbole (monochrom, Canvas)
+        private void tileIcon(Canvas c, int i, float cx, float cy, int col, int bgc) {
+            stroke.setColor(col); stroke.setStrokeWidth(3); fill.setColor(col);
+            switch (i) {
+                case 0:   // Globus
+                    c.drawCircle(cx, cy, 17, stroke);
+                    r.set(cx - 7.5f, cy - 17, cx + 7.5f, cy + 17); c.drawOval(r, stroke);
+                    c.drawLine(cx - 17, cy, cx + 17, cy, stroke);
+                    break;
+                case 1:   // Sprechblase mit drei Punkten
+                    c.drawCircle(cx, cy, 16.5f, stroke);
+                    tmpPath.reset(); tmpPath.moveTo(cx - 11.7f, cy + 11.7f); tmpPath.lineTo(cx - 18, cy + 18); tmpPath.lineTo(cx - 7, cy + 15.5f);
+                    stroke.setColor(col); c.drawPath(tmpPath, stroke);
+                    fill.setColor(col);
+                    for (int k2 = -1; k2 <= 1; k2++) c.drawCircle(cx + k2 * 7, cy, 2.2f, fill);
+                    break;
+                case 2:   // Richtungspfeil
+                    tmpPath.reset();
+                    tmpPath.moveTo(cx + 17, cy - 17); tmpPath.lineTo(cx - 17, cy - 3); tmpPath.lineTo(cx - 1, cy + 1);
+                    tmpPath.lineTo(cx + 3, cy + 17); tmpPath.close();
+                    c.drawPath(tmpPath, stroke);
+                    break;
+                default:  // 2x2-Raster
+                    for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) {
+                        float x = cx - 15 + a * 19, y = cy - 15 + b * 19;
+                        c.drawRoundRect(x, y, x + 11, y + 11, 2, 2, stroke);
+                    }
+            }
+        }
+        private final Path tmpPath = new Path();
+
+        private void battery(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.2f); fill.setColor(col);
+            c.drawRoundRect(cx - 13, cy - 8, cx + 13, cy + 10, 2, 2, stroke);
+            c.drawRect(cx - 9, cy - 12, cx - 5, cy - 8, fill);
+            c.drawRect(cx + 5, cy - 12, cx + 9, cy - 8, fill);
+            c.drawLine(cx - 9.5f, cy + 1, cx - 4.5f, cy + 1, stroke);
+            c.drawLine(cx + 4.5f, cy + 1, cx + 9.5f, cy + 1, stroke);
+            c.drawLine(cx + 7, cy - 1.5f, cx + 7, cy + 3.5f, stroke);
+        }
+
+        private void wifi(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.6f); fill.setColor(col);
+            float y = cy + 10;
+            for (int i = 1; i <= 3; i++) {
+                float rr = i * 7f;
+                r.set(cx - rr, y - rr, cx + rr, y + rr);
+                c.drawArc(r, 225, 90, false, stroke);
+            }
+            c.drawCircle(cx, y - 1, 2.4f, fill);
+        }
+
+        private void lock(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.2f);
+            r.set(cx - 5.5f, cy - 12, cx + 5.5f, cy - 1);
+            c.drawArc(r, 180, 180, false, stroke);
+            c.drawLine(cx - 5.5f, cy - 6.5f, cx - 5.5f, cy - 2, stroke);
+            c.drawLine(cx + 5.5f, cy - 6.5f, cx + 5.5f, cy - 2, stroke);
+            c.drawRoundRect(cx - 8.5f, cy - 2, cx + 8.5f, cy + 11, 2, 2, stroke);
+            fill.setColor(col); c.drawCircle(cx, cy + 4.5f, 1.6f, fill);
+        }
+
+        private void gnss(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.2f); fill.setColor(col);
+            c.drawCircle(cx, cy, 8, stroke);
+            c.drawCircle(cx, cy, 3, fill);
+            c.drawLine(cx, cy - 13, cx, cy - 8, stroke); c.drawLine(cx, cy + 8, cx, cy + 13, stroke);
+            c.drawLine(cx - 13, cy, cx - 8, cy, stroke); c.drawLine(cx + 8, cy, cx + 13, cy, stroke);
+        }
+
+        private void modeIcon(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.4f); fill.setColor(col);
+            c.drawCircle(cx, cy, 12.5f, stroke);
+            r.set(cx - 12.5f, cy - 12.5f, cx + 12.5f, cy + 12.5f);
+            c.drawArc(r, 270, 180, true, fill);
+        }
+
+        private void thermo(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.2f); fill.setColor(col);
+            c.drawRoundRect(cx - 4, cy - 15, cx + 4, cy + 4, 4, 4, stroke);
+            c.drawCircle(cx, cy + 8, 6, stroke);
+            c.drawCircle(cx, cy + 8, 2.5f, fill);
+            c.drawLine(cx, cy + 5, cx, cy - 4, stroke);
+            c.drawLine(cx + 8, cy - 12, cx + 12, cy - 12, stroke);
+            c.drawLine(cx + 8, cy - 7, cx + 12, cy - 7, stroke);
+        }
+
+        private void pump(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.2f);
+            c.drawRoundRect(cx - 11, cy - 13, cx + 3, cy + 14, 2, 2, stroke);
+            c.drawLine(cx - 8, cy - 4, cx, cy - 4, stroke);
+            tmpPath.reset();
+            tmpPath.moveTo(cx + 3, cy - 2); tmpPath.lineTo(cx + 8, cy - 2); tmpPath.lineTo(cx + 8, cy + 9);
+            tmpPath.lineTo(cx + 11, cy + 9); tmpPath.lineTo(cx + 11, cy - 7); tmpPath.lineTo(cx + 7, cy - 12);
+            c.drawPath(tmpPath, stroke);
+        }
+
+        private void torqueIcon(Canvas c, float cx, float cy, int col) {
+            stroke.setColor(col); stroke.setStrokeWidth(2.4f);
+            r.set(cx - 12, cy - 12, cx + 12, cy + 12);
+            c.drawArc(r, 140, 260, false, stroke);
+            c.drawLine(cx, cy, cx + 7, cy - 8, stroke);
+            fill.setColor(col); c.drawCircle(cx, cy, 2.6f, fill);
+        }
+
+        // ------------------------------------------------------------------ Touch
         private void hit(float l, float tp, float rt, float b, Runnable a) {
             if (!interactive) return;
             hitBox.add(new float[]{l, tp, rt, b});
             hitAct.add(a);
         }
 
-        void tap(Context c, float x, float y) {
+        int hitIndex(float x, float y) {
             for (int i = hitBox.size() - 1; i >= 0; i--) {
                 float[] b = hitBox.get(i);
-                if (x >= b[0] && x < b[2] && y >= b[1] && y < b[3]) {
-                    try { hitAct.get(i).run(); } catch (RuntimeException e) { android.util.Log.w("K706Dash", "tap", e); }
-                    return;
-                }
+                if (x >= b[0] && x < b[2] && y >= b[1] && y < b[3]) return i;
+            }
+            return -1;
+        }
+
+        /** HOME-Kacheln: Index 0..3 der Kacheln; sonst Index der Trefferflaeche. */
+        void down(float x, float y) {
+            pressed = hitIndex(x, y);
+            fadeTile = -1;
+        }
+
+        void release(boolean fire) {
+            int i = pressed;
+            pressed = -1;
+            if (i < 0) return;
+            if (mode == HOME) {
+                int tile = tileOf(i);
+                if (tile >= 0) { fadeTile = tile; fadeStart = SystemClock.uptimeMillis(); }
+            }
+            if (fire && i < hitAct.size()) {
+                try { hitAct.get(i).run(); } catch (RuntimeException e) { android.util.Log.w("K706Dash", "tap", e); }
             }
         }
 
+        private int tileOf(int hitIdx) {
+            if (hitIdx < 0 || hitIdx >= hitBox.size()) return -1;
+            float[] b = hitBox.get(hitIdx);
+            for (int i = 0; i < 4; i++) if (TILES[i][0] == b[0] && TILES[i][1] == b[1]) return i;
+            return -1;
+        }
+
+        // ------------------------------------------------------------------ Hilfen
         private void launch(String pkg, String act) {
             try {
                 Intent i = act == null ? pm.getLaunchIntentForPackage(pkg)
@@ -651,6 +1118,17 @@ public class DashView extends View {
                 if (i == null) return;
                 ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
             } catch (RuntimeException e) { android.util.Log.w("K706Dash", "launch " + pkg, e); }
+        }
+
+        private String findBrowser() {
+            try {
+                ResolveInfo ri = pm.resolveActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org")), 0);
+                if (ri != null && ri.activityInfo != null && !"android".equals(ri.activityInfo.packageName)
+                        && pm.getLaunchIntentForPackage(ri.activityInfo.packageName) != null) return ri.activityInfo.packageName;
+                for (ResolveInfo q : pm.queryIntentActivities(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org")), 0))
+                    if (pm.getLaunchIntentForPackage(q.activityInfo.packageName) != null) return q.activityInfo.packageName;
+            } catch (RuntimeException ignored) {}
+            return "";
         }
 
         private String findNav() {
@@ -662,21 +1140,36 @@ public class DashView extends View {
             return pm.getLaunchIntentForPackage(NAV_FALLBACK) != null ? NAV_FALLBACK : "";
         }
 
-        private List<String[]> findQuick() {
-            List<String[]> l = new ArrayList<>();
-            for (String[] q : QUICK) if (pm.getLaunchIntentForPackage(q[0]) != null) l.add(q);
-            return l;
+        /** Offscreen-Vorschau: synchron laden (Http-Thread, nicht UI). */
+        void loadAppsNow() { apps = null; appsWorker().run(); }
+
+        /** Startbare Apps samt Icons/Labels im Hintergrund laden (nie in onDraw). Feste Sortierung. */
+        private void loadApps() {
+            if (apps != null) return;
+            new Thread(appsWorker(), "apps").start();
         }
 
-        private List<ResolveInfo> findApps() {
-            List<ResolveInfo> l = pm.queryIntentActivities(
-                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
-            List<ResolveInfo> out = new ArrayList<>();
-            for (ResolveInfo ri : l) if (!ri.activityInfo.packageName.equals(ctx.getPackageName())) out.add(ri);
-            final Map<ResolveInfo, String> lab = new HashMap<>();
-            for (ResolveInfo ri : out) lab.put(ri, String.valueOf(ri.loadLabel(pm)).toLowerCase(Locale.GERMANY));
-            Collections.sort(out, (a, b) -> lab.get(a).compareTo(lab.get(b)));
-            return out;
+        private Runnable appsWorker() {
+            return () -> {
+                try {
+                    List<ResolveInfo> l = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+                    List<ResolveInfo> out = new ArrayList<>();
+                    final Map<ResolveInfo, String> lab = new HashMap<>();
+                    for (ResolveInfo ri : l) {
+                        if (ri.activityInfo.packageName.equals(ctx.getPackageName())) continue;
+                        out.add(ri);
+                        String s = String.valueOf(ri.loadLabel(pm));
+                        lab.put(ri, s.toLowerCase(Locale.GERMANY));
+                        String key = ri.activityInfo.packageName + "/" + ri.activityInfo.name;
+                        Drawable d;
+                        try { d = ri.loadIcon(pm); } catch (RuntimeException e) { d = null; }
+                        synchronized (Painter.this) { labels.put(key, s); if (d != null) icons.put(key, d); }
+                    }
+                    Collections.sort(out, (a, b) -> lab.get(a).compareTo(lab.get(b)));
+                    apps = out;
+                    DashView.dataChanged();
+                } catch (RuntimeException e) { android.util.Log.w("K706Dash", "apps", e); }
+            };
         }
 
         private String label(String pkg) {
@@ -684,25 +1177,19 @@ public class DashView extends View {
             catch (Exception e) { return pkg; }
         }
 
-        /** key = Paket oder Paket/Activity. Icons werden einmal geladen und gecacht. */
-        private void icon(Canvas c, String key, float x, float y, float size) {
-            Drawable d = icons.get(key);
-            if (d == null && !icons.containsKey(key)) {
-                try {
-                    int s = key.indexOf('/');
-                    d = s < 0 ? pm.getApplicationIcon(key) : pm.getActivityIcon(new ComponentName(key.substring(0, s), key.substring(s + 1)));
-                } catch (Exception e) { d = null; }
-                icons.put(key, d);
-            }
-            if (d == null) return;
-            d.setBounds((int) x, (int) y, (int) (x + size), (int) (y + size));
-            d.draw(c);
+        private static String fmt1(float v) { return String.format(Locale.GERMANY, "%.1f", v); }
+        private static String fmtInt(int v) { return String.format(Locale.GERMANY, "%,d", v); }
+
+        private static int blend(int a, int b, float u) {
+            int ar = (a >> 16) & 0xff, ag = (a >> 8) & 0xff, ab = a & 0xff;
+            int br = (b >> 16) & 0xff, bg = (b >> 8) & 0xff, bb = b & 0xff;
+            return 0xFF000000 | (Math.round(ar + (br - ar) * u) << 16) | (Math.round(ag + (bg - ag) * u) << 8) | Math.round(ab + (bb - ab) * u);
         }
 
         private String cut(String s, float max) {
             if (txt.measureText(s) <= max) return s;
             int n = txt.breakText(s, true, max - txt.measureText("…"), null);
-            return s.substring(0, n) + "…";
+            return s.substring(0, Math.max(0, n)) + "…";
         }
     }
 }

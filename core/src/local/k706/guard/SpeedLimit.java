@@ -1,0 +1,214 @@
+package local.k706.guard;
+
+import android.content.Context;
+import android.location.Location;
+import android.os.SystemClock;
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.*;
+
+/**
+ * Tempolimit aus lokalem OSM-Index (v2.5). Kartenschaetzung fuer einen normalen Pkw – Verkehrszeichen
+ * und Kombiinstrument bleiben massgeblich. Keine Regelung, kein Ton, kein Netzwerk.
+ *
+ * Index: <externer App-Ordner>/osm/{meta.txt, tiles/<iy>_<ix>.bin}, erzeugt auf mag mit
+ * ops/osm-speed-index.py, per ADB uebertragen und atomar umbenannt (osm.new -> osm).
+ *
+ * Zuordnung je neuem Fix (Car-Thread, nie aus onDraw): Fixalter <= 2 s, Genauigkeit <= 15 m,
+ * Kandidaten <= 20 m, Kurs (bei >= 10 km/h und Kursgenauigkeit <= 20 Grad) gegen Segmentrichtung,
+ * Einbahn-Pruefung, Konsistenz ueber die letzten 3 Positionen, Eindeutigkeit gegenueber
+ * Kandidaten mit anderem Limit. Neues Limit erst nach 2 gleichen Zuordnungen; Widerspruch -> sofort aus.
+ */
+final class SpeedLimit {
+    static final float TILE = 0.02f;
+    /** Anzeige: limit > 0 nur wenn eindeutig; -1 = kein Schild. */
+    static volatile int limit = -1;
+    static volatile boolean zone;
+    static volatile long at;                      // Messzeit des Fixes, der das Limit stuetzt
+    static volatile String status = "kein Index", meta = "", datenstand = "", abdeckung = "";
+    static volatile boolean indexOk;
+    static volatile int matches, ambiguous;
+
+    private static File root;
+    private static long metaStamp, lastMetaCheck;
+    private static final LinkedHashMap<String, List<Way>> cache = new LinkedHashMap<String, List<Way>>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, List<Way>> e) { return size() > 16; }
+    };
+    private static final double[][] hist = new double[5][];   // lat, lon, t
+    private static int histN;
+    private static int candWay = -1, candVal = -1, candCount, curWay = -1;
+
+    static final class Way {
+        int id, fwd, bwd, flags; int[] lat, lon;
+    }
+
+    /** Anzeigewert nur bei frischem stuetzenden Fix (<= 2 s). */
+    static int shown() {
+        if (limit <= 0 || limit > 250) return -1;
+        if (at == 0 || SystemClock.elapsedRealtime() - at > 2_000) return -1;
+        return limit;
+    }
+
+    static synchronized void onFix(Context c, Location l, long fixT) {
+        checkIndex(c);
+        if (!indexOk) { clear("kein Index"); return; }
+        if (SystemClock.elapsedRealtime() - fixT > 2_000) { clear("Fix zu alt"); return; }
+        if (!l.hasAccuracy() || l.getAccuracy() > 15) { clear("Genauigkeit > 15 m"); return; }
+        double la = l.getLatitude(), lo = l.getLongitude();
+        System.arraycopy(hist, 0, hist, 1, hist.length - 1);
+        hist[0] = new double[]{la, lo, fixT};
+        histN = Math.min(hist.length, histN + 1);
+
+        float kmh = l.hasSpeed() ? l.getSpeed() * 3.6f : -1;
+        boolean useCourse = l.hasBearing() && kmh >= 10 && (!l.hasBearingAccuracy() || l.getBearingAccuracyDegrees() <= 20);
+        float course = l.getBearing();
+        boolean still = kmh >= 0 && kmh < 3;
+
+        List<Way> cand = near(la, lo);
+        if (cand == null) { clear("keine Abdeckung"); return; }
+        double cosLat = Math.cos(Math.toRadians(la));
+        Way best = null; double bestScore = 1e9; int bestVal = -1;
+        // zweitbester Kandidat mit ANDEREM Wert
+        double otherScore = 1e9;
+        List<Object[]> scored = new ArrayList<>();
+        for (Way w : cand) {
+            double[] r = nearest(w, la, lo, cosLat);
+            double d = r[0];
+            if (d > 20) continue;
+            boolean forward = true; double hd = 0;
+            if (useCourse) {
+                double diff = angDiff(course, r[1]);
+                forward = diff <= 90;
+                hd = forward ? diff : 180 - diff;
+                if (hd > 35) continue;
+                if ((w.flags & 2) != 0 && !forward) continue;   // Einbahn gegen Zeichenrichtung
+                if ((w.flags & 4) != 0 && forward) continue;
+            } else if (!still && kmh >= 10) continue;          // Fahrt ohne brauchbaren Kurs: nicht raten
+            // Konsistenz mit vorherigen Positionen (parallele Fahrbahnen, Abfahrten)
+            double cons = 0; int cn = 0;
+            for (int i = 1; i < histN; i++) {
+                if (fixT - hist[i][2] > 6_000) break;
+                cons += nearest(w, hist[i][0], hist[i][1], cosLat)[0]; cn++;
+            }
+            if (cn > 0) { cons /= cn; if (cons > 25) continue; }
+            int val = forward ? w.fwd : w.bwd;
+            if (!useCourse) val = w.fwd == w.bwd ? w.fwd : 254;      // Richtung unbekannt -> nur richtungsgleiche Werte
+            double score = d + hd * 0.3 + cons * 0.5;
+            scored.add(new Object[]{w, score, val});
+        }
+        if (scored.isEmpty()) { clear("keine Strasse eindeutig"); return; }
+        for (Object[] s : scored) if ((double) s[1] < bestScore) { bestScore = (double) s[1]; best = (Way) s[0]; bestVal = (int) s[2]; }
+        for (Object[] s : scored) if ((int) s[2] != bestVal && (double) s[1] < otherScore) otherScore = (double) s[1];
+        if (otherScore - bestScore < 8) { ambiguous++; clear("mehrdeutig"); return; }
+        if (still && curWay >= 0 && best.id != curWay) { clear("Stillstand, Segment unklar"); return; }
+
+        int show = bestVal >= 1 && bestVal <= 250 ? bestVal : -1;   // none/signals/walk/bedingt -> kein Schild
+        if (limit > 0 && show != limit) { limit = -1; zone = false; }   // Widerspruch -> sofort neutral
+        if (best.id == candWay && show == candVal) candCount++; else { candWay = best.id; candVal = show; candCount = 1; }
+        curWay = best.id;
+        if (candCount >= 2 && show > 0) {
+            limit = show;
+            zone = (best.flags & 1) != 0 && show <= 30;
+            at = fixT;
+            matches++;
+            status = "zugeordnet";
+        } else if (show <= 0) {
+            status = bestVal == 251 ? "kein Limit (none)" : bestVal == 252 ? "Wechselzeichen" : bestVal == 253 ? "Schrittgeschwindigkeit"
+                    : bestVal == 254 ? "bedingt/unklar" : "Limit fehlt in OSM";
+        } else status = "bestaetige";
+    }
+
+    private static void clear(String why) {
+        limit = -1; zone = false; status = why; candCount = 0; curWay = -1;
+    }
+
+    /** Distanz (m) des Punkts zur Linie und Segmentrichtung (Grad, Zeichenrichtung). */
+    private static double[] nearest(Way w, double la, double lo, double cosLat) {
+        double best = 1e18, brg = 0;
+        for (int i = 0; i + 1 < w.lat.length; i++) {
+            double ay = w.lat[i] / 1e6, ax = w.lon[i] / 1e6, by = w.lat[i + 1] / 1e6, bx = w.lon[i + 1] / 1e6;
+            double x1 = (ax - lo) * cosLat * 111_320, y1 = (ay - la) * 110_540;
+            double x2 = (bx - lo) * cosLat * 111_320, y2 = (by - la) * 110_540;
+            double dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+            double t = len2 == 0 ? 0 : Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / len2));
+            double px = x1 + t * dx, py = y1 + t * dy, d = px * px + py * py;
+            if (d < best) { best = d; brg = (Math.toDegrees(Math.atan2(dx, dy)) + 360) % 360; }
+        }
+        return new double[]{Math.sqrt(best), brg};
+    }
+
+    private static double angDiff(double a, double b) {
+        double d = Math.abs(((a - b) % 360 + 360) % 360);
+        return d > 180 ? 360 - d : d;
+    }
+
+    private static List<Way> near(double la, double lo) {
+        int iy = (int) Math.floor(la / TILE), ix = (int) Math.floor(lo / TILE);
+        List<Way> out = new ArrayList<>();
+        Set<Integer> ids = new HashSet<>();
+        boolean any = false;
+        double fy = la / TILE - iy, fx = lo / TILE - ix;
+        int dyLo = fy < 0.1 ? -1 : 0, dyHi = fy > 0.9 ? 1 : 0, dxLo = fx < 0.1 ? -1 : 0, dxHi = fx > 0.9 ? 1 : 0;
+        for (int y = iy + dyLo; y <= iy + dyHi; y++)
+            for (int x = ix + dxLo; x <= ix + dxHi; x++) {
+                List<Way> t = tile(y, x);
+                if (t == null) continue;
+                any = true;
+                for (Way w : t) if (ids.add(w.id)) out.add(w);
+            }
+        return any ? out : null;
+    }
+
+    private static List<Way> tile(int y, int x) {
+        String k = y + "_" + x;
+        if (cache.containsKey(k)) return cache.get(k);
+        File f = new File(root, "tiles/" + k + ".bin");
+        List<Way> l = null;
+        if (f.isFile()) {
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 65536))) {
+                if (in.readInt() != 0x4B374F31) throw new IllegalStateException("Kachel " + k + " ungueltig");
+                int n = in.readInt();
+                l = new ArrayList<>(n);
+                for (int i = 0; i < n; i++) {
+                    Way w = new Way();
+                    w.id = in.readInt(); w.fwd = in.readUnsignedByte(); w.bwd = in.readUnsignedByte(); w.flags = in.readUnsignedByte();
+                    int m = in.readShort();
+                    w.lat = new int[m]; w.lon = new int[m];
+                    for (int j = 0; j < m; j++) { w.lat[j] = in.readInt(); w.lon[j] = in.readInt(); }
+                    l.add(w);
+                }
+            } catch (Exception e) { status = "Kachel defekt: " + e.getMessage(); indexOk = false; l = null; }
+        }
+        cache.put(k, l);
+        return l;
+    }
+
+    /** Index alle 60 s auf Wechsel pruefen; neuer Stand -> Cache und Zuordnung verwerfen. */
+    private static void checkIndex(Context c) {
+        long now = SystemClock.elapsedRealtime();
+        if (lastMetaCheck != 0 && now - lastMetaCheck < 60_000) return;
+        lastMetaCheck = now;
+        File base = c.getExternalFilesDir(null);
+        if (base == null) { indexOk = false; status = "kein Speicher"; return; }
+        root = new File(base, "osm");
+        File m = new File(root, "meta.txt");
+        if (!m.isFile()) { indexOk = false; status = "kein Index"; return; }
+        if (m.lastModified() == metaStamp && indexOk) return;
+        metaStamp = m.lastModified();
+        cache.clear(); clear("Index geladen");
+        try (FileInputStream in = new FileInputStream(m)) {
+            byte[] b = new byte[(int) Math.min(4096, m.length())];
+            int n = in.read(b);
+            meta = new String(b, 0, Math.max(0, n), "UTF-8");
+            datenstand = val(meta, "datenstand"); abdeckung = val(meta, "abdeckung");
+            indexOk = meta.contains("OpenStreetMap");
+        } catch (Exception e) { indexOk = false; status = "meta.txt: " + e.getMessage(); }
+    }
+
+    private static String val(String m, String k) {
+        for (String line : m.split("\n")) if (line.startsWith(k + "=")) return line.substring(k.length() + 1).trim();
+        return "";
+    }
+}

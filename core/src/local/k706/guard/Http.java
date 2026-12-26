@@ -55,7 +55,13 @@ final class Http {
         if (path.startsWith("/dash.png")) {
             Bitmap bm = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
             DashView.Painter p = new DashView.Painter(app);
-            p.draw(new Canvas(bm), 1280, 720, false);
+            // Vorschau ohne Eingriff in den Vordergrund: /dash.png?mode=apps|settings|diag&theme=day|night
+            if (path.contains("theme=day")) p.forced = DashView.Painter.DAY;
+            else if (path.contains("theme=night")) p.forced = DashView.Painter.NIGHT;
+            if (path.contains("mode=apps")) { p.mode = DashView.Painter.APPS; p.loadAppsNow(); }
+            else if (path.contains("mode=settings")) p.mode = DashView.Painter.SETTINGS;
+            else if (path.contains("mode=diag")) p.mode = DashView.Painter.DIAG;
+            p.draw(new Canvas(bm), 1280, 720, false, 0);
             ByteArrayOutputStream png = new ByteArrayOutputStream();
             bm.compress(Bitmap.CompressFormat.PNG, 100, png);
             bm.recycle();
@@ -89,6 +95,9 @@ final class Http {
         kv(b, "home", GuardService.prop("persist.sys.qf.launcher"));
         b.append("\"ui\":{");
         kv(b, "drawP95Ms", DashView.drawP95Ms); kv(b, "drawMaxMs", DashView.drawMaxMs); kv(b, "frames", DashView.framesDrawn);
+        kv(b, "workP50Ms", DashView.workP50); kv(b, "workP95Ms", DashView.workP95); kv(b, "workP99Ms", DashView.workP99);
+        kv(b, "frameGapP50Ms", DashView.gapP50); kv(b, "frameGapP95Ms", DashView.gapP95);
+        kv(b, "missedPct", DashView.missedPct); kv(b, "framesTimed", DashView.framesTimed); kv(b, "framesMissed", DashView.framesMissed);
         kv(b, "lastToast", UpdateToast.last); kv(b, "lastToastWall", UpdateToast.lastShownWall);
         end(b); b.append(",\"fresh\":{");
         kv(b, "speedSource", Car.speedSource());
@@ -110,6 +119,16 @@ final class Http {
         b.append("\"framesSeen\":{");
         synchronized (Car.seen) { for (java.util.Map.Entry<String, String> e : Car.seen.entrySet()) kv(b, e.getKey(), e.getValue()); }
         end(b);
+        end(b); b.append(",\"torque\":{");
+        kv(b, "valid", Torque.valid()); kv(b, "nm", Torque.nm); kv(b, "kw", Torque.kw); kv(b, "sigmaNm", Torque.sigmaNm);
+        kv(b, "accel", Torque.accel); kv(b, "ratio", Torque.ratio); kv(b, "massKg", Torque.massNow); kv(b, "rho", Torque.rho);
+        kv(b, "grade", Torque.grade); kv(b, "gradeFromGps", Torque.gradeFromGps); kv(b, "why", Torque.why);
+        end(b); b.append(",\"limit\":{");
+        kv(b, "shown", SpeedLimit.shown()); kv(b, "zone", SpeedLimit.zone); kv(b, "status", SpeedLimit.status);
+        kv(b, "index", SpeedLimit.indexOk); kv(b, "datenstand", SpeedLimit.datenstand); kv(b, "matches", SpeedLimit.matches);
+        kv(b, "ambiguous", SpeedLimit.ambiguous);
+        end(b); b.append(",\"rates\":{");
+        rate(b, "rpm4102", Car.rpmLog); rate(b, "steer26", Car.steerLog); rate(b, "gnss", Car.fixLog);
         end(b); b.append(",\"fft\":{");
         kv(b, "state", EngineSound.state); kv(b, "result", EngineSound.result); kv(b, "lastFftUs", EngineSound.lastFftUs);
         kv(b, "peakHz", EngineSound.peakHz); kv(b, "order", EngineSound.order); kv(b, "rpmSynced", EngineSound.synced);
@@ -125,6 +144,13 @@ final class Http {
         kv(b, "artist", MediaListener.artist); kv(b, "playing", MediaListener.playing);
         end(b); b.append("}");
         return b.toString();
+    }
+
+    private static void rate(StringBuilder b, String k, Car.Samples s) {
+        float[] st = s.stats(60_000);
+        b.append('"').append(k).append("\":");
+        if (st == null) b.append("null,");
+        else b.append(String.format(Locale.ROOT, "{\"hz\":%.2f,\"p50Ms\":%.0f,\"p95Ms\":%.0f},", st[2], st[0], st[1]));
     }
 
     private static void end(StringBuilder b) {

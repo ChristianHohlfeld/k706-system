@@ -35,6 +35,15 @@ final class Car {
     /** Typ[/Sub] -> "Laenge:Rohdaten" des zuletzt empfangenen Frames. */
     static final java.util.TreeMap<String, String> seen = new java.util.TreeMap<>();
     static volatile long lastCan, lastGroup1, lastGroup2, lastGroup3, lastDoors, canFrames;
+    /** v2.5: eigene Zeitmarken je Signalquelle (elapsedRealtime, ms). Ein allgemeines lastCan haelt nichts frisch. */
+    static volatile long lastSpeed16, lastSteer, lastMcuVolt;
+    static volatile float speed16 = -1;            // 0x16 (alternative Dekodierung, nur Diagnose, kein Ersatz)
+    /** Echte, zeitgestempelte Proben je 0x41/02-Frame (RPM, Tempo) – eine pro Messung, nie aus Zwischenbildern. */
+    static final Samples rpmLog = new Samples(512), speedLog = new Samples(512);
+    /** Zeitmarken empfangener 0x26-Frames (Rate fuer die Lenkungs-Qualifikation). */
+    static final Samples steerLog = new Samples(64);
+    /** Sitzungszaehler: erhoeht sich bei Wiederanlauf/Quellenwechsel -> keine Linie ueber Luecken. */
+    static volatile int session;
 
     // ---- MCU direkt ----
     static volatile float mcuVolt = -1;
@@ -42,7 +51,10 @@ final class Car {
     static volatile long lastMcu;
 
     // ---- GPS ----
-    static volatile float gpsSpeed = -1, gpsAcc = -1, gpsBearing = -1;
+    static volatile float gpsSpeed = -1, gpsAcc = -1, gpsBearing = -1, gpsBearingAcc = -1, gpsVAcc = -1;
+    /** Messzeit des letzten Fixes (elapsedRealtime, ms, aus getElapsedRealtimeNanos). */
+    static volatile long fixTime;
+    static final Samples fixLog = new Samples(64);
     static volatile double gpsLat = Double.NaN, gpsLon = Double.NaN;
     static volatile double gpsAlt = Double.NaN;
     static volatile int satsUsed, satsSeen;
@@ -57,6 +69,7 @@ final class Car {
     static synchronized void start(Context c) {
         if (h != null) return;
         app = c.getApplicationContext();
+        Torque.GuardServiceRef.app = app;
         HandlerThread t = new HandlerThread("car");
         t.start();
         h = new Handler(t.getLooper());
@@ -147,7 +160,7 @@ final class Car {
         lastMcu = SystemClock.elapsedRealtime();
         switch (cmd) {
             case 0x41: if (b.length >= 5 && b[1] == 0x2e) can(java.util.Arrays.copyOfRange(b, 1, b.length)); break;
-            case 0x29: mcuVolt = (b[1] & 0xff) / 10f; break;     // Bordspannung am Radio, 0x8C = 14,0 V
+            case 0x29: mcuVolt = (b[1] & 0xff) / 10f; lastMcuVolt = lastMcu; break;     // Bordspannung am Radio, 0x8C = 14,0 V
             case 0x22: mcuLight = b[1] & 0xff; break;
             case 0x23: mcuHandbrake = b[1] & 0xff; break;
             case 0x24: mcuAcc = b[1] & 0xff; break;
@@ -189,7 +202,12 @@ final class Car {
                     outTemp = (short) ((u(f, d + 7) << 8) | u(f, d + 8)) * 0.1f;
                     odo = ((long) u(f, d + 9) << 16) | (u(f, d + 10) << 8) | u(f, d + 11);
                     fuel = u(f, d + 12);
+                    if (lastGroup2 == 0 || lastCan - lastGroup2 > 10_000) session++;   // Wiederanlauf
                     lastGroup2 = lastCan;
+                    rpmLog.add(lastCan, rpm);
+                    speedLog.add(lastCan, speed);
+                    try { Torque.onCan(lastCan, rpm, speed, outTemp, fuel); } catch (Throwable e) { Log.w(TAG, "torque", e); }
+                    DashView.dataChanged();
                 } else if (sub == 3 && len >= 2) {
                     int x = u(f, d + 1);
                     oilWarn = (x & 0x80) != 0; battWarn = (x & 0x40) != 0;
@@ -197,7 +215,8 @@ final class Car {
                 }
                 break;
             case 0x16:
-                if (len >= 2) speed = (u(f, d) + u(f, d + 1) * 256) / 16f;
+                // v2.5: eigene Zeitmarke; unbestaetigte Alternativ-Dekodierung -> nur Diagnose, kein Ersatz fuer 0x41/02.
+                if (len >= 2) { speed16 = (u(f, d) + u(f, d + 1) * 256) / 16f; lastSpeed16 = lastCan; }
                 break;
             case 0x20:
                 if (len >= 1) swcKey = u(f, d);
@@ -231,6 +250,8 @@ final class Car {
                 if (len >= 2) {
                     int raw = (short) ((u(f, d + 1) << 8) | u(f, d));
                     steerDeg = -raw / 10f;                  // Vorzeichen wie Herstellerparser; Skala 0,1 Grad (Annahme)
+                    lastSteer = lastCan;
+                    steerLog.add(lastCan, steerDeg);
                 }
                 break;
             case 0x30:
@@ -268,12 +289,22 @@ final class Car {
             ll = new LocationListener() {
                 @Override public void onLocationChanged(Location l) {
                     if (!LocationManager.GPS_PROVIDER.equals(l.getProvider())) return;
-                    lastFix = SystemClock.elapsedRealtime();
+                    long now = SystemClock.elapsedRealtime();
+                    long ft = l.getElapsedRealtimeNanos() > 0 ? l.getElapsedRealtimeNanos() / 1_000_000L : now;
+                    if (ft <= fixTime) return;                  // je gueltigem Fix hoechstens einmal auswerten
+                    lastFix = now;
+                    fixTime = ft;
                     gpsSpeed = l.hasSpeed() ? l.getSpeed() * 3.6f : -1;
                     gpsAcc = l.hasAccuracy() ? l.getAccuracy() : -1;
                     gpsBearing = l.hasBearing() ? l.getBearing() : -1;
+                    gpsBearingAcc = l.hasBearingAccuracy() ? l.getBearingAccuracyDegrees() : -1;
+                    gpsVAcc = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : -1;
                     gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
                     gpsLat = l.getLatitude(); gpsLon = l.getLongitude();
+                    fixLog.add(ft, gpsSpeed);
+                    try { Torque.onGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
+                    try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
+                    DashView.dataChanged();
                 }
                 @Override public void onStatusChanged(String p, int s, Bundle e) {}
                 @Override public void onProviderEnabled(String p) {}
@@ -323,6 +354,68 @@ final class Car {
     }
 
     static float bestVolt() { return volt > 0 && g2() ? volt : fresh(lastMcu, 10_000) ? mcuVolt : -1; }
+
+    /** Fix hoechstens maxMs alt (Messzeit). */
+    static boolean fixFresh(long maxMs) { return fixTime != 0 && SystemClock.elapsedRealtime() - fixTime <= maxMs; }
+
+    /** v2.5-Anzeigevertrag: 1-Hz-Fahrdaten ab 3.000 ms ohne gueltige Messung -> "—". */
+    static final long SHOW_1HZ = 3_000;
+    static boolean g2show() { return fresh(lastGroup2, SHOW_1HZ); }
+
+    /** Tempo fuer die Anzeige: CAN 0x41/02; ersatzweise GPS-Fix <= 2 s mit Genauigkeit <= 25 m. */
+    static float displaySpeed() {
+        if (g2show() && speed >= 0) return speed;
+        if (fixFresh(2_000) && gpsSpeed >= 0 && gpsAcc >= 0 && gpsAcc <= 25) return gpsSpeed;
+        return -1;
+    }
+    static boolean displaySpeedGps() { return !(g2show() && speed >= 0) && displaySpeed() >= 0; }
+
+    /** Spannung: frischer CAN-Wert bevorzugt, sonst frischer und plausibler MCU-0x29-Wert. Keine Mittelung. */
+    static float displayVolt() {
+        if (g2show() && volt > 5 && volt < 20) return volt;
+        if (fresh(lastMcuVolt, SHOW_1HZ) && mcuVolt > 5 && mcuVolt < 20) return mcuVolt;
+        return -1;
+    }
+    static String voltSource() {
+        if (g2show() && volt > 5 && volt < 20) return "CAN 41/02";
+        if (fresh(lastMcuVolt, SHOW_1HZ) && mcuVolt > 5 && mcuVolt < 20) return "MCU 0x29";
+        return "keine";
+    }
+
+    /** Ringpuffer fuer zeitgestempelte Proben; thread-sicher, Lesen als Kopie. */
+    static final class Samples {
+        final long[] t; final float[] v; int n, head;
+        Samples(int cap) { t = new long[cap]; v = new float[cap]; }
+        synchronized void add(long time, float value) {
+            t[head] = time; v[head] = value; head = (head + 1) % t.length; if (n < t.length) n++;
+        }
+        /** Kopiert Proben juenger als since in zeitlicher Reihenfolge; @return Anzahl. */
+        synchronized int copy(long since, long[] ot, float[] ov) {
+            int m = 0;
+            for (int i = 0; i < n && m < ot.length; i++) {
+                int j = (head - n + i + t.length) % t.length;
+                if (t[j] < since) continue;
+                ot[m] = t[j]; ov[m] = v[j]; m++;
+            }
+            return m;
+        }
+        synchronized long last() { return n == 0 ? 0 : t[(head - 1 + t.length) % t.length]; }
+        /** Abstaende der letzten Proben: {p50, p95, rate Hz} ueber das Fenster ms; null ohne Daten. */
+        synchronized float[] stats(long windowMs) {
+            long now = SystemClock.elapsedRealtime();
+            long[] d = new long[n]; int m = 0; long prev = -1; int cnt = 0;
+            for (int i = 0; i < n; i++) {
+                int j = (head - n + i + t.length) % t.length;
+                if (t[j] < now - windowMs) continue;
+                cnt++;
+                if (prev >= 0) d[m++] = t[j] - prev;
+                prev = t[j];
+            }
+            if (m == 0) return null;
+            long[] s = java.util.Arrays.copyOf(d, m); java.util.Arrays.sort(s);
+            return new float[]{s[m / 2], s[Math.min(m - 1, (int) Math.ceil(m * 0.95) - 1)], cnt * 1000f / windowMs};
+        }
+    }
 
     static String summary() {
         return String.format(Locale.ROOT, "MCU %s | CAN %s (%d Frames, Box %s) | %.0f km/h %.0f U/min %.1f V %.1f°C Tank %.0f L km %d Tueren %s | GPS %s %d/%d Sat",

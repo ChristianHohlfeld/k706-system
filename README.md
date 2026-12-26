@@ -12,6 +12,8 @@ Privates Repository für das einheitliche K706-Autoradio-System (Android 10): W�
 | `mic/` | Mikrofon-Tuning und Rückweg |
 | `rollback/` | Wächter Schritt 1 (Rückweg) |
 | `docs/` | Übergaben und Berichte |
+| `ops/osm-speed-index.py` | Baut auf mag den lokalen OSM-Tempolimit-Index (v2.5) |
+| `docs/v2.5-cockpit.md` | v2.5-OEM-Cockpit: Umsetzung, Drehmomentmodell, Messwerte |
 | `.github/workflows/build-check.yml` | CI-Prüfung (Syntax, Hygiene, Probebau) |
 | `.github/workflows/release.yml` | Baut und signiert bei jedem Push auf `main` die APK und veröffentlicht das Release `latest` |
 

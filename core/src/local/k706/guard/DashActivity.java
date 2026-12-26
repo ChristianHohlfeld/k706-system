@@ -2,49 +2,99 @@ package local.k706.guard;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 
 /**
  * K706-Homescreen (CATEGORY_HOME). Laeuft im selben, einzigen Prozess wie der Waechter.
- * Vollbild ohne Status-/Navigationsleiste. Startet den Systemdienst mit, falls er nicht laeuft.
+ * v2.5: echtes immersives Vollbild – Statusleiste und Navigationsleiste werden bei jedem Fokus-,
+ * Sichtbarkeits- und Wake-Wechsel erneut ausgeblendet. Bleibt die QF-Systemleiste dauerhaft stehen,
+ * unterdrueckt DashView die eigene Kopfzeile und passt den Rest darunter ein (keine doppelte Leiste).
  * Absturzschutz: >= 3 UI-Abstuerze in 10 min -> Waechter stellt Lawnchair als Startbildschirm her.
  */
 public class DashActivity extends Activity {
+    static volatile boolean visible;
     private DashView v;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private int reHide;
+    private final Runnable hide = this::immersive;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         installCrashCounter();
         GuardService.start(this, "dash");
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
+        Window w = getWindow();
+        w.requestFeature(Window.FEATURE_NO_TITLE);
+        w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        getWindow().setStatusBarColor(DashView.Painter.BG);
-        getWindow().setNavigationBarColor(DashView.Painter.BG);
+        w.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        w.setAttributes(lp);
         v = new DashView(this);
+        int bg = DashView.Painter.palette(this).bg;
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        w.getDecorView().setBackgroundColor(bg);
         setContentView(v);
+        w.getDecorView().setOnSystemUiVisibilityChangeListener(vis -> {
+            boolean barShown = (vis & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0;
+            if (barShown && visible) {
+                // Kurz eingeblendete Leiste: nach 1,5 s wieder weg. Platz bleibt reserviert, Cockpit springt nicht.
+                reHide++;
+                v.setSystemBarPersistent(reHide > 4);
+                ui.removeCallbacks(hide);
+                ui.postDelayed(hide, 1500);
+            } else if (!barShown) { reHide = 0; v.setSystemBarPersistent(false); }
+        });
         immersive();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        visible = true;
         Prefs.get(this).edit().putBoolean("dashVisible", true).apply();
+        reHide = 0;
         immersive();
-        v.invalidate();
+        ui.postDelayed(hide, 300);          // nach QF-Launcherwechsel/Wake erneut
+        ui.postDelayed(hide, 1200);
+        v.onShown();
     }
 
     @Override protected void onPause() {
         super.onPause();
+        visible = false;
+        ui.removeCallbacks(hide);
         Prefs.get(this).edit().putBoolean("dashVisible", false).apply();
+        v.onHidden();
     }
 
-    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) immersive(); }
+    @Override public void onWindowFocusChanged(boolean f) {
+        super.onWindowFocusChanged(f);
+        if (f) { immersive(); ui.postDelayed(hide, 250); }
+    }
 
-    /** Als Startbildschirm: Zurueck schliesst nur Overlays, verlaesst den Homescreen nie. */
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        int bg = DashView.Painter.palette(this).bg;
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setBackgroundColor(bg);
+        immersive();
+        v.invalidate();
+    }
+
+    /** Als Startbildschirm: Zurueck schliesst nur Unterseiten, verlaesst den Homescreen nie. */
     @Override public void onBackPressed() { v.back(); }
 
     private void immersive() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN

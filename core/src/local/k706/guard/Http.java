@@ -135,7 +135,7 @@ final class Http {
         kv(b, "state", EngineSound.state); kv(b, "result", EngineSound.result); kv(b, "lastFftUs", EngineSound.lastFftUs);
         kv(b, "peakHz", EngineSound.peakHz); kv(b, "order", EngineSound.order); kv(b, "rpmSynced", EngineSound.synced);
         end(b); b.append(",\"mcu\":{");
-        kv(b, "status", Car.status); kv(b, "voltV", Car.mcuVolt); kv(b, "reverse", Car.mcuReverse);
+        kv(b, "status", Car.status); kv(b, "voltV", Car.mcuVolt); kv(b, "reverse", Car.mcuReverse); kv(b, "backcarFunc", GuardService.prop("persist.sys.backcar_func"));
         kv(b, "handbrake", Car.mcuHandbrake); kv(b, "light", Car.mcuLight); kv(b, "acc", Car.mcuAcc);
         end(b); b.append(",\"gps\":{");
         kv(b, "fix", Car.gpsLive()); kv(b, "speedKmh", Car.gpsSpeed); kv(b, "accM", Car.gpsAcc);

@@ -1337,6 +1337,9 @@ public class DashView extends View {
             l.add(String.format(Locale.GERMANY, "GPS: %s · Alter %s · ±%.0f m · Kurs ±%.0f° · %d/%d Sat · %s",
                     Car.fixFresh(5000) ? "Fix" : "kein Fix", ms(Car.fixTime == 0 ? -1 : SystemClock.elapsedRealtime() - Car.fixTime),
                     Car.gpsAcc, Car.gpsBearingAcc, Car.satsUsed, Car.satsSeen, rate(Car.fixLog)));
+            // v2.5.9: Rueckfahrkamera-Umschaltung (QF persist.sys.backcar_func) – aus, bis eine Kamera verbaut ist
+            l.add("Rückfahrkamera-Umschaltung: " + ("false".equals(GuardService.prop("persist.sys.backcar_func")) ? "aus (Anzeige bleibt)" : "an")
+                    + " · R-Gang " + (Car.mcuReverse == 1 ? "ja" : Car.mcuReverse == 0 ? "nein" : "–") + " · ändern: QF › Rückwärts › Backcar-Funktion");
             l.add("Tempolimit: " + SpeedLimit.status + " · Anzeige " + (SpeedLimit.shown() > 0 ? SpeedLimit.shown() + " km/h" : "aus")
                     + " · Index " + (SpeedLimit.indexOk ? SpeedLimit.datenstand : "fehlt") + " · " + SpeedLimit.matches + " Zuordnungen, " + SpeedLimit.ambiguous + " mehrdeutig");
             l.add("Drehmoment: " + Torque.describe());

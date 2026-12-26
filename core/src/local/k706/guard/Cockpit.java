@@ -141,20 +141,24 @@ final class Cockpit {
 
     // Grundfarben (bereits in das aktive Licht uebersetzt)
     final int cText, cSub, cLine, cAcc, cDot, cTrack;
+    private final int cNeedle, cNeedleRim, cPorcelainOuter, cPorcelainMid, cPorcelainCore;
 
     private final Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG), sp = new Paint(Paint.ANTI_ALIAS_FLAG),
             tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG), big = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG),
             bmp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path tmp = new Path(), warnPath = new Path(), clipPoly = new Path(), curve = new Path(), area = new Path();
     private final Path[] icons = new Path[ICON_SRC.length];
-    private final Path videoPlay = new Path(), blades = new Path(), pointerPath = new Path(), blockPath = new Path(), tankBlock = new Path(),
+    private final Path videoPlay = new Path(), blades = new Path(), pointerPath = new Path(), blockPath = new Path(), tankBlock = new Path(), tankBlocks = new Path(), needle = new Path(),
             capsule = new Path(), porcelainBar = new Path();
     private final Path[] tilePath = new Path[4];
     private final RectF rf = new RectF();
     private final Rect bounds = new Rect();
     private Shader bandShader, histFill, histStroke, loadShader, tankShader, tankFillShader;
     private final android.graphics.Matrix mx = new android.graphics.Matrix();
+    /** Nur die weichen Anteile (Licht bzw. Schatten); die scharfe Zeigerform wird pro Bild als Vektor gezeichnet. */
     private Bitmap pointerSprite; private float spriteCx, spriteCy;
+    /** Tankgrundspur normal / gedimmt (ungueltige Liter oder keine Gauge), Amethyst und Clubsport. */
+    private int tankTrack, tankTrackDim;
     private final float[] px = new float[512], py = new float[512];
     private final boolean[] brk = new boolean[512];
     private final float[] fil = new float[14], blade = new float[8];
@@ -176,6 +180,8 @@ final class Cockpit {
             default:
                 cText = col(0xFF122D30); cSub = col(0xFF4A6263); cLine = col(0xFFAEBDB8); cAcc = col(0xFF007D71); cDot = col(0xFFFBFCF8); cTrack = col(0xFFBCCFC9);
         }
+        cNeedle = col(0xFFFFF0D4); cNeedleRim = col(0xFF2B1939);
+        cPorcelainOuter = col(0xFFFFFFFF); cPorcelainMid = col(0xFF006B60); cPorcelainCore = col(0xFFECFBF8);
         sp.setStyle(Paint.Style.STROKE);
         sp.setStrokeJoin(Paint.Join.ROUND);
         for (int i = 0; i < ICON_SRC.length; i++) if (ICON_SRC[i] != null) icons[i] = svg(ICON_SRC[i]);
@@ -227,6 +233,8 @@ final class Cockpit {
             pointerPath.moveTo(0, 23); pointerPath.lineTo(-7, 32); pointerPath.lineTo(7, 32); pointerPath.close();
             blockPath.moveTo(0, 533); blockPath.rLineTo(4, -14); blockPath.rLineTo(5, 0); blockPath.rLineTo(-4, 14); blockPath.close();
             tankBlock.moveTo(0, 431); tankBlock.rLineTo(9, 0); tankBlock.rLineTo(-6, 33); tankBlock.rLineTo(-9, 0); tankBlock.close();
+            for (int i = 0; i < 20; i++) tankBlocks.addPath(tankBlock, 993 + 12.1f * i, 0);
+            tankTrack = cTrack; tankTrackDim = dim(cTrack);
             bandShader = horizontal(52, 707, col(0xFFDDA820), col(0xFFFFD326), col(0xFFFFE555));
             for (int i = 0; i < 4; i++) {
                 float x = 40 + 304 * i;
@@ -245,15 +253,14 @@ final class Cockpit {
             histStroke = horizontal(56, 304, col(0xFF9881D8), col(0xFFC999E4), col(0xFFFFD6A8));
             loadShader = new LinearGradient(0, 0, 1, 0, new int[]{col(0xFFA99DE9), col(0xFFFED6AB)}, null, Shader.TileMode.CLAMP);
             tankShader = new LinearGradient(0, 0, 1, 0, new int[]{col(0xFFA482E2), col(0xFFE7A8C6), col(0xFFFFD6A8)}, null, Shader.TileMode.CLAMP);
-            // Zeiger mit lokalem Licht als kleiner Sprite (84 x 72)
+            tankTrack = col(0xFF48405F); tankTrackDim = dim(tankTrack);
+            // Lokales Licht als kleiner Sprite (84 x 72); das Sechseck selbst bleibt Vektor (scharf in Bewegung)
             pointerSprite = Bitmap.createBitmap(84, 72, Bitmap.Config.ARGB_8888);
             spriteCx = 42; spriteCy = 36;
             Canvas s = new Canvas(pointerSprite);
             haze(s, spriteCx, spriteCy, 35, 29, col(0x6AFFB98E));
-            s.save(); s.translate(spriteCx, spriteCy); s.rotate((float) Math.toDegrees(-0.08));
-            Path hex = svg(CockpitIcons.AMETHYST_NEEDLE);
-            fill(s, hex, col(0xFFFFF0D4), null); stroke(s, hex, col(0xFF2B1939), null, 1.65f, Paint.Cap.ROUND);
-            s.restore();
+            svgInto(needle, CockpitIcons.AMETHYST_NEEDLE);
+            mx.setRotate((float) Math.toDegrees(-0.08)); needle.transform(mx); mx.reset();
         } else {
             bandShader = horizontal(48, 725, col(0xFF094A49), col(0xFF006D61), col(0xFF05947C));
             rf.set(40, 572, 1240, 672); porcelainBar.addRoundRect(rf, 35, 35, Path.Direction.CW);
@@ -267,10 +274,15 @@ final class Cockpit {
             fp.setShadowLayer(3.5f, 0, 3, col(0x5007382F));
             s.drawCircle(spriteCx, spriteCy, 15, fp);
             fp.clearShadowLayer();
-            fp.setColor(col(0xFF006B60)); s.drawCircle(spriteCx, spriteCy, 10, fp);
-            fp.setColor(col(0xFFECFBF8)); s.drawCircle(spriteCx, spriteCy, 3.8f, fp);
+            // Nur der Schatten bleibt im Sprite: Scheibe innen freistellen (Rand 14..15 deckt der Vektorkreis ab)
+            fp.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
+            s.drawCircle(spriteCx, spriteCy, 14, fp);
+            fp.setXfermode(null);
         }
     }
+
+    /** Grundspur abdimmen: gleiche Farbe mit 40 % Deckkraft, laeuft in Tag und Nacht in den Hintergrund aus. */
+    static int dim(int argb) { return (Math.round(((argb >>> 24) & 0xFF) * 0.4f) << 24) | (argb & 0x00FFFFFF); }
 
     // -------------------------------------------------------------- Grundbefehle
     private static Shader vertical(float y, float h, int... c) { return new LinearGradient(0, y, 0, y + h, c, null, Shader.TileMode.CLAMP); }
@@ -420,7 +432,6 @@ final class Cockpit {
         icon(c, I_TANK, 1016, 405, 30, cAcc, 1.65f);
         text(c, "Tank", 1045, 413, 24, cSub, false, LEFT, 0);
         text(c, "L", 1213, 419, 25, cSub, false, LEFT, 0);
-        line(c, 1007, 454, 1227, 454, 11, col(0xFF48405F), null, Paint.Cap.ROUND);
         for (int i = 0; i < 5; i++) line(c, 1007 + 55 * i, 466, 1007 + 55 * i, i % 2 == 1 ? 471 : 474, 1.6f, cSub);
         loadStatic(c);
         for (int i = 0; i < 4; i++) {
@@ -500,7 +511,6 @@ final class Cockpit {
         icon(c, I_TANK, 1012, 391, 29, cAcc, 1.9f);
         text(c, "TANK", 1042, 398, 20, cSub, true, LEFT, 1.4f);
         text(c, "L", 1214, 404, 24, cSub, false, LEFT, 0);
-        for (int i = 0; i < 20; i++) { c.save(); c.translate(993 + 12.1f * i, 0); fill(c, tankBlock, cTrack, null); c.restore(); }
         text(c, "0", 985, 492, 18, cSub, false, LEFT, 0);
         text(c, "½", 1107, 492, 19, cSub, false, CENTRE, 0);
         text(c, "1", 1231, 492, 18, cSub, false, RIGHT, 0);
@@ -687,7 +697,16 @@ final class Cockpit {
         if (style == CockpitStyle.CLUBSPORT) {
             c.save(); c.translate(X, Y); fill(c, pointerPath, cText, null); c.restore();
         } else {
+            // Weiches Licht/Schatten darf gefiltert subpixelgenau mitlaufen; die Kontur wird als Vektor
+            // an der exakten Position gerastert und bleibt dadurch auch in Bewegung scharf.
             c.drawBitmap(pointerSprite, X - spriteCx, Y - spriteCy, bmp);
+            if (style == CockpitStyle.AMETHYST) {
+                c.save(); c.translate(X, Y);
+                fill(c, needle, cNeedle, null); stroke(c, needle, cNeedleRim, null, 1.65f, Paint.Cap.ROUND);
+                c.restore();
+            } else {
+                dot(c, X, Y, 15, cPorcelainOuter); dot(c, X, Y, 10, cPorcelainMid); dot(c, X, Y, 3.8f, cPorcelainCore);
+            }
         }
     }
 
@@ -811,6 +830,8 @@ final class Cockpit {
         switch (style) {
             case CockpitStyle.AMETHYST: {
                 text(c, s, 1205, 420, 48, col, base(false), RIGHT, -1, 1f);
+                // Grundspur: bei ungueltigen Litern bzw. ohne Gauge gedimmt, ohne Marker
+                line(c, 1007, 454, 1227, 454, 11, frac >= 0 ? tankTrack : tankTrackDim, null, Paint.Cap.ROUND);
                 if (frac > 0) {
                     float fpx = Math.max(1007, Math.min(1227, 1006 + 220 * frac));
                     mx.setScale(Math.max(1f, fpx - 1007), 1); mx.postTranslate(1007, 0); tankShader.setLocalMatrix(mx);
@@ -822,6 +843,8 @@ final class Cockpit {
             }
             case CockpitStyle.CLUBSPORT: {
                 text(c, s, 1207, 405, 50, col, barlow(), RIGHT, 0, 1f);
+                // 20 inaktive Zellen als ein Pfad; bei ungueltigen Litern bzw. ohne Gauge gedimmt, keine aktiven Zellen
+                fill(c, tankBlocks, frac >= 0 ? tankTrack : tankTrackDim, null);
                 if (frac > 0) {
                     int n = Math.round(20 * frac);
                     for (int i = 0; i < n && i < 20; i++) { c.save(); c.translate(993 + 12.1f * i, 0); fill(c, tankBlock, cAcc, null); c.restore(); }

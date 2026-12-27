@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
     p.host.setTorque = "142 Nm · 38 kW"; p.host.setModel = "1390 kg · cw 0,32 · A 2,22 m²"; p.host.setStand = "2026-12-01 · DE";
     for (int i = 0; i < 18; i++) p.host.diag.push_back("Diagnosezeile " + std::to_string(i) + ": CAN live · Alter 40 ms · 10,00 Hz");
     TexRef target = g.makeTarget(1280, 720, std::min(4, g.maxSamples));
-    struct Scene { const char* name; int style; bool night; int mode; int limit; int pf = 0, flow = 1; };
+    struct Scene { const char* name; int style; bool night; int mode; int limit; int pf = 0, flow = 1, car = 0; };
     Scene sc[] = {
         {"eigen-nacht", 0, true, Painter::HOME, 0}, {"eigen-tag", 0, false, Painter::HOME, 0}, {"eigen-nacht-limit", 0, true, Painter::HOME, 100},
         {"amethyst-nacht", 1, true, Painter::HOME, 0}, {"amethyst-tag", 1, false, Painter::HOME, 0},
@@ -93,7 +93,20 @@ int main(int argc, char** argv) {
         {"flow-porzellan-tag-lebendig", 3, false, Painter::HOME, 120, 1, 2}, {"flow-porzellan-nacht-dezent", 3, true, Painter::HOME, 100, 2, 1},
         {"garage-nacht", 0, true, Painter::GARAGE, 0, 0, 2}, {"garage-tag", 0, false, Painter::GARAGE, 0, 0, 1},
         {"einstellungen-garage", 0, true, Painter::SETTINGS, 0, 0, 1},
+        // v2.8: Elektronik aus (Platzhalter -> "—", kein Schild), Gurt Fahrer + Beifahrer, Garage mit 6 Abzeichen
+        {"v28-elektronik-aus-eigen-tag", 0, false, Painter::HOME, 100, 0, 1, 1}, {"v28-elektronik-aus-eigen-nacht", 0, true, Painter::HOME, 100, 0, 1, 1},
+        {"v28-elektronik-aus-clubsport", 2, true, Painter::HOME, 100, 0, 1, 1}, {"v28-elektronik-aus-porzellan", 3, false, Painter::HOME, 100, 0, 1, 1},
+        {"v28-gurt-beide-nacht", 0, true, Painter::HOME, 0, 0, 1, 2}, {"v28-gurt-beifahrer-amethyst", 1, true, Painter::HOME, 0, 0, 1, 3},
+        {"v28-garage-nacht", 0, true, Painter::GARAGE, 0, 0, 2, 4}, {"v28-garage-tag", 2, false, Painter::GARAGE, 0, 0, 1, 4},
+        {"v28-einstellungen-dimmer", 0, true, Painter::SETTINGS, 0, 0, 1},
     };
+    CarData off = d;                     // Elektronik aus: 41/02 mit Platzhaltern (Foto 18:42), Licht aus, Dimmer 0
+    off.speed = 0; off.rpm = 0; off.volt = 12.95f; off.outTemp = NAN; off.fuel = -1; off.kombiOff = true;
+    off.dimmer = 0; off.body24 = 0; off.lastDim = off.last24 = now - 50;
+    CarData belt = d;                    // stehend, Fahrer nicht angeschnallt; Beifahrer-Zuordnung "gurt=2:80,sitz=2:40"
+    belt.speed = 0; belt.rpm = 820; belt.belt = true; belt.body1Extra = (int)0xC000a040u; belt.body1Ok = true;
+    CarData belt2 = belt; belt2.belt = false;
+    p.host.setDim = "Kombi-Dimmer · 46 %";
     const char* only = getenv("ONLY");
     for (const Scene& s : sc) {
         if (only && !strstr(s.name, only)) continue;
@@ -103,6 +116,9 @@ int main(int argc, char** argv) {
         p.previewLimit = s.limit;
         p.previewFlow = s.pf; p.prefs.flow = s.flow;
         p.prefs.garage = MS_TARGETS | MS_COLOR | MS_DIAG; p.prefs.garageSeen = MS_TARGETS | MS_COLOR;
+        if (s.car == 4) { p.prefs.garage = MS_TARGETS | MS_COLOR | MS_DIAG | MS_LOGBOOK | MS_NIGHT; p.prefs.garageSeen = MS_TARGETS | MS_COLOR | MS_DIAG; }
+        if (s.car == 2 || s.car == 3) { p.prefs.pbelt = 2 << 16 | 0x80; p.prefs.pseat = 2 << 16 | 0x40; }
+        car().testInject(s.car == 1 ? off : s.car == 2 ? belt : s.car == 3 ? belt2 : d, nullptr, nullptr, 0);
         p.mode = s.mode;
         if (s.mode == Painter::DESIGNS) { p.openDesigns(); for (int i = 0; i < 8; i++) { Canvas c(g, 1280, 720, target.get()); p.draw(c, 1280, 720, false, 0); } }
         int64_t t0 = nanoTime();

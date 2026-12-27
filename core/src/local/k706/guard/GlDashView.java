@@ -185,11 +185,15 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     static String prefsSpec(SharedPreferences p) {
         StringBuilder b = new StringBuilder();
         String[] ints = {"theme", "accent", "surface", "accent_custom", "over_color", "limit_sign", "over_style",
-                         "flow", "flow_calm", "flow_cos_off", "garage", "garage_seen"};   // v2.7 Flow + Garage
+                         "flow", "flow_calm", "flow_cos_off", "garage", "garage_seen",   // v2.7 Flow + Garage
+                         "pbelt", "pseat"};                                                  // v2.8 Beifahrer-Zuordnung
         for (String k : ints) if (p.contains(k)) { try { b.append("i:").append(k).append('=').append(p.getInt(k, 0)).append(';'); } catch (ClassCastException ignored) {} }
         b.append("i:cockpit_day=").append(DashView.Painter.slotId(p, CockpitStyle.DAY_KEY)).append(';');
         b.append("i:cockpit_night=").append(DashView.Painter.slotId(p, CockpitStyle.NIGHT_KEY)).append(';');
         b.append("b:oem_logo=").append(DashView.Painter.logoOn(p) ? 1 : 0).append(';');
+        boolean dim = true;
+        try { dim = p.getBoolean(Brightness.PREF, true); } catch (ClassCastException ignored) {}
+        b.append("b:dim_follow=").append(dim ? 1 : 0).append(';');                   // v2.8
         float cap = 55f;
         try { cap = p.getFloat("tankCap", 55f); } catch (ClassCastException ignored) {}
         b.append("f:tankCap=").append(cap).append(';');

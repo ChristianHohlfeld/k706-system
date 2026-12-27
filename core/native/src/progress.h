@@ -12,7 +12,9 @@ enum {
     MS_DAYNIGHT = 2,     // Tag- und Nachtdesign uebernommen         -> Lichtlauf "Doppelt"    (COS_SWEEP2)
     MS_COLOR = 4,        // eigene Akzentfarbe gespeichert           -> Spur "Zweiton"         (COS_TWOTONE)
     MS_DIAG = 8,         // Diagnose geoeffnet ("unter die Haube")   -> Funken "Komet"         (COS_COMET)
-    MS_ALL = 15, MS_COUNT = 4,
+    MS_LOGBOOK = 16,     // v2.8: erste Fahrt im privaten Fahrtenbuch -> Lichtlauf "Zielflagge" (COS_FLAG; Java: Garage.java)
+    MS_NIGHT = 32,       // v2.8: Display folgte dem Kombi-Dimmer     -> Impuls "Nachtglut"     (COS_GLOW; Java: Garage.java)
+    MS_ALL = 63, MS_COUNT = 6,
 };
 
 struct ProgressInput {

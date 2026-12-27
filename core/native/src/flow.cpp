@@ -212,6 +212,11 @@ bool Flow::drawImpulse(Canvas& c, float cx, float y, float half) {
     if (std::fabs(x - cx) > 0.8f)
         c.drawLine(cx, y, x, y, Paint::strokeP(alphaOf(accent, impVis >= 0 ? 1.f : 0.72f), 5, CAP_ROUND));
     c.drawRect(cx - 1, y - 6, cx + 1, y + 6, Paint(alphaOf(night ? light : accent, 0.55f)));
+    if (cosmetics & COS_GLOW) {                          // v2.8 "Nachtglut": weicher Schein um den Impulspunkt
+        Shader sh = Shader::radial(x, y, 14.f, alphaOf(night ? light : accent, night ? 0.42f : 0.3f), alphaOf(night ? light : accent, 0.f));
+        Paint q(0xFF000000); q.shader = &sh;
+        c.drawRect(x - 14, y - 14, x + 14, y + 14, q);
+    }
     c.drawCircle(x, y, 4.2f, Paint(night ? light : accent));
     return std::fabs(impTarget - impVis) > 0.004f;
 }
@@ -316,6 +321,15 @@ bool Flow::drawSweep(Canvas& c, const FlowRail& r) {
         float a = (night ? 0.55f : 0.6f) * std::min(1.f, (1.f - le) * 4.f);
         gradStroke(c, r, s - h, s, alphaOf(col, 0.f), alphaOf(col, a), r.width * 0.8f);
         gradStroke(c, r, s, s + h, alphaOf(col, a), alphaOf(col, 0.f), r.width * 0.8f);
+        if (k == 0 && (cosmetics & COS_FLAG)) {          // v2.8 "Zielflagge": Karomuster an der Spitze des Lichtlaufs
+            float q = r.width * 0.26f, step = 0.012f;
+            for (int j = 0; j < 6; j++) {
+                float u0 = s - step * (j + 1), u1 = s - step * j;
+                if (u0 < 0 || u1 > 1) continue;
+                float dy = (j % 2 == 0) ? -q : q;
+                c.drawLine(r.x(u0), r.y(u0) + dy, r.x(u1), r.y(u1) + dy, Paint::strokeP(alphaOf(col, a * (1.f - j / 7.f)), q * 1.6f, CAP_BUTT));
+            }
+        }
     }
     return true;
 }

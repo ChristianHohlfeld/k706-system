@@ -156,6 +156,17 @@ static void flowTests() {
         check(h.perfCap == FLOW_VIVID, "Waechter: 25 % langsame Bilder -> keine Absenkung");
     }
     // Garage: Meilensteine je einmal, nie fuer Fahrverhalten; Stillstand nur aus CAN
+    {   // v2.8: Elektronik aus (Platzhalter) und Beifahrer-Zuordnung wie Kombi.java (KombiTest)
+        check(kombiPlaceholder((int16_t)0xFE0C) && !kombiPlaceholder(-400) && !kombiPlaceholder(85), "v2.8: -50,0 °C = Platzhalter, -40,0/8,5 = Messwert");
+        int code = 2 << 16 | 0x80, inv = 3 << 16 | 0x100 | 0x40;
+        check(mappedBit(code, 0x80) == 1 && mappedBit(code, 0) == 0 && mappedBit(code, -1) == -1 && mappedBit(0, 0xff) == -1, "v2.8: Beifahrer-Gurtbit");
+        check(mappedBit(inv, 0x40) == 0 && mappedBit(inv, 0) == 1, "v2.8: invertiertes Sitzbit");
+        CarData cd; int64_t t = 100000; cd.lastGroup1 = t - 10; cd.body1Extra = (int)0x8011a040u; cd.body1Ok = true;
+        check(cd.body1Byte(2, t) == 0x80 && cd.body1Byte(3, t) == 0x11 && cd.body1Byte(5, t) == 0x40 && cd.body1Byte(6, t) == -1, "v2.8: 41/01-Datenbytes 2..5");
+        cd.lastGroup1 = t - 20000; check(cd.body1Byte(2, t) == -1, "v2.8: veraltete Gruppe 1 -> unbekannt");
+        cd.body24 = 4; cd.last24 = t - 10; check(cd.lights(t) == 1, "v2.8: Licht an (0x24 Bit 2)");
+        cd.body24 = 0; check(cd.lights(t) == 0, "v2.8: Licht aus"); cd.last24 = t - 20000; check(cd.lights(t) == -1, "v2.8: Licht unbekannt (veraltet)");
+    }
     {
         ProgressInput in; in.targetsSet = 2;
         check(progressUpdate(0, in) == 0, "2 Startkacheln: kein Meilenstein");
@@ -164,11 +175,18 @@ static void flowTests() {
         ProgressInput none; check(progressUpdate(p, none) == p, "Meilenstein bleibt (zaehlt genau einmal)");
         ProgressInput all; all.targetsSet = 3; all.designsApplied = all.customColor = all.diagOpen = true;
         uint32_t a = progressUpdate(0, all);
-        check(a == MS_ALL && progressCount(a) == MS_COUNT, "alle vier Meilensteine");
+        const uint32_t BEDIEN = MS_TARGETS | MS_DAYNIGHT | MS_COLOR | MS_DIAG;
+        check(a == BEDIEN && progressCount(a) == 4, "alle vier Bedien-Meilensteine des Renderers");
+        // v2.8: Logbuch/Nachtschicht setzt die Java-Huelle (Garage.java); der Renderer behaelt sie und zaehlt sie mit
+        uint32_t j = progressUpdate(a | MS_LOGBOOK | MS_NIGHT, none);
+        check(j == (uint32_t)MS_ALL && progressCount(j) == MS_COUNT && MS_COUNT == 6, "v2.8: alle sechs Meilensteine (Logbuch, Nachtschicht von Java)");
+        check(progressCosmetics(j, MS_ALL, 0) == (COS_RING | COS_SWEEP2 | COS_TWOTONE | COS_COMET | COS_FLAG | COS_GLOW), "v2.8: Zielflagge und Nachtglut");
+        check(MILESTONES[4].bit == MS_LOGBOOK && MILESTONES[5].bit == MS_NIGHT, "v2.8: Abzeichen-Reihenfolge");
         check(progressUpdate(a | 0x100, none) == (a | 0x100u), "fremde Bits bleiben erhalten");
         check(progressCosmetics(a, 0, 0) == 0, "Kosmetik erst nach Praesentation in der Garage");
         check(progressCosmetics(a, MS_TARGETS | MS_COLOR, MS_COLOR) == COS_RING, "Kosmetik: gesehen und nicht abgewaehlt");
-        check(progressUnseen(a, MS_TARGETS) == (MS_ALL & ~MS_TARGETS), "ungesehene Freischaltungen");
+        check(progressUnseen(a, MS_TARGETS) == (BEDIEN & ~MS_TARGETS), "ungesehene Freischaltungen");
+        check(progressUnseen(j, BEDIEN) == (MS_LOGBOOK | MS_NIGHT), "v2.8: neue Abzeichen markiert, bis die Garage sie zeigt");
         StandstillGate st;
         check(!st.update(true, 0, 1000) && !st.update(true, 0, 3999), "Stillstand: < 3 s gesperrt");
         check(st.update(true, 0, 4000), "Stillstand: CAN 0 km/h seit 3 s frei");

@@ -131,13 +131,14 @@ FN(void, carState)(JNIEnv* e, jclass, jfloatArray fa, jlongArray la, jintArray i
     DomainScope ds(DOM_DATA);
     CarData d = car().snapshot();
     jfloat f[8] = {d.speed, d.rpm, d.volt, d.outTemp, d.fuel, d.steerDeg, d.speed16, d.mcuVolt};
-    jlong l[13] = {d.odo, d.lastCan, d.lastGroup1, d.lastGroup2, d.lastGroup3, d.lastDoors, d.canFrames, d.lastSpeed16, d.lastSteer,
-                   d.lastMcuVolt, d.lastMcu, d.glitchRejected, d.fastResp};
-    jint i[15] = {d.doors, d.belt, d.washer, d.handbrake, d.oilWarn, d.battWarn, d.body1Extra, d.swcKey, d.session,
-                  d.mcuHandbrake, d.mcuReverse, d.mcuLight, d.mcuAcc, d.acSeen, d.radarSeen};
+    jlong l[15] = {d.odo, d.lastCan, d.lastGroup1, d.lastGroup2, d.lastGroup3, d.lastDoors, d.canFrames, d.lastSpeed16, d.lastSteer,
+                   d.lastMcuVolt, d.lastMcu, d.glitchRejected, d.fastResp, d.lastDim, d.last24};
+    // v2.8: + kombiOff, Dimmer (0x14), 0x24 Byte 0, 41/01 Datenbytes 2..5 gueltig
+    jint i[19] = {d.doors, d.belt, d.washer, d.handbrake, d.oilWarn, d.battWarn, d.body1Extra, d.swcKey, d.session,
+                  d.mcuHandbrake, d.mcuReverse, d.mcuLight, d.mcuAcc, d.acSeen, d.radarSeen, d.kombiOff, d.dimmer, d.body24, d.body1Ok};
     if (fa && e->GetArrayLength(fa) >= 8) e->SetFloatArrayRegion(fa, 0, 8, f);
-    if (la && e->GetArrayLength(la) >= 13) e->SetLongArrayRegion(la, 0, 13, l);
-    if (ia && e->GetArrayLength(ia) >= 15) e->SetIntArrayRegion(ia, 0, 15, i);
+    if (la) { jsize n = e->GetArrayLength(la); if (n >= 13) e->SetLongArrayRegion(la, 0, n >= 15 ? 15 : 13, l); }
+    if (ia) { jsize n = e->GetArrayLength(ia); if (n >= 15) e->SetIntArrayRegion(ia, 0, n >= 19 ? 19 : 15, i); }
     if (ver && e->GetArrayLength(ver) >= 48) e->SetByteArrayRegion(ver, 0, 48, (const jbyte*)d.canVersion);
 }
 
@@ -301,7 +302,8 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
     auto l = strs(e, lines);
     Renderer::get().post([kind, l](Painter& p) {
         if (kind == 0) p.host.diag = l;
-        else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : ""; }
+        else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : "";
+               p.host.setDim = l.size() > 3 ? l[3] : ""; }
     }, kind == 0 ? Renderer::get().mode() == Painter::DIAG : Renderer::get().mode() == Painter::SETTINGS);
 }
 

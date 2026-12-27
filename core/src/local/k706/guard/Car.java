@@ -26,7 +26,13 @@ final class Car {
     /** Bits: 0 VL, 1 VR, 2 HL, 3 HR, 4 Heckklappe, 5 Motorhaube; -1 = unbekannt. */
     static volatile int doors = -1;
     static volatile boolean belt, washer, handbrake, oilWarn, battWarn;
-    static volatile int body1Extra = -1;           // 41/01 Byte 5..8, noch nicht dekodiert
+    static volatile int body1Extra = -1;           // 41/01 Datenbyte 2..5 (Byte 5: Blinker 0x40/0x80; Rest noch offen)
+    static volatile boolean body1Ok;                // body1Extra gueltig (kann negativ sein)
+    /** v2.8: Kombi meldet Platzhalter (Elektronik aus: -50,0 °C, Tank 0) -> Temperatur/Tank unbekannt. */
+    static volatile boolean kombiOff;
+    /** v2.8: 0x14 Dimmer der Kombi-Beleuchtung (-1 unbekannt), 0x24 Byte 0 (Bit 2 Licht). */
+    static volatile int dimmer = -1, body24 = -1;
+    static volatile long lastDim, last24;
     static final int[] radar = new int[8];          // VL3 VL2 VR2 VR3 | HL2 HL3 HR3 HR2 (Hersteller-Reihenfolge)
     static volatile boolean radarSeen, acSeen;
     static volatile boolean acPower, acAc, acAuto, acRecirc, acDual, acDefrost, acRearDefrost;
@@ -78,6 +84,8 @@ final class Car {
     static volatile float latAcc; static volatile long latAt;
     private static float prevBearing = -1; private static long prevBearingT;
     static volatile double gpsLat = Double.NaN, gpsLon = Double.NaN;
+    /** v2.8: UTC-Zeit des letzten Fixes (Location.getTime, ms) – fuer das Fahrtenbuch, die Geraeteuhr kann falsch gehen. */
+    static volatile long gpsUtc;
     static volatile double gpsAlt = Double.NaN;
     static volatile int satsUsed, satsSeen;
     static volatile long lastFix;
@@ -85,13 +93,15 @@ final class Car {
     private static Handler h;
     private static IBinder mcu;
     private static Context app;
-    private static int tick;
+    private static int tick, secs;
     static volatile String status = "startet";
 
     static synchronized void start(Context c) {
         if (h != null) return;
         app = c.getApplicationContext();
         Native.init(app);                // v2.6: NDK-Kern laden (oder Java-Rueckfall) – vor dem ersten Frame
+        Fahrdaten.init(app);             // v2.8: privates Fahrtenbuch (nur lokal)
+        loadPassengerMap(app);
         Torque.GuardServiceRef.app = app;
         HandlerThread t = new HandlerThread("car");
         t.start();
@@ -101,6 +111,9 @@ final class Car {
         h.postDelayed(fast, 500);
         h.post(Car::startGps);
     }
+
+    /** v2.8: Arbeit im Car-Thread einplanen (Brightness-Rampe). */
+    static void post(Runnable r, long ms) { Handler hh = h; if (hh != null) hh.postDelayed(r, ms); }
 
     // ---------------------------------------------------------------- MCU-Binder
     private static final Binder listener = new Binder() {
@@ -171,6 +184,9 @@ final class Car {
                     if (canVersion.isEmpty() && tick % 15 == 0) query(0x30, 0x00);
                 }
                 gpsWatchdog();
+                if (++secs % 30 == 1) loadPassengerMap(app);        // v2.8: Beifahrer-Zuordnung (settings global k706_beifahrer)
+                Fahrdaten.tick();                                 // v2.8: privates Fahrtenbuch (1 Hz)
+                Brightness.tick(app);                             // v2.8: Kombi-Dimmer -> Displayhelligkeit
             } catch (Throwable t) { Log.w(TAG, "poll", t); }
             h.postDelayed(this, 1000);
         }
@@ -247,6 +263,14 @@ final class Car {
     private static void onMcu(byte[] b) {
         if (b.length < 2) return;
         if (Native.active) { nativeMcu(b); return; }
+        int dimBefore = dimmer, b24Before = body24;
+        try { javaMcu(b); } finally {
+            if (dimmer != dimBefore || body24 != b24Before) Brightness.tick(app);
+            Fahrdaten.onFrame(b);
+        }
+    }
+
+    private static void javaMcu(byte[] b) {
         int cmd = b[0] & 0xff;
         lastMcu = SystemClock.elapsedRealtime();
         switch (cmd) {
@@ -262,8 +286,8 @@ final class Car {
 
     // ---------------------------------------------------------------- v2.6: nativer Datenpfad
     private static final float[] mf = new float[8];
-    private static final long[] ml = new long[13];
-    private static final int[] mi = new int[15];
+    private static final long[] ml = new long[15];
+    private static final int[] mi = new int[19];
     private static final byte[] mv = new byte[48];
 
     /**
@@ -275,11 +299,15 @@ final class Car {
     private static void nativeMcu(byte[] b) {
         int ev = Native.onMcu(b);
         if (ev == 0) return;
+        int dimBefore = dimmer, b24Before = body24;
         mirror();
+        if (dimmer != dimBefore || body24 != b24Before) Brightness.tick(app);      // v2.8: Dimmer sofort umsetzen
+        Fahrdaten.onFrame(b);                                                       // v2.8: Bitaenderungen fuers Fahrtenbuch
         if ((ev & Native.EV_CAN) != 0 && (b[0] & 0xff) == 0x41 && b.length >= 5 && b[1] == 0x2e) canDiag(java.util.Arrays.copyOfRange(b, 1, b.length));
         if ((ev & Native.EV_G2) != 0) {
             rpmLog.add(lastGroup2, rpm);
             speedLog.add(lastGroup2, speed);
+            Fahrdaten.onG2(lastGroup2, speed, rpm);
             try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
             try { Torque.nativeMirror(); } catch (Throwable e) { Log.w(TAG, "torque", e); }
         }
@@ -294,6 +322,7 @@ final class Car {
         doors = mi[0]; belt = mi[1] != 0; washer = mi[2] != 0; handbrake = mi[3] != 0; oilWarn = mi[4] != 0; battWarn = mi[5] != 0;
         body1Extra = mi[6]; swcKey = mi[7]; session = mi[8]; mcuHandbrake = mi[9]; mcuReverse = mi[10]; mcuLight = mi[11]; mcuAcc = mi[12];
         acSeen = mi[13] != 0; radarSeen = mi[14] != 0;
+        kombiOff = mi[15] != 0; dimmer = mi[16]; body24 = mi[17]; body1Ok = mi[18] != 0; lastDim = ml[13]; last24 = ml[14];
         int n = 0; while (n < mv.length && mv[n] != 0) n++;
         if (n > 0) canVersion = new String(mv, 0, n, java.nio.charset.StandardCharsets.US_ASCII).trim();
     }
@@ -351,7 +380,7 @@ final class Car {
                     doors = (doors < 0 ? 0 : doors & 0x20) | (x & 0x1f);
                     handbrake = (x & 0x20) != 0; washer = (x & 0x40) != 0; belt = (x & 0x80) != 0;
                     lastGroup1 = lastDoors = SystemClock.elapsedRealtime();
-                    if (len >= 6) body1Extra = (u(f, d + 2) << 24) | (u(f, d + 3) << 16) | (u(f, d + 4) << 8) | u(f, d + 5);
+                    if (len >= 6) { body1Extra = (u(f, d + 2) << 24) | (u(f, d + 3) << 16) | (u(f, d + 4) << 8) | u(f, d + 5); body1Ok = true; }
                 } else if (sub == 2 && len >= 13) {
                     float nRpm = u(f, d + 1) * 256 + u(f, d + 2);
                     float nSpeed = (u(f, d + 3) * 256 + u(f, d + 4)) * 0.01f;
@@ -359,13 +388,16 @@ final class Car {
                     rpm = nRpm;
                     speed = nSpeed;
                     volt = (u(f, d + 5) * 256 + u(f, d + 6)) * 0.01f;
-                    outTemp = (short) ((u(f, d + 7) << 8) | u(f, d + 8)) * 0.1f;
+                    short rawT = (short) ((u(f, d + 7) << 8) | u(f, d + 8));
+                    kombiOff = kombiPlaceholder(rawT);         // v2.8: Elektronik aus -> Platzhalter, keine Messwerte
+                    outTemp = kombiOff ? Float.NaN : rawT * 0.1f;
                     odo = ((long) u(f, d + 9) << 16) | (u(f, d + 10) << 8) | u(f, d + 11);
-                    fuel = u(f, d + 12);
+                    fuel = kombiOff ? -1 : u(f, d + 12);
                     if (lastGroup2 == 0 || lastCan - lastGroup2 > 10_000) session++;   // Wiederanlauf
                     lastGroup2 = lastCan;
                     rpmLog.add(lastCan, rpm);
                     speedLog.add(lastCan, speed);
+                    Fahrdaten.onG2(lastCan, speed, rpm);
                     fastResp++;
                     Live.rpm.sample(lastCan, rpm);
                     Live.speed.sample(lastCan, speed);
@@ -377,6 +409,9 @@ final class Car {
                     oilWarn = (x & 0x80) != 0; battWarn = (x & 0x40) != 0;
                     lastGroup3 = lastCan;
                 }
+                break;
+            case 0x14:
+                if (len >= 1) { dimmer = u(f, d); lastDim = lastCan; }
                 break;
             case 0x16:
                 // v2.5: eigene Zeitmarke; unbestaetigte Alternativ-Dekodierung -> nur Diagnose, kein Ersatz fuer 0x41/02.
@@ -408,6 +443,7 @@ final class Car {
                     int x = u(f, d + 1);
                     doors = x & 0x3f;
                     lastDoors = lastCan;
+                    body24 = u(f, d); last24 = lastCan;
                 }
                 break;
             case 0x26:
@@ -464,7 +500,7 @@ final class Car {
                     gpsBearingAcc = l.hasBearingAccuracy() ? l.getBearingAccuracyDegrees() : -1;
                     gpsVAcc = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : -1;
                     gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
-                    gpsLat = l.getLatitude(); gpsLon = l.getLongitude();
+                    gpsLat = l.getLatitude(); gpsLon = l.getLongitude(); gpsUtc = l.getTime();
                     // Gierrate aus Kursaenderung -> Querbeschleunigung (fuer die Tank-Physik; kein Sensor im K706)
                     if (l.hasBearing() && gpsSpeed >= 10 && prevBearing >= 0 && ft - prevBearingT < 2_500) {
                         float db = ((l.getBearing() - prevBearing + 540f) % 360f) - 180f;
@@ -525,6 +561,42 @@ final class Car {
     static boolean g2() { return fresh(lastGroup2, STALE_1HZ); }
     static boolean g3() { return fresh(lastGroup3, STALE_3S); }
     static boolean doorsFresh() { return doors >= 0 && fresh(lastDoors, STALE_3S); }
+    /** v2.8: Platzhalter der CAN-Box bei ausgeschaltetem Kombi (Rohwert -500 = -50,0 °C; Sensorbereich endet bei -40 °C). */
+    static boolean kombiPlaceholder(short rawTemp) { return Kombi.placeholder(rawTemp); }
+    /** v2.8: frischer Dimmerwert 0x14 (0..255) oder -1. */
+    static int dimmerNow() { return dimmer >= 0 && fresh(lastDim, STALE_3S) ? dimmer : -1; }
+    /** v2.8: Licht an laut 0x24 Byte 0 Bit 2; -1 unbekannt. */
+    static int lightsNow() { return body24 >= 0 && fresh(last24, STALE_3S) ? ((body24 & 4) != 0 ? 1 : 0) : -1; }
+    /**
+     * v2.8 Beifahrer (Chris: Gurt auch fuer den Beifahrer, Sitzbelegung auslesen). Die CAN-Box liefert den Fahrergurt
+     * (41/01 Byte 1 Bit 7). Fuer Beifahrergurt und Sitzbelegung ist bisher kein Bit belegt (41/01 Byte 2/3 in allen
+     * Mitschnitten 00). Die Zuordnung ist deshalb einstellbar, ohne neues Release:
+     *   settings put global k706_beifahrer "gurt=2:80,sitz=2:40"      (Byte 2..5 von 41/01, Maske hex, "!" = invertiert)
+     * Bit gesetzt = Gurt NICHT angelegt bzw. Sitz besetzt (wie beim Fahrergurt). Die Fahrdaten-Ereignisse (Fahrdaten.java)
+     * protokollieren jede Bitaenderung von 41/01 und 0x24, damit sich das Bit mit einem Testlauf finden laesst.
+     * Code = Byte << 16 | (invertiert ? 0x100 : 0) | Maske; 0 = nicht zugeordnet.
+     */
+    static int[] passengerMap(String spec) { return Kombi.passengerMap(spec); }
+    static int mapped(int code, int byteVal) { return Kombi.mapped(code, byteVal); }
+    static volatile int pbeltCode, pseatCode;
+    /** Beifahrergurt: 1 nicht angelegt, 0 angelegt, -1 unbekannt. */
+    static int passengerBelt() { return mapped(pbeltCode, body1Byte(pbeltCode >> 16)); }
+    /** Beifahrersitz: 1 besetzt, 0 frei, -1 unbekannt. */
+    static int passengerSeat() { return mapped(pseatCode, body1Byte(pseatCode >> 16)); }
+    static void loadPassengerMap(Context c) {
+        try {
+            int[] m = passengerMap(android.provider.Settings.Global.getString(c.getContentResolver(), "k706_beifahrer"));
+            pbeltCode = m[0]; pseatCode = m[1];
+            android.content.SharedPreferences p = Prefs.get(c);     // fuer den Renderer (GlDashView reicht Aenderungen weiter)
+            if (p.getInt("pbelt", 0) != m[0] || p.getInt("pseat", 0) != m[1]) p.edit().putInt("pbelt", m[0]).putInt("pseat", m[1]).apply();
+        } catch (RuntimeException e) { Log.w(TAG, "beifahrer", e); }
+    }
+
+    /** v2.8: 41/01-Datenbyte 2..5 (frisch) oder -1. */
+    static int body1Byte(int idx) {
+        if (!body1Ok || !g1() || idx < 2 || idx > 5) return -1;
+        return Kombi.byteOf(body1Extra, idx);
+    }
     static long age(long t) { return t == 0 ? -1 : SystemClock.elapsedRealtime() - t; }
     /** Quelle der angezeigten Geschwindigkeit: "CAN", "GPS" oder "" (keine). */
     static String speedSource() { return g2() && speed >= 0 ? "CAN" : gpsLive() && gpsSpeed >= 0 ? "GPS" : ""; }

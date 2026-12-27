@@ -113,7 +113,7 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
                 d.doors = (d.doors < 0 ? 0 : d.doors & 0x20) | (x & 0x1f);
                 d.handbrake = (x & 0x20) != 0; d.washer = (x & 0x40) != 0; d.belt = (x & 0x80) != 0;
                 d.lastGroup1 = d.lastDoors = now;
-                if (len >= 6) d.body1Extra = (f[o + 2] << 24) | (f[o + 3] << 16) | (f[o + 4] << 8) | f[o + 5];
+                if (len >= 6) { d.body1Extra = (int)(((uint32_t)f[o + 2] << 24) | (f[o + 3] << 16) | (f[o + 4] << 8) | f[o + 5]); d.body1Ok = true; }
                 ev |= EV_G1 | EV_DOORS;
             } else if (sub == 2 && len >= 13) {
                 float nRpm = (float)(f[o + 1] * 256 + f[o + 2]);
@@ -121,9 +121,12 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
                 if (!plausible(d.lastCan, nRpm, nSpeed)) { ev |= EV_GLITCH; break; }
                 d.rpm = nRpm; d.speed = nSpeed;
                 d.volt = (f[o + 5] * 256 + f[o + 6]) * 0.01f;
-                d.outTemp = (int16_t)((f[o + 7] << 8) | f[o + 8]) * 0.1f;
+                int16_t rawT = (int16_t)((f[o + 7] << 8) | f[o + 8]);
+                // v2.8 (Chris, Foto 18:42): bei ausgeschalteter Elektronik schickt die Box -50,0 °C und Tank 0 als Platzhalter
+                d.kombiOff = kombiPlaceholder(rawT);
+                d.outTemp = d.kombiOff ? NAN : rawT * 0.1f;
                 d.odo = ((int64_t)f[o + 9] << 16) | (f[o + 10] << 8) | f[o + 11];
-                d.fuel = f[o + 12];
+                d.fuel = d.kombiOff ? -1.f : (float)f[o + 12];
                 if (d.lastGroup2 == 0 || d.lastCan - d.lastGroup2 > 10000) d.session++;
                 d.lastGroup2 = d.lastCan;
                 rpmLog.add(d.lastCan, d.rpm);
@@ -138,6 +141,9 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
             }
             break;
         }
+        case 0x14:   // v2.8: Dimmer der Kombi-Beleuchtung (Mitschnitt 27.12. 18:46: 0x4c -> 0x75 -> 0xfd beim Hochdrehen)
+            if (len >= 1) { d.dimmer = f[o]; d.lastDim = d.lastCan; ev |= EV_OTHER; }
+            break;
         case 0x16:
             if (len >= 2) { d.speed16 = (f[o] + f[o + 1] * 256) / 16.f; d.lastSpeed16 = d.lastCan; ev |= EV_OTHER; }
             break;
@@ -148,7 +154,7 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
             break;
         case 0x22: case 0x23: if (len >= 4) d.radarSeen = true; ev |= EV_OTHER; break;
         case 0x24:
-            if (len >= 2) { d.doors = f[o + 1] & 0x3f; d.lastDoors = d.lastCan; ev |= EV_DOORS; }
+            if (len >= 2) { d.doors = f[o + 1] & 0x3f; d.lastDoors = d.lastCan; d.body24 = f[o]; d.last24 = d.lastCan; ev |= EV_DOORS; }
             break;
         case 0x26:
             if (len >= 2) {

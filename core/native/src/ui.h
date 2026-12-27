@@ -19,6 +19,8 @@ struct Prefs {
     float tankCap = 55.f;
     // v2.7 Flow + Garage: Stufe (0 Aus, 1 Dezent, 2 Lebendig), Bewegung reduzieren, Meilensteine, gesehen, abgewaehlte Kosmetik
     int flow = 1, flowCalm = 0, garage = 0, garageSeen = 0, flowCosOff = 0;
+    // v2.8: Beifahrer-Zuordnung (Byte << 16 | invertiert 0x100 | Maske, 0 = keine), Display folgt Kombi-Dimmer
+    int pbelt = 0, pseat = 0; bool dimFollow = true;
 };
 
 struct AppEntry {
@@ -36,6 +38,7 @@ struct HostInfo {
     std::string target[3]; std::string targetLabel[3];
     std::vector<std::string> diag;                      // Diagnosezeilen (Java baut sie aus Waechter-/Kartenstatus)
     std::string setTorque, setModel, setStand;          // Einstellungsseite
+    std::string setDim;                                 // v2.8: Zustand Displayhelligkeit (Kombi-Dimmer)
     std::shared_ptr<std::vector<AppEntry>> apps;        // nullptr = laedt
     uint64_t appsGen = 0;
     int sysTop = 0;

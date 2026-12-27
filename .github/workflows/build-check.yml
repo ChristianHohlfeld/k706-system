@@ -24,7 +24,7 @@ jobs:
           echo "checked: $files"
       - name: No binaries, keys, recordings or logs committed
         run: |
-          bad=$(git ls-files | grep -Ei '\.(apk|aab|wav|mp3|jsonl|log|jks|keystore|p12|pem|key|idsig|dex|class|jar|png|jpg|zip)$' || true)
+          bad=$(git ls-files | grep -Ei '\.(apk|aab|wav|mp3|jsonl|log|jks|keystore|p12|pem|key|idsig|dex|class|jar|png|jpg|zip|csv|gz|gpx|kml)$|(^|/)(k706-)?fahrdaten/' || true)
           if [ -n "$bad" ]; then echo "::error::forbidden files: $bad"; exit 1; fi
           big=$(git ls-files -z | xargs -0 stat -c '%s %n' | awk '$1 > 300000')
           if [ -n "$big" ]; then echo "::error::files over 300 kB: $big"; exit 1; fi
@@ -36,7 +36,8 @@ jobs:
           if [ -n "$hits" ]; then echo "::error::sensitive data: $hits"; exit 1; fi
       - name: Runtime files are gitignored
         run: |
-          for f in auto-update.log .last_deployed_sha .last_failed_sha .deploy-hold .auto-update.lock .auto-update.lastmsg .deploy-backup/x.apk core/guard.jks core/k706-core.apk core/build/x; do
+          for f in auto-update.log .last_deployed_sha .last_failed_sha .deploy-hold .auto-update.lock .auto-update.lastmsg .deploy-backup/x.apk core/guard.jks core/k706-core.apk core/build/x \
+                   fahrdaten/20261227-184512.csv.gz k706-fahrdaten/index.json x/20261227-184512.json fahrdaten.key; do   # v2.8: private Fahrdaten
             git check-ignore -q "$f" || { echo "::error::$f is not ignored"; exit 1; }
           done
 

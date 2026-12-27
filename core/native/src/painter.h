@@ -22,6 +22,8 @@ namespace k706 {
 int64_t framePacerDelay(float pxPerMs, float stepsPerMs);
 /** Painter.hyst: angezeigte Stufe wechselt erst jenseits Stufengrenze + band. */
 int hyst(int shown, float v, float step, float band);
+/** v2.8 Beifahrer-Zuordnung (wie Car.mapped): 1 = Bit aktiv, 0 = nicht, -1 = unbekannt/keine Zuordnung. */
+int mappedBit(int code, int byteVal);
 
 class Painter {
   public:

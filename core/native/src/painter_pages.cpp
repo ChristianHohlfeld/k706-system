@@ -111,7 +111,18 @@ void Painter::settings(Canvas& c) {
     line(c, 672, y, "Drehmoment", host.setTorque);
     line(c, 672, y + 48, "Modell", host.setModel);
     line(c, 672, y + 96, "Tank", tank);
-    line(c, 672, y + 144, "Quelle", "CAN 41/02 · GPS · MCU 0x29");
+    // v2.8: Displayhelligkeit folgt dem Dimmer der Kombi-Beleuchtung (CAN 0x14); aus = Android-Helligkeit unberuehrt
+    {
+        float by = y + 144, cy = by - 8, x1 = 1216, x0 = 1148;
+        bool v = prefs.dimFollow;
+        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, 14, t.pressed);
+        text(c, "Helligkeit", 672, by, F.regular, 22, t.text2, AL_LEFT);
+        text(c, cut(c, v ? (host.setDim.empty() ? "Kombi-Dimmer" : host.setDim) : "Android (nicht gekoppelt)", 316, F.regular, 26), 816, by,
+             F.regular, 26, v ? t.text : t.text2, AL_LEFT);
+        rrect(c, x0, cy - 16, x1, cy + 16, 16, v ? t.accent : t.track);
+        circle(c, v ? x1 - 16 : x0 + 16, cy, 12, v ? t.bg : t.text2);
+        hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:dim_follow=") + (v ? "0" : "1")); });
+    }
     group(c, 648, 376, 1240, 620, "Datenquellen");
     line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
     line(c, 672, 512, "Stand", host.setStand);
@@ -382,7 +393,14 @@ void Painter::badge(Canvas& c, float cx, float cy, float r, int i, bool have, fl
         case 0: for (int k = 0; k < 3; k++) rrect(c, cx - 17 + k * 12, cy - 5, cx - 8 + k * 12, cy + 7, 2, gc); break;
         case 1: modeIcon(c, cx, cy, gc); break;
         case 2: for (int k = 0; k < 3; k++) { float a = (float)(M_PI / 2 + k * 2 * M_PI / 3); circle(c, cx + 9 * (float)std::cos(a), cy - 9 * (float)std::sin(a), 6, gc); } break;
-        default: torqueIcon(c, cx, cy, gc);
+        case 3: torqueIcon(c, cx, cy, gc); break;
+        case 4:   // v2.8 Logbuch: Zielflagge (Karo)
+            for (int k = 0; k < 9; k++) if (k % 2 == 0) { float x = cx - 12 + (k % 3) * 8.f, y = cy - 12 + (k / 3) * 8.f; c.drawRect(x, y, x + 8, y + 8, Paint(gc)); }
+            ring(c, cx, cy, r * 0.62f, gc, 1.5f);
+            break;
+        default:  // v2.8 Nachtschicht: Mondsichel
+            circle(c, cx, cy, r * 0.36f, gc);
+            circle(c, cx + r * 0.16f, cy - r * 0.12f, r * 0.31f, have ? t.accent : t.bg);
     }
     c.restore();
     if (!have) lock(c, cx + r * 0.7f, cy + r * 0.6f, t.text2);
@@ -423,21 +441,22 @@ bool Painter::garage(Canvas& c) {
     bool anim = false;
     float ru = garageOpen ? (nowU - garageOpen - 120) / 900.f : 1.f;
     bool animated = fx.caps.ripple;            // Bewegung reduzieren / Aus: ohne Aufploppen
+    // v2.8: sechs Abzeichen (76 px je Zeile), Titel + "wie · Belohnung"
     for (int i = 0; i < MS_COUNT; i++) {
         const MilestoneInfo& m = MILESTONES[i];
-        float y = 160 + i * 112.f;
+        float y = 150 + i * 76.f, cy = y + 32;
         bool h = (have & m.bit) != 0;
         float rv = animated && (garageReveal & m.bit) ? clampv(ru, 0.f, 1.f) : 1.f;
         if (rv < 1) anim = true;
-        badge(c, 712, y + 46, 34, i, h, rv);
-        text(c, m.title, 768, y + 34, F.bold, 24, h ? t.text : t.text2, AL_LEFT);
-        text(c, m.how, 768, y + 62, F.regular, 19, t.text2, AL_LEFT);
-        text(c, m.reward, 768, y + 88, F.regular, 19, h ? t.accent : t.text2, AL_LEFT);
+        badge(c, 704, cy, 26, i, h, rv);
+        text(c, m.title, 748, y + 26, F.bold, 22, h ? t.text : t.text2, AL_LEFT);
+        text(c, cut(c, m.how, 360, F.regular, 18), 748, y + 50, F.regular, 18, t.text2, AL_LEFT);
+        text(c, cut(c, m.reward, 360, F.regular, 18), 748, y + 70, F.regular, 18, h ? t.accent : t.text2, AL_LEFT);
         if (h) {
             bool act = (prefs.flowCosOff & m.bit) == 0;
-            float x0 = 1124, x1 = 1216, cy = y + 46;
+            float x0 = 1124, x1 = 1216;
             bool pr = on && pressed == (int)hits.size();
-            rrect(c, x0, cy - 20, x1, cy + 20, 20, act ? (on ? t.accent : t.text2) : pr ? t.pressed : t.track);
+            rrect(c, x0, cy - 18, x1, cy + 18, 18, act ? (on ? t.accent : t.text2) : pr ? t.pressed : t.track);
             text(c, act ? "An" : "Aus", (x0 + x1) / 2, cy + 8, F.regular, 22, act ? t.bg : t.text, AL_CENTER);
             int bit = m.bit;
             if (on) hit(x0 - 16, cy - 36, x1 + 16, cy + 36, [this, bit] { edit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });

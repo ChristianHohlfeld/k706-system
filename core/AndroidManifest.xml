@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.k706.guard"
-    android:versionCode="48" android:versionName="2.7.0">
+    android:versionCode="49" android:versionName="2.8.0">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -12,6 +12,8 @@
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
   <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+  <!-- v2.8: Displayhelligkeit folgt dem Kombi-Dimmer (appops WRITE_SETTINGS wird per Root-Einrichtung erteilt) -->
+  <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
   <!-- nur fuer das FFT-Add-on; Laufzeitrecht wird erst bei Aktivierung per pm grant erteilt -->
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <!-- Ein APK, EIN Prozess (Chris' Vorgabe): Waechter, CAN-Leser und Homescreen teilen sich den Prozess. -->

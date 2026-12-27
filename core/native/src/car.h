@@ -27,6 +27,15 @@ struct CarData {
     int doors = -1;
     bool belt = false, washer = false, handbrake = false, oilWarn = false, battWarn = false;
     int body1Extra = -1, swcKey = -1;
+    // v2.8: Kombi meldet in 41/02 Platzhalter statt Messwerten ("Elektronik aus": Temperatur-Rohwert 0xFE0C = -50,0 °C,
+    // Tank 0). Dann gelten Aussentemperatur und Tank als unbekannt (NAN / -1), nicht als -50 °C / leer.
+    bool kombiOff = false;
+    // v2.8: 0x14 = Dimmer der Kombi-Beleuchtung (0 = keine Dimmung/Licht aus, sonst ca. 0x40..0xFD)
+    int dimmer = -1;
+    // v2.8: 0x24 Byte 0 (Bit 2 = Licht/Beleuchtung an, Bit 1 = Rueckwaertsgang laut Mitschnitt 27.12.)
+    int body24 = -1;
+    int64_t lastDim = 0, last24 = 0;
+    bool body1Ok = false;      // 41/01 mit 6 Datenbytes empfangen (body1Extra gueltig, auch wenn negativ)
     int64_t lastCan = 0, lastGroup1 = 0, lastGroup2 = 0, lastGroup3 = 0, lastDoors = 0, canFrames = 0;
     int64_t lastSpeed16 = 0, lastSteer = 0, lastMcuVolt = 0, lastMcu = 0, glitchRejected = 0, fastResp = 0;
     int session = 0;
@@ -46,6 +55,14 @@ struct CarData {
     bool g3(int64_t now) const { return fresh(lastGroup3, 10000, now); }
     bool g2show(int64_t now) const { return fresh(lastGroup2, 3000, now); }
     bool doorsFresh(int64_t now) const { return doors >= 0 && fresh(lastDoors, 10000, now); }
+    bool dimFresh(int64_t now) const { return dimmer >= 0 && fresh(lastDim, 10000, now); }
+    /** Licht an laut 0x24 Byte 0 Bit 2; -1 = unbekannt (Frame fehlt/veraltet). */
+    int lights(int64_t now) const { return body24 >= 0 && fresh(last24, 10000, now) ? ((body24 & 4) != 0) : -1; }
+    /** 41/01 Datenbyte 2..5 (Bit-Abfrage fuer die Beifahrer-Zuordnung); -1 = unbekannt. */
+    int body1Byte(int idx, int64_t now) const {
+        if (!body1Ok || !g1(now) || idx < 2 || idx > 5) return -1;
+        return (int)(((uint32_t)body1Extra >> (8 * (5 - idx))) & 0xFF);
+    }
     bool fixFresh(int64_t maxMs, int64_t now) const { return fixTime != 0 && now - fixTime <= maxMs; }
     float displaySpeed(int64_t now) const {
         if (g2show(now) && speed >= 0) return speed;
@@ -59,6 +76,9 @@ struct CarData {
         return -1;
     }
 };
+
+/** v2.8: Platzhalter der CAN-Box bei ausgeschaltetem Kombi (Temperatur-Rohwert -500 = -50,0 °C, Sensorbereich endet bei -40). */
+inline bool kombiPlaceholder(int16_t rawTemp) { return rawTemp == -500; }
 
 /** Ergebnis-Bits von onMcu (die Java-Huelle spiegelt danach nur die betroffenen Werte). */
 enum { EV_MCU = 1, EV_CAN = 2, EV_G1 = 4, EV_G2 = 8, EV_G3 = 16, EV_DOORS = 32, EV_STEER = 64, EV_OTHER = 128, EV_GLITCH = 256 };

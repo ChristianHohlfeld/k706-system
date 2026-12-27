@@ -24,7 +24,7 @@ static const int64_t FLOW_FRAME_MS = 25;
 static const int64_t FLOW_PAGE_MS = 180, FLOW_SWEEP_MS = 450, FLOW_RIPPLE_MS = 320, FLOW_TRAIL_MS = 600;
 
 /** Kosmetische Freischaltungen (Garage), Bit = Meilenstein (progress.h). */
-enum { COS_RING = 1, COS_SWEEP2 = 2, COS_TWOTONE = 4, COS_COMET = 8 };
+enum { COS_RING = 1, COS_SWEEP2 = 2, COS_TWOTONE = 4, COS_COMET = 8, COS_FLAG = 16, COS_GLOW = 32 };   // v2.8: Zielflagge, Nachtglut
 
 /**
  * Beschleunigung aus CAN-Geschwindigkeitsproben: lineare Regression ueber ~1,2 s, mindestens zwei Proben ueber

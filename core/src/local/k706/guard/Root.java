@@ -58,7 +58,9 @@ final class Root {
             "settings put global upload_apk_enable 0;" +
             "settings put global hidden_api_policy 1;" +
             "settings put global location_background_throttle_package_whitelist local.k706.guard;" +
-            "cmd notification allow_listener local.k706.guard/local.k706.guard.MediaListener 2>/dev/null;";
+            "cmd notification allow_listener local.k706.guard/local.k706.guard.MediaListener 2>/dev/null;" +
+            // v2.8: Displayhelligkeit nach dem Kombi-Dimmer (Settings.System.SCREEN_BRIGHTNESS)
+            "appops set local.k706.guard WRITE_SETTINGS allow 2>/dev/null;";
 
     static String sh(String cmd) throws IOException {
         try (Socket s = new Socket()) {

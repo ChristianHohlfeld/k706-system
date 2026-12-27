@@ -124,6 +124,9 @@ void Painter::applyPrefs(const std::string& spec) {
         else if (key == "flow_cos_off") prefs.flowCosOff = rm ? d.flowCosOff : (int)v;
         else if (key == "garage") prefs.garage = rm ? d.garage : (int)v;
         else if (key == "garage_seen") prefs.garageSeen = rm ? d.garageSeen : (int)v;
+        else if (key == "pbelt") prefs.pbelt = rm ? d.pbelt : (int)v;
+        else if (key == "pseat") prefs.pseat = rm ? d.pseat : (int)v;
+        else if (key == "dim_follow") prefs.dimFollow = rm ? d.dimFollow : v != 0;
     }
 }
 
@@ -269,6 +272,12 @@ static std::string doorText(int d) {
     return s.empty() ? "" : s[0] + " offen";
 }
 
+int mappedBit(int code, int byteVal) {
+    if (code == 0 || byteVal < 0) return -1;
+    bool on = (byteVal & (code & 0xff)) != 0;
+    return ((code & 0x100) != 0) != on ? 1 : 0;
+}
+
 float Painter::toastAlpha() const {
     if (host.toastStart == 0 || host.toastText.empty()) return -1;
     int64_t e = nowU - host.toastStart;
@@ -293,7 +302,13 @@ bool Painter::slot(Canvas& c) {
     if (cd.mcuReverse == 1) hint.push_back("Rückwärtsgang");
     if (cd.doorsFresh(nowE) && (cd.doors & 0x3f) != 0) hint.push_back(doorText(cd.doors));
     if (cd.g1(nowE) && cd.handbrake) hint.push_back("Handbremse");
-    if (cd.g1(nowE) && cd.belt) hint.push_back("Gurt");
+    // v2.8: Gurt je Sitz. Beifahrer nur mit Zuordnung (settings global k706_beifahrer) und wenn der Sitz nicht frei ist.
+    bool drv = cd.g1(nowE) && cd.belt;
+    int pb = mappedBit(prefs.pbelt, cd.body1Byte(prefs.pbelt >> 16, nowE)), ps = mappedBit(prefs.pseat, cd.body1Byte(prefs.pseat >> 16, nowE));
+    bool pas = pb == 1 && ps != 0;
+    if (drv && pas) hint.push_back("Gurt Fahrer + Beifahrer");
+    else if (drv) hint.push_back("Gurt Fahrer");
+    else if (pas) hint.push_back("Gurt Beifahrer");
     float a = toastAlpha();
     bool busy = !crit.empty() || a >= 0 || !hint.empty();
     bool fading = logo(c, busy ? 0.f : 1.f);
@@ -474,7 +489,7 @@ bool Painter::speed(Canvas& c, bool animate, const LimitState& ls) {
         else if (fr.limit > 0 && fr.speed <= fr.limit && v > fr.limit) v = fr.limit;
     }
     int L = over ? fr.limit : ls.sign;
-    bool showSign = L > 0 && (over || prefs.limitSign != 1);
+    bool showSign = L > 0 && (over || prefs.limitSign != 1) && !(cd.kombiOff && !over);   // v2.8: Elektronik aus -> kein Schild
     std::string s = v == NONE ? "—" : std::to_string(v);
     uint32_t warn = OVER_COLORS[clampIdx(prefs.overColor, 0, 2)][t.night ? 0 : 1];
     bool strong = prefs.overStyle == 1;
@@ -764,7 +779,7 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
     const LimitFrame& fr = ls.frame;
     bool over = fr.warning;
     int signLimit = over ? fr.limit : ls.sign;
-    bool showSign = signVisible(over, prefs.limitSign == 1, signLimit);
+    bool showSign = signVisible(over, prefs.limitSign == 1, signLimit) && !(cd.kombiOff && !over);   // v2.8: Elektronik aus
     bool strong = over && prefs.overStyle == 1;
     int oci = clampIdx(prefs.overColor, 0, 2);
     uint32_t warnArgb = OVER_COLORS[oci][t.night ? 0 : 1];

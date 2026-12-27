@@ -52,6 +52,7 @@ final class Http {
         if (line == null) return;
         String path = line.split(" ").length > 1 ? line.split(" ")[1] : "/";
         OutputStream o = s.getOutputStream();
+        if (path.startsWith("/fahrdaten")) { fahrdaten(app, path, o); o.flush(); return; }
         if (path.startsWith("/dash.png") && Native.active && !path.contains("renderer=java")) {
             // v2.6: Vorschau mit dem nativen Renderer (eigener Offscreen-Painter im Render-Thread, Vordergrund unberuehrt)
             int theme = path.contains("theme=day") ? 1 : path.contains("theme=night") ? 2 : 0;
@@ -106,6 +107,48 @@ final class Http {
         o.flush();
     }
 
+    /**
+     * v2.8 Privates Fahrtenbuch (siehe Fahrdaten). Nur mit Schluessel (?key= aus files/fahrdaten.key, nur App/root lesbar):
+     *   GET /fahrdaten?key=K                    Index (Fahrten mit Zusammenfassung, laufende Fahrt)
+     *   GET /fahrdaten/schema?key=K             Spaltenbeschreibung
+     *   GET /fahrdaten/<id>.csv.gz?key=K        Rohdaten einer Fahrt (gzip; die laufende Fahrt bis zum letzten Schreiben)
+     *   GET /fahrdaten/<id>.json?key=K          Zusammenfassung
+     * Der Server lauscht nur auf Loopback; von aussen sperrt iptables (Root.firewall). mag kommt per adb forward.
+     */
+    static void fahrdaten(Context app, String path, OutputStream o) throws IOException {
+        String q = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
+        String p = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+        String key = null;
+        for (String kv : q.split("&")) if (kv.startsWith("key=")) key = kv.substring(4);
+        if (!Fahrdaten.keyOk(app, key)) { status(o, 403, "{\"error\":\"Schluessel fehlt oder falsch\"}"); return; }
+        if (p.equals("/fahrdaten") || p.equals("/fahrdaten/")) { send(o, "application/json; charset=utf-8", Fahrdaten.indexJson().getBytes(StandardCharsets.UTF_8)); return; }
+        if (p.equals("/fahrdaten/schema")) { send(o, "text/plain; charset=utf-8", Fahrdaten.schema().getBytes(StandardCharsets.UTF_8)); return; }
+        String name = p.substring("/fahrdaten/".length());
+        boolean gz = name.endsWith(".csv.gz"), js = name.endsWith(".json");
+        String id = gz ? name.substring(0, name.length() - 7) : js ? name.substring(0, name.length() - 5) : null;
+        File d = Fahrdaten.dir();
+        if (d == null || !Fahrdaten.validId(id)) { status(o, 404, "{\"error\":\"unbekannt\"}"); return; }
+        if (gz) Fahrdaten.sync();
+        File f = new File(d, name);
+        if (!f.isFile()) { status(o, 404, "{\"error\":\"unbekannt\"}"); return; }
+        long len = f.length();                       // Schnappschuss: eine laufende Fahrt waechst weiter
+        o.write(("HTTP/1.0 200 OK\r\nContent-Type: " + (gz ? "application/gzip" : "application/json; charset=utf-8") + "\r\nContent-Length: " + len
+                + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[16 * 1024]; long left = len; int n;
+            while (left > 0 && (n = in.read(b, 0, (int) Math.min(b.length, left))) > 0) { o.write(b, 0, n); left -= n; }
+        }
+    }
+
+    private static void send(OutputStream o, String type, byte[] body) throws IOException { head(o, type, body.length); o.write(body); }
+
+    private static void status(OutputStream o, int code, String json) throws IOException {
+        byte[] j = json.getBytes(StandardCharsets.UTF_8);
+        o.write(("HTTP/1.0 " + code + (code == 403 ? " Forbidden" : " Not Found") + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + j.length
+                + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        o.write(j);
+    }
+
     private static void head(OutputStream o, String type, int len) throws IOException {
         o.write(("HTTP/1.0 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + len
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
@@ -153,9 +196,17 @@ final class Http {
         kv(b, "oilWarn", Car.oilWarn); kv(b, "battWarn", Car.battWarn);
         kv(b, "body1ExtraHex", Integer.toHexString(Car.body1Extra)); kv(b, "swcKey", Car.swcKey);
         kv(b, "acSeen", Car.acSeen); kv(b, "radarSeen", Car.radarSeen);
+        // v2.8: Elektronik aus (Platzhalter), Dimmer, Licht, Beifahrer
+        kv(b, "kombiOff", Car.kombiOff); kv(b, "dimmer", Car.dimmerNow()); kv(b, "lights", Car.lightsNow()); kv(b, "body24", Car.body24);
+        kv(b, "passengerBelt", Car.passengerBelt()); kv(b, "passengerSeat", Car.passengerSeat());
+        kv(b, "passengerMap", Integer.toHexString(Car.pbeltCode) + "/" + Integer.toHexString(Car.pseatCode));
         b.append("\"framesSeen\":{");
         for (java.util.Map.Entry<String, String> e : Car.seen().entrySet()) kv(b, e.getKey(), e.getValue());
         end(b);
+        end(b); b.append(",\"brightness\":{");
+        kv(b, "state", Brightness.describe()); kv(b, "target", Brightness.target); kv(b, "applied", Brightness.applied);
+        end(b); b.append(",\"fahrdaten\":{");
+        kv(b, "state", Fahrdaten.describe());
         end(b); b.append(",\"torque\":{");
         kv(b, "valid", Torque.valid()); kv(b, "nm", Torque.nm); kv(b, "kw", Torque.kw); kv(b, "sigmaNm", Torque.sigmaNm);
         kv(b, "accel", Torque.accel); kv(b, "ratio", Torque.ratio); kv(b, "massKg", Torque.massNow); kv(b, "rho", Torque.rho);

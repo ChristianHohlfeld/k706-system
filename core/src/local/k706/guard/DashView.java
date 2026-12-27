@@ -617,7 +617,11 @@ public class DashView extends View implements DashSurface {
             if (Car.mcuReverse == 1) hint.add("Rückwärtsgang");
             if (Car.doorsFresh() && (Car.doors & 0x3f) != 0) hint.add(doorText(Car.doors));
             if (Car.g1() && Car.handbrake) hint.add("Handbremse");
-            if (Car.g1() && Car.belt) hint.add("Gurt");
+            // v2.8: Gurt je Sitz (Beifahrer nur mit Zuordnung k706_beifahrer und nicht freiem Sitz)
+            boolean drv = Car.g1() && Car.belt, pas = Car.passengerBelt() == 1 && Car.passengerSeat() != 0;
+            if (drv && pas) hint.add("Gurt Fahrer + Beifahrer");
+            else if (drv) hint.add("Gurt Fahrer");
+            else if (pas) hint.add("Gurt Beifahrer");
             // Wischwasser: bewusst KEINE Anzeige auf HOME (Rohsignal bleibt in der Diagnose)
             float a = UpdateToast.alpha(now);
             // v2.5.8 Herstelleremblem: blendet bei temporaeren Statusmeldungen sanft aus und danach wieder ein
@@ -862,7 +866,7 @@ public class DashView extends View implements DashSurface {
             LimitGate.Frame fr = ls.frame;
             boolean over = fr.warning;
             int signLimit = over ? fr.limit : ls.sign;
-            boolean showSign = CockpitStyle.signVisible(over, signOnlyOver(), signLimit);
+            boolean showSign = CockpitStyle.signVisible(over, signOnlyOver(), signLimit) && !(Car.kombiOff && !over);   // v2.8
             boolean strong = over && overStrong();
             int warnArgb = overColor();
             if (ls.until > nowE) presetNext = Math.min(presetNext, ls.until - nowE + 5);
@@ -1064,7 +1068,7 @@ public class DashView extends View implements DashSurface {
                 else if (fr.limit > 0 && fr.speed <= fr.limit && v > fr.limit) v = fr.limit;
             }
             int L = over ? fr.limit : ls.sign;
-            boolean showSign = L > 0 && (over || !signOnlyOver());
+            boolean showSign = L > 0 && (over || !signOnlyOver()) && !(Car.kombiOff && !over);   // v2.8: Elektronik aus -> kein Schild
             String s = v == Integer.MIN_VALUE ? "—" : String.valueOf(v);
             if (v != spShown) {
                 boolean fast = now - spChange < 300 || spShown == Integer.MIN_VALUE || !animate;
@@ -1575,7 +1579,20 @@ public class DashView extends View implements DashSurface {
             line(c, 672, y, "Drehmoment", sl[0]);
             line(c, 672, y + 48, "Modell", sl[1]);
             line(c, 672, y + 96, "Tank", String.format(Locale.GERMANY, "Kapazität %.0f L", tankCapacity()));
-            line(c, 672, y + 144, "Quelle", "CAN 41/02 · GPS · MCU 0x29");
+            {   // v2.8: Displayhelligkeit folgt dem Kombi-Dimmer (CAN 0x14)
+                float by = y + 144, cy = by - 8, x1 = 1216, x0 = 1148;
+                boolean v = prefs.getBoolean(Brightness.PREF, true);
+                if (pressed == hitBox.size()) { fill.setColor(t.pressed); c.drawRoundRect(660, by - 34, 1232, by + 14, 14, 14, fill); }
+                txt.setTypeface(regular); txt.setTextSize(22); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
+                c.drawText("Helligkeit", 672, by, txt);
+                txt.setTextSize(26); txt.setColor(v ? t.text : t.text2);
+                c.drawText(cut(v ? sl[3] : "Android (nicht gekoppelt)", 316), 816, by, txt);
+                fill.setColor(v ? t.accent : t.track);
+                c.drawRoundRect(x0, cy - 16, x1, cy + 16, 16, 16, fill);
+                fill.setColor(v ? t.bg : t.text2);
+                c.drawCircle(v ? x1 - 16 : x0 + 16, cy, 12, fill);
+                hit(660, by - 34, 1232, by + 14, () -> prefs.edit().putBoolean(Brightness.PREF, !v).apply());
+            }
             group(c, 648, 376, 1240, 620, "Datenquellen");
             line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
             line(c, 672, 512, "Stand", sl[2]);
@@ -1591,7 +1608,8 @@ public class DashView extends View implements DashSurface {
             return new String[]{
                     Torque.valid() ? String.format(Locale.GERMANY, "%d Nm · %d kW", Math.round(Torque.nm), Math.round(Torque.kw)) : "— (" + Torque.why + ")",
                     String.format(Locale.GERMANY, "%.0f kg · cw %.2f · A %.2f m²", Torque.mass + Torque.load, Torque.cw, Torque.area),
-                    SpeedLimit.datenstand.isEmpty() ? "kein Index" : SpeedLimit.datenstand + " · " + SpeedLimit.abdeckung};
+                    SpeedLimit.datenstand.isEmpty() ? "kein Index" : SpeedLimit.datenstand + " · " + SpeedLimit.abdeckung,
+                    Brightness.shortText()};
         }
 
         // ------------------------------------------------------------------ Farbwaehler (v2.5.7)
@@ -1922,7 +1940,13 @@ public class DashView extends View implements DashSurface {
             l.add(String.format(Locale.GERMANY, "0x26 Lenkung (unkalibriert, Skala angenommen): %.1f° · %s", Car.steerDeg, rate(Car.steerLog)));
             l.add("Spannung: " + Car.voltSource() + String.format(Locale.GERMANY, " · CAN %.2f V · MCU %.1f V (Alter %s)", Car.volt, Car.mcuVolt, ms(Car.age(Car.lastMcuVolt))));
             l.add("Türen " + ms(Car.age(Car.lastGroup1)) + " · Warnlampen " + ms(Car.age(Car.lastGroup3))
-                    + " · Wischwasser roh: " + (Car.g1() ? (Car.washer ? "niedrig" : "ok") : "–"));
+                    + " · Wischwasser roh: " + (Car.g1() ? (Car.washer ? "niedrig" : "ok") : "–")
+                    + " · Gurt F " + (Car.g1() ? (Car.belt ? "offen" : "ok") : "–")
+                    + " · Beifahrer " + (Car.pbeltCode == 0 ? "nicht zugeordnet" : "Gurt " + Car.passengerBelt() + " Sitz " + Car.passengerSeat())
+                    + " · 41/01 " + (Car.body1Ok ? String.format(Locale.ROOT, "%08x", Car.body1Extra) : "–"));
+            // v2.8: Elektronik aus, Kombi-Dimmer -> Helligkeit, Fahrtenbuch
+            l.add("Kombi: " + (Car.kombiOff ? "Elektronik aus (Platzhalter verworfen)" : "an") + " · Licht " + (Car.lightsNow() < 0 ? "–" : Car.lightsNow() == 1 ? "an" : "aus")
+                    + " · Helligkeit " + Brightness.describe() + " · Fahrtenbuch " + Fahrdaten.describe());
             l.add(String.format(Locale.GERMANY, "GPS: %s · Alter %s · ±%.0f m · Kurs ±%.0f° · %d/%d Sat · %s",
                     Car.fixFresh(5000) ? "Fix" : "kein Fix", ms(Car.fixTime == 0 ? -1 : SystemClock.elapsedRealtime() - Car.fixTime),
                     Car.gpsAcc, Car.gpsBearingAcc, Car.satsUsed, Car.satsSeen, rate(Car.fixLog)));

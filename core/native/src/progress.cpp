@@ -7,6 +7,8 @@ const MilestoneInfo MILESTONES[MS_COUNT] = {
     {MS_DAYNIGHT, "Tag & Nacht", "Cockpit-Designs übernommen", "Doppelter Lichtlauf"},
     {MS_COLOR, "Eigene Farbe", "Eigene Akzentfarbe gespeichert", "Zweiton-Spur"},
     {MS_DIAG, "Unter der Haube", "Diagnose geöffnet", "Kometen-Funken"},
+    {MS_LOGBOOK, "Logbuch", "Erste Fahrt privat aufgezeichnet", "Lichtlauf mit Zielflagge"},
+    {MS_NIGHT, "Nachtschicht", "Display folgt dem Kombi-Dimmer", "Nachtglut am Impuls"},
 };
 
 uint32_t progressUpdate(uint32_t have, const ProgressInput& in) {

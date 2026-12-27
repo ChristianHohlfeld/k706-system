@@ -23,3 +23,10 @@ out/
 auto-update.log.tmp
 # screenshots
 *.png
+# v2.8: private Fahrdaten (Fahrtenbuch vom K706) – nie ins oeffentliche Repo
+fahrdaten/
+k706-fahrdaten/
+*.csv.gz
+*.csv
+[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].json
+fahrdaten.key

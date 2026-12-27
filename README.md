@@ -2,7 +2,7 @@
 
 Privates Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, CAN-Dashboard, Mikrofon-Tuning und Selbst-Update.
 
-**Privat.** Keine Tokens, Schlüssel, Tailscale-IP-Adressen, APKs, Aufnahmen oder Logs committen.
+**Privat.** Keine Tokens, Schlüssel, Tailscale-IP-Adressen, APKs, Aufnahmen, Logs oder Fahrdaten (Fahrtenbuch, GPS-Spuren) committen.
 
 ## Inhalt
 
@@ -15,6 +15,7 @@ Privates Repository für das einheitliche K706-Autoradio-System (Android 10): W�
 | `ops/osm-speed-index.py` | Baut auf mag den lokalen OSM-Tempolimit-Index (v2.5) |
 | `docs/v2.5-cockpit.md` | v2.5-OEM-Cockpit: Umsetzung, Drehmomentmodell, Messwerte |
 | `core/native/` | v2.6: nativer Kern `libk706.so` (C++/NDK: GL-Renderer, CAN, Tempowarnung, Drehmoment, FFT) und Host-Tests |
+| `ops/k706-fahrdaten.sh` | v2.8: privates Fahrtenbuch vom K706 holen (nur über Tailscale-ADB, Schlüssel bleibt auf dem Gerät, Ziel außerhalb des Repos) |
 | `docs/v2.6-ndk.md` | v2.6-NDK-Umbau: Aufteilung nativ/Java, Absturz-Rückfall, Schalter, Bauen und Testen; ab v2.7 „K706 Flow“ (Live-Effekte, Bewegungssprache, Meine Garage) |
 | `.github/workflows/build-check.yml` | CI-Prüfung (Syntax, Hygiene, Probebau) |
 | `.github/workflows/release.yml` | Baut und signiert die APK und veröffentlicht das Release `latest` – ab v2.6.1 erst, wenn `build-check` für genau diesen Commit grün ist; ab v2.6.2 zieht es auch den Git-Tag `latest` auf diesen Commit |

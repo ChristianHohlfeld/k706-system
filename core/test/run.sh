@@ -11,6 +11,9 @@ javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/LimitGate.java $S/
 java -cp "$O" local.k706.guard.LimitGateTest
 java -cp "$O" local.k706.guard.SpeedLimitTest
 java -cp "$O" local.k706.guard.FramePacerTest
+# v2.8: Elektronik aus, Kombi-Dimmer, Beifahrer-Zuordnung, Fahrtenbuch-Zahlformat
+javac -encoding UTF-8 -d "$O" $S/Kombi.java KombiTest.java
+java -cp "$O" local.k706.guard.KombiTest
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)
 grep -q 'SIG_FLAGS = PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES' $S/SelfUpdate.java

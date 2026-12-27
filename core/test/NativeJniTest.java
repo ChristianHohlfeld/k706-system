@@ -264,6 +264,22 @@ public class NativeJniTest {
         String tw = Native.torqueOut(tf, tl);
         check(!Float.isNaN(tf[0]) && tf[0] > 20 && tf[0] < 400 && tl[0] != 0, "Drehmoment " + tf[0] + " Nm, " + tf[1] + " kW (" + tw + ")");
 
+        // v2.8: Elektronik aus -> Platzhalter (-50,0 °C, Tank 0) gelten als unbekannt, nicht als Messwert
+        int[] i2 = new int[19]; long[] l2 = new long[15];
+        byte[] off = canFrame(0x41, new int[]{0x02, 0, 0, 0, 0, 0x05, 0x0f, 0xfe, 0x0c, 0x03, 0x43, 0x73, 0x00});
+        Native.onMcu(off); Native.onMcu(off);      // zweimal: der Sprung auf 0 wird erst mit Bestaetigung uebernommen
+        Native.carState(f, l2, i2, v);
+        check(Float.isNaN(f[3]) && f[4] < 0 && i2[15] == 1 && Math.abs(f[2] - 12.95f) < 0.01f, "Elektronik aus: Temperatur " + f[3] + ", Tank " + f[4] + ", kombiOff " + i2[15]);
+        Native.onMcu(g2(800, 0f, 12.9f, 7.5f, 123456, 41)); Native.onMcu(g2(800, 0f, 12.9f, 7.5f, 123456, 41));
+        Native.carState(f, l2, i2, v);
+        check(Math.abs(f[3] - 7.5f) < 0.01f && f[4] == 41 && i2[15] == 0, "Zuendung an: Werte wieder gueltig");
+        // v2.8: Dimmer 0x14, Licht 0x24 Byte 0, 41/01 Datenbytes 2..5 auch mit gesetztem Bit 7
+        Native.onMcu(canFrame(0x14, new int[]{0x75}));
+        Native.onMcu(canFrame(0x24, new int[]{0x04, 0x02}));
+        Native.onMcu(canFrame(0x41, new int[]{0x01, 0x40, 0x80, 0x00, 0xa0, 0x40}));
+        Native.carState(f, l2, i2, v);
+        check(i2[16] == 0x75 && i2[17] == 0x04 && (i2[0] & 0x3f) == 0 && i2[18] == 1 && i2[6] == 0x8000a040 && l2[13] > 0 && l2[14] > 0,
+              "Dimmer " + Integer.toHexString(i2[16]) + ", 0x24 " + Integer.toHexString(i2[17]) + ", 41/01 " + Integer.toHexString(i2[6]));
         // FFT: gleiche Spitze und Prominenz wie die Java-Referenz (Fft.java + EngineSound-Suche)
         Random r = new Random(7);
         int same = 0, total = 0; float maxDiff = 0;

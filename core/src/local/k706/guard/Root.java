@@ -19,30 +19,64 @@ final class Root {
     private static final int CNXN = 0x4e584e43, OPEN = 0x4e45504f, OKAY = 0x59414b4f,
             CLSE = 0x45534c43, WRTE = 0x45545257, AUTH = 0x48545541;
 
+    /** = Http.PORT (hier als Literal, damit Root ohne Http host-testbar ist; core/test/run.sh prueft die Gleichheit). */
+    static final int HTTP_PORT = 8706;
+
     /**
      * Firewall (alle 10 min geprueft, idempotent):
      *  - Root-ADB 9876: Loopback + nur die Admin-IP(s) (mag) ueber Tailscale. Die IP steht NICHT im Code,
      *    sondern wird von mag gesetzt: settings put global k706_adb_peer 100.x.y.z[,100.a.b.c].
-     *    Fehlt sie, bleibt der bisherige Zugang (alle tun+), damit sich niemand aussperrt.
+     *    Fehlt sie, bleibt der bisherige Zugang (alle tun+), damit sich niemand aussperrt (siehe adminList()).
      *  - HTTP 8706: nur Loopback (mag kommt per "adb forward", das ist Loopback).
      *  - IPv6: beide Ports nur Loopback.
+     *
+     * v2.11 (Astra-Gegencheck 03): Die Kette k706in wird ATOMAR ersetzt ("iptables-restore --noflush" ersetzt nur diese
+     * Kette in einem Commit; der Admin-Rueckweg ist also nie kurz weg und die Kette nie kurz offen). Fehlt restore oder
+     * scheitert es, faellt der Dienst auf den bisherigen Weg (leeren + neu fuellen) zurueck. Danach wird jede Regel, die
+     * Reihenfolge (DROP zuletzt), die Regelanzahl und jeder INPUT-Sprung geprueft. Jeder Fehler landet in $E; "ok" gibt es
+     * nur ohne Teilfehler (vorher konnte ein abschliessendes "echo baseline-ok" Fehler verdecken).
      */
     static String firewall(String admins) {
-        StringBuilder allow4 = new StringBuilder();
+        java.util.List<String> ips = new java.util.ArrayList<>();
         if (admins != null) for (String ip : admins.split(",")) {
             ip = ip.trim();
-            if (ip.matches("100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]{1,3}\\.[0-9]{1,3}"))
-                allow4.append(" $T -w -A k706in -i tun+ -s ").append(ip).append(" -p tcp --dport ").append(PORT).append(" -j RETURN;");
+            if (ip.matches("100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]{1,3}\\.[0-9]{1,3}")) ips.add(ip);
         }
-        String tun = allow4.length() > 0 ? allow4.toString() : " $T -w -A k706in -i tun+ -p tcp --dport " + PORT + " -j RETURN;";
-        return "for T in iptables ip6tables; do " +
-                " $T -w -N k706in 2>/dev/null; $T -w -F k706in; $T -w -A k706in -i lo -j RETURN;" +
-                " [ $T = iptables ] && {" + tun + " };" +
-                " $T -w -A k706in -j DROP;" +
-                " for P in " + PORT + " " + Http.PORT + "; do" +
-                "  $T -w -C INPUT -p tcp --dport $P -j k706in 2>/dev/null || $T -w -I INPUT 1 -p tcp --dport $P -j k706in;" +
-                " done;" +
-                "done;";
+        StringBuilder sh = new StringBuilder("E=;");
+        for (String t : new String[]{"iptables", "ip6tables"}) {
+            java.util.List<String> rules = new java.util.ArrayList<>();
+            rules.add("-i lo -j RETURN");
+            if (t.equals("iptables")) {
+                if (ips.isEmpty()) rules.add("-i tun+ -p tcp --dport " + PORT + " -j RETURN");
+                else for (String ip : ips) rules.add("-s " + ip + "/32 -i tun+ -p tcp --dport " + PORT + " -j RETURN");
+            }
+            rules.add("-j DROP");
+            StringBuilder restore = new StringBuilder("*filter\\n:k706in - [0:0]\\n");
+            StringBuilder classic = new StringBuilder(t + " -w -N k706in 2>/dev/null; " + t + " -w -F k706in");
+            for (String r : rules) { restore.append("-A k706in ").append(r).append("\\n"); classic.append(" && ").append(t).append(" -w -A k706in ").append(r); }
+            restore.append("COMMIT\\n");
+            String in = "printf '%b' '" + restore + "' | ";
+            // Soll-Zustand: jede Regel vorhanden, genau so viele Regeln, DROP zuletzt (auch gegen doppelt angehaengte Regeln)
+            StringBuilder chk = new StringBuilder();
+            for (String r : rules) chk.append(t).append(" -w -C k706in ").append(r).append(" 2>/dev/null && ");
+            chk.append("[ \"$(").append(t).append(" -w -S k706in 2>/dev/null | tail -n 1)\" = '-A k706in -j DROP' ] && [ \"$(")
+               .append(t).append(" -w -S k706in 2>/dev/null | grep -c '^-A k706in')\" = ").append(rules.size()).append(" ]");
+            sh.append(" { ").append(in).append(t).append("-restore -w --noflush || ").append(in).append(t).append("-restore --noflush; } >/dev/null 2>&1;");
+            sh.append(" { ").append(chk).append("; } || { ").append(classic).append("; } || E=\"$E ").append(t).append(":kette\";");
+            for (int p : new int[]{PORT, HTTP_PORT})
+                sh.append(" ").append(t).append(" -w -C INPUT -p tcp --dport ").append(p).append(" -j k706in 2>/dev/null || ")
+                  .append(t).append(" -w -I INPUT 1 -p tcp --dport ").append(p).append(" -j k706in || E=\"$E ").append(t).append(":input").append(p).append("\";");
+            sh.append(" { ").append(chk).append("; } || E=\"$E ").append(t).append(":pruefung\";");
+        }
+        return sh.toString();
+    }
+
+    /** v2.11 fuer /state: ist eine gueltige Admin-Freigabeliste gesetzt? Ohne sie gilt der Rueckfall "alle tun+". */
+    static String adminList(String admins) {
+        int n = 0;
+        if (admins != null) for (String ip : admins.split(","))
+            if (ip.trim().matches("100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]{1,3}\\.[0-9]{1,3}")) n++;
+        return n > 0 ? "gesetzt (" + n + ")" : "fehlt: Rueckfall alle Tailscale-Quellen (settings put global k706_adb_peer <mag-IP>)";
     }
 
     /**
@@ -90,7 +124,8 @@ final class Root {
 
     static String baseline(String admins, boolean provision) {
         try {
-            String r = sh(firewall(admins) + (provision ? PROVISION : "") + "echo baseline-ok");
+            // v2.11: "ok" nur ohne Teilfehler der Firewall ($E, siehe firewall); Einrichtungsfehler bleiben wie bisher unkritisch
+            String r = sh(firewall(admins) + (provision ? PROVISION : "") + " [ -z \"$E\" ] && echo baseline-ok || echo \"baseline-fehler:$E\"");
             Log.i(TAG, "baseline: " + r);
             return r.endsWith("baseline-ok") ? "ok" : r;
         } catch (IOException e) {

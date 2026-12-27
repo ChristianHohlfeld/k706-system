@@ -25,8 +25,35 @@ final class Kombi {
         return Math.round(OUT_MIN + (OUT_MAX - OUT_MIN) * (float) Math.pow(u, 1.4));
     }
 
-    /** Fuehrt der Dimmer? Schalter an, frischer Rohwert > 0, Licht nicht nachweislich aus (lights 1/0/-1 unbekannt). */
-    static boolean dimWanted(boolean enabled, int raw, int lights) { return enabled && raw > 0 && lights != 0; }
+    /**
+     * Fuehrt der Dimmer? Schalter an, gueltiger Rohwert > 0 und Licht POSITIV bestaetigt an (lights == 1).
+     * v2.11 (Gegencheck 07): unbekanntes Licht (-1) regelt nicht mehr – bis 2.10 reichte lights != 0.
+     */
+    static boolean dimWanted(boolean enabled, int raw, int lights) { return enabled && raw > 0 && lights == 1; }
+
+    /**
+     * v2.11: Gueltigkeit eines spontan gesendeten Box-Werts (0x14 Dimmer, 0x24 Licht). Beide fragt die App nicht ab; ob die
+     * Box sie zyklisch oder nur bei Aenderung schickt, ist am Golf nicht gemessen. Gueltig, wenn juenger als ttlMs ODER in
+     * der laufenden CAN-Sitzung empfangen und die Sitzung lebt (letzter CAN-Frame juenger als liveMs). So springt die
+     * Helligkeit bei nur aenderungsbasiertem 0x14 nicht nach 10 s zurueck; Zuendung aus/Box weg beendet die Gueltigkeit.
+     */
+    static boolean heldValid(long now, long rx, int rxSession, int session, long lastCan, long ttlMs, long liveMs) {
+        if (rx == 0) return false;
+        if (now - rx < ttlMs) return true;
+        return rxSession == session && lastCan != 0 && now - lastCan < liveMs;
+    }
+
+    /** v2.11: Ausgabe von "settings get system X; settings get system Y" (letzte zwei Zahlen) = {x, y}? Sonst false. */
+    static boolean readbackMatches(String out, int x, int y) {
+        if (out == null) return false;
+        java.util.ArrayList<Integer> n = new java.util.ArrayList<>();
+        for (String l : out.split("\n")) {
+            l = l.trim();
+            if (l.isEmpty()) continue;
+            try { n.add(Integer.parseInt(l)); } catch (NumberFormatException e) { n.clear(); }   // Fehlermeldung -> neu zaehlen
+        }
+        return n.size() >= 2 && n.get(n.size() - 2) == x && n.get(n.size() - 1) == y;
+    }
 
     /** Naechster Rampenschritt von cur Richtung tgt (hoechstens step); cur < 0 = sofort. */
     static int rampStep(int cur, int tgt, int step) {
@@ -68,6 +95,12 @@ final class Kombi {
         boolean on = (byteVal & (code & 0xff)) != 0;
         return ((code & 0x100) != 0) != on ? 1 : 0;
     }
+
+    /**
+     * v2.11 (Befund 05): Beifahrer-Gurtwarnung nur, wenn Gurt nachweislich offen (1) UND Sitz nachweislich besetzt (1).
+     * Unbekannte Belegung (-1, kein Signal zugeordnet/frisch) loest keine Warnung aus. Gleich nativ: passengerWarn (car.h).
+     */
+    static boolean passengerWarn(int belt, int seat) { return belt == 1 && seat == 1; }
 
     /** Byte idx (2..5) aus den 41/01-Datenbytes 2..5 (body1Extra), -1 bei ungueltigem Index. */
     static int byteOf(int body1Extra, int idx) {

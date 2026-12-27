@@ -19,6 +19,8 @@
 #include "../src/flow.h"
 #include "../src/progress.h"
 #include "../src/live.h"
+#include "../src/dedup.h"
+#include <array>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -231,12 +233,14 @@ static void flowTests() {
         check(progressCosmetics(a, MS_TARGETS | MS_COLOR, MS_COLOR) == COS_RING, "Kosmetik: gesehen und nicht abgewaehlt");
         check(progressUnseen(a, MS_TARGETS) == (BEDIEN & ~MS_TARGETS), "ungesehene Freischaltungen");
         check(progressUnseen(j, BEDIEN) == (MS_LOGBOOK | MS_NIGHT), "v2.8: neue Abzeichen markiert, bis die Garage sie zeigt");
+        // v2.11: Gate auf Empfangszeiten (standSince/lastSample aus CarData); Ablauf mit Telegrammen in carTests()
         StandstillGate st;
-        check(!st.update(true, 0, 1000) && !st.update(true, 0, 3999), "Stillstand: < 3 s gesperrt");
-        check(st.update(true, 0, 4000), "Stillstand: CAN 0 km/h seit 3 s frei");
-        check(!st.update(true, 3, 4100) && !st.update(true, 0, 6000), "Bewegung setzt zurueck");
-        check(!st.update(false, 0, 9000) && !st.update(false, 0, 20000), "ohne frische CAN-Daten nie frei");
-        check(!st.update(true, NAN, 30000) && !st.update(true, -1, 40000), "ungueltige Geschwindigkeit nie frei");
+        check(!st.update(1000, 1000, false, 1, 1000, 1500) && !st.update(1000, 3999, false, 1, 3999, 1500), "Stillstand: < 3 s gesperrt");
+        check(st.update(1000, 4000, false, 1, 4000, 1500), "Stillstand: CAN 0 km/h seit 3 s (Empfangszeit) frei");
+        check(!st.update(0, 4100, false, 1, 4100, 1500), "Bewegung (keine Folge) setzt zurueck");
+        check(!st.update(1000, 4000, false, 1, 9000, 1500) && !st.update(1000, 4000, false, 1, 20000, 1500), "ohne frische Probe nie frei");
+        check(!st.update(1000, 4000, true, 1, 4000, 1500), "Elektronik aus (Platzhalter) nie frei");
+        check(!st.update(1000, 4500, false, 2, 4500, 1500), "Sitzungswechsel sperrt");
     }
     // Zeichnen (Mesa): Grenzen, Beruhigung, kein Speicher je Bild, Limitfarben 2.6.4 unberuehrt
     if (!flowGl()) { check(false, "Flow: kein GL-Kontext (Mesa surfaceless)"); return; }
@@ -341,6 +345,149 @@ static void flowTests() {
         car().reset();
     }
     {
+        // v2.11 (Gegencheck 13): geschlossen -> verborgen -> geoeffnet -> sichtbar: erstes Bild zeigt die Endlage (kein Restwinkel)
+        auto doorImg = [&](Painter& p, int mask, bool animate) {
+            CarData d; d.speed = 0; d.rpm = 800; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = 38; d.session = 1;
+            d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = d.lastDoors = d.lastDoor24 = elapsed() - 20; d.doors = mask;
+            car().testInject(d, nullptr, nullptr, 0);
+            Canvas c(g, 1280, 720, tex.get());
+            p.draw(c, 1280, 720, animate, 0);
+            return readTarget(tex.get());
+        };
+        auto setup = [](Painter& p) { p.prefs.flow = FLOW_VIVID; p.prefs.theme = 2; p.prefs.garage = p.prefs.garageSeen = MS_ALL; };
+        Painter a(g, F); setup(a);
+        doorImg(a, 0, true); doorImg(a, 0, true);
+        std::vector<uint8_t> live = doorImg(a, 1, true);          // ununterbrochen sichtbar: Tuer schwingt ein
+        Painter b(g, F); setup(b);
+        doorImg(b, 0, true); doorImg(b, 0, true);
+        b.hidden();
+        std::vector<uint8_t> resumed = doorImg(b, 1, true);       // nach dem Verbergen
+        Painter r(g, F); setup(r);
+        std::vector<uint8_t> ref = doorImg(r, 1, false);          // Endlage (keine Bewegung)
+        int dl = diffRegion(live, ref, 368, 10, 432, 74), dr = diffRegion(resumed, ref, 368, 10, 432, 74);
+        check(dl > 0, "13: Kontrolle – ununterbrochen sichtbar bewegt sich die neu geoeffnete Tuer (" + std::to_string(dl) + " Pixel)");
+        check(dr == 0, "13: nach Verbergen erstes Bild = Endlage (" + std::to_string(dr) + " Pixel Abweichung)");
+        // Sitzungswechsel: ebenfalls Endlage
+        Painter s2(g, F); setup(s2);
+        doorImg(s2, 0, true); doorImg(s2, 0, true);
+        CarData d; d.speed = 0; d.rpm = 800; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = 38; d.session = 2; d.doors = 1;
+        d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = d.lastDoors = d.lastDoor24 = elapsed() - 20;
+        car().testInject(d, nullptr, nullptr, 0);
+        { Canvas c(g, 1280, 720, tex.get()); s2.draw(c, 1280, 720, true, 0); }
+        int ds = diffRegion(readTarget(tex.get()), ref, 368, 10, 432, 74);
+        check(ds == 0, "13: neue Sitzung -> Endlage (" + std::to_string(ds) + " Pixel Abweichung)");
+        car().reset();
+    }
+    {
+        // v2.11 (Gegencheck 08): aktive Warnung -> Elektronik aus -> erste gueltige Daten; danach kein Rest der Warnung/des
+        // Platzhalterzustands (Bild = frischer Painter mit denselben Daten), Farben 2.6.4 unberuehrt (Vergleich identisch)
+        for (int st = 0; st < 5; st++) {
+            auto frame = [&](Painter& p, float kmh, bool off) {
+                CarData d; d.speed = kmh; d.rpm = kmh > 0 ? 3000 : 800; d.volt = 14.2f; d.outTemp = off ? NAN : 8.5f; d.fuel = off ? -1 : 38;
+                d.kombiOff = off; d.session = 1;
+                d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 20;
+                car().testInject(d, nullptr, nullptr, 0);
+                Canvas c(g, 1280, 720, tex.get());
+                p.draw(c, 1280, 720, false, 0);
+                return readTarget(tex.get());
+            };
+            auto setup = [&](Painter& p) { p.prefs.flow = FLOW_OFF; p.prefs.theme = 2; p.prefs.cockpitDay = p.prefs.cockpitNight = st; p.previewLimit = 100;
+                                           p.prefs.garage = p.prefs.garageSeen = MS_ALL; };
+            Painter p(g, F); setup(p);
+            std::vector<uint8_t> warn = frame(p, 130, false), off = frame(p, 0, true), back = frame(p, 0, false);
+            Painter q(g, F); setup(q);
+            std::vector<uint8_t> ref = frame(q, 0, false);
+            check(diffRegion(warn, off, 0, 0, 1280, 720) > 0, "08: Design " + std::to_string(st) + " Warnung -> Elektronik aus sichtbar verschieden");
+            int dd = diffRegion(back, ref, 0, 90, 1280, 720);     // ohne Kopfzeile (Uhr)
+            check(dd == 0, "08: Design " + std::to_string(st) + " erste gueltige Daten nach Elektronik aus = frischer Zustand (" + std::to_string(dd) + " Pixel)");
+        }
+        car().reset();
+    }
+    {   // v2.11 (Gegencheck 10): Meine Designs – Loeschen an Zeile + Listenrevision gebunden, beim Loslassen verbraucht
+        std::vector<std::pair<int, std::string>> cmds;
+        auto mk = [](const char* n, int day, int night, int acc, uint32_t cust) {
+            MyDesign d; d.name = n; d.day = day; d.night = night; d.accent = acc; d.surface = 0; d.custom = cust; return d; };
+        auto setList = [](Painter& p, const std::vector<MyDesign>& l) {
+            p.host.myDesigns = l; p.host.myDesignsRev.clear();
+            for (size_t i = 0; i < l.size(); i++) { if (i) p.host.myDesignsRev += '\n'; p.host.myDesignsRev += l[i].name + "|" + std::to_string(l[i].day); }
+        };
+        Painter p(g, F);
+        p.interactive = true;                                           // wie im Render-Thread: Touchflaechen sammeln
+        p.sink = [&cmds](int cmd, int arg, const std::string& s) { if (cmd == CMD_DESIGN) cmds.push_back({arg, s}); };
+        p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+        p.mode = Painter::MYDESIGNS;
+        setList(p, {mk("A", 1, 2, 0, 0), mk("B", 3, 4, 0, 0)});
+        std::string revAB = p.host.myDesignsRev;
+        auto frame = [&]() { Canvas c(g, 1280, 720, tex.get()); return p.draw(c, 1280, 720, true, 0); };
+        auto tap = [&](float x, float y) { p.down(x, y); p.release(p.pressed >= 0 && p.hitIndex(x, y) == p.pressed); };
+        const float DX = 762, DY0 = 190;                                // Loeschen-Schaltflaeche Zeile 0
+        frame();
+        tap(DX, DY0);                                                   // 1. Tipp: scharf
+        check(cmds.empty() && p.delArm == 0, "Meine Designs: erster Tipp schaltet nur scharf");
+        int64_t nx = frame();
+        check(nx > 0 && nx <= Painter::DEL_ARM_MS + 1, "Meine Designs: Bild zum Ablauf der 4-s-Frist geplant (" + std::to_string(nx) + " ms)");
+        tap(DX, DY0); tap(DX, DY0);                                     // zweimal schnell bestaetigen, kein Bild dazwischen
+        check(cmds.size() == 1 && cmds[0].first == DESIGN_DELETE * 1000 && cmds[0].second == revAB,
+              "Meine Designs: zwei Bestaetigungen ohne Zwischenbild -> genau ein Loeschbefehl (" + std::to_string(cmds.size()) + ")");
+        // Java hat A entfernt -> neue Liste; der zweite Tipp hatte nur neu scharf geschaltet, mit alter Revision
+        setList(p, {mk("B", 3, 4, 0, 0)});
+        frame();
+        check(p.delArm == -1, "Meine Designs: Bestaetigung verfaellt mit geaenderter Liste");
+        tap(DX, DY0);
+        check(cmds.size() == 1 && p.delArm == 0, "Meine Designs: B nach neuem Tipp nur scharf, nicht geloescht");
+        p.delArmT -= Painter::DEL_ARM_MS + 100;                         // Ablauf nach 4 s
+        tap(DX, DY0);
+        check(cmds.size() == 1 && p.delArm == 0, "Meine Designs: nach Ablauf kein Loeschen, nur erneut scharf");
+        p.delArmT -= Painter::DEL_ARM_MS + 100; frame();
+        check(p.delArm == -1, "Meine Designs: Ablauf beendet die sichtbare Bestaetigung");
+        // zwischenzeitlich sortiert: Treffer des alten Bildes tragen die alte Revision -> kein Befehl
+        setList(p, {mk("A", 1, 2, 0, 0), mk("B", 3, 4, 0, 0)}); frame();
+        tap(DX, DY0);
+        setList(p, {mk("B", 3, 4, 0, 0), mk("A", 1, 2, 0, 0)});        // ohne Zwischenbild umsortiert
+        tap(DX, DY0);
+        check(cmds.size() == 1, "Meine Designs: nach Sortieren ohne Zwischenbild kein Loeschbefehl");
+        // Eigen-Farben je gespeichertem Design (nicht aus den aktuellen Einstellungen)
+        p.prefs.accent = ACC_CUSTOM; p.prefs.accentCustom = 0xFF2040FF;    // aktuelle Einstellung: Blau
+        setList(p, {mk("Rot", 0, 0, ACC_CUSTOM, 0xFFFF2020), mk("Gruen", 0, 0, ACC_CUSTOM, 0xFF20C040)});
+        p.delArm = -1;
+        frame();
+        std::vector<uint8_t> img = readTarget(tex.get());
+        auto px = [&](int x, int y) { const uint8_t* q = &img[((size_t)(719 - y) * 1280 + x) * 4]; return std::array<int, 3>{q[0], q[1], q[2]}; };
+        auto r0 = px(100, 199), r1 = px(100, 275);                     // Akzentbalken der Tag-Farbfelder, Zeile 0 und 1
+        check(r0 != r1, "Meine Designs: gespeichertes Rot und Gruen ergeben verschiedene Farbfelder");
+        check(r0[0] > r0[1] + 60 && r1[1] > r1[0] + 60, "Meine Designs: Farbfeld rot bzw. gruen (" + std::to_string(r0[0]) + "/" + std::to_string(r0[1]) +
+              ", " + std::to_string(r1[0]) + "/" + std::to_string(r1[1]) + ")");
+    }
+    {   // v2.11 (Gegencheck 12): gehaltene Taste in der Garage bei Flow "Aus" fordert keinen fruehesten Folgetakt an
+        CarData d; d.speed = 0; d.lastCan = d.lastGroup2 = elapsed() - 50;
+        car().testInject(d, nullptr, nullptr, 0);
+        Painter p(g, F);
+        p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+        p.mode = Painter::GARAGE; p.interactive = true;
+        for (int i = 0; i < 2; i++) { Canvas c(g, 1280, 720, tex.get()); p.draw(c, 1280, 720, true, 0); }
+        p.down(60, 44);                                                 // Zurueck-Schaltflaeche gehalten
+        bool held = p.pressed >= 0; int zero = 0;
+        for (int i = 0; i < 6; i++) { Canvas c(g, 1280, 720, tex.get()); if (p.draw(c, 1280, 720, true, 0) == 0) zero++; }
+        check(held && zero == 0, "Garage: gehaltener Finger ohne Effekt -> kein Dauerzeichnen (" + std::to_string(zero) + "x next=0)");
+        p.release(false);
+        car().reset();
+    }
+    {   // v2.11 (Gegencheck 12): Thermik unbekannt -> konservativ; identische MCU-Wiederholungen wecken nicht
+        FlowCaps u = flowCaps(FLOW_VIVID, false, THERMAL_UNKNOWN, FLOW_VIVID);
+        check(u.level == FLOW_SUBTLE && !u.particles && u.fade, "Thermik unbekannt: hoechstens Dezent, ohne Partikel");
+        check(flowCaps(FLOW_SUBTLE, false, THERMAL_UNKNOWN, FLOW_VIVID).level == FLOW_SUBTLE && !flowCaps(FLOW_OFF, false, THERMAL_UNKNOWN, FLOW_VIVID).any(),
+              "Thermik unbekannt: Dezent bleibt, Aus bleibt aus");
+        check(flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID).particles, "Thermik 0 (NONE): unveraendert Lebendig");
+        FrameDedup dd;
+        const uint8_t volt[] = {0x29, 0x8c}, volt2[] = {0x29, 0x8d};
+        const uint8_t dim[] = {0x41, 0x2e, 0x14, 0x01, 0x80, 0x6a}, sw[] = {0x41, 0x2e, 0x20, 0x01, 0x80, 0x5e};
+        check(!dd.repeat(volt, 2, 1000) && dd.repeat(volt, 2, 1100) && dd.repeat(volt, 2, 1900), "Dedup: identische Wiederholung erkannt");
+        check(!dd.repeat(volt2, 2, 2000) && !dd.repeat(volt, 2, 2100), "Dedup: geaenderter Wert weckt");
+        check(!dd.repeat(volt, 2, 3200), "Dedup: nach Pause > 1 s weckt auch ein identischer Frame (veraltet -> frisch)");
+        check(!dd.repeat(dim, 6, 4000) && !dd.repeat(sw, 6, 4010) && dd.repeat(dim, 6, 4020) && dd.repeat(sw, 6, 4030), "Dedup: getrennt je CAN-Typ");
+        check(!dd.repeat(volt, 2, 3000), "Dedup: Uhr rueckwaerts -> kein Wiederholungsschluss");
+    }
+    {
         // v2.10 Signaturen: jedes Design zeichnet eigene Startsequenz, Spitzenmarke, Impuls, Funken, Tipp und Uebergang;
         // Sequenz endet nach flowIntroMs (<= 1,2 s), kein Speicher je Bild, Zahl/Schild-Zone unberuehrt
         int distinct = 0; std::vector<std::vector<uint8_t>> shots;
@@ -396,6 +543,91 @@ static void flowTests() {
             check(run && done, std::string("Signatur ") + FLOW_SIG_NAME[st] + ": Seitenwechsel 180 ms");
         }
     }
+}
+
+
+// v2.11 (Gegencheck 05/08/13): CAN-Auswertung mit kontrollierter Empfangszeit (synthetische Telegramme, keine Fahrdaten)
+static int carFrame(int64_t now, int type, std::vector<int> data) {
+    std::vector<uint8_t> f = {0x41, 0x2e, (uint8_t)type, (uint8_t)data.size()};
+    int s = type + (int)data.size();
+    for (int x : data) { f.push_back((uint8_t)x); s += x & 0xff; }
+    f.push_back((uint8_t)((s & 0xff) ^ 0xff));
+    return car().onMcu(f.data(), (int)f.size(), now);
+}
+static int g2At(int64_t now, float kmh, int rawTemp = 85) {
+    int sp = (int)std::lround(kmh * 100), rpm = kmh > 0 ? 2000 : 800, v = 1410;
+    return carFrame(now, 0x41, {2, rpm >> 8, rpm & 0xff, sp >> 8, sp & 0xff, v >> 8, v & 0xff, (rawTemp >> 8) & 0xff, rawTemp & 0xff, 0x01, 0xe2, 0x40, 38});
+}
+static void carTests() {
+    // ---- 05: Zusatzbytes 41/01 nur aus vollstaendigen Paketen
+    car().reset();
+    int64_t t = 1000000;
+    g2At(t, 0);
+    carFrame(t, 0x41, {1, 0x00, 0xC0, 0x00, 0x00, 0x00});
+    CarData d = car().snapshot();
+    check(d.body1Ok && d.body1Byte(2, t) == 0xC0, "05: 41/01 mit 6 Bytes -> Byte 2 = 0xC0");
+    bool allUnknown = true;
+    for (int i = 1; i <= 8; i++) {
+        t += 3000; g2At(t, 0);
+        carFrame(t, 0x41, {1, 0x00});
+        d = car().snapshot();
+        allUnknown &= !d.body1Ok && d.body1Byte(2, t) == -1 && d.g1(t);
+    }
+    check(allUnknown, "05: acht kurze Pakete in 24 s -> Gruppe frisch, Zusatzbytes unbekannt (nicht 192)");
+    carFrame(t, 0x41, {1, 0x00, 0x80, 0x00, 0x00, 0x00});
+    t += 12000; g2At(t, 0);              // > 10 s ohne 41/02: neue Sitzung
+    d = car().snapshot();
+    check(!d.body1Ok && d.body1Byte(2, t) == -1, "05: Sitzungswechsel setzt Zusatzbytes auf unbekannt");
+    check(passengerWarn(1, 1) && !passengerWarn(1, -1) && !passengerWarn(1, 0) && !passengerWarn(0, 1) && !passengerWarn(-1, 1),
+          "05: Beifahrerwarnung nur bei Gurt offen und Sitz nachweislich besetzt");
+    // ---- 08: Stillstand aus Empfangszeiten echter Nullwerte
+    car().reset();
+    StandstillGate st;
+    auto gate = [&](int64_t now) { CarData x = car().snapshot(); return st.update(x.standSince, x.lastGroup2, x.kombiOff, x.session, now, STAND_GAP_MS); };
+    t = 2000000;
+    bool early = false;
+    for (int i = 0; i <= 29; i++) { t += 100; g2At(t, 0); early |= gate(t); }
+    check(!early, "08: < 3 s echte Nullwerte -> gesperrt");
+    t += 100; g2At(t, 0); t += 100; g2At(t, 0);
+    check(gate(t), "08: 3 s lueckenlos 0 km/h (Empfangszeit) -> frei");
+    check(!gate(t + 1600), "08: Probe bleibt aus (> 1,5 s) -> gesperrt");
+    // Elektronik aus: Platzhalterfolge im 100-ms-Takt gibt nie frei (Gegencheck: vorher nach gut 3 s garage=1)
+    bool phFree = false;
+    for (int i = 0; i < 60; i++) { t += 100; g2At(t, 0, -500); phFree |= gate(t); }
+    d = car().snapshot();
+    check(!phFree && d.kombiOff && d.standSince == 0, "08: Elektronik aus (Platzhalter, 6 s) -> nie frei");
+    t += 100; g2At(t, 0);
+    check(!gate(t), "08: erste gueltige Nullprobe nach Elektronik aus -> noch gesperrt");
+    for (int i = 0; i < 31; i++) { t += 100; g2At(t, 0); }
+    check(gate(t), "08: danach 3 s gueltige Nullwerte -> frei");
+    t += 100; g2At(t, 3.0f);
+    check(!gate(t), "08: Bewegung setzt zurueck");
+    t += 100; g2At(t, 0);
+    check(!gate(t) && !gate(t + 1000), "08: nach Bewegung neue volle Wartezeit");
+    // Luecke in der Probenfolge (2 s) startet neu, auch wenn davor und danach 0 km/h
+    for (int i = 0; i < 20; i++) { t += 100; g2At(t, 0); }
+    t += 2000; g2At(t, 0);
+    check(!gate(t) && car().snapshot().standSince == t, "08: Luecke 2 s -> Folge beginnt neu");
+    // Neue Sitzung nach > 3 s Pause: der erste Nullwert reicht nicht (Gegencheck: vorher sofort frei)
+    for (int i = 0; i < 40; i++) { t += 100; g2At(t, 0); }
+    check(gate(t), "08: Vorbedingung frei");
+    st.reset();                                        // Cockpit verborgen
+    t += 12000; g2At(t, 0);
+    check(!gate(t), "08: verborgen + neue Sitzung -> erster Nullwert gibt nicht frei");
+    // unplausibler Sprung (verworfen) unterbricht ebenfalls
+    for (int i = 0; i < 40; i++) { t += 100; g2At(t, 0); }
+    t += 100; g2At(t, 150.f);
+    check(!gate(t) && car().snapshot().standSince == 0, "08: verworfener Ausreisser -> kein Stand");
+    // ---- 13: Tuer-Gueltigkeit je Gruppe (Seitentueren/Klappe aus 41/01, Haube nur aus 0x24)
+    car().reset();
+    t = 3000000;
+    carFrame(t, 0x24, {0x00, 0x20});                   // Haube offen
+    t += 19000;
+    carFrame(t, 0x41, {1, 0x01});                      // Fahrertuer offen, 19 s spaeter
+    d = car().snapshot();
+    DoorSignal ds = DoorSignal::read(d.doors, d.lastDoors, d.lastDoor24, t);
+    check(ds.known == 31u && ds.open == 1u && ds.unresolved == 32u, "13: Haube 19 s alt -> unklar, Seitentueren frisch");
+    car().reset();
 }
 
 int main(int argc, char** argv) {
@@ -519,6 +751,7 @@ int main(int argc, char** argv) {
         check(nl && nl - buf > 5 && strncmp(nl - 5, " 4242", 5) == 0 && strstr(buf, " 4242\n") != nullptr, "Markierung traegt den versionCode (v2.6.2)");
         remove(m.c_str());
     }
+    carTests();
     flowTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;

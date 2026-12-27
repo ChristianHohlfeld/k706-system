@@ -26,6 +26,11 @@ public final class DoorSignalTest {
         t(y.addedSince(x) == 2 && y.addedSince(new DoorSignal()) == 0 && x.addedSince(y) == 0 && y.addedSince(y) == 0, "addedSince");
         t(DoorSignal.read(63, 2000, 2000, 1000).known == 0, "Zukunft");
         t(DoorSignal.read(63, 1100, 900, 1200).nextMs == 9700, "naechster Ablauf");
+        // v2.11 (Gegencheck 13): Haube 19 s alt, Seitentueren frisch -> Haube "unklar", nicht als gueltig/offen gemeldet
+        DoorSignal h = DoorSignal.read(33, 20000, 1000, 20000);
+        t(h.known == 31 && h.open == 1 && h.unresolved == 32, "Haube 19 s alt: known 31, open 1, unresolved 32");
+        DoorSignal none = DoorSignal.read(-1, 1000, 1000, 2000);
+        t(none.known == 0 && none.open == 0 && none.unresolved == 0, "keine Maske -> nichts bekannt");
         System.out.println("DoorSignalTest OK — " + n + " Pruefungen");
     }
 }

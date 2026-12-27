@@ -209,8 +209,11 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         else diag(c);
         c.restore();
         fxAnim |= fx.drawPageFade(c, t.bg);
-        anim |= pressed >= 0;
+        // v2.11 (Gegencheck 12): ein gehaltener Finger ist kein Ablauf – DOWN, Zustandswechsel und UP fordern ihr Bild
+        // selbst an (Renderer::touch); vorher lief hier bei jedem gedrueckten Zustand ein Bild nach dem anderen (next = 0).
         if (mode == DIAG) next = std::min<int64_t>(next, 1000);
+        // v2.11 (Gegencheck 10): "Sicher?" endet sichtbar nach 4 s, auch ohne weiteres Ereignis
+        if (mode == MYDESIGNS && delArm >= 0) next = std::min<int64_t>(next, std::max<int64_t>(1, delArmT + DEL_ARM_MS - nowU + 1));
     }
     fxAnim |= fx.drawRipple(c);
     if (mode == HOME && !headless) fxAnim |= doorStatus(c, animate, next);
@@ -294,10 +297,11 @@ bool Painter::slot(Canvas& c) {
     if (cd.mcuReverse == 1) hint.push_back("Rückwärtsgang");
     // v2.9: offene Tueren/Klappen zeigt das Symbol links vom VW-Zeichen (doorStatus), nicht mehr das Meldungsfeld
     if (cd.g1(nowE) && cd.handbrake) hint.push_back("Handbremse");
-    // v2.8: Gurt je Sitz. Beifahrer nur mit Zuordnung (settings global k706_beifahrer) und wenn der Sitz nicht frei ist.
+    // v2.8: Gurt je Sitz. Beifahrer nur mit Zuordnung (settings global k706_beifahrer).
+    // v2.11 (Befund 05): nur bei nachgewiesen besetztem Sitz (ps == 1); unbekannte Belegung (-1) warnt nicht.
     bool drv = cd.g1(nowE) && cd.belt;
     int pb = mappedBit(prefs.pbelt, cd.body1Byte(prefs.pbelt >> 16, nowE)), ps = mappedBit(prefs.pseat, cd.body1Byte(prefs.pseat >> 16, nowE));
-    bool pas = pb == 1 && ps != 0;
+    bool pas = passengerWarn(pb, ps);
     if (drv && pas) hint.push_back("Gurt Fahrer + Beifahrer");
     else if (drv) hint.push_back("Gurt Fahrer");
     else if (pas) hint.push_back("Gurt Beifahrer");
@@ -858,8 +862,7 @@ void Painter::flowFrame(bool animate) {
     fx.accent = t.accent; fx.accent2 = t.accent2; fx.track = t.track; fx.night = t.night; fx.light = 0xFFFFFFFF;
     fx.style = style;                    // v2.10: Signatur des sichtbaren Designs
     fx.begin(nowU);
-    bool canFresh = cd.g2show(nowE);
-    standOk = stand.update(canFresh, canFresh ? cd.speed : -1.f, nowE);
+    standOk = standNow(cd, nowE);
     if (mode != fxMode) {
         if (fxMode != -1) fx.pageChanged(mode, mode == HOME);
         else if (mode == HOME && (animate || previewFlow == 3)) fx.intro();   // v2.10: Startsequenz beim Erscheinen
@@ -899,6 +902,10 @@ bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) 
 /** v2.9 Tuerstatus (Astra Rev. 2, Abschnitt 5): Endlage sofort; nur neu geoeffnete Seitentueren bauen einmalig einen
  *  Restwinkel ab (Dezent 4 Grad / 100 ms, Lebendig 8 Grad / 140 ms), nie bei Waerme, reduzierter Bewegung oder im Hintergrund. */
 bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
+    // v2.11 (Befund 13): neue Sitzung oder anderes Design/Tag-Nacht -> kein Verlauf, erstes Bild zeigt die Endlage
+    if (cd.session != doorSession || style != doorStyle || t.night != doorNight) {
+        resetDoors(); doorSession = cd.session; doorStyle = style; doorNight = t.night;
+    }
     DoorSignal s = DoorSignal::read(cd.doors, cd.lastDoors, cd.lastDoor24, nowE);
     bool motion = animate && fx.caps.slide && flowGovernor().thermal < 2 && fx.caps.level > FLOW_OFF;
     unsigned added = doorLive ? s.addedSince(doorPrev) & 0x0Fu : 0u;
@@ -921,6 +928,11 @@ bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
     doorGlyph.draw(c, t, s.open, s.stale(), moving ? angle : nullptr);
     if (s.nextMs > 0) next = std::min<int64_t>(next, s.nextMs + 1);
     return moving;
+}
+
+void Painter::standEdit(const std::string& spec) {
+    standOk = standNow(car().snapshot(), elapsed());     // v2.11 (Befund 08): beim Loslassen erneut pruefen
+    if (standOk) edit(spec);
 }
 
 void Painter::frameCost(float ms) { flowGovernor().frame(ms, flowDrew, fx.caps.level, uptime()); }

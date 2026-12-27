@@ -80,6 +80,28 @@ final class MyDesigns {
         return o;
     }
 
+    /**
+     * v2.11 (Gegencheck 10): Listenrevision = die an den Renderer gesendeten Zeilen, mit '\n' verbunden. Der Renderer
+     * schickt sie bei Loeschen/Umbenennen unveraendert zurueck; stimmt sie nicht mehr (Eintrag schon entfernt, Liste
+     * umsortiert oder umbenannt), wird der Befehl ignoriert. So kann ein doppelter Befehl nie den naechsten Eintrag treffen.
+     */
+    static String rev(List<Entry> l) { return String.join("\n", lines(l)); }
+
+    /** Loescht Zeile idx nur, wenn die Liste noch genau der Revision rev entspricht. @return true = geloescht. */
+    static boolean delete(List<Entry> l, int idx, String rev) {
+        if (idx < 0 || idx >= l.size() || rev == null || !rev.equals(rev(l))) return false;
+        l.remove(idx);
+        return true;
+    }
+
+    /** Speichern erst nach positiver Namensbestaetigung: haengt e mit Namen an, wenn Platz ist und der Name nicht leer ist. */
+    static boolean addNamed(List<Entry> l, Entry e, String name) {
+        String n = clean(name);
+        if (n.isEmpty() || l.size() >= MAX) return false;
+        l.add(new Entry(n, e.day, e.night, e.accent, e.surface, e.custom));
+        return true;
+    }
+
     /** Erster freier Vorschlag "Design N". */
     static String nextName(List<Entry> l) {
         for (int n = l.size() + 1; ; n++) {

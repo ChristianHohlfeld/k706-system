@@ -62,6 +62,9 @@ run gl-pending-dies "$W/s-gpd"; run gl-pending-after "$W/s-gpd"
 echo "== v2.6.2 Astra-Full-Review: Surface-Zugriff nach Zerstoerung (Blocker A), eingefrorenes Cockpit (Blocker B), gelbe Befunde"
 for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/s-$sc"; done
 run gate-bans-unwritable "$W/s-bu"; run gate-bans-after "$W/s-bu"
+echo "== v2.11 Gegencheck 11: hoechstens eine entschuldigte Startunterbrechung je Installationsgeneration"
+run gate-install "$W/s-gi2"; run gate-install-again "$W/s-gi2"
+run gate-install "$W/s-gi3"; run gate-install-newgen "$W/s-gi3"
 echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
 (cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)
 (cd "$C/.." && bash "$T/astra-v2.6.1-hosttests.sh" "$NDK")

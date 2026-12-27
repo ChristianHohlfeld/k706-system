@@ -64,7 +64,8 @@ class Painter {
     /** v2.7: Bildzeit (ms, Zeichnen ohne Swap) an den Flow-Waechter. */
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
-    void hidden() { fx.hidden(); fxMode = -1; }
+    // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
+    void hidden() { fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -144,9 +145,15 @@ class Painter {
     void designRow(Canvas& c, float y, bool night);
     void miniature(Canvas& c, float px, float py, const Pal& e);
     void myDesigns(Canvas& c, bool headless);
-    void swatch(Canvas& c, float x, float y, int style, bool night);
+    /** v2.11: Eigen-Palette aus Akzent/Flaeche/eigener Farbe des jeweiligen Eintrags (nicht aus den aktuellen Einstellungen). */
+    void swatch(Canvas& c, float x, float y, int style, bool night, int accent, int surface, uint32_t custom);
     std::string styleName(int i) const;
-    int delArm = -1; int64_t delArmT = 0;
+  public:
+    /** v2.11 (Gegencheck 10): Loeschbestaetigung an Zeile + Listenrevision gebunden, beim Loslassen sofort verbraucht. */
+    static constexpr int64_t DEL_ARM_MS = 4000;
+    int delArm = -1; int64_t delArmT = 0; std::string delArmRev;
+    void deleteTap(int row, const std::string& rev);
+  private:
     void diag(Canvas& c);
     bool garage(Canvas& c);
     void badge(Canvas& c, float cx, float cy, float r, int i, bool have, float reveal);
@@ -158,6 +165,8 @@ class Painter {
     DoorSignal doorPrev; bool doorLive = false;
     int64_t doorStart[4] = {}; float doorAmp[4] = {}, doorDur[4] = {};
     bool doorStatus(Canvas& c, bool animate, int64_t& next);
+    int doorSession = -1, doorStyle = -1; bool doorNight = false;
+    void resetDoors() { doorLive = false; doorPrev = DoorSignal(); for (int i = 0; i < 4; i++) { doorAmp[i] = 0; doorStart[i] = 0; } }
     // ---- v2.7 Flow
     void flowFrame(bool animate);
     bool flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u);
@@ -166,6 +175,9 @@ class Painter {
     int fxMode = -1;
     bool fxDesignsApplied = false, standOk = false;
     StandstillGate stand;
+    /** v2.11 (Befund 08): Stillstand aus Empfangszeiten; standEdit prueft beim Ausloesen erneut mit frischem Snapshot. */
+    bool standNow(const CarData& c, int64_t now) { return stand.update(c.standSince, c.lastGroup2, c.kombiOff, c.session, now, STAND_GAP_MS); }
+    void standEdit(const std::string& spec);
     int64_t garageOpen = 0; uint32_t garageReveal = 0;
     void group(Canvas& c, float l, float tp, float r, float b, const std::string& title);
     void line(Canvas& c, float x, float y, const std::string& k, const std::string& v);

@@ -30,3 +30,6 @@ k706-fahrdaten/
 *.csv
 [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].json
 fahrdaten.key
+# v2.11: neue Fahrt-ID JJJJMMTT-hhmmss-xxxx und laufende Snapshots
+[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.json
+*.laufend.csv.gz

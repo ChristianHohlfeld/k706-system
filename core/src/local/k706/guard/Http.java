@@ -13,16 +13,27 @@ import java.util.Locale;
 /**
  * Server-Seite des Systems: winziger HTTP-Endpunkt auf 127.0.0.1:8706 (v2.4: nur Loopback; mag liest
  * ueber "adb forward"; zusaetzlich per iptables abgesichert, siehe Root.firewall).
- *   GET /state     -> JSON mit allen Live-Werten
- *   GET /dash.png  -> das Dashboard, auf dem Geraet offscreen gerendert (1280x720; v2.6 nativ, ?renderer=java = Canvas)
+ *
+ * v2.11 (Astra-Gegencheck 03): standardmaessig geschlossen. Jeder Endpunkt verlangt den Zugangsschluessel im Header
+ * "X-K706-Key" (Datei files/fahrdaten.key, 32 hex, nur App/root lesbar; nie in der URL). Ohne gueltigen Schluessel:
+ * 401 fuer bekannte, 404 fuer unbekannte Pfade – weder Status, Bilder noch Benchmarks. mag liest den Schluessel per
+ * Root-ADB und fragt ueber "adb forward tcp:18706 tcp:8706" (ops/k706-state.sh, ops/k706-fahrdaten.sh).
+ *   GET /state           -> JSON mit den Live-Werten (ohne Medien, Tempolimit-Trace und Rohbytes)
+ *   GET /state?diag=1    -> zusaetzlich Medien, Trace, Rohframes (gezielte Diagnose)
+ *   GET /dash.png        -> das Dashboard, auf dem Geraet offscreen gerendert (1280x720; v2.6 nativ, ?renderer=java = Canvas)
+ *   GET /fft-bench       -> Lasttest, nur wenn zusaetzlich "settings put global k706_diag 1" gesetzt ist
+ *   GET /fahrdaten…      -> privates Fahrtenbuch (siehe fahrdaten())
  */
 final class Http {
     static final int PORT = 8706;
     private static Thread t;
 
+    static final String KEY_HEADER = "x-k706-key";
+
     static synchronized void start(Context c) {
         if (t != null) return;
         final Context app = c.getApplicationContext();
+        try { Fahrdaten.key(app); } catch (Throwable e) { Log.w("K706Http", "key", e); }   // Schluesseldatei vorab anlegen
         t = new Thread(() -> {
             while (true) {
                 try (ServerSocket ss = new ServerSocket()) {
@@ -51,8 +62,28 @@ final class Http {
         String line = r.readLine();
         if (line == null) return;
         String path = line.split(" ").length > 1 ? line.split(" ")[1] : "/";
+        String key = null;
+        for (int i = 0; i < 40; i++) {                       // Kopfzeilen bis zur Leerzeile (begrenzt)
+            String hl = r.readLine();
+            if (hl == null || hl.isEmpty()) break;
+            int c = hl.indexOf(':');
+            if (c > 0 && hl.substring(0, c).trim().toLowerCase(Locale.ROOT).equals(KEY_HEADER)) key = hl.substring(c + 1).trim();
+        }
         OutputStream o = s.getOutputStream();
-        if (path.startsWith("/fahrdaten")) { fahrdaten(app, path, o); o.flush(); return; }
+        String route = route(path);
+        if (route == null) { status(o, 404, "{\"error\":\"unbekannt\"}"); o.flush(); return; }
+        if (!Fahrdaten.keyOk(app, key)) { status(o, 401, "{\"error\":\"Schluessel fehlt oder falsch\"}"); o.flush(); return; }
+        if (route.equals("fahrdaten")) { fahrdaten(app, path, o); o.flush(); return; }
+        if (route.equals("state")) {
+            byte[] j = json(path.contains("diag=1")).getBytes(StandardCharsets.UTF_8);
+            head(o, "application/json; charset=utf-8", j.length);
+            o.write(j);
+            o.flush();
+            return;
+        }
+        if (route.equals("fft-bench") && !"1".equals(android.provider.Settings.Global.getString(app.getContentResolver(), "k706_diag"))) {
+            status(o, 403, "{\"error\":\"Diagnose aus (settings put global k706_diag 1)\"}"); o.flush(); return;
+        }
         if (path.startsWith("/dash.png") && Native.active && !path.contains("renderer=java")) {
             // v2.6: Vorschau mit dem nativen Renderer (eigener Offscreen-Painter im Render-Thread, Vordergrund unberuehrt)
             int theme = path.contains("theme=day") ? 1 : path.contains("theme=night") ? 2 : 0;
@@ -95,32 +126,34 @@ final class Http {
             bm.recycle();
             head(o, "image/png", png.size());
             png.writeTo(o);
-        } else if (path.startsWith("/fft-bench")) {
+        } else if (route.equals("fft-bench")) {
             byte[] j = Fft.bench(EngineSound.N, 500).getBytes(StandardCharsets.UTF_8);
-            head(o, "application/json; charset=utf-8", j.length);
-            o.write(j);
-        } else {
-            byte[] j = json().getBytes(StandardCharsets.UTF_8);
             head(o, "application/json; charset=utf-8", j.length);
             o.write(j);
         }
         o.flush();
     }
 
+    /** v2.11: bekannte Pfade -> Route; alles andere (auch "/") ist unbekannt -> 404. */
+    static String route(String path) {
+        String p = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+        if (p.equals("/state")) return "state";
+        if (p.equals("/dash.png")) return "dash";
+        if (p.equals("/fft-bench")) return "fft-bench";
+        if (p.equals("/fahrdaten") || p.startsWith("/fahrdaten/")) return "fahrdaten";
+        return null;
+    }
+
     /**
-     * v2.8 Privates Fahrtenbuch (siehe Fahrdaten). Nur mit Schluessel (?key= aus files/fahrdaten.key, nur App/root lesbar):
-     *   GET /fahrdaten?key=K                    Index (Fahrten mit Zusammenfassung, laufende Fahrt)
-     *   GET /fahrdaten/schema?key=K             Spaltenbeschreibung
-     *   GET /fahrdaten/<id>.csv.gz?key=K        Rohdaten einer Fahrt (gzip; die laufende Fahrt bis zum letzten Schreiben)
-     *   GET /fahrdaten/<id>.json?key=K          Zusammenfassung
+     * v2.8 Privates Fahrtenbuch (siehe Fahrdaten). Nur mit Schluessel (v2.11: Header X-K706-Key, nicht mehr ?key=):
+     *   GET /fahrdaten                    Index (Fahrten mit Zusammenfassung, laufende Fahrt)
+     *   GET /fahrdaten/schema             Spaltenbeschreibung
+     *   GET /fahrdaten/<id>.csv.gz        Rohdaten einer Fahrt (gzip; die laufende Fahrt bis zum letzten Schreiben)
+     *   GET /fahrdaten/<id>.json          Zusammenfassung
      * Der Server lauscht nur auf Loopback; von aussen sperrt iptables (Root.firewall). mag kommt per adb forward.
      */
     static void fahrdaten(Context app, String path, OutputStream o) throws IOException {
-        String q = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
-        String p = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
-        String key = null;
-        for (String kv : q.split("&")) if (kv.startsWith("key=")) key = kv.substring(4);
-        if (!Fahrdaten.keyOk(app, key)) { status(o, 403, "{\"error\":\"Schluessel fehlt oder falsch\"}"); return; }
+        String p = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;     // Schluessel bereits in serve() geprueft
         if (p.equals("/fahrdaten") || p.equals("/fahrdaten/")) { send(o, "application/json; charset=utf-8", Fahrdaten.indexJson().getBytes(StandardCharsets.UTF_8)); return; }
         if (p.equals("/fahrdaten/schema")) { send(o, "text/plain; charset=utf-8", Fahrdaten.schema().getBytes(StandardCharsets.UTF_8)); return; }
         String name = p.substring("/fahrdaten/".length());
@@ -144,7 +177,7 @@ final class Http {
 
     private static void status(OutputStream o, int code, String json) throws IOException {
         byte[] j = json.getBytes(StandardCharsets.UTF_8);
-        o.write(("HTTP/1.0 " + code + (code == 403 ? " Forbidden" : " Not Found") + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + j.length
+        o.write(("HTTP/1.0 " + code + (code == 401 ? " Unauthorized" : code == 403 ? " Forbidden" : " Not Found") + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + j.length
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
         o.write(j);
     }
@@ -154,13 +187,16 @@ final class Http {
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
     }
 
-    static String json() {
+    static String json() { return json(false); }
+
+    /** @param diag true = zusaetzlich Medien, Tempolimit-Trace und Rohframes (nur mit ?diag=1). */
+    static String json(boolean diag) {
         long now = SystemClock.elapsedRealtime();
         StringBuilder b = new StringBuilder("{");
         kv(b, "time", System.currentTimeMillis());
         kv(b, "guard", GuardService.status());
         kv(b, "version", BuildInfo.VERSION); kv(b, "versionCode", BuildInfo.CODE);
-        kv(b, "rootBaseline", GuardService.rootStatus);
+        kv(b, "rootBaseline", GuardService.rootStatus); kv(b, "adbAdmin", GuardService.adminList);
         kv(b, "firewallSecuredAtBootMs", GuardService.fwSecuredAt);
         kv(b, "home", GuardService.prop("persist.sys.qf.launcher"));
         b.append("\"ui\":{");
@@ -184,14 +220,17 @@ final class Http {
         kv(b, "group2AgeMs", Car.age(Car.lastGroup2)); kv(b, "group2Valid", Car.g2());
         kv(b, "group1AgeMs", Car.age(Car.lastGroup1)); kv(b, "group1Valid", Car.g1());
         kv(b, "group3AgeMs", Car.age(Car.lastGroup3)); kv(b, "group3Valid", Car.g3());
-        kv(b, "doorsAgeMs", Car.age(Car.lastDoors)); kv(b, "doorsValid", Car.doorsFresh());
+        kv(b, "doorsAgeMs", Car.age(Car.lastDoors)); kv(b, "doorsValidRaw", Car.doorsFresh());   // v2.11: Rohwert der gemeinsamen Maske
+        kv(b, "doorKnownMask", Car.doorKnownMask()); kv(b, "doorOpenMask", Car.doorOpenMask()); kv(b, "doorUnresolvedMask", Car.doorUnresolvedMask());
+        kv(b, "doorSideAgeMs", Car.doorSideAgeMs()); kv(b, "doorHoodAgeMs", Car.doorHoodAgeMs());
         end(b); b.append(",");
         b.append("\"can\":{");
         kv(b, "live", Car.canLive()); kv(b, "ageMs", Car.lastCan == 0 ? -1 : now - Car.lastCan);
         kv(b, "frames", Car.canFrames); kv(b, "box", Car.canVersion);
+        kv(b, "txMode", Car.txMode); kv(b, "txSent", Car.txSent); kv(b, "txBlocked", Car.txBlocked);   // v2.11: nur Leseanfragen (CanTx)
         kv(b, "speedKmh", Car.speed); kv(b, "rpm", Car.rpm); kv(b, "voltV", Car.volt);
         kv(b, "outTempC", Car.outTemp); kv(b, "odoKm", Car.odo); kv(b, "fuelL", Car.fuel);
-        kv(b, "steerDeg", Car.steerDeg); kv(b, "doorsBits", Car.doors);
+        kv(b, "steerDeg", Car.steerDeg); kv(b, "doorsBitsRaw", Car.doors);
         kv(b, "handbrake", Car.handbrake); kv(b, "washerLow", Car.washer); kv(b, "belt", Car.belt);
         kv(b, "oilWarn", Car.oilWarn); kv(b, "battWarn", Car.battWarn);
         kv(b, "body1ExtraHex", Integer.toHexString(Car.body1Extra)); kv(b, "swcKey", Car.swcKey);
@@ -200,11 +239,14 @@ final class Http {
         kv(b, "kombiOff", Car.kombiOff); kv(b, "dimmer", Car.dimmerNow()); kv(b, "lights", Car.lightsNow()); kv(b, "body24", Car.body24);
         kv(b, "passengerBelt", Car.passengerBelt()); kv(b, "passengerSeat", Car.passengerSeat());
         kv(b, "passengerMap", Integer.toHexString(Car.pbeltCode) + "/" + Integer.toHexString(Car.pseatCode));
-        b.append("\"framesSeen\":{");
-        for (java.util.Map.Entry<String, String> e : Car.seen().entrySet()) kv(b, e.getKey(), e.getValue());
-        end(b);
+        if (diag) {
+            b.append("\"framesSeen\":{");
+            for (java.util.Map.Entry<String, String> e : Car.seen().entrySet()) kv(b, e.getKey(), e.getValue());
+            end(b); b.append(',');
+        }
         end(b); b.append(",\"brightness\":{");
         kv(b, "state", Brightness.describe()); kv(b, "target", Brightness.target); kv(b, "applied", Brightness.applied);
+        kv(b, "pendingRestore", Brightness.pendingRestore()); kv(b, "dimmerUsed", Brightness.dimmerValid()); kv(b, "lightsUsed", Brightness.lightsValid());
         end(b); b.append(",\"fahrdaten\":{");
         kv(b, "state", Fahrdaten.describe());
         end(b); b.append(",\"torque\":{");
@@ -214,7 +256,7 @@ final class Http {
         end(b); b.append(",\"limit\":{");
         kv(b, "shown", SpeedLimit.shown()); kv(b, "zone", SpeedLimit.zone); kv(b, "status", SpeedLimit.status); kv(b, "held", SpeedLimit.held);
         kv(b, "index", SpeedLimit.indexOk); kv(b, "datenstand", SpeedLimit.datenstand); kv(b, "matches", SpeedLimit.matches);
-        kv(b, "ambiguous", SpeedLimit.ambiguous); kv(b, "trace", SpeedLimit.traceText); kv(b, "projectedM", SpeedLimit.projectedM);
+        kv(b, "ambiguous", SpeedLimit.ambiguous); if (diag) kv(b, "trace", SpeedLimit.traceText); kv(b, "projectedM", SpeedLimit.projectedM);
         kv(b, "warnFreigabe", SpeedLimit.why); kv(b, "warn", LimitWarn.describe(android.os.SystemClock.elapsedRealtime()));
         end(b); b.append(",\"rates\":{");
         kv(b, "glitchRejected", Car.glitchRejected); kv(b, "pollMs", Car.fastMs); kv(b, "pollReq", Car.fastReq); kv(b, "pollResp", Car.fastResp);
@@ -229,10 +271,14 @@ final class Http {
         kv(b, "fix", Car.gpsLive()); kv(b, "speedKmh", Car.gpsSpeed); kv(b, "accM", Car.gpsAcc);
         kv(b, "bearing", Car.gpsBearing); kv(b, "altM", Car.gpsAlt);
         kv(b, "satsUsed", Car.satsUsed); kv(b, "satsSeen", Car.satsSeen);
-        end(b); b.append(",\"media\":{");
-        kv(b, "app", MediaListener.app); kv(b, "title", MediaListener.title);
-        kv(b, "artist", MediaListener.artist); kv(b, "playing", MediaListener.playing);
-        end(b); b.append("}");
+        end(b);
+        if (diag) {
+            b.append(",\"media\":{");
+            kv(b, "app", MediaListener.app); kv(b, "title", MediaListener.title);
+            kv(b, "artist", MediaListener.artist); kv(b, "playing", MediaListener.playing);
+            end(b);
+        }
+        b.append("}");
         return b.toString();
     }
 

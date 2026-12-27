@@ -105,9 +105,17 @@ final class Native {
                 Log.w(TAG, "nativer Absturz im Bereich " + p[0] + " (Signal " + (p.length > 1 ? p[1] : "?") + ") -> Rueckfall");
             }
             long installedAt = installedAt(app);
+            // v2.11 (Gegencheck 11): eine ungeklaerte Startunterbrechung im Installationsfenster wird je Installationsgeneration
+            // (versionCode + lastUpdateTime) hoechstens EINMAL entschuldigt; die Entschuldigung wird vor dem erneuten Laden
+            // dauerhaft vermerkt. Ein zweiter Abbruch derselben Generation sperrt wie ein echter Ladeabbruch (-> Canvas/Java).
+            File excusedF = new File(dir, "excused");
+            String generation = BuildInfo.CODE + " " + installedAt;
+            boolean mayExcuse = installedAt > 0 && !generation.equals(read(excusedF).trim());
+            boolean excusedNow = false;
             if (loading.exists()) {
                 String l = read(loading);
-                if (ownVersion(l) && installPhase(l, installedAt)) {
+                if (ownVersion(l) && installPhase(l, installedAt) && mayExcuse) {
+                    excusedNow = true;
                     Log.w(TAG, "Lade-Markierung aus der Installationsphase (Prozessende durch pm install) -> keine Sperre");
                 } else if (ownVersion(l)) {
                     nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
@@ -116,12 +124,18 @@ final class Native {
             }
             if (pending.exists()) {
                 String g = read(pending);
-                if (ownVersion(g) && installPhase(g, installedAt)) {
+                if (ownVersion(g) && installPhase(g, installedAt) && mayExcuse) {
+                    excusedNow = true;
                     Log.w(TAG, "GL-Markierung aus der Installationsphase (Prozessende durch pm install) -> keine Sperre");
                 } else if (ownVersion(g)) {
                     nb.append(DOM_RENDER).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
                     Log.w(TAG, "Prozess endete vor dem ersten GL-Bild bei sichtbarer Surface -> Canvas");
                 } else Log.w(TAG, "GL-Markierung einer anderen Version verworfen");
+            }
+            if (excusedNow && !write(excusedF, generation)) {
+                // Entschuldigung nicht vermerkbar: dann gilt sie nicht (sonst koennte sich ein echter Abbruch endlos wiederholen)
+                nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
+                Log.w(TAG, "Installations-Entschuldigung nicht speicherbar -> Sperre");
             }
             // v2.6.2: Sperren atomar speichern; Markierungen erst danach loeschen (sonst gingen sie bei einem
             // Schreibfehler verloren). Ohne Speicherung gelten die Sperren nur fuer diesen Prozess.

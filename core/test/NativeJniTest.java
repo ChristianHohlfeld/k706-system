@@ -141,6 +141,32 @@ public class NativeJniTest {
                 Native.init(c);
                 check(Native.active && Native.fft && Native.bans().isEmpty(), "Markierungen aus der Installationsphase: nativ aktiv, keine Sperre (" + Native.why + ")");
                 check(!new File(nd, "glpending").exists() && !new File(nd, "loading").exists(), "Installations-Markierungen verbraucht");
+                write(new File(nd, "inst.test"), String.valueOf(inst));
+                // v2.11 Fenstergrenzen (-2.000 ms einschliesslich bis +INSTALL_GRACE_MS ausschliesslich)
+                long i0 = 1_800_000_000_000L; String v = BuildInfo.CODE + " ";
+                check(!Native.installPhase(v + (i0 - 2_001), i0) && Native.installPhase(v + (i0 - 2_000), i0), "Grenze -2.001 / -2.000 ms");
+                check(Native.installPhase(v + (i0 + Native.INSTALL_GRACE_MS - 1), i0) && !Native.installPhase(v + (i0 + Native.INSTALL_GRACE_MS), i0),
+                        "Grenze +" + (Native.INSTALL_GRACE_MS - 1) + " / +" + Native.INSTALL_GRACE_MS + " ms");
+                check(read(new File(nd, "excused")).trim().equals(BuildInfo.CODE + " " + inst), "Entschuldigung je Installationsgeneration vermerkt");
+                break;
+            }
+            case "gate-install-again": {
+                // v2.11: zweiter ungeklaerter Abbruch derselben Installationsgeneration -> keine zweite Entschuldigung
+                long inst = Long.parseLong(read(new File(nd, "inst.test")).trim());
+                android.content.pm.PackageManager.lastUpdateTime = inst;
+                write(new File(nd, "loading"), BuildInfo.CODE + " " + (inst + 500));
+                Native.init(c);
+                check(!Native.active && !Native.fft && !Native.loaded, "zweiter Abbruch im Installationsfenster -> alles Java (" + Native.why + ")");
+                check(Native.bans().startsWith(Native.DOM_ALL + " " + BuildInfo.CODE + " "), "Sperre alle Bereiche: " + Native.bans());
+                break;
+            }
+            case "gate-install-newgen": {
+                // neue Installation (andere lastUpdateTime, z. B. naechstes Update oder verschobene Uhr): wieder genau eine Entschuldigung
+                long inst = System.currentTimeMillis() - 500;
+                android.content.pm.PackageManager.lastUpdateTime = inst;
+                write(new File(nd, "glpending"), BuildInfo.CODE + " " + (inst + 100));
+                Native.init(c);
+                check(Native.active && Native.bans().isEmpty(), "neue Installationsgeneration: Abbruch einmal entschuldigt (" + Native.why + ")");
                 break;
             }
             case "gate-install-late": {

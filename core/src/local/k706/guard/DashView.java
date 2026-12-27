@@ -627,7 +627,7 @@ public class DashView extends View implements DashSurface {
             // v2.9: offene Tueren/Klappen zeigt das Symbol links vom VW-Zeichen (DoorGlyph), nicht mehr das Meldungsfeld
             if (Car.g1() && Car.handbrake) hint.add("Handbremse");
             // v2.8: Gurt je Sitz (Beifahrer nur mit Zuordnung k706_beifahrer und nicht freiem Sitz)
-            boolean drv = Car.g1() && Car.belt, pas = Car.passengerBelt() == 1 && Car.passengerSeat() != 0;
+            boolean drv = Car.g1() && Car.belt, pas = Kombi.passengerWarn(Car.passengerBelt(), Car.passengerSeat());
             if (drv && pas) hint.add("Gurt Fahrer + Beifahrer");
             else if (drv) hint.add("Gurt Fahrer");
             else if (pas) hint.add("Gurt Beifahrer");

@@ -113,12 +113,15 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
                 d.doors = (d.doors < 0 ? 0 : d.doors & 0x20) | (x & 0x1f);
                 d.handbrake = (x & 0x20) != 0; d.washer = (x & 0x40) != 0; d.belt = (x & 0x80) != 0;
                 d.lastGroup1 = d.lastDoors = now;
+                // v2.11 (Befund 05): ein kurzes Paket erneuert die Gruppe, aber nicht die Zusatzbytes -> diese gelten dann als
+                // unbekannt (nie alte Bytes als frisch weiterfuehren). Gleich in Car.java.
                 if (len >= 6) { d.body1Extra = (int)(((uint32_t)f[o + 2] << 24) | (f[o + 3] << 16) | (f[o + 4] << 8) | f[o + 5]); d.body1Ok = true; }
+                else { d.body1Extra = -1; d.body1Ok = false; }
                 ev |= EV_G1 | EV_DOORS;
             } else if (sub == 2 && len >= 13) {
                 float nRpm = (float)(f[o + 1] * 256 + f[o + 2]);
                 float nSpeed = (f[o + 3] * 256 + f[o + 4]) * 0.01f;
-                if (!plausible(d.lastCan, nRpm, nSpeed)) { ev |= EV_GLITCH; break; }
+                if (!plausible(d.lastCan, nRpm, nSpeed)) { d.standSince = 0; ev |= EV_GLITCH; break; }   // Widerspruch: kein Stand
                 d.rpm = nRpm; d.speed = nSpeed;
                 d.volt = (f[o + 5] * 256 + f[o + 6]) * 0.01f;
                 int16_t rawT = (int16_t)((f[o + 7] << 8) | f[o + 8]);
@@ -127,7 +130,13 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
                 d.outTemp = d.kombiOff ? NAN : rawT * 0.1f;
                 d.odo = ((int64_t)f[o + 9] << 16) | (f[o + 10] << 8) | f[o + 11];
                 d.fuel = d.kombiOff ? -1.f : (float)f[o + 12];
-                if (d.lastGroup2 == 0 || d.lastCan - d.lastGroup2 > 10000) d.session++;
+                bool newSession = d.lastGroup2 == 0 || d.lastCan - d.lastGroup2 > 10000;
+                if (newSession) { d.session++; d.body1Extra = -1; d.body1Ok = false; }   // Wiederanlauf
+                // v2.11 (Befund 08): Stillstand nur aus echten, lueckenlos empfangenen Nullwerten (Empfangszeit, nicht Zeichenzeit)
+                bool zero = !d.kombiOff && d.speed >= 0 && d.speed < 0.5f;
+                bool contiguous = !newSession && d.lastCan - d.lastGroup2 <= STAND_GAP_MS;
+                if (!zero) d.standSince = 0;
+                else if (d.standSince == 0 || !contiguous) d.standSince = d.lastCan;
                 d.lastGroup2 = d.lastCan;
                 rpmLog.add(d.lastCan, d.rpm);
                 speedLog.add(d.lastCan, d.speed);

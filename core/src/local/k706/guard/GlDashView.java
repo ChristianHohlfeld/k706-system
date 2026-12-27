@@ -240,16 +240,21 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         else if (page == DashView.Painter.SETTINGS) Native.setLines(1, DashView.Painter.settingsLines());
     }
 
-    /** v2.7: Thermalstatus (Android 10+) an den Flow-Waechter, nur bei Aenderung. */
-    private int thermalSent = -1;
+    /**
+     * v2.7: Thermalstatus (Android 10+) an den Flow-Waechter, nur bei Aenderung. v2.11 (Gegencheck 12): Fehler oder fehlende
+     * API sind nicht "0 = keine Drosselung", sondern -1 (unbekannt) – der Waechter waehlt dann konservativ hoechstens "Dezent".
+     */
+    static final int THERMAL_UNKNOWN = -1;
+    private int thermalSent = Integer.MIN_VALUE;
     private void pushThermal() {
-        int s = 0;
+        int s = THERMAL_UNKNOWN;
         if (Build.VERSION.SDK_INT >= 29) {
             try {
                 PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
                 if (pm != null) s = pm.getCurrentThermalStatus();
-            } catch (RuntimeException e) { s = 0; }
+            } catch (RuntimeException e) { s = THERMAL_UNKNOWN; }
         }
+        if (s < THERMAL_UNKNOWN) s = THERMAL_UNKNOWN;
         if (s != thermalSent) { thermalSent = s; Native.setThermal(s); }
     }
 
@@ -338,7 +343,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                 case Native.CMD_ANDROID_SETTINGS:
                     getContext().startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
-                case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg); break;   // v2.9
+                case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg, s); break;   // v2.9; v2.11 mit Listenrevision
                 case Native.CMD_PAGE:
                     page = arg;
                     if (arg == DashView.Painter.DIAG) pushDiag();
@@ -353,6 +358,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     /** "i:key=1;b:key=0;f:key=1.5;s:key=x;-key" in die SharedPreferences schreiben. */
     static void applyPrefs(SharedPreferences p, String spec) {
         SharedPreferences.Editor e = p.edit();
+        java.util.Map<String, Integer> garage = new java.util.LinkedHashMap<>();
         for (String it : spec.split(";")) {
             if (it.isEmpty()) continue;
             if (it.charAt(0) == '-') { e.remove(it.substring(1)); continue; }
@@ -361,7 +367,11 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
             String type = it.substring(0, c), key = it.substring(c + 1, q), val = it.substring(q + 1);
             try {
                 switch (type) {
-                    case "i": e.putInt(key, (int) Long.parseLong(val)); break;
+                    case "i":
+                        // v2.11: Garage-Bits nie ersetzen, nur per ODER zusammenfuehren (aelterer Renderer-Stand verliert nichts)
+                        if (GarageBits.merged(key)) garage.put(key, (int) Long.parseLong(val));
+                        else e.putInt(key, (int) Long.parseLong(val));
+                        break;
                     case "b": e.putBoolean(key, !"0".equals(val)); break;
                     case "f": e.putFloat(key, Float.parseFloat(val)); break;
                     default: e.putString(key, val); break;
@@ -369,6 +379,8 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
             } catch (NumberFormatException ex) { Log.w(TAG, "prefs " + it); }
         }
         e.apply();
+        GarageBits.Store gs = Garage.store(p);
+        for (java.util.Map.Entry<String, Integer> g : garage.entrySet()) GarageBits.merge(gs, g.getKey(), g.getValue());
     }
 
     /** Wie DashView.Painter.openTile: MAG, fehlendes Ziel -> Raster zur Zuordnung, Grok-URL, sonst starten. */

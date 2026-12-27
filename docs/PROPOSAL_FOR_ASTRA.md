@@ -1,7 +1,7 @@
 # K706 Autoradio – Schritt 2: Vorlage zur Prüfung durch ChatGPT Astra
-Stand 2026-12-26 16:25 · Gerät K706 (QF001.20250902.170510, Android 10, UNISOC ums512, 1280×720, 160 dpi) · VW Golf V (PQ35)
-Bilder: `k706_after_step2_for_astra.png` (echter Screenshot 16:21, Dashboard live während der Fahrt) ·
-`dash_offscreen.png` (gleiches Dashboard, auf dem Gerät offscreen gerendert, v2.3) · Rohdaten: `state_sample.json`
+Gerät K706 (QF001.20250902.170510, Android 10, UNISOC ums512, 1280×720, 160 dpi) · VW Golf V (PQ35)
+Bilder: `k706_after_step2_for_astra.png` (Screenshot des Dashboards, nicht im Repo) ·
+`dash_offscreen.png` (gleiches Dashboard, auf dem Gerät offscreen gerendert, v2.3) · Rohdaten: nicht im Repo
 
 ---
 
@@ -9,15 +9,15 @@ Bilder: `k706_after_step2_for_astra.png` (echter Screenshot 16:21, Dashboard liv
 
 Datenweg: Fahrzeug-CAN → **CAN-Box** (Protokoll Kopf `0x2E`, Firmware `V3.89.104BYPS`, Profil „Golf 03–07“) → UART → **MCU** → Binder `mcu_service` (`android.qf.mcu.IMcuManager`) → Android.
 
-| Signal | Quelle | Status | Beispielwert |
+| Signal | Quelle | Status | Beispielwert (synthetisch, 2.11.0) |
 |---|---|---|---|
-| Geschwindigkeit (Tacho) | CAN 41/02 | **live**, auf Anfrage 1 Hz | 94,3 km/h |
-| Drehzahl | CAN 41/02 | **live** | 2940 U/min |
-| Bordspannung | CAN 41/02 · zusätzlich MCU-Messung (Kdo 0x29) | **live** | 14,2 V (CAN) / 14,0 V (MCU) |
-| Außentemperatur | CAN 41/02 | **live** | 10,0 °C |
-| Kilometerstand | CAN 41/02 | **live** | 213 666 km |
-| Tankinhalt | CAN 41/02 | **live** | 52 L |
-| Lenkwinkel | CAN 0x26 | **live** (Skala 0,1° angenommen) | −13,6° |
+| Geschwindigkeit (Tacho) | CAN 41/02 | **live**, auf Anfrage 1 Hz | 50,0 km/h |
+| Drehzahl | CAN 41/02 | **live** | 2000 U/min |
+| Bordspannung | CAN 41/02 · zusätzlich MCU-Messung (Kdo 0x29) | **live** | 14,0 V (CAN) / 14,0 V (MCU) |
+| Außentemperatur | CAN 41/02 | **live** | 12,0 °C |
+| Kilometerstand | CAN 41/02 | **live** | 100 000 km |
+| Tankinhalt | CAN 41/02 | **live** | 40 L |
+| Lenkwinkel | CAN 0x26 | **live** (Skala 0,1° angenommen) | −10,0° |
 | Türen VL/VR/HL/HR, Heckklappe | CAN 41/01 | **live** (alle zu) | Bits 0 |
 | Handbremse, Gurt, Waschwasser | CAN 41/01 | **live** | Waschwasser = niedrig |
 | Öldruck-, Batteriewarnung | CAN 41/03 | **live** | aus |
@@ -27,7 +27,7 @@ Datenweg: Fahrzeug-CAN → **CAN-Box** (Protokoll Kopf `0x2E`, Firmware `V3.89.1
 | Lenkradtasten | CAN 0x20 / MCU 0x20 | vorhanden (Werks-App verarbeitet sie) | – |
 | Motorhaube | CAN 0x24 | Frame im Parser vorgesehen, noch nicht gesehen | – |
 | Rückwärtsgang, Licht, Handbremse (Draht), ACC | MCU 0x28/0x22/0x23/0x24, `sys.qf.is.acc.on` | ACC = an; Rest noch nicht gesendet | – |
-| GPS/GNSS | Android Location (BeiDou/GPS) | **live** | 14 von 22 Sat., ±3,8 m, 93,2 km/h |
+| GPS/GNSS | Android Location (BeiDou/GPS) | **live** | 12 von 20 Sat., ±4 m, 50 km/h |
 | Medien (Radio, BT-Audio, Apps) | Android MediaSession | Pfad aktiv, gerade **keine Wiedergabe** | – |
 | Bluetooth | QF-BT-SDK | an, Name „K706“ | – |
 | SoC-Temperatur | thermal zones | nur für system lesbar | ≈53 °C |

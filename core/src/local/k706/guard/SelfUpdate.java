@@ -37,6 +37,15 @@ import java.util.List;
  * Bis 2.6.2 lehnte der Updater deshalb jede APK als "Signaturzertifikat weicht ab" ab und lud sie
  * alle 2 Minuten neu. Jetzt: beide Flags, Vergleich ueber alle gelieferten Zertifikate, und eine bereits
  * geladene APK mit passender SHA-256 wird wiederverwendet; eine abgelehnte SHA-256 wird nicht erneut geladen.
+ *
+ * v2.11 (Astra-Gegencheck 02/11, Entscheidung Chris: "Updates sollen weiter auch waehrend der Fahrt installiert werden"):
+ *  - Die Installation bleibt vollautomatisch und haengt NICHT vom Fahrzustand ab (keine Parkfreigabe, keine Bestaetigung,
+ *    keine Sperre ueber Tempo/GPS). Nur ein laufendes Telefonat verschiebt sie wie bisher um eine Runde.
+ *  - Vor "pm install -r" wird das Fahrtenbuch geordnet abgeschlossen (Fahrdaten.finishForUpdate, hoechstens ~3 s);
+ *    das Ergebnis wird protokolliert, die Installation folgt in jedem Fall.
+ *  - release.json ist Pflicht und wird verbindlich gegen SHA256SUMS und die APK geprueft (SHA-256 und versionCode).
+ *    Ein gemischter Stand (Upload laeuft noch) installiert nie, sondern wird in der naechsten Runde erneut geprueft.
+ *  - Eindeutige Zustaende in status.txt: nach dem Neustart "installiert" bzw. "nicht abgeschlossen".
  */
 final class SelfUpdate {
     static final String TAG = "K706Update";
@@ -137,13 +146,18 @@ final class SelfUpdate {
         return sb.toString();
     }
 
+    private static int busyErrors;
+
+    /** Telefonat aktiv? Ein Abfragefehler zaehlt als "belegt" (eine Runde Aufschub), nach 3 Fehlern in Folge nicht mehr. */
     private static boolean busy() {
         try {
             AudioManager am = app.getSystemService(AudioManager.class);
             int m = am == null ? AudioManager.MODE_NORMAL : am.getMode();
+            busyErrors = 0;
             return m != AudioManager.MODE_NORMAL;
-        } catch (Exception e) { return false; }
+        } catch (Exception e) { return ++busyErrors <= 3; }
     }
+
 
     static void checkOnce() throws Exception {
         String tok = token();
@@ -160,16 +174,11 @@ final class SelfUpdate {
             else if (n.equals("SHA256SUMS")) sumsUrl = a.getString("url");
             else if (n.equals("release.json")) metaUrl = a.getString("url");
         }
-        if (apkUrl == null || sumsUrl == null) { writeStatus("Release " + tag + " ohne APK/SHA256SUMS"); return; }
+        if (apkUrl == null || sumsUrl == null || metaUrl == null) { writeStatus("Release " + tag + " unvollstaendig (APK/SHA256SUMS/release.json), spaeter erneut"); return; }
 
-        int remoteCode = -1;
-        String remoteName = "", commit = "";
-        if (metaUrl != null) {
-            JSONObject meta = new JSONObject(new String(get(metaUrl, tok, "application/octet-stream"), "UTF-8"));
-            remoteCode = meta.optInt("versionCode", -1);
-            remoteName = meta.optString("versionName", "");
-            commit = meta.optString("commit", "");
-        }
+        JSONObject meta = new JSONObject(new String(get(metaUrl, tok, "application/octet-stream"), "UTF-8"));
+        int remoteCode = meta.optInt("versionCode", -1);
+        String remoteName = meta.optString("versionName", ""), commit = meta.optString("commit", ""), metaSha = meta.optString("sha256", "");
         PackageManager pm = app.getPackageManager();
         int installed = pm.getPackageInfo(app.getPackageName(), 0).versionCode;
         if (remoteCode >= 0 && remoteCode <= installed) {
@@ -185,6 +194,8 @@ final class SelfUpdate {
             if (p.length >= 2 && p[1].replace("*", "").equals("k706-core.apk")) want = p[0].toLowerCase();
         }
         if (want == null) { writeStatus("SHA256SUMS fuer " + tag + " ohne k706-core.apk, nicht installiert"); return; }
+        String mm = UpdateMeta.mismatch(metaSha, remoteCode, want, null, -1);
+        if (mm != null) { writeStatus("Release " + tag + ": " + mm + " – gemischter Stand, spaeter erneut"); return; }
         File rejected = new File(dir(), "rejected.sha256");
         if (want.equals(readText(rejected))) {
             writeStatus("Release " + tag + " (" + (want.length() > 12 ? want.substring(0, 12) : want) + ") bereits abgelehnt, nicht erneut geladen");
@@ -206,17 +217,26 @@ final class SelfUpdate {
         if (arc == null || !app.getPackageName().equals(arc.packageName)) { reject(rejected, want); writeStatus("APK ungueltig oder falsches Paket"); return; }
         if (arc.versionCode <= installed) { writeStatus("Release " + tag + " ist kein Update (" + arc.versionCode + " <= " + installed + ")"); return; }
         if (!sameSigner(pm, arc)) { reject(rejected, want); writeStatus("Signaturzertifikat weicht ab, nicht installiert"); return; }
+        mm = UpdateMeta.mismatch(metaSha, remoteCode, want, sha256(f), arc.versionCode);
+        if (mm != null) { writeStatus("Release " + tag + ": " + mm + " – spaeter erneut"); return; }
         if (busy()) { writeStatus("Telefonat aktiv, spaeter"); return; }
+
+        // v2.11: Fahrtenbuch geordnet abschliessen (Daten, Gzip, fsync). Blockiert die Installation nicht: sie folgt in jedem Fall.
+        boolean closed = false;
+        try { closed = Fahrdaten.finishForUpdate("Update auf " + (remoteName.isEmpty() ? arc.versionName : remoteName)); }
+        catch (Throwable e) { Log.w(TAG, "fahrdaten", e); }
 
         // Toast nach dem Neustart des Pakets zeigen
         try (FileOutputStream o = new FileOutputStream(new File(dir(), "pending_toast"))) {
             String txt = (remoteName.isEmpty() ? arc.versionName : remoteName) + "|" + commit + "|" + arc.versionCode;
             o.write(txt.getBytes("UTF-8"));
         }
-        writeStatus("installiere " + tag + " (versionCode " + installed + " -> " + arc.versionCode + ")");
+        writeStatus("installiere " + (remoteName.isEmpty() ? arc.versionName : remoteName) + " (versionCode " + installed + " -> " + arc.versionCode
+                + ", Fahrtenbuch " + (closed ? "abgeschlossen" : "nicht bestaetigt abgeschlossen") + ")");
         String out = Root.sh("pm install -r " + f.getPath() + " 2>&1");
         // Wenn wir hier ankommen, wurde der eigene Prozess nicht beendet -> Installation fehlgeschlagen
-        writeStatus("Installation nicht abgeschlossen: " + out);
+        writeStatus("Installation fehlgeschlagen (bleibt " + installed + "): " + out);
+        try { Fahrdaten.resumeAfterUpdate(); } catch (Throwable e) { Log.w(TAG, "fahrdaten", e); }   // Aufzeichnung sofort wieder frei
         //noinspection ResultOfMethodCallIgnored
         new File(dir(), "pending_toast").delete();
     }
@@ -275,7 +295,10 @@ final class SelfUpdate {
             int installed = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionCode;
             //noinspection ResultOfMethodCallIgnored
             p.delete();
-            if (code != installed) return;
+            if (code != installed) {
+                writeStatus("Installation von " + parts[0] + " (" + code + ") nicht abgeschlossen, installiert ist " + installed);
+                return;
+            }
             final String v = parts[0], commit = parts.length > 1 ? parts[1] : "";
             UpdateToast.show(app, "K706 aktualisiert auf " + v, "per GitHub" + (commit.isEmpty() ? "" : " · " + (commit.length() > 8 ? commit.substring(0, 8) : commit)),
                     android.os.SystemClock.uptimeMillis() + 10 * 60_000);

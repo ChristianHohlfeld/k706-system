@@ -18,7 +18,7 @@ public class KombiTest {
         int prev = -1; boolean mono = true;
         for (int r = 1; r <= 255; r++) { int v = Kombi.dimToBrightness(r); if (v < prev || v < 24 || v > 255) mono = false; prev = v; }
         check(mono, "Kennlinie monoton, 24..255");
-        check(Kombi.dimWanted(true, 0x75, 1) && Kombi.dimWanted(true, 0x75, -1), "Licht an/unbekannt -> Dimmer fuehrt");
+        check(Kombi.dimWanted(true, 0x75, 1) && !Kombi.dimWanted(true, 0x75, -1), "v2.11: nur Licht bestaetigt an fuehrt, unbekannt nicht");
         check(!Kombi.dimWanted(true, 0x75, 0) && !Kombi.dimWanted(false, 0x75, 1) && !Kombi.dimWanted(true, 0, 1) && !Kombi.dimWanted(true, -1, 1),
               "Licht aus / Schalter aus / kein Wert -> Android-Helligkeit unberuehrt");
         check(Kombi.rampStep(-1, 200, 40) == 200 && Kombi.rampStep(100, 200, 40) == 140 && Kombi.rampStep(190, 200, 40) == 200 && Kombi.rampStep(200, 100, 40) == 160,
@@ -30,6 +30,9 @@ public class KombiTest {
               && Kombi.passengerMap("quatsch")[1] == 0, "ungueltige Zuordnung -> keine");
         check(Kombi.mapped(m[0], 0x80) == 1 && Kombi.mapped(m[0], 0x00) == 0 && Kombi.mapped(m[0], -1) == -1 && Kombi.mapped(0, 0xff) == -1, "Gurt-Bit");
         check(Kombi.mapped(m[1], 0x40) == 0 && Kombi.mapped(m[1], 0x00) == 1, "invertiertes Sitz-Bit");
+        // v2.11 (Gegencheck 05): Warnung nur bei Gurt offen UND Sitz nachweislich besetzt; -1 (unbekannt) warnt nicht
+        check(Kombi.passengerWarn(1, 1) && !Kombi.passengerWarn(1, -1) && !Kombi.passengerWarn(1, 0) && !Kombi.passengerWarn(0, 1)
+              && !Kombi.passengerWarn(-1, -1), "Beifahrerwarnung nur pb == 1 && ps == 1");
         int extra = 0x0011a040;   // 41/01 Datenbytes 2..5 = 00 11 a0 40
         check(Kombi.byteOf(extra, 2) == 0x00 && Kombi.byteOf(extra, 3) == 0x11 && Kombi.byteOf(extra, 4) == 0xa0 && Kombi.byteOf(extra, 5) == 0x40
               && Kombi.byteOf(0x80000000, 2) == 0x80 && Kombi.byteOf(extra, 6) == -1, "Byte 2..5 aus body1Extra (auch negativ)");

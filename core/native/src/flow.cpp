@@ -49,6 +49,7 @@ FlowCaps flowCaps(int userLevel, bool calm, int thermal, int perfCap) {
     FlowCaps c;
     int lv = clampv(std::min(userLevel, perfCap), (int)FLOW_OFF, (int)FLOW_VIVID);
     if (thermal >= 3) lv = FLOW_OFF;                     // THERMAL_STATUS_SEVERE und hoeher: keine neue Bewegung
+    if (thermal < 0 && lv > FLOW_SUBTLE) lv = FLOW_SUBTLE; // v2.11: Thermik unbekannt -> konservativ ohne Partikel
     c.level = lv;
     if (lv == FLOW_OFF) return c;
     bool warm = thermal >= 2;                            // MODERATE: keine Spuren, Partikel, Lichtlaeufe
@@ -75,9 +76,12 @@ void FlowGovernor::frame(float workMs, bool effects, int effectiveLevel, int64_t
 std::string flowDescribe(int userLevel, bool calm, const FlowGovernor& g) {
     static const char* const N[3] = {"Aus", "Dezent", "Lebendig"};
     FlowCaps c = flowCaps(userLevel, calm, g.thermal, g.perfCap);
-    char b[200];
-    snprintf(b, sizeof b, "%s (wirksam %s)%s · Thermik %d · Bildzeit-Stufe %s, %d Absenkung(en)", N[clampv(userLevel, 0, 2)],
-             N[c.level], calm ? " · Bewegung reduziert" : "", g.thermal, N[clampv(g.perfCap, 0, 2)], g.drops);
+    char th[24];
+    if (g.thermal < 0) snprintf(th, sizeof th, "unbekannt"); else snprintf(th, sizeof th, "%d", g.thermal);
+    char b[260];
+    snprintf(b, sizeof b, "%s (wirksam %s)%s · Thermik %s · Bildzeit-Stufe %s, %d Absenkung(en) · Swap Ø %.1f ms, max %.1f ms",
+             N[clampv(userLevel, 0, 2)], N[c.level], calm ? " · Bewegung reduziert" : "", th, N[clampv(g.perfCap, 0, 2)], g.drops,
+             g.swapAvgMs, g.swapMaxMs);
     return b;
 }
 

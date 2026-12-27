@@ -346,8 +346,8 @@ void Painter::miniature(Canvas& c, float px, float py, const Pal& e) {
 }
 
 // ------------------------------------------------------------------ v2.9 Meine Designs (nur nativ, wie die Garage)
-void Painter::swatch(Canvas& c, float x, float y, int st, bool night) {
-    Pal e = st == ST_CUSTOM ? derivePal(night ? PAL_NIGHT : PAL_DAY, prefs.accent, prefs.surface, prefs.accentCustom) : PAL_PRESET[st][night ? 1 : 0];
+void Painter::swatch(Canvas& c, float x, float y, int st, bool night, int accent, int surface, uint32_t custom) {
+    Pal e = st == ST_CUSTOM ? derivePal(night ? PAL_NIGHT : PAL_DAY, accent, surface, custom) : PAL_PRESET[st][night ? 1 : 0];
     rrect(c, x, y, x + 44, y + 44, 12, e.bg);
     srrect(c, x, y, x + 44, y + 44, 12, t.night ? 0x40FFFFFF : 0x30000000, 1.5f);
     rrect(c, x + 7, y + 27, x + 37, y + 35, 4, e.accent);
@@ -357,7 +357,8 @@ void Painter::swatch(Canvas& c, float x, float y, int st, bool night) {
 void Painter::myDesigns(Canvas& c, bool headless) {
     const std::vector<MyDesign>& L = host.myDesigns;
     int n = (int)L.size();
-    if (delArm >= 0 && (nowU - delArmT > 4000 || delArm >= n)) delArm = -1;
+    // v2.11 (Gegencheck 10): Bestaetigung verfaellt nach 4 s, bei geaenderter Liste (Loeschen, Sortieren, Umbenennen) sofort
+    if (delArm >= 0 && (nowU - delArmT > DEL_ARM_MS || delArm >= n || delArmRev != host.myDesignsRev)) delArm = -1;
     if (!headless) {
         if (pressed == (int)hits.size()) rrect(c, 24, 8, 96, 80, 21, t.pressed);
         ln(c, 66, 30, 54, 44, t.text, 3.5f); ln(c, 54, 44, 66, 58, t.text, 3.5f);
@@ -379,8 +380,8 @@ void Painter::myDesigns(Canvas& c, bool headless) {
                        (d.accent == prefs.accent && d.surface == prefs.surface && (d.accent != ACC_CUSTOM || d.custom == prefs.accentCustom)));
         rrect(c, 64, y, 808, y + 68, 16, t.bg);
         if (active) srrect(c, 64, y, 808, y + 68, 16, t.accent, 2.5f);
-        swatch(c, 78, y + 12, d.day, false);
-        swatch(c, 128, y + 12, d.night, true);
+        swatch(c, 78, y + 12, d.day, false, d.accent, d.surface, d.custom);      // v2.11: Farben des gespeicherten Designs
+        swatch(c, 128, y + 12, d.night, true, d.accent, d.surface, d.custom);
         text(c, cut(c, d.name, 300, F.bold, 24), 188, y + 31, F.bold, 24, t.text, AL_LEFT);
         text(c, cut(c, "Tag " + styleName(d.day) + " · Nacht " + styleName(d.night), 320, F.regular, 18), 188, y + 56, F.regular, 18, t.text2, AL_LEFT);
         // Anwenden
@@ -396,22 +397,20 @@ void Painter::myDesigns(Canvas& c, bool headless) {
         // Umbenennen (Java-Dialog mit Tastatur)
         rrect(c, 642, y + 12, 712, y + 56, 14, pressed == (int)hits.size() ? t.pressed : t.tile);
         text(c, "Name", 677, y + 41, F.regular, 20, t.text, AL_CENTER);
-        hit(642, y + 4, 712, y + 64, [this, i] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_RENAME * 1000 + i, ""); });
+        std::string rev = host.myDesignsRev;
+        hit(642, y + 4, 712, y + 64, [this, i, rev] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_RENAME * 1000 + i, rev); });
         // Loeschen in zwei Schritten (4 s)
         bool armed = delArm == i;
         rrect(c, 724, y + 12, 800, y + 56, 14, pressed == (int)hits.size() ? t.pressed : armed ? t.crit : t.tile);
         text(c, armed ? "Sicher?" : "Löschen", 762, y + 41, F.regular, armed ? 19.f : 18.f, armed ? t.bg : t.text, AL_CENTER);
-        hit(724, y + 4, 800, y + 64, [this, i, armed] {
-            if (armed) { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_DELETE * 1000 + i, ""); }
-            else { delArm = i; delArmT = uptime(); }
-        });
+        hit(724, y + 4, 800, y + 64, [this, i, rev] { deleteTap(i, rev); });
     }
     group(c, 848, 108, 1240, 620, "Vorlagen umbenennen");
     for (int i = 0; i < ST_COUNT; i++) {
         float y = 156 + i * 76.f;
         bool renamed = !host.styleNames[i].empty();
         rrect(c, 872, y, 1216, y + 68, 16, pressed == (int)hits.size() ? t.pressed : t.bg);
-        swatch(c, 884, y + 12, i, t.night);
+        swatch(c, 884, y + 12, i, t.night, prefs.accent, prefs.surface, prefs.accentCustom);
         text(c, cut(c, styleName(i), 220, F.bold, 24), 942, y + 31, F.bold, 24, t.text, AL_LEFT);
         text(c, renamed ? std::string("Original: ") + STYLE_NAMES[i] : "Tippen zum Umbenennen", 942, y + 56, F.regular, 18, t.text2, AL_LEFT);
         text(c, "›", 1200, y + 44, F.regular, 32, t.accent, AL_RIGHT);
@@ -422,6 +421,19 @@ void Painter::myDesigns(Canvas& c, bool headless) {
     text(c, full ? "Speicher voll · erst eines löschen" : "Aktuelles speichern", 336, 684, F.bold, 26, full ? t.text2 : t.bg, AL_CENTER);
     hit(40, 636, 632, 712, [this, full] { delArm = -1; if (!full && sink) sink(CMD_DESIGN, DESIGN_SAVE * 1000, ""); });
     button(c, 648, 636, 1240, 712, "Zurück zur Auswahl", 26, [this] { delArm = -1; mode = DESIGNS; });
+}
+
+/**
+ * v2.11 (Gegencheck 10): Loeschen in zwei Schritten. Der Zustand wird beim Loslassen geprueft und sofort verbraucht –
+ * nicht aus dem beim Zeichnen gemerkten "armed". Zwei Bestaetigungen vor dem naechsten Bild erzeugen so hoechstens
+ * einen Loeschbefehl; der Befehl traegt die Listenrevision, Java loescht nur bei unveraenderter Liste.
+ */
+void Painter::deleteTap(int row, const std::string& rev) {
+    int64_t now = uptime();
+    if (delArm == row && delArmRev == rev && rev == host.myDesignsRev && now - delArmT <= DEL_ARM_MS) {
+        delArm = -1; delArmRev.clear();
+        if (sink) sink(CMD_DESIGN, DESIGN_DELETE * 1000 + row, rev);
+    } else { delArm = row; delArmT = now; delArmRev = rev; }
 }
 
 void Painter::group(Canvas& c, float l, float tp, float r, float b, const std::string& title) {
@@ -512,13 +524,15 @@ bool Painter::garage(Canvas& c) {
     static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Startsequenz, Spitzenmarke, Impuls, Übergänge",
                                        "Zusätzlich Design-Funken an Band und Last"};
     int lv = clampI(prefs.flow, 0, 2);
-    segmented(c, 64, 160, 608, 224, LV, 3, lv, on, [this](int i) { edit("i:flow=" + std::to_string(i)); });
+    // v2.11 (Befund 08): beim Loslassen erneut pruefen (standEdit), nicht nur beim Zeichnen
+    segmented(c, 64, 160, 608, 224, LV, 3, lv, on, [this](int i) { standEdit("i:flow=" + std::to_string(i)); });
     text(c, LVD[lv], 64, 260, F.regular, 20, t.text2, AL_LEFT);
     toggle(c, 64, 284, 608, 348, "Bewegung reduzieren", prefs.flowCalm != 0, on,
-           [this] { edit(std::string("i:flow_calm=") + (prefs.flowCalm ? "0" : "1")); });
+           [this] { standEdit(std::string("i:flow_calm=") + (prefs.flowCalm ? "0" : "1")); });
     FlowCaps cp = flowCaps(prefs.flow, prefs.flowCalm != 0, flowGovernor().thermal, flowGovernor().perfCap);
     std::string eff = std::string("Wirksam: ") + LV[cp.level];
     if (flowGovernor().thermal >= 2) eff += " · Wärme: Effekte gedrosselt";
+    else if (flowGovernor().thermal < 0) eff += " · Wärme unbekannt: höchstens Dezent";   // v2.11
     else if (cp.level < lv) eff += " · Bildzeit: Effekte gedrosselt";
     else eff += " · höchstens 30 Effektbilder/s";
     text(c, eff, 64, 392, F.regular, 20, t.text2, AL_LEFT);
@@ -551,7 +565,7 @@ bool Painter::garage(Canvas& c) {
             rrect(c, x0, cy - 18, x1, cy + 18, 18, act ? (on ? t.accent : t.text2) : pr ? t.pressed : t.track);
             text(c, act ? "An" : "Aus", (x0 + x1) / 2, cy + 8, F.regular, 22, act ? t.bg : t.text, AL_CENTER);
             int bit = m.bit;
-            if (on) hit(x0 - 16, cy - 36, x1 + 16, cy + 36, [this, bit] { edit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });
+            if (on) hit(x0 - 16, cy - 36, x1 + 16, cy + 36, [this, bit] { standEdit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });
         }
     }
     if (on) text(c, "Gilt sofort · Designs und Funktionen bleiben alle frei verfügbar.", 40, 684, F.regular, 20, t.text2, AL_LEFT);

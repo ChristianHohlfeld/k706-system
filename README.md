@@ -1,8 +1,8 @@
 # K706 System
 
-Privates Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, CAN-Dashboard, Mikrofon-Tuning und Selbst-Update.
+Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, CAN-Dashboard, Mikrofon-Tuning und Selbst-Update.
 
-**Privat.** Keine Tokens, Schlüssel, Tailscale-IP-Adressen, APKs, Aufnahmen, Logs oder Fahrdaten (Fahrtenbuch, GPS-Spuren) committen.
+**Öffentlich sichtbar** (GitHub-Sichtbarkeit: public). Deshalb keine Tokens, Schlüssel, Tailscale-IP-Adressen, APKs, Aufnahmen, Logs oder Fahrdaten (Fahrtenbuch, GPS-Spuren, Tempolimit-Traces, echte Fahrtausschnitte in Doku) committen. Ab v2.11 prüft `ops/privacy-check.py` den versionierten Inhalt vor dem Push (`ops/git-hooks/pre-push`, einrichten mit `git config core.hooksPath ops/git-hooks`) und in CI; ausgegeben werden nur Regel und bereinigter Dateiname.
 
 ## Inhalt
 
@@ -15,7 +15,10 @@ Privates Repository für das einheitliche K706-Autoradio-System (Android 10): W�
 | `ops/osm-speed-index.py` | Baut auf mag den lokalen OSM-Tempolimit-Index (v2.5) |
 | `docs/v2.5-cockpit.md` | v2.5-OEM-Cockpit: Umsetzung, Drehmomentmodell, Messwerte |
 | `core/native/` | v2.6: nativer Kern `libk706.so` (C++/NDK: GL-Renderer, CAN, Tempowarnung, Drehmoment, FFT) und Host-Tests |
-| `ops/k706-fahrdaten.sh` | v2.8: privates Fahrtenbuch vom K706 holen (nur über Tailscale-ADB, Schlüssel bleibt auf dem Gerät, Ziel außerhalb des Repos) |
+| `ops/k706-fahrdaten.sh` | v2.8: privates Fahrtenbuch vom K706 holen (nur über Tailscale-ADB; der Zugangsschlüssel wird per Root-ADB gelesen und liegt nur kurz in einer curl-Konfigurationsdatei in einem privaten Temp-Ordner auf mag, ab v2.11 im Header statt in der URL; Ziel außerhalb des Repos) |
+| `ops/k706-state.sh` | v2.11: `/state` bzw. `/dash.png` lesen – `adb forward tcp:18706 tcp:8706`, Zugangsschlüssel im Header `X-K706-Key` (der HTTP-Dienst ist ab v2.11 standardmäßig geschlossen) |
+| `ops/privacy-check.py` | v2.11: Datenschutzprüfung des versionierten Inhalts (lokal vor dem Push und in CI) |
+| `docs/v2.11-gegencheck.md` | v2.11: Umsetzung des Astra-Gegenchecks 2.6.5–2.9.0 (Befunde 01–14) |
 | `docs/v2.6-ndk.md` | v2.6-NDK-Umbau: Aufteilung nativ/Java, Absturz-Rückfall, Schalter, Bauen und Testen; ab v2.7 „K706 Flow“ (Live-Effekte, Bewegungssprache, Meine Garage) |
 | `.github/workflows/build-check.yml` | CI-Prüfung (Syntax, Hygiene, Probebau) |
 | `.github/workflows/release.yml` | Baut und signiert die APK und veröffentlicht das Release `latest` – ab v2.6.1 erst, wenn `build-check` für genau diesen Commit grün ist; ab v2.6.2 zieht es auch den Git-Tag `latest` auf diesen Commit |
@@ -27,8 +30,8 @@ Der feste Signaturschlüssel liegt als GitHub-Actions-Secret `K706_KEYSTORE_BASE
 1. **Entwicklung:** Claude Opus 5.5 und ChatGPT Astra arbeiten auf Branches (`claude/...`, `astra/...`) und bringen Änderungen per Pull Request nach `main`. mag dient nur zum Programmieren.
 2. **Release:** Jeder Push auf `main` startet `build-check`; erst wenn er für genau diesen Commit grün ist (und der Commit noch die Spitze von `main` ist), startet `release`. GitHub Actions baut `core/` (ab v2.6 inkl. `libk706.so` für arm64-v8a und armeabi-v7a aus `core/native/src`), signiert mit dem festen Schlüssel und aktualisiert das Release `latest` mit `k706-core.apk`, `SHA256SUMS` und `release.json` (versionCode, versionName, Commit, SHA-256).
 3. **Pull durch das Radio:** Das K706 fragt selbst alle 2 Minuten `releases/latest` ab (in `local.k706.guard`, `SelfUpdate`, per `HttpsURLConnection`). Dafür liegt ein nur lesender GitHub-Token privat auf dem K706 in den App-Daten (`github.token`, chmod 600).
-4. **Prüfung:** SHA-256 gegen `SHA256SUMS`, Paketname, Signaturzertifikat gleich der installierten App, versionCode muss höher sein. Bei Telefonat wird gewartet. Ab v2.6.3 liest der Updater die Zertifikate der APK mit `GET_SIGNATURES | GET_SIGNING_CERTIFICATES` (Android 10 liefert mit `GET_SIGNING_CERTIFICATES` allein keine, bis 2.6.2 wurde deshalb jedes Update als „Signaturzertifikat weicht ab“ abgelehnt). Eine bereits geladene APK mit passender SHA-256 wird wiederverwendet, eine abgelehnte SHA-256 nicht erneut geladen (`files/update/rejected.sha256`).
-5. **Installation:** per lokalem Root (`pm install -r`). Schlägt sie fehl, bleibt die bisherige Version.
+4. **Prüfung:** SHA-256 gegen `SHA256SUMS`, ab v2.11 verbindlich auch gegen `release.json` (SHA-256 und versionCode; ein gemischter Stand wird nie installiert, sondern 2 min später erneut geprüft), Paketname, Signaturzertifikat gleich der installierten App, versionCode muss höher sein. Bei Telefonat wird gewartet. Ab v2.6.3 liest der Updater die Zertifikate der APK mit `GET_SIGNATURES | GET_SIGNING_CERTIFICATES` (Android 10 liefert mit `GET_SIGNING_CERTIFICATES` allein keine, bis 2.6.2 wurde deshalb jedes Update als „Signaturzertifikat weicht ab“ abgelehnt). Eine bereits geladene APK mit passender SHA-256 wird wiederverwendet, eine abgelehnte SHA-256 nicht erneut geladen (`files/update/rejected.sha256`).
+5. **Installation:** per lokalem Root (`pm install -r`), vollautomatisch und auch während der Fahrt (Entscheidung Chris, v2.11 bestätigt; keine Parkfreigabe). Ab v2.11 wird vorher das Fahrtenbuch geordnet abgeschlossen. Schlägt sie fehl, bleibt die bisherige Version; `files/update/status.txt` nennt danach eindeutig „installiert“ bzw. „nicht abgeschlossen“.
 6. **Update-Toast:** Nach dem Neustart zeigt das K706 den einheitlichen, dezenten Toast „K706 aktualisiert auf <Version>“ (Fläche #0B0D10, weißer Text, Akzent #4FC3F7, ca. 4 s).
 
 mag installiert nichts automatisch und hat keinen Update-Timer.

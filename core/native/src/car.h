@@ -37,6 +37,9 @@ struct CarData {
     int64_t lastDim = 0, last24 = 0;
     int64_t lastDoor24 = 0;      // v2.9 (Astra Tuerstatus): nur CAN-Box 0x24 traegt das Haubenbit 0x20, eigene Frist
     bool body1Ok = false;      // 41/01 mit 6 Datenbytes empfangen (body1Extra gueltig, auch wenn negativ)
+    // v2.11 (Befund 08): Empfangszeit der ersten Probe einer lueckenlosen Folge echter 41/02-Nullwerte (0 = keine).
+    // Echt = plausibel akzeptiert, kein Platzhalter (kombiOff), Abstand je Probe <= STAND_GAP_MS, gleiche Sitzung.
+    int64_t standSince = 0;
     int64_t lastCan = 0, lastGroup1 = 0, lastGroup2 = 0, lastGroup3 = 0, lastDoors = 0, canFrames = 0;
     int64_t lastSpeed16 = 0, lastSteer = 0, lastMcuVolt = 0, lastMcu = 0, glitchRejected = 0, fastResp = 0;
     int session = 0;
@@ -80,6 +83,11 @@ struct CarData {
 
 /** v2.8: Platzhalter der CAN-Box bei ausgeschaltetem Kombi (Temperatur-Rohwert -500 = -50,0 °C, Sensorbereich endet bei -40). */
 inline bool kombiPlaceholder(int16_t rawTemp) { return rawTemp == -500; }
+/** v2.11 (Befund 08): groesster Abstand zweier 41/02-Proben, der eine Stillstandsfolge nicht unterbricht. */
+static const int64_t STAND_GAP_MS = 1500;
+
+/** v2.11 (Befund 05): Beifahrer-Gurtwarnung nur bei Gurt offen (1) und Sitz nachweislich besetzt (1). Gleich Kombi.passengerWarn. */
+inline bool passengerWarn(int belt, int seat) { return belt == 1 && seat == 1; }
 
 /** Ergebnis-Bits von onMcu (die Java-Huelle spiegelt danach nur die betroffenen Werte). */
 enum { EV_MCU = 1, EV_CAN = 2, EV_G1 = 4, EV_G2 = 8, EV_G3 = 16, EV_DOORS = 32, EV_STEER = 64, EV_OTHER = 128, EV_GLITCH = 256 };

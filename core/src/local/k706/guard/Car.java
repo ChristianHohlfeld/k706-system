@@ -11,8 +11,9 @@ import java.util.Locale;
  * Wir registrieren uns selbst als IMcuListener und bekommen jeden MCU-Frame, darunter die
  * durchgereichten CAN-Box-Frames (MCU-Kommando 0x41, CAN-Box-Protokoll Kopf 0x2E, VW PQ35).
  *
- * Schreibrichtung: ausschliesslich Lese-Anfragen 0x90 an die CAN-Box ("schick mir Gruppe X").
- * Es gibt in dieser Klasse keinen Pfad, der Steuer- oder Einstellbefehle erzeugt.
+ * Schreibrichtung: ausschliesslich Lese-Anfragen 0x90 an die CAN-Box ("schick mir Gruppe X"), und nur ueber CanTx
+ * (Allowlist, passiver Modus k706_can_passive=1 = gar keine Sendung). Es gibt keinen Pfad, der Steuer-, Einstell-,
+ * Codier- oder Flash-Befehle erzeugt; TX_SEND_CAN wird nur in sendFrame() benutzt und nur von CanTx aufgerufen.
  */
 final class Car {
     static final String TAG = "K706Car";
@@ -94,6 +95,23 @@ final class Car {
 
     private static Handler h;
     private static IBinder mcu;
+    /** v2.11 (Befund 04): einzige Sende-Stelle; Zaehler/Modus fuer /state. */
+    private static final CanTx tx = new CanTx(Car::sendFrame);
+    static volatile String txMode = "abfrage";
+    static volatile long txSent, txBlocked;
+    private static long lastPassiveRead;
+    private static void txMirror() { txMode = tx.mode(); txSent = tx.sent; txBlocked = tx.blocked; }
+    /** settings global k706_can_passive (1 = keine Anfrage an die Box), alle 30 s gelesen. */
+    private static void readPassive(boolean force) {
+        long now = SystemClock.elapsedRealtime();
+        if (!force && now - lastPassiveRead < 30_000) return;
+        lastPassiveRead = now;
+        try {
+            String v = android.provider.Settings.Global.getString(app.getContentResolver(), "k706_can_passive");
+            tx.passive = v != null && "1".equals(v.trim());
+        } catch (RuntimeException ignored) {}
+        txMirror();
+    }
     private static Context app;
     private static int tick, secs;
     static volatile String status = "startet";
@@ -147,7 +165,9 @@ final class Car {
             mcu = b;
             status = "verbunden";
             Log.i(TAG, "mcu_service Listener registriert");
-            query(0x30, 0x00);           // CAN-Box-Version
+            readPassive(true);
+            tx.onConnect();              // CAN-Box-Version (im passiven Modus nichts)
+            txMirror();
         } catch (Throwable e) {
             status = "MCU: " + e;
             Log.w(TAG, "connect", e);
@@ -155,14 +175,10 @@ final class Car {
         }
     }
 
-    /** Lese-Anfrage an die CAN-Box: 2E 90 02 <gruppe> <sub> <cs>. Nur 0x90 – nichts anderes. */
-    private static void query(int group, int sub) {
+    /** Einziger TX_SEND_CAN-Aufruf; nur CanTx ruft ihn, und nur mit einem geprueften Allowlist-Frame. */
+    private static void sendFrame(byte[] f) {
         IBinder b = mcu;
-        if (b == null) return;
-        byte[] f = {0x2e, (byte) 0x90, 0x02, (byte) group, (byte) sub, 0};
-        int s = 0;
-        for (int i = 1; i < 5; i++) s += f[i] & 0xff;
-        f[5] = (byte) (s ^ 0xff);
+        if (b == null || !CanTx.isAllowedFrame(f)) return;
         Parcel d = Parcel.obtain(), r = Parcel.obtain();
         try {
             d.writeInterfaceToken(MCU_IFACE);
@@ -178,13 +194,12 @@ final class Car {
     private static final Runnable poll = new Runnable() {
         @Override public void run() {
             try {
-                if (!"false".equals(GuardService.prop("sys.qf.is.acc.on"))) {
-                    tick++;
-                    // 0x41/02 und 0x26 laufen seit v2.5.1 im schnellen, adaptiven Takt (fast)
-                    if (tick % 3 == 0) { query(0x41, 0x01); query(0x41, 0x03); }
-                    if (tick % 10 == 0) query(0x21, 0x00);  // Klima (antwortet nur mit Climatronic)
-                    if (canVersion.isEmpty() && tick % 15 == 0) query(0x30, 0x00);
-                }
+                readPassive(false);
+                boolean acc = !"false".equals(GuardService.prop("sys.qf.is.acc.on"));
+                if (acc) tick++;
+                // 0x41/02 und 0x26 laufen seit v2.5.1 im schnellen, adaptiven Takt (fast); Klima antwortet nur mit Climatronic
+                if (mcu != null) tx.onSlowTick(tick, acc, !canVersion.isEmpty());
+                txMirror();
                 gpsWatchdog();
                 if (++secs % 30 == 1) loadPassengerMap(app);        // v2.8: Beifahrer-Zuordnung (settings global k706_beifahrer)
                 Fahrdaten.tick();                                 // v2.8: privates Fahrtenbuch (1 Hz)
@@ -206,9 +221,7 @@ final class Car {
     private static final Runnable fast = new Runnable() {
         @Override public void run() {
             try {
-                if (!"false".equals(GuardService.prop("sys.qf.is.acc.on")) && mcu != null) {
-                    query(0x41, 0x02);
-                    query(0x26, 0x00);
+                if (mcu != null && tx.onFastTick(!"false".equals(GuardService.prop("sys.qf.is.acc.on")))) {
                     fastReq++;
                     adapt();
                 }
@@ -382,7 +395,9 @@ final class Car {
                     doors = (doors < 0 ? 0 : doors & 0x20) | (x & 0x1f);
                     handbrake = (x & 0x20) != 0; washer = (x & 0x40) != 0; belt = (x & 0x80) != 0;
                     lastGroup1 = lastDoors = SystemClock.elapsedRealtime();
+                    // v2.11 (Befund 05): kurzes Paket -> Zusatzbytes unbekannt (gleich car.cpp)
                     if (len >= 6) { body1Extra = (u(f, d + 2) << 24) | (u(f, d + 3) << 16) | (u(f, d + 4) << 8) | u(f, d + 5); body1Ok = true; }
+                    else { body1Extra = -1; body1Ok = false; }
                 } else if (sub == 2 && len >= 13) {
                     float nRpm = u(f, d + 1) * 256 + u(f, d + 2);
                     float nSpeed = (u(f, d + 3) * 256 + u(f, d + 4)) * 0.01f;
@@ -395,7 +410,7 @@ final class Car {
                     outTemp = kombiOff ? Float.NaN : rawT * 0.1f;
                     odo = ((long) u(f, d + 9) << 16) | (u(f, d + 10) << 8) | u(f, d + 11);
                     fuel = kombiOff ? -1 : u(f, d + 12);
-                    if (lastGroup2 == 0 || lastCan - lastGroup2 > 10_000) session++;   // Wiederanlauf
+                    if (lastGroup2 == 0 || lastCan - lastGroup2 > 10_000) { session++; body1Extra = -1; body1Ok = false; }   // Wiederanlauf
                     lastGroup2 = lastCan;
                     rpmLog.add(lastCan, rpm);
                     speedLog.add(lastCan, speed);
@@ -562,7 +577,19 @@ final class Car {
     static boolean g1() { return fresh(lastGroup1, STALE_3S); }
     static boolean g2() { return fresh(lastGroup2, STALE_1HZ); }
     static boolean g3() { return fresh(lastGroup3, STALE_3S); }
+    /** Rohwert: gemeinsame Tuermaske (Seitentueren/Klappe + Haube) mit EINER Frist. Fuer Anzeige/Logik doorKnownMask & Co. nutzen. */
     static boolean doorsFresh() { return doors >= 0 && fresh(lastDoors, STALE_3S); }
+    /**
+     * v2.11 (Gegencheck Befund 13): Gueltigkeit je Gruppe wie DoorSignal/Symbol – Seitentueren + Heckklappe (Bits 0..4) ueber den
+     * letzten 41/01- oder 0x24-Rahmen (doorSideAgeMs), die Haube (Bit 5) nur ueber 0x24 (doorHoodAgeMs); Frist je 10 s.
+     * known = frisch bekannte Bits, open = davon offen, unresolved = als offen gemeldet, aber veraltet ("unklar", nie "zu").
+     */
+    static DoorSignal doorSignal() { return DoorSignal.read(doors, lastDoors, lastDoor24, SystemClock.elapsedRealtime()); }
+    static int doorKnownMask() { return doorSignal().known; }
+    static int doorOpenMask() { return doorSignal().open; }
+    static int doorUnresolvedMask() { return doorSignal().unresolved; }
+    static long doorSideAgeMs() { return age(lastDoors); }
+    static long doorHoodAgeMs() { return age(lastDoor24); }
     /** v2.8: Platzhalter der CAN-Box bei ausgeschaltetem Kombi (Rohwert -500 = -50,0 °C; Sensorbereich endet bei -40 °C). */
     static boolean kombiPlaceholder(short rawTemp) { return Kombi.placeholder(rawTemp); }
     /** v2.8: frischer Dimmerwert 0x14 (0..255) oder -1. */

@@ -18,26 +18,26 @@ final class MyDesignsUi {
         try { return p.getInt(k, d); } catch (ClassCastException e) { return d; }
     }
 
-    /** Befehl des Renderers (CMD_DESIGN) bzw. der Canvas-Seite. */
-    static void command(android.content.Context ctx, android.content.SharedPreferences p, int arg) {
+    /**
+     * Befehl des Renderers (CMD_DESIGN). v2.11 (Gegencheck 10): rev = Listenrevision, die der Renderer beim Tippen sah
+     * (MyDesigns.rev); Loeschen und Umbenennen nur, wenn die Liste seitdem unveraendert ist – sonst ignoriert.
+     */
+    static void command(android.content.Context ctx, android.content.SharedPreferences p, int arg, String rev) {
         int op = arg / 1000, idx = arg % 1000;
         List<Entry> l = load(p);
         switch (op) {
-            case SAVE: {
+            case SAVE: {   // v2.11: erst nach "Speichern" im Namensdialog anlegen; "Abbrechen" legt nichts an
                 if (l.size() >= MAX) return;
-                Entry e = new Entry(nextName(l), DashView.Painter.slotId(p, CockpitStyle.DAY_KEY), DashView.Painter.slotId(p, CockpitStyle.NIGHT_KEY),
+                final Entry e = new Entry(nextName(l), DashView.Painter.slotId(p, CockpitStyle.DAY_KEY), DashView.Painter.slotId(p, CockpitStyle.NIGHT_KEY),
                         clampAccent(i(p, "accent", 0)), clampSurface(i(p, "surface", 0)), i(p, "accent_custom", DashView.Painter.DEFAULT_CUSTOM));
-                l.add(e);
-                p.edit().putString(KEY, encode(l)).apply();
-                final int at = l.size() - 1;
                 ask(ctx, "Design speichern", "Name für das aktuelle Tag/Nacht-Paar", e.name, null, n -> {
                     List<Entry> m = load(p);
-                    if (at < m.size()) { m.get(at).name = n; p.edit().putString(KEY, encode(m)).apply(); }
+                    if (addNamed(m, e, n)) p.edit().putString(KEY, encode(m)).apply();
                 });
                 break;
             }
             case RENAME: {
-                if (idx < 0 || idx >= l.size()) return;
+                if (idx < 0 || idx >= l.size() || rev == null || !rev.equals(MyDesigns.rev(l))) return;
                 final String old = l.get(idx).name;
                 ask(ctx, "Design umbenennen", null, old, null, n -> {
                     List<Entry> m = load(p);
@@ -45,10 +45,8 @@ final class MyDesignsUi {
                 });
                 break;
             }
-            case DELETE: {   // Bestaetigung zweistufig auf der Seite selbst
-                if (idx < 0 || idx >= l.size()) return;
-                l.remove(idx);
-                p.edit().putString(KEY, encode(l)).apply();
+            case DELETE: {   // Bestaetigung zweistufig auf der Seite selbst; doppelte/ueberholte Befehle ignorieren
+                if (MyDesigns.delete(l, idx, rev)) p.edit().putString(KEY, encode(l)).apply();
                 break;
             }
             case RENAME_PRESET: {

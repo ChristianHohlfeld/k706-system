@@ -45,6 +45,7 @@ struct HostInfo {
     std::string setTorque, setModel, setStand;          // Einstellungsseite
     std::string setDim;                                 // v2.8: Zustand Displayhelligkeit (Kombi-Dimmer)
     std::vector<MyDesign> myDesigns;                    // v2.9: eigene Designs (setLines 2)
+    std::string myDesignsRev;                           // v2.11: Listenrevision = empfangene Zeilen, mit '\n' verbunden (Java prueft beim Loeschen)
     std::string styleNames[5];                          // v2.9: umbenannte Vorlagen, leer = Originalname (setLines 3)
     std::shared_ptr<std::vector<AppEntry>> apps;        // nullptr = laedt
     uint64_t appsGen = 0;

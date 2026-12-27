@@ -179,15 +179,23 @@ void Renderer::setVisible(bool v) {
 }
 
 void Renderer::touch(int action, float x, float y) {
+    // v2.11 (Gegencheck 12): nur bei DOWN, UP und tatsaechlicher Zustandsaenderung (Schieber bewegt, Druck verlassen)
+    // ein Bild anfordern – ein ruhig gehaltener Finger (MOVE ohne Aenderung) zeichnet nicht mehr bei jedem Ereignis.
     post([action, x, y](Painter& p) {
         float lx = p.toLogicalX(x), ly = p.toLogicalY(y);
+        bool changed = true;
         switch (action) {
             case 0: p.down(lx, ly); break;                                              // DOWN
-            case 2: if (!p.drag(lx, ly) && p.pressed >= 0 && p.hitIndex(lx, ly) != p.pressed) p.release(false); break;   // MOVE
+            case 2:                                                                     // MOVE
+                if (p.drag(lx, ly)) break;
+                if (p.pressed >= 0 && p.hitIndex(lx, ly) != p.pressed) p.release(false);
+                else changed = false;
+                break;
             case 1: p.release(p.pressed >= 0 && p.hitIndex(lx, ly) == p.pressed); break;   // UP
             default: p.release(false);                                                  // CANCEL
         }
-    });
+        if (changed) Renderer::get().requestFrame();
+    }, false);
 }
 
 bool Renderer::back() {
@@ -373,11 +381,13 @@ void Renderer::frame() {
         if (e != GL_NO_ERROR) { fail(fmtStr("GL-Fehler 0x%x im ersten Bild", e)); return; }
     }
     if (stale()) return;                            // unmittelbar vor dem Swap: Surface noch gueltig?
+    int64_t s0 = nanoTime();
     if (eglSwapBuffers((EGLDisplay)dpy, (EGLSurface)surf)) {
         swapFails = 0;
         winFrames.fetch_add(1);
         presented = true;
         painter->frameCost(drawMs);
+        flowGovernor().swap((nanoTime() - s0) / 1e6f);   // v2.11: Bufferwechsel getrennt von der Zeichenzeit (nur Statistik)
     } else {
         EGLint e = eglGetError();
         KLOGW("eglSwapBuffers 0x%x", e);

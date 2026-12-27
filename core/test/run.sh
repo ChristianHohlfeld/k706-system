@@ -14,17 +14,44 @@ java -cp "$O" local.k706.guard.FramePacerTest
 # v2.8: Elektronik aus, Kombi-Dimmer, Beifahrer-Zuordnung, Fahrtenbuch-Zahlformat
 javac -encoding UTF-8 -d "$O" $S/Kombi.java KombiTest.java
 java -cp "$O" local.k706.guard.KombiTest
+# v2.11 (Gegencheck 07): Kombi-Dimmer – serialisierter Schreibweg, Sicherung, Ruecklesen, Licht-Bestaetigung
+javac -encoding UTF-8 -d "$O" $S/Kombi.java $S/DimControl.java BrightnessTest.java
+java -cp "$O" local.k706.guard.BrightnessTest
 # v2.9: Meine Designs (Kodierung, Namen) und eingebettete Maxim-Strecke (Pruefsumme, 960 x 540)
-javac -encoding UTF-8 -d "$O" $S/MyDesigns.java $S/MaximCircuit.java MyDesignsTest.java
+javac -encoding UTF-8 -d "$O" $S/MyDesigns.java $S/GarageBits.java $S/MaximCircuit.java MyDesignsTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
 javac -encoding UTF-8 -d "$O" $S/DoorSignal.java DoorSignalTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.DoorSignalTest
+# v2.11 (Gegencheck 04): CAN nur lesend – einzige Sende-Stelle CanTx (Allowlist, passiver Modus = null Sendungen)
+javac -encoding UTF-8 -d "$O" $S/CanTx.java CanTxTest.java
+java -cp "$O" local.k706.guard.CanTxTest
+[ "$(grep -c 'transact(TX_SEND_CAN' $S/Car.java)" = 1 ] && grep -q 'new CanTx(Car::sendFrame)' $S/Car.java \
+  && [ "$(grep -v '^ *\*\|^ */\*\*' $S/Car.java | grep -c 'sendFrame')" = 2 ] \
+  && ! grep -l 'TX_SEND_CAN\|transact(25' $S/*.java | grep -v '/Car.java$' | grep -q . || { echo 'CAN: TX_SEND_CAN ausserhalb der CanTx-Sende-Stelle'; exit 1; }
+echo "CAN: einzige Sende-Stelle Car.sendFrame <- CanTx (Allowlist)"
+# v2.11 (Gegencheck 05/09): Fahrtenbuch – kollisionsfreie IDs, Gzip-Members/Reparatur, Schreibfehler, Paar-Loeschung, km/-1 °C, Ereignisse
+javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/FahrdatenEvents.java $S/BuildInfo.java FahrdatenTest.java
+java -cp "$O" local.k706.guard.FahrdatenTest
+bash ../../ops/test/fahrdaten-export-test.sh
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)
 grep -q 'SIG_FLAGS = PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES' $S/SelfUpdate.java
 grep -q 'getPackageArchiveInfo(f.getPath(), SIG_FLAGS)' $S/SelfUpdate.java
 if grep -n 'getPackageArchiveInfo([^)]*, PackageManager.GET_SIGNING_CERTIFICATES)' $S/SelfUpdate.java; then echo 'SelfUpdate: Archiv ohne GET_SIGNATURES'; exit 1; fi
 echo "SelfUpdate: Archiv-Signaturflags ok"
+# v2.11: release.json verbindlich an APK/SHA256SUMS gebunden; Installation haengt NICHT vom Fahrzustand ab (Entscheidung Chris),
+# das Fahrtenbuch wird vor "pm install" geordnet abgeschlossen
+javac -encoding UTF-8 -d "$O" $S/UpdateMeta.java UpdateMetaTest.java
+java -cp "$O" local.k706.guard.UpdateMetaTest
+if grep -nE 'Car\.|LimitWarn|displaySpeed|gpsSpeed|Garage|parked|geparkt' $S/SelfUpdate.java; then echo 'SelfUpdate: Installation darf nicht vom Fahrzustand abhaengen'; exit 1; fi
+awk '/Fahrdaten.finishForUpdate/{f=NR} /pm install -r/{i=NR} END{exit !(f && i && f < i)}' $S/SelfUpdate.java || { echo 'SelfUpdate: Fahrtenbuch nicht vor pm install abgeschlossen'; exit 1; }
+echo "SelfUpdate: Metadaten verbindlich, Installation fahrzustandsunabhaengig, Fahrtenbuch vorher abgeschlossen"
+# v2.11 (Gegencheck 03): Firewall atomar, kein "ok" bei Teilfehler (iptables-Testdoppel); Root.HTTP_PORT = Http.PORT
+javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/Root.java FirewallPrint.java
+bash ./firewall-test.sh "$O"
+grep -q 'static final int PORT = 8706;' $S/Http.java && grep -q 'static final int HTTP_PORT = 8706;' $S/Root.java || { echo 'Root.HTTP_PORT != Http.PORT'; exit 1; }
+# v2.11 (Gegencheck 03): Zugriff von mag auf /state ueber adb forward 18706 mit Header-Schluessel (Testdoppel)
+bash ../../ops/test/k706-state-test.sh
 # v2.6.4: BuildInfo (Anzeige, /state, versionierte Native-Markierungen, Einrichtung pro Version) muss zum Manifest passen
 mv=$(grep -oE 'android:versionCode="[0-9]+" android:versionName="[^"]+"' ../AndroidManifest.xml)
 bv=$(grep -oE 'CODE = [0-9]+' $S/BuildInfo.java | grep -oE '[0-9]+'); bn=$(grep -oE 'VERSION = "[^"]+"' $S/BuildInfo.java | cut -d'"' -f2)

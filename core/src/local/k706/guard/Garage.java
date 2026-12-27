@@ -14,10 +14,16 @@ final class Garage {
 
     static void unlock(Context c, int bit) {
         if (c == null) return;
-        SharedPreferences p = Prefs.get(c);              // Lesen aus dem Speicherabbild; bei jedem Aufruf, damit ein
-        synchronized (Garage.class) {                    // gleichzeitiges Schreiben des Renderers das Bit nicht verliert
-            int have = p.getInt("garage", 0);
-            if ((have & bit) == 0) p.edit().putInt("garage", have | bit).apply();
-        }
+        SharedPreferences p = Prefs.get(c);              // Lesen aus dem Speicherabbild; bei jedem Aufruf
+        // v2.11: gemeinsame Sperre und bitweises ODER mit dem Rueckweg des Renderers (GlDashView.applyPrefs)
+        GarageBits.merge(store(p), GarageBits.KEY, bit);
+    }
+
+    /** v2.11: SharedPreferences als GarageBits.Store (apply: das Speicherabbild ist sofort aktuell, unter der Sperre konsistent). */
+    static GarageBits.Store store(final SharedPreferences p) {
+        return new GarageBits.Store() {
+            @Override public int get(String key) { try { return p.getInt(key, 0); } catch (ClassCastException e) { return 0; } }
+            @Override public void put(String key, int value) { p.edit().putInt(key, value).apply(); }
+        };
     }
 }

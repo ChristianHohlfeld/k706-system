@@ -63,10 +63,14 @@ struct FlowCaps {
     bool fade = false, slide = false, ripple = false, sweep = false, trail = false, impulse = false, edge = false, particles = false;
     bool any() const { return fade || ripple || sweep || trail || impulse || edge || particles; }
 };
+/** v2.11: Thermikstatus unbekannt (Abfrage fehlgeschlagen oder API fehlt). */
+static const int THERMAL_UNKNOWN = -1;
 FlowCaps flowCaps(int userLevel, bool calm, int thermal, int perfCap);
 
 /**
- * Waechter fuer Waerme und Bildzeit (Render-Thread). thermal = PowerManager.THERMAL_STATUS_* (0 = keine Angabe).
+ * Waechter fuer Waerme und Bildzeit (Render-Thread). thermal = PowerManager.THERMAL_STATUS_* (0 = NONE, keine Drosselung);
+ * v2.11 (Gegencheck 12): THERMAL_UNKNOWN (-1) = Abfrage fehlgeschlagen/nicht verfuegbar -> nicht wie 0 behandeln, sondern
+ * konservativ hoechstens "Dezent" (ohne Partikel). Swap-Dauer (eglSwapBuffers) wird getrennt von der Zeichenzeit erfasst.
  * Bildzeit: nur Bilder mit Effekten zaehlen; >= 30 % von 90 Bildern ueber 12 ms -> eine Stufe tiefer. Wieder eine
  * Stufe hoeher erst nach 60 s ohne Absenkung (auch ohne Effektbilder, sonst bliebe "Aus" dauerhaft).
  */
@@ -75,6 +79,9 @@ struct FlowGovernor {
     int thermal = 0, perfCap = FLOW_VIVID, slow = 0, total = 0, drops = 0;
     int64_t lastDrop = 0;
     void frame(float workMs, bool effects, int effectiveLevel, int64_t now);
+    /** v2.11: Dauer des Bufferwechsels (nur Statistik): gleitender Mittelwert und Maximum seit Start. */
+    float swapAvgMs = 0, swapMaxMs = 0; uint64_t swaps = 0;
+    void swap(float ms) { swaps++; swapAvgMs = swaps == 1 ? ms : swapAvgMs + (ms - swapAvgMs) * 0.05f; if (ms > swapMaxMs) swapMaxMs = ms; }
 };
 /** Waechter des Render-Threads (nur dort benutzen). */
 FlowGovernor& flowGovernor();

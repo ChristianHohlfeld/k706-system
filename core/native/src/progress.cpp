@@ -24,10 +24,15 @@ int progressCount(uint32_t have) { int n = 0; for (int i = 0; i < MS_COUNT; i++)
 
 int progressCosmetics(uint32_t have, uint32_t seen, uint32_t off) { return (int)(have & seen & ~off & MS_ALL); }
 
-bool StandstillGate::update(bool canFresh, float canKmh, int64_t now) {
-    if (!canFresh || !(canKmh >= 0) || canKmh >= 0.5f) { since = 0; return false; }
-    if (since == 0) since = now;
-    return now - since >= HOLD_MS;
+bool StandstillGate::update(int64_t standSince, int64_t lastSample, bool kombiOff, int sess, int64_t now, int64_t gapMs) {
+    bool sessionChanged = session != -1 && sess != session;
+    session = sess;
+    if (standSince <= 0 || lastSample <= 0 || kombiOff || sessionChanged || lastSample < standSince || now - lastSample > gapMs || now < lastSample) {
+        since = 0;
+        return false;
+    }
+    since = standSince;
+    return lastSample - standSince >= HOLD_MS;
 }
 
 }  // namespace k706

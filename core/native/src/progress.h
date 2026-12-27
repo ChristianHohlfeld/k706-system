@@ -36,13 +36,18 @@ struct MilestoneInfo { int bit; const char* title; const char* how; const char* 
 extern const MilestoneInfo MILESTONES[MS_COUNT];
 
 /**
- * Garage interaktiv nur im bestaetigten Stand: frische CAN-Geschwindigkeit 0 seit mindestens 3 s. Fehlende oder
- * veraltete CAN-Daten geben nichts frei; GPS entscheidet nie. Zustand: Beginn des Stillstands (0 = keiner).
+ * Garage interaktiv nur im bestaetigten Stand: CAN-Geschwindigkeit 0 seit mindestens 3 s. GPS entscheidet nie.
+ * v2.11 (Befund 08): gemessen an Empfangszeiten (CarData::standSince = erste Probe einer lueckenlosen Folge echter
+ * Nullwerte, lastSample = juengste 41/02-Probe), nicht an der Zeichenzeit. Gesperrt bei Elektronik aus (Platzhalter),
+ * fehlender Probe (aelter als gapMs), Sitzungswechsel, nach dem Verbergen (reset) und bei Bewegung. Kein Freigabe-
+ * signal fuer irgendetwas ausser der Garagen-Bedienung (keine Installations- oder Sicherheitsfreigabe).
  */
 struct StandstillGate {
     static const int64_t HOLD_MS = 3000;
-    int64_t since = 0;
-    bool update(bool canFresh, float canKmh, int64_t now);
+    int64_t since = 0;           // gesehener Beginn der Folge (0 = keiner)
+    int session = -1;
+    bool update(int64_t standSince, int64_t lastSample, bool kombiOff, int sess, int64_t now, int64_t gapMs);
+    void reset() { since = 0; session = -1; }
 };
 
 }  // namespace k706

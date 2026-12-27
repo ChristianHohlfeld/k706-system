@@ -9,6 +9,7 @@
 #include <vector>
 #include "car.h"
 #include "crash.h"
+#include "dedup.h"
 #include "fft.h"
 #include "k706.h"
 #include "limit.h"
@@ -107,6 +108,7 @@ FN(void, crashTest)(JNIEnv*, jclass, jint domain) {
 
 // ------------------------------------------------------------------ Fahrzeugdaten
 static const int UI_EV = EV_MCU | EV_G1 | EV_G2 | EV_G3 | EV_DOORS;
+static FrameDedup mcuDedup;
 
 FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
     DomainScope ds(DOM_DATA);
@@ -115,8 +117,11 @@ FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
     if (n <= 0 || n > 4096) return 0;
     uint8_t buf[4096];
     e->GetByteArrayRegion(b, 0, n, (jbyte*)buf);
-    int ev = car().onMcu(buf, n, elapsed());
-    if (ev & UI_EV) Renderer::get().dataChanged();
+    int64_t now = elapsed();
+    int ev = car().onMcu(buf, n, now);
+    // v2.11 (Gegencheck 12): byte-identische Wiederholungen ohne Fahrdaten-/Tuergruppe wecken den Renderer nicht (dedup.h)
+    bool rep = mcuDedup.repeat(buf, n, now);
+    if ((ev & UI_EV) && (!rep || (ev & (EV_G1 | EV_G2 | EV_G3 | EV_DOORS)))) Renderer::get().dataChanged();
     return ev;
 }
 
@@ -306,6 +311,8 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
         if (kind == 0) p.host.diag = l;
         else if (kind == 2) {          // v2.9 Meine Designs: "Name\x1fTag\x1fNacht\x1fAkzent\x1fFlaeche\x1fEigene Farbe"
             p.host.myDesigns.clear();
+            p.host.myDesignsRev.clear();          // v2.11: Revision = Zeilen unveraendert (modifiziertes UTF-8 geht 1:1 zurueck)
+            for (size_t i = 0; i < l.size(); i++) { if (i) p.host.myDesignsRev += '\n'; p.host.myDesignsRev += l[i]; }
             for (const std::string& r : l) {
                 std::vector<std::string> f; size_t a = 0;
                 for (;;) { size_t b = r.find('\x1f', a); f.push_back(r.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }

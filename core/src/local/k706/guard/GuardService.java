@@ -36,6 +36,8 @@ public class GuardService extends Service {
     private boolean tsUiShown;
     private static volatile String state = "";
     static volatile String rootStatus = "noch nicht";
+    /** v2.11: Zustand der Admin-Freigabeliste fuer Root-ADB (k706_adb_peer), fuer /state. */
+    static volatile String adminList = "";
     /** Zeitpunkt (ms seit Boot), zu dem die Firewall nach dem Start erstmals stand. */
     static volatile long fwSecuredAt;
     static String fwAt() { return fwSecuredAt == 0 ? "noch nicht" : (fwSecuredAt / 1000) + " s nach Boot"; }
@@ -120,6 +122,7 @@ public class GuardService extends Service {
             final android.content.SharedPreferences p = Prefs.get(this);
             final boolean provision = p.getInt("provisioned", 0) != BuildInfo.CODE;
             final String admins = Settings.Global.getString(getContentResolver(), "k706_adb_peer");
+            adminList = Root.adminList(admins);
             new Thread(() -> {
                 String r = Root.baseline(admins, provision);
                 if ("ok".equals(r)) {

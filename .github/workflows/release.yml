@@ -104,7 +104,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${SHA}, build-check gruen. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst."
+          # v2.11 (Gegencheck 11): unmittelbar vor dem Upload erneut pruefen, ob der Commit noch die Spitze von main ist –
+          # sonst nichts veraendern (der neuere Lauf veroeffentlicht). Das K706 installiert nur, wenn release.json,
+          # SHA256SUMS und APK zusammenpassen (UpdateMeta); ein Zwischenstand waehrend des Uploads wird dort nie installiert.
+          TIP=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$TIP" != "$SHA" ]; then echo "::notice::$SHA ist nicht mehr die Spitze von main ($TIP) – kein Upload"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
+          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${SHA}, build-check gruen. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst (auch waehrend der Fahrt). Canvas-Rueckfall: Flow, Garage und Meine Designs sind dort nur eingeschraenkt bedienbar."
           if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit latest --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${SHA::8})" --notes "$NOTES" --target "$SHA" --latest
@@ -112,7 +117,26 @@ jobs:
             gh release create latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${SHA::8})" --notes "$NOTES" --target "$SHA" --latest
           fi
           gh release view latest --repo "$GITHUB_REPOSITORY"
+      - name: Veroeffentlichte Assets pruefen (APK = SHA256SUMS = release.json)
+        if: env.SKIP != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/check"; mkdir -p "$D"
+          gh release download latest --repo "$GITHUB_REPOSITORY" --dir "$D" --pattern k706-core.apk --pattern SHA256SUMS --pattern release.json --clobber
+          A=$(sha256sum "$D/k706-core.apk" | cut -d' ' -f1)
+          S=$(awk '$2 ~ /k706-core.apk$/ {print $1}' "$D/SHA256SUMS")
+          python3 -I - "$D/release.json" "$A" "$S" "$VC" "$SHA" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1])); a, s, vc, sha = sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+          ok = m.get("sha256") == a == s and m.get("versionCode") == vc and m.get("commit") == sha
+          print("release.json", m, "apk", a, "sums", s)
+          sys.exit(0 if ok else 1)
+          PY
+          echo "Assets stimmig: versionCode $VC, SHA-256 $A, Commit $SHA"
       - name: Git-Tag "latest" auf den veroeffentlichten Commit ziehen
+        if: env.SKIP != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

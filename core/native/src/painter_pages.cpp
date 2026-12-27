@@ -11,6 +11,7 @@ static const char* const TILE_LABEL[4] = {"Browser", "Grokbot", "YouTube", "Apps
 static const char* const THEME_NAMES[3] = {"Auto", "Hell", "Dunkel"};
 static const float SL_X0 = 800, SL_X1 = 1212, SL_Y0 = 428, SL_DY = 62;
 static int clampI(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static uint32_t withAlphaF(uint32_t c, float a) { return (c & 0x00FFFFFF) | ((uint32_t)clampI((int)(a * 255 + 0.5f), 0, 255) << 24); }
 static size_t u8len(const char* s) { size_t n = 0; for (; *s; s++) if ((*s & 0xC0) != 0x80) n++; return n; }
 
 // ------------------------------------------------------------------ App-Raster (5 x 3)
@@ -116,8 +117,12 @@ void Painter::settings(Canvas& c) {
     line(c, 672, 512, "Stand", host.setStand);
     text(c, "openstreetmap.org/copyright · Lizenz ODbL 1.0", 672, 560, F.regular, 20, t.text2, AL_LEFT);
     text(c, "Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 594, F.regular, 20, t.text2, AL_LEFT);
-    button(c, 648, 636, 1236, 712, "Diagnose", 26, [this] { mode = DIAG; });
-    button(c, 40, 636, 632, 712, "Android-Einstellungen", 26, [this] { mode = HOME; if (sink) sink(CMD_ANDROID_SETTINGS, 0, ""); });
+    button(c, 856, 636, 1236, 712, "Diagnose", 26, [this] { mode = DIAG; });
+    button(c, 40, 636, 440, 712, "Android-Einstellungen", 24, [this] { mode = HOME; if (sink) sink(CMD_ANDROID_SETTINGS, 0, ""); });
+    // v2.7: Meine Garage (Flow-Stufe, Abzeichen); Markierung bei ungesehenen Freischaltungen
+    button(c, 456, 636, 840, 712, "Meine Garage · " + std::to_string(progressCount((uint32_t)prefs.garage)) + "/" + std::to_string(MS_COUNT), 26,
+           [this] { mode = GARAGE; });
+    if (progressUnseen((uint32_t)prefs.garage, (uint32_t)prefs.garageSeen)) unseenDot(c, 826, 650);
 }
 
 // ------------------------------------------------------------------ Farbwaehler
@@ -279,6 +284,7 @@ void Painter::designs(Canvas& c, bool headless) {
     text(c, "Übernehmen", 944, 684, F.bold, 26, t.bg, AL_CENTER);
     hit(648, 636, 1240, 712, [this] {
         edit("i:cockpit_day=" + std::to_string(draftDay) + ";i:cockpit_night=" + std::to_string(draftNight));
+        fxDesignsApplied = true;            // v2.7 Meilenstein "Tag & Nacht"
         mode = THEME;
     });
 }
@@ -331,6 +337,119 @@ void Painter::button(Canvas& c, float l, float tp, float r, float b, const std::
     rrect(c, l, tp, r, b, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
     text(c, label, (l + r) / 2, (tp + b) / 2 + 9, F.regular, size, t.text, AL_CENTER);
     hit(l, tp, r, b, std::move(a));
+}
+
+// ------------------------------------------------------------------ v2.7 Meine Garage
+void Painter::unseenDot(Canvas& c, float x, float y) {
+    circle(c, x, y, 8, t.bg);
+    circle(c, x, y, 5.5f, t.accent);
+}
+
+void Painter::segmented(Canvas& c, float l, float tp, float r, float b, const char* const* labels, int n, int sel, bool on,
+                        std::function<void(int)> a) {
+    float gap = 16, w = (r - l - gap * (n - 1)) / n;
+    for (int i = 0; i < n; i++) {
+        float x = l + i * (w + gap);
+        bool s = i == sel;
+        bool pr = on && pressed == (int)hits.size();
+        rrect(c, x, tp, x + w, b, 18, s ? (on ? t.accent : t.track) : pr ? t.pressed : t.bg);
+        text(c, labels[i], x + w / 2, (tp + b) / 2 + 10, F.regular, 26, s ? t.bg : on ? t.text : t.text2, AL_CENTER);
+        if (on) hit(x, tp, x + w, b, [a, i] { a(i); });
+    }
+}
+
+void Painter::toggle(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool v, bool on, std::function<void()> a) {
+    rrect(c, l, tp, r, b, 18, on && pressed == (int)hits.size() ? t.pressed : t.bg);
+    text(c, label, l + 24, (tp + b) / 2 + 9, F.regular, 24, on ? t.text : t.text2, AL_LEFT);
+    float cy = (tp + b) / 2, x1 = r - 20, x0 = x1 - 72;
+    rrect(c, x0, cy - 18, x1, cy + 18, 18, v ? (on ? t.accent : t.text2) : t.track);
+    circle(c, v ? x1 - 18 : x0 + 18, cy, 13, v ? t.bg : t.text2);
+    if (on) hit(l, tp, r, b, std::move(a));
+}
+
+void Painter::badge(Canvas& c, float cx, float cy, float r, int i, bool have, float reveal) {
+    float s = reveal > 0 && reveal < 1 ? 1.f + 0.14f * (float)std::sin(M_PI * reveal) : 1.f;
+    if (reveal > 0 && reveal < 1) {
+        float rr = r * (1.f + 0.9f * reveal);
+        ring(c, cx, cy, rr, withAlphaF(t.accent, 0.6f * (1 - reveal)), 3);
+    }
+    c.save();
+    c.scale(s, s, cx, cy);
+    if (have) { circle(c, cx, cy, r, t.accent); ring(c, cx, cy, r - 5, withAlphaF(t.bg, 0.45f), 2); }
+    else { circle(c, cx, cy, r, t.bg); ring(c, cx, cy, r - 1, t.track, 2); }
+    uint32_t gc = have ? t.bg : t.text2;
+    switch (i) {
+        case 0: for (int k = 0; k < 3; k++) rrect(c, cx - 17 + k * 12, cy - 5, cx - 8 + k * 12, cy + 7, 2, gc); break;
+        case 1: modeIcon(c, cx, cy, gc); break;
+        case 2: for (int k = 0; k < 3; k++) { float a = (float)(M_PI / 2 + k * 2 * M_PI / 3); circle(c, cx + 9 * (float)std::cos(a), cy - 9 * (float)std::sin(a), 6, gc); } break;
+        default: torqueIcon(c, cx, cy, gc);
+    }
+    c.restore();
+    if (!have) lock(c, cx + r * 0.7f, cy + r * 0.6f, t.text2);
+}
+
+bool Painter::garage(Canvas& c) {
+    subHeader(c, "Meine Garage", [this] { mode = SETTINGS; });
+    uint32_t have = (uint32_t)prefs.garage;
+    int n = progressCount(have);
+    // Fortschritt links neben dem Titel (rechts liegen Uhr-/Statussymbole der Kopfzeile)
+    text(c, std::to_string(n) + " von " + std::to_string(MS_COUNT) + " eingerichtet" + (n == MS_COUNT ? " · komplett" : ""), 340, 44, F.regular, 21,
+         n == MS_COUNT ? t.accent : t.text2, AL_LEFT);
+    rrect(c, 340, 56, 600, 63, 3.5f, t.track);
+    if (n > 0) rrect(c, 340, 56, 340 + 260.f * n / MS_COUNT, 63, 3.5f, t.accent);
+    bool on = standOk;
+    // ---- Flow
+    group(c, 40, 108, 632, 452, "Flow · Bewegung im Cockpit");
+    static const char* const LV[3] = {"Aus", "Dezent", "Lebendig"};
+    static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Spur, Impuls, Lichtkante, weiche Übergänge",
+                                       "Zusätzlich Lichtsegmente an Band und Last"};
+    int lv = clampI(prefs.flow, 0, 2);
+    segmented(c, 64, 160, 608, 224, LV, 3, lv, on, [this](int i) { edit("i:flow=" + std::to_string(i)); });
+    text(c, LVD[lv], 64, 260, F.regular, 20, t.text2, AL_LEFT);
+    toggle(c, 64, 284, 608, 348, "Bewegung reduzieren", prefs.flowCalm != 0, on,
+           [this] { edit(std::string("i:flow_calm=") + (prefs.flowCalm ? "0" : "1")); });
+    FlowCaps cp = flowCaps(prefs.flow, prefs.flowCalm != 0, flowGovernor().thermal, flowGovernor().perfCap);
+    std::string eff = std::string("Wirksam: ") + LV[cp.level];
+    if (flowGovernor().thermal >= 2) eff += " · Wärme: Effekte gedrosselt";
+    else if (cp.level < lv) eff += " · Bildzeit: Effekte gedrosselt";
+    else eff += " · höchstens 30 Effektbilder/s";
+    text(c, eff, 64, 392, F.regular, 20, t.text2, AL_LEFT);
+    text(c, "Tempo-Farben (Limit) bleiben unverändert.", 64, 424, F.regular, 20, t.text2, AL_LEFT);
+    group(c, 40, 468, 632, 620, "Fortschritt");
+    text(c, "Zählt nur Einrichten und Entdecken, je einmal.", 64, 544, F.regular, 20, t.text, AL_LEFT);
+    text(c, "Keine Punkte für Tempo, Drehmoment oder Strecke.", 64, 576, F.regular, 20, t.text2, AL_LEFT);
+    // ---- Abzeichen
+    group(c, 648, 108, 1240, 620, "Abzeichen · Freischaltungen");
+    bool anim = false;
+    float ru = garageOpen ? (nowU - garageOpen - 120) / 900.f : 1.f;
+    bool animated = fx.caps.ripple;            // Bewegung reduzieren / Aus: ohne Aufploppen
+    for (int i = 0; i < MS_COUNT; i++) {
+        const MilestoneInfo& m = MILESTONES[i];
+        float y = 160 + i * 112.f;
+        bool h = (have & m.bit) != 0;
+        float rv = animated && (garageReveal & m.bit) ? clampv(ru, 0.f, 1.f) : 1.f;
+        if (rv < 1) anim = true;
+        badge(c, 712, y + 46, 34, i, h, rv);
+        text(c, m.title, 768, y + 34, F.bold, 24, h ? t.text : t.text2, AL_LEFT);
+        text(c, m.how, 768, y + 62, F.regular, 19, t.text2, AL_LEFT);
+        text(c, m.reward, 768, y + 88, F.regular, 19, h ? t.accent : t.text2, AL_LEFT);
+        if (h) {
+            bool act = (prefs.flowCosOff & m.bit) == 0;
+            float x0 = 1124, x1 = 1216, cy = y + 46;
+            bool pr = on && pressed == (int)hits.size();
+            rrect(c, x0, cy - 20, x1, cy + 20, 20, act ? (on ? t.accent : t.text2) : pr ? t.pressed : t.track);
+            text(c, act ? "An" : "Aus", (x0 + x1) / 2, cy + 8, F.regular, 22, act ? t.bg : t.text, AL_CENTER);
+            int bit = m.bit;
+            if (on) hit(x0 - 16, cy - 36, x1 + 16, cy + 36, [this, bit] { edit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });
+        }
+    }
+    if (on) text(c, "Gilt sofort · Designs und Funktionen bleiben alle frei verfügbar.", 40, 684, F.regular, 20, t.text2, AL_LEFT);
+    else {
+        lock(c, 56, 674, t.hint);
+        text(c, "Auswahl im Stand: CAN meldet 0 km/h seit 3 s.", 80, 684, F.regular, 22, t.hint, AL_LEFT);
+    }
+    button(c, 856, 636, 1236, 712, "Fertig", 26, [this] { mode = SETTINGS; });
+    return anim;
 }
 
 // ------------------------------------------------------------------ Diagnose (Zeilen baut die Java-Huelle)

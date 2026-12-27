@@ -2,6 +2,7 @@
 #include "live.h"
 #include "torque.h"
 #include "limit.h"
+#include "flow.h"
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -42,6 +43,7 @@ void CarC::reset() {
     std::lock_guard<std::mutex> g(mu);
     d = CarData(); rpmLog = Samples(); speedLog = Samples();
     accT = 0; accRpm = accSpeed = pendRpm = pendSpeed = -1;
+    flowAccel().reset();
 }
 
 int CarC::rpmHistory(int64_t after, int64_t* t, float* v, int max, uint64_t* version) {
@@ -66,7 +68,7 @@ bool CarC::plausible(int64_t t, float r, float v) {
 int CarC::onMcu(const uint8_t* b, int len, int64_t now) {
     if (len < 2) return 0;
     int ev = EV_MCU;
-    float g2rpm = -1, g2speed = -1, g2temp = NAN, g2fuel = -1; int64_t g2t = 0; bool g2 = false;
+    float g2rpm = -1, g2speed = -1, g2temp = NAN, g2fuel = -1; int64_t g2t = 0; bool g2 = false; int g2sess = 0;
     {
         std::lock_guard<std::mutex> g(mu);
         int cmd = b[0];
@@ -80,11 +82,12 @@ int CarC::onMcu(const uint8_t* b, int len, int64_t now) {
             case 0x28: d.mcuReverse = b[1]; break;
             default: break;
         }
-        if (ev & EV_G2) { g2 = true; g2t = d.lastCan; g2rpm = d.rpm; g2speed = d.speed; g2temp = d.outTemp; g2fuel = d.fuel; }
+        if (ev & EV_G2) { g2 = true; g2t = d.lastCan; g2rpm = d.rpm; g2speed = d.speed; g2temp = d.outTemp; g2fuel = d.fuel; g2sess = d.session; }
     }
     if (g2) {   // ausserhalb des Car-Locks: Interpolation, Tempowarnung (Messung), Drehmoment
         live().rpm.sample(g2t, g2rpm, now);
         live().speed.sample(g2t, g2speed, now);
+        flowAccel().sample(g2t, g2speed, g2sess);     // v2.7: Beschleunigung nur aus CAN-Proben
         limitWarn().onCan(g2t, g2speed);
         torque().onCan(g2t, g2rpm, g2speed, g2temp, g2fuel, now);
     }

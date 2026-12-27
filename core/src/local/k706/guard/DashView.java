@@ -200,7 +200,7 @@ public class DashView extends View implements DashSurface {
     // ==========================================================================================
     /** Zeichnet den Zustand; auch offscreen nutzbar (Http /dash.png). */
     static final class Painter {
-        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6;
+        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7;   // GARAGE: nur nativ (v2.7)
 
         /** Zentrale, unveraenderliche Palette je Modus (ASTRA v2.5, opak, Alpha FF). */
         static final class Pal {

@@ -12,6 +12,8 @@
 #include "limit.h"
 #include "live.h"
 #include "pal.h"
+#include "flow.h"
+#include "progress.h"
 #include "ui.h"
 
 namespace k706 {
@@ -23,7 +25,7 @@ int hyst(int shown, float v, float step, float band);
 
 class Painter {
   public:
-    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6 };
+    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7 };
     static constexpr int NONE = (int)0x80000000;
     Painter(Gfx& g, Fonts& f);
     ~Painter();
@@ -40,6 +42,7 @@ class Painter {
     bool interactive = false;
     bool hasForced = false; Pal forcedPal{};    // Offscreen-Vorschau theme=day|night
     int previewLimit = 0;                      // Offscreen-Vorschau limit=NN
+    int previewFlow = 0;                       // v2.7 Vorschau der Live-Effekte: 1 = Beschleunigen, 2 = Verzoegern
 
     int mode = HOME, page = 0, pickSlot = 0, pressed = -1;
     float k = 1, ox = 0, oy = 0, ly0 = 0;
@@ -51,6 +54,12 @@ class Painter {
     void release(bool fire);
     void clearFade() { fadeTile = -1; }
     void goHome() { mode = HOME; pressed = -1; clearFade(); }
+    /** v2.7: Bildzeit (ms, Zeichnen ohne Swap) an den Flow-Waechter. */
+    void frameCost(float ms);
+    /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
+    void hidden() { fx.hidden(); fxMode = -1; }
+    Flow fx;
+    bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
     void openDesigns();
     int style = ST_CUSTOM;
@@ -128,6 +137,20 @@ class Painter {
     void designRow(Canvas& c, float y, bool night);
     void miniature(Canvas& c, float px, float py, const Pal& e);
     void diag(Canvas& c);
+    bool garage(Canvas& c);
+    void badge(Canvas& c, float cx, float cy, float r, int i, bool have, float reveal);
+    void segmented(Canvas& c, float l, float tp, float r, float b, const char* const* labels, int n, int sel, bool on, std::function<void(int)> a);
+    void toggle(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool v, bool on, std::function<void()> a);
+    void unseenDot(Canvas& c, float x, float y);
+    // ---- v2.7 Flow
+    void flowFrame(bool animate);
+    bool flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u);
+    float fxU = -1;
+    void progressStep();
+    int fxMode = -1;
+    bool fxDesignsApplied = false, standOk = false;
+    StandstillGate stand;
+    int64_t garageOpen = 0; uint32_t garageReveal = 0;
     void group(Canvas& c, float l, float tp, float r, float b, const std::string& title);
     void line(Canvas& c, float x, float y, const std::string& k, const std::string& v);
     void button(Canvas& c, float l, float tp, float r, float b, const std::string& label, float size, std::function<void()> a);

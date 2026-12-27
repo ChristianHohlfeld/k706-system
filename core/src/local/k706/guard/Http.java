@@ -60,6 +60,7 @@ final class Http {
             else if (path.contains("mode=settings")) { mode = DashView.Painter.SETTINGS; Native.setLines(1, DashView.Painter.settingsLines()); }
             else if (path.contains("mode=designs")) mode = DashView.Painter.DESIGNS;
             else if (path.contains("mode=theme")) mode = DashView.Painter.THEME;
+            else if (path.contains("mode=garage")) mode = DashView.Painter.GARAGE;
             else if (path.contains("mode=diag")) {
                 mode = DashView.Painter.DIAG;
                 Native.setLines(0, DashView.Painter.diagLines(Prefs.get(app), "v" + BuildInfo.VERSION, DashView.Painter.updateStatus(app)).toArray(new String[0]));
@@ -132,6 +133,7 @@ final class Http {
             kv(b, "nGapP50Ms", n[4]); kv(b, "nGapP95Ms", n[5]); kv(b, "nMissedPct", n[6]); kv(b, "nFps", n[7]);
             kv(b, "nFrames", (long) n[8]); kv(b, "nMissed", (long) n[9]); kv(b, "nTimed", (long) n[10]); kv(b, "msaa", (long) n[11]);
             kv(b, "gl", Native.glInfo);
+            kv(b, "flow", Native.flowState());
         }
         kv(b, "lastToast", UpdateToast.last); kv(b, "lastToastWall", UpdateToast.lastShownWall);
         end(b); b.append(",\"fresh\":{");

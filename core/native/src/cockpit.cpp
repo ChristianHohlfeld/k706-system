@@ -453,6 +453,10 @@ void Cockpit::load(Canvas& c, bool ok, int nm, int kw, float tq, float maxTq, bo
     }
 }
 
+FlowBar Cockpit::flowBar() const {
+    return FlowBar{LX, LZ, LX + LW, LCY, style == ST_PORZELLAN ? 9.f : style == ST_CLUBSPORT ? 10.f : 6.f};
+}
+
 // ============================================================== dynamische Teile
 static float slantX(float m, float n, float y) { return m - (7.f / 24.f) * (y - n); }
 

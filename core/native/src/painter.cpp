@@ -119,6 +119,11 @@ void Painter::applyPrefs(const std::string& spec) {
         else if (key == "cockpit_day") prefs.cockpitDay = rm ? d.cockpitDay : (int)v;
         else if (key == "cockpit_night") prefs.cockpitNight = rm ? d.cockpitNight : (int)v;
         else if (key == "tankCap") prefs.tankCap = rm ? d.tankCap : (float)strtod(val.c_str(), nullptr);
+        else if (key == "flow") prefs.flow = rm ? d.flow : clampv((int)v, 0, 2);
+        else if (key == "flow_calm") prefs.flowCalm = rm ? d.flowCalm : (int)v;
+        else if (key == "flow_cos_off") prefs.flowCosOff = rm ? d.flowCosOff : (int)v;
+        else if (key == "garage") prefs.garage = rm ? d.garage : (int)v;
+        else if (key == "garage_seen") prefs.garageSeen = rm ? d.garageSeen : (int)v;
     }
 }
 
@@ -154,6 +159,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     } else if (mode == HOME) { psStatic.reset(); psAccent.reset(); psKey = -1; ck.reset(); }
     if (mode == HOME && style != ST_CUSTOM) { staticLayer.reset(); accentLayer.reset(); layerValid = false; }
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
+    flowFrame(animate);
 
     c.begin();
     c.clear(t.bg);
@@ -164,10 +170,11 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     c.translate(0, -ly0);
     hits.clear();
     int64_t next = 1000 - wallMs() % 1000 + 5;
-    bool anim = false;
+    bool anim = false, fxAnim = false;
     if (mode == HOME && style != ST_CUSTOM) {
         anim |= presetHome(c, animate, headless);
         next = std::min(next, presetNext);
+        fxAnim |= flowHome(c, ck->flowRail(), ck->flowBar(), fxU);
     } else if (mode == HOME) {
         if (animate && layerValid) c.drawTexture(staticLayer.get(), 0, 0, 1280, 720, 1, false);
         else drawStatic(c);
@@ -181,21 +188,33 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (histLive) next = std::min(next, HIST_STEP_MS - nowE % HIST_STEP_MS + 1);
         anim |= right(c, animate);
         anim |= tiles(c);
+        FlowRail er; er.width = 18;
+        fxAnim |= flowHome(c, er, FlowBar{LB0, LBZ, LB1, LD_Y - 9, 10}, fxU);
     } else {
         fadeTile = -1;
+        float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
+        c.save();
+        if (shift > 0) c.translate(0, shift);
         if (!headless && mode != DESIGNS) header(c);
         if (mode == APPS || mode == PICK) appGrid(c);
         else if (mode == SETTINGS) settings(c);
         else if (mode == THEME) themeEditor(c);
         else if (mode == DESIGNS) designs(c, headless);
+        else if (mode == GARAGE) fxAnim |= garage(c);
         else diag(c);
+        c.restore();
+        fxAnim |= fx.drawPageFade(c, t.bg);
         anim |= pressed >= 0;
         if (mode == DIAG) next = std::min<int64_t>(next, 1000);
     }
+    fxAnim |= fx.drawRipple(c);
+    if (mode == HOME && !headless && progressUnseen(prefs.garage, prefs.garageSeen)) unseenDot(c, 1236, 24);
     c.restore();
     c.end();
+    flowDrew = fx.caps.any() && (fxAnim || mode == HOME);
     if (thumbsPending) return 0;
     if (anim && animate) return 0;
+    if (fxAnim && animate) next = std::min(next, FLOW_FRAME_MS);   // kosmetisch hoechstens 30 Bilder/s
     if (paceMoving && animate) next = std::min(next, framePacerDelay(pacePx, paceSteps));
     return std::max<int64_t>(0, next);
 }
@@ -417,6 +436,7 @@ bool Painter::rpmBand(Canvas& c, bool animate, const LimitState& ls) {
         if (!std::isnan(lsp)) { sp = lsp; paceLive(live().speed, PX_PER_KMH, 1.f); }
     }
     float tv = spValid ? unit(sp) : 0;
+    fxU = spValid ? tv : -1.f;
     if (spValid) {
         c.save();
         c.clipRect(0, 0, bx(tv), 320);
@@ -768,6 +788,7 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
         if (over) { v = fr.speed; bandSp = (float)fr.speed; }
         else if (fr.limit > 0 && fr.speed <= fr.limit) { if (v > fr.limit) v = fr.limit; if (bandSp > fr.limit) bandSp = (float)fr.limit; }
     }
+    fxU = spValid ? Cockpit::u(bandSp) : -1.f;
     uint32_t mark = oci == 0 ? SIGN_RING : warnArgb;
     ck->band(c, layered ? psAccent.get() : nullptr, spValid, bandSp, over, fr.limit, fr.speed, strong, warnArgb, mark);
     ck->scaleLabels(c, spValid ? 20 * (int)(std::min(180.f, std::max(0.f, bandSp)) / 20.f) : -1);
@@ -819,10 +840,57 @@ bool Painter::presetTiles(Canvas& c) {
     return anim;
 }
 
+// ================================================================== v2.7 Flow + Garage
+void Painter::flowFrame(bool animate) {
+    FlowGovernor& gv = flowGovernor();
+    bool on = animate || previewFlow != 0;
+    fx.caps = on ? flowCaps(prefs.flow, prefs.flowCalm != 0, previewFlow ? 0 : gv.thermal, previewFlow ? (int)FLOW_VIVID : gv.perfCap) : FlowCaps();
+    fx.cosmetics = progressCosmetics((uint32_t)prefs.garage, (uint32_t)prefs.garageSeen, (uint32_t)prefs.flowCosOff);
+    fx.accent = t.accent; fx.accent2 = t.accent2; fx.track = t.track; fx.night = t.night; fx.light = 0xFFFFFFFF;
+    fx.begin(nowU);
+    bool canFresh = cd.g2show(nowE);
+    standOk = stand.update(canFresh, canFresh ? cd.speed : -1.f, nowE);
+    if (mode != fxMode) {
+        if (fxMode != -1) fx.pageChanged(mode, mode == HOME);
+        fxMode = mode;
+        if (mode == GARAGE) {
+            // Praesentation neuer Freischaltungen genau beim Oeffnen der Garage, danach als gesehen vermerkt
+            garageOpen = nowU;
+            garageReveal = progressUnseen((uint32_t)prefs.garage, (uint32_t)prefs.garageSeen);
+            if (garageReveal && interactive) edit("i:garage_seen=" + std::to_string(prefs.garage & MS_ALL));
+        }
+    }
+    if (interactive) progressStep();
+}
+
+void Painter::progressStep() {
+    ProgressInput in;
+    for (int i = 0; i < 3; i++) if (!host.target[i].empty()) in.targetsSet++;
+    in.designsApplied = fxDesignsApplied; fxDesignsApplied = false;
+    in.customColor = prefs.accent == ACC_CUSTOM;
+    in.diagOpen = mode == DIAG;
+    uint32_t n = progressUpdate((uint32_t)prefs.garage, in);
+    if (n != (uint32_t)prefs.garage) edit("i:garage=" + std::to_string((int)n));   // nur bei neuem Meilenstein
+}
+
+bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) {
+    if (!fx.caps.any() && previewFlow == 0) { fx.live(-1, NAN, 0, maxTq, false); return false; }
+    fx.live(u, flowAccel().value(nowE), tqVis, maxTq, loadOk);
+    if (previewFlow) fx.preview(u, previewFlow == 1 ? 1.9f : -2.2f, previewFlow == 1 ? 160.f : -140.f, b);
+    bool a = fx.drawBand(c, r);
+    a |= fx.drawSweep(c, r);
+    a |= fx.drawImpulse(c, 640, 497, 70);
+    a |= fx.drawLoad(c, b);
+    return a;
+}
+
+void Painter::frameCost(float ms) { flowGovernor().frame(ms, flowDrew, fx.caps.level, uptime()); }
+
 // ================================================================== Touch
 void Painter::down(float x, float y) {
     tapX = x; tapY = y;
     pressed = hitIndex(x, y);
+    if (pressed >= 0) { const Hit& h = hits[pressed]; fx.press(h.l, h.t, h.r, h.b, x, y, uptime()); }
     dragSlider = mode == THEME ? sliderAt(x, y) : -1;
     dragNight = t.night;
     if (dragSlider >= 0) { setSlider(dragSlider, x); pressed = -1; }
@@ -849,7 +917,7 @@ void Painter::release(bool fire) {
 
 bool Painter::back() {
     if (mode == HOME) return false;
-    mode = mode == DESIGNS ? THEME : mode == DIAG || mode == PICK || mode == THEME ? SETTINGS : HOME;
+    mode = mode == DESIGNS ? THEME : mode == DIAG || mode == PICK || mode == THEME || mode == GARAGE ? SETTINGS : HOME;
     return true;
 }
 

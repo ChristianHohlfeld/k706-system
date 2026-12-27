@@ -15,6 +15,8 @@
 #include "../src/limit.h"
 #include "../src/live.h"
 #include "../src/painter.h"
+#include "../src/progress.h"
+#include "../src/torque.h"
 
 using namespace k706;
 
@@ -65,6 +67,9 @@ int main(int argc, char** argv) {
     std::vector<int64_t> ht; std::vector<float> hv;
     for (int i = 0; i < 300; i++) { ht.push_back(now - 30000 + i * 100); hv.push_back(2200 + 1400 * std::sin(i / 23.f) + 300 * std::sin(i / 5.f)); }
     car().testInject(d, ht.data(), hv.data(), (int)ht.size());
+    // Drehmoment (berechnet aus CAN-Verlauf): leichte Beschleunigung 100 -> 108 km/h
+    for (int i = 0; i < 40; i++) { int64_t tt = now - 4000 + i * 100; torque().onCan(tt, 3200 + 5.5f * i, 100 + 0.2f * i, 8.5f, 38, tt); }
+    printf("Drehmoment: %s %.0f Nm (%s)\n", torque().valid(now) ? "gueltig" : "ungueltig", torque().out().nm, torque().out().why.c_str());
 
     Painter p(g, F);
     p.host.version = "v2.6.0"; p.host.wifi = true; p.host.vpn = true;
@@ -72,7 +77,7 @@ int main(int argc, char** argv) {
     p.host.setTorque = "142 Nm · 38 kW"; p.host.setModel = "1390 kg · cw 0,32 · A 2,22 m²"; p.host.setStand = "2026-12-01 · DE";
     for (int i = 0; i < 18; i++) p.host.diag.push_back("Diagnosezeile " + std::to_string(i) + ": CAN live · Alter 40 ms · 10,00 Hz");
     TexRef target = g.makeTarget(1280, 720, std::min(4, g.maxSamples));
-    struct Scene { const char* name; int style; bool night; int mode; int limit; };
+    struct Scene { const char* name; int style; bool night; int mode; int limit; int pf = 0, flow = 1; };
     Scene sc[] = {
         {"eigen-nacht", 0, true, Painter::HOME, 0}, {"eigen-tag", 0, false, Painter::HOME, 0}, {"eigen-nacht-limit", 0, true, Painter::HOME, 100},
         {"amethyst-nacht", 1, true, Painter::HOME, 0}, {"amethyst-tag", 1, false, Painter::HOME, 0},
@@ -80,12 +85,24 @@ int main(int argc, char** argv) {
         {"porzellan-tag", 3, false, Painter::HOME, 0}, {"porzellan-nacht", 3, true, Painter::HOME, 100},
         {"einstellungen", 0, true, Painter::SETTINGS, 0}, {"theme", 0, true, Painter::THEME, 0}, {"designs", 0, true, Painter::DESIGNS, 0},
         {"diagnose", 0, false, Painter::DIAG, 0}, {"apps", 0, true, Painter::APPS, 0},
+        // v2.7 Flow: eingefrorene Fahrsituation (1 = Beschleunigen, 2 = Verzoegern), Stufe Dezent/Lebendig, Garage
+        {"flow-eigen-nacht-lebendig", 0, true, Painter::HOME, 0, 1, 2}, {"flow-eigen-tag-dezent", 0, false, Painter::HOME, 120, 1, 1},
+        {"flow-eigen-nacht-bremsen", 0, true, Painter::HOME, 100, 2, 2},
+        {"flow-amethyst-nacht-lebendig", 1, true, Painter::HOME, 100, 1, 2}, {"flow-amethyst-tag-dezent", 1, false, Painter::HOME, 0, 2, 1},
+        {"flow-clubsport-nacht-lebendig", 2, true, Painter::HOME, 120, 1, 2}, {"flow-clubsport-tag-lebendig", 2, false, Painter::HOME, 100, 2, 2},
+        {"flow-porzellan-tag-lebendig", 3, false, Painter::HOME, 120, 1, 2}, {"flow-porzellan-nacht-dezent", 3, true, Painter::HOME, 100, 2, 1},
+        {"garage-nacht", 0, true, Painter::GARAGE, 0, 0, 2}, {"garage-tag", 0, false, Painter::GARAGE, 0, 0, 1},
+        {"einstellungen-garage", 0, true, Painter::SETTINGS, 0, 0, 1},
     };
+    const char* only = getenv("ONLY");
     for (const Scene& s : sc) {
+        if (only && !strstr(s.name, only)) continue;
         p.prefs = Prefs();
         p.prefs.cockpitDay = p.prefs.cockpitNight = s.style;
         p.prefs.theme = s.night ? 2 : 1;
         p.previewLimit = s.limit;
+        p.previewFlow = s.pf; p.prefs.flow = s.flow;
+        p.prefs.garage = MS_TARGETS | MS_COLOR | MS_DIAG; p.prefs.garageSeen = MS_TARGETS | MS_COLOR;
         p.mode = s.mode;
         if (s.mode == Painter::DESIGNS) { p.openDesigns(); for (int i = 0; i < 8; i++) { Canvas c(g, 1280, 720, target.get()); p.draw(c, 1280, 720, false, 0); } }
         int64_t t0 = nanoTime();

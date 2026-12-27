@@ -17,6 +17,8 @@ struct Prefs {
     uint32_t accentCustom = 0xFF4FC3F7;
     bool oemLogo = true;
     float tankCap = 55.f;
+    // v2.7 Flow + Garage: Stufe (0 Aus, 1 Dezent, 2 Lebendig), Bewegung reduzieren, Meilensteine, gesehen, abgewaehlte Kosmetik
+    int flow = 1, flowCalm = 0, garage = 0, garageSeen = 0, flowCosOff = 0;
 };
 
 struct AppEntry {

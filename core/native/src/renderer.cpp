@@ -173,7 +173,7 @@ void Renderer::setVisible(bool v) {
     reqNs.store(v ? nanoTime() : 0);
     post([this, v](Painter& p) {
         visible = v;
-        if (!v) { p.release(false); p.clearFade(); }
+        if (!v) { p.release(false); p.clearFade(); p.hidden(); }
         else lastDrawStartNs = 0;
     });
 }
@@ -360,10 +360,12 @@ void Renderer::frame() {
     }
     if (stale()) return;
     int64_t next;
+    int64_t d0 = nanoTime();
     {
         Canvas c(*g, w, h, nullptr);
         next = painter->draw(c, w, h, true, painter->host.sysTop);
     }
+    float drawMs = (nanoTime() - d0) / 1e6f;        // v2.7: Zeichenzeit ohne Swap (Flow-Waechter)
     // v2.6.2: unvollstaendige Ebenen-FBOs (Gfx::makeTarget) sind ein GL-Fehler, nicht nur ein Protokolleintrag
     if (!g->fboError.empty()) { std::string e = g->fboError; g->fboError.clear(); fail("FBO unvollstaendig: " + e); return; }
     if (winFrames.load() == 0) {                  // erstes Bild auf diesem Fenster: GL-Fehler sind fatal
@@ -375,6 +377,7 @@ void Renderer::frame() {
         swapFails = 0;
         winFrames.fetch_add(1);
         presented = true;
+        painter->frameCost(drawMs);
     } else {
         EGLint e = eglGetError();
         KLOGW("eglSwapBuffers 0x%x", e);

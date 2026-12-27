@@ -3,6 +3,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include "flow.h"
 #include "gfx.h"
 #include "pal.h"
 #include "style.h"
@@ -35,6 +36,9 @@ class Cockpit {
     void tileOverlay(Canvas& c, int i, float a);
     void preview(Canvas& c, bool logo);
     void icon(Canvas& c, int id, float x, float y, float d, uint32_t color, float w);
+    /** v2.7 Flow: Band- und Lastbalken-Geometrie dieses Designs. */
+    FlowRail flowRail() const { FlowRail r; r.rail = &rail; r.width = style == ST_AMETHYST ? 10.f : style == ST_CLUBSPORT ? 20.f : 16.f; return r; }
+    FlowBar flowBar() const;
   private:
     uint32_t col(uint32_t argb) const { return cockpitColor(style, night, argb); }
     const Face& base(bool bold) const;

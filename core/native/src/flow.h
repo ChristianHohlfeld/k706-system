@@ -1,0 +1,143 @@
+// v2.7 "K706 Flow": gemeinsame Bewegungssprache des Cockpits (Live-Effekte, Seitenwechsel, Tipp-Welle, Lichtlauf)
+// mit festen Grenzen. Reine Darstellung: Werte kommen fertig vom Painter, die Beschleunigung ausschliesslich aus
+// zeitgestempelten CAN-Geschwindigkeitsproben (nie aus animierten Anzeigewerten, nie aus GPS).
+//  - Stufen Aus / Dezent / Lebendig; "Bewegung reduzieren" laesst nur Ueberblendungen.
+//  - Hoechstens 24 Lichtsegmente (fester Vorrat), Ringpuffer fuer die Nachlaufspur, keine Reservierung je Bild.
+//  - Kosmetische Bewegung hoechstens 30 Bilder/s; Instrumente behalten ihren adaptiven Takt.
+//  - Waechter: Android-Thermalstatus und anhaltend lange Bildzeiten senken die Stufe, Anheben erst nach Erholung.
+// Farbregel 2.6.4 bleibt unberuehrt: Effekte liegen ausserhalb von Zahl und Schild und nutzen nie Warn-/Okfarben.
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include "gfx.h"
+#include "path.h"
+#include "style.h"
+
+namespace k706 {
+
+enum { FLOW_OFF = 0, FLOW_SUBTLE = 1, FLOW_VIVID = 2 };
+static const int FLOW_MAX_PARTICLES = 24;
+/** Kosmetische Bewegung: naechstes Bild nach 2 Displaytakten (30 Bilder/s, FramePacer-Raster). */
+static const int64_t FLOW_FRAME_MS = 25;
+static const int64_t FLOW_PAGE_MS = 180, FLOW_SWEEP_MS = 450, FLOW_RIPPLE_MS = 320, FLOW_TRAIL_MS = 600;
+
+/** Kosmetische Freischaltungen (Garage), Bit = Meilenstein (progress.h). */
+enum { COS_RING = 1, COS_SWEEP2 = 2, COS_TWOTONE = 4, COS_COMET = 8 };
+
+/**
+ * Beschleunigung aus CAN-Geschwindigkeitsproben: lineare Regression ueber ~1,2 s, mindestens zwei Proben ueber
+ * 300 ms. Luecke > 1,5 s, Zeitsprung rueckwaerts oder neue Sitzung -> Neubeginn. Unplausibel (> 8 m/s²) -> keine
+ * Aussage. Qualitativ: die Abtastrate des CAN-Bus begrenzt die Aufloesung. Thread-sicher.
+ */
+class AccelEstimator {
+  public:
+    static const int N = 24;
+    static constexpr float WINDOW_MS = 1200, MIN_SPAN_MS = 300, GAP_MS = 1500, MAX_MS2 = 8;
+    void sample(int64_t t, float kmh, int session);
+    /** m/s², NaN = keine Aussage (zu wenige/zu alte Proben). */
+    float value(int64_t now);
+    void reset() { std::lock_guard<std::mutex> l(mu); n = 0; }
+  private:
+    std::mutex mu;
+    int64_t ts[N] = {}; float vs[N] = {}; int n = 0, head = 0, sess = -1;
+};
+AccelEstimator& flowAccel();
+
+/** Was in diesem Bild erlaubt ist (Stufe, Bewegung reduzieren, Thermik, Bildzeit). */
+struct FlowCaps {
+    int level = FLOW_OFF;
+    bool fade = false, slide = false, ripple = false, sweep = false, trail = false, impulse = false, edge = false, particles = false;
+    bool any() const { return fade || ripple || sweep || trail || impulse || edge || particles; }
+};
+FlowCaps flowCaps(int userLevel, bool calm, int thermal, int perfCap);
+
+/**
+ * Waechter fuer Waerme und Bildzeit (Render-Thread). thermal = PowerManager.THERMAL_STATUS_* (0 = keine Angabe).
+ * Bildzeit: nur Bilder mit Effekten zaehlen; >= 30 % von 90 Bildern ueber 12 ms -> eine Stufe tiefer. Wieder eine
+ * Stufe hoeher erst nach 60 s ohne Absenkung (auch ohne Effektbilder, sonst bliebe "Aus" dauerhaft).
+ */
+struct FlowGovernor {
+    static const int WINDOW = 90, SLOW_PCT = 30; static constexpr float SLOW_MS = 12.f; static const int64_t RECOVER_MS = 60000;
+    int thermal = 0, perfCap = FLOW_VIVID, slow = 0, total = 0, drops = 0;
+    int64_t lastDrop = 0;
+    void frame(float workMs, bool effects, int effectiveLevel, int64_t now);
+};
+/** Waechter des Render-Threads (nur dort benutzen). */
+FlowGovernor& flowGovernor();
+
+/** Band-Geometrie: Eigen (bx/by) oder Rail eines Designs. */
+struct FlowRail {
+    const Rail* rail = nullptr;   // nullptr = Eigen
+    float width = 18;
+    float x(float u) const;
+    float y(float u) const;
+};
+/** Lastbalken: Anfang, Nullpunkt, Ende, Mitte y, Hoehe. */
+struct FlowBar { float x0, xz, x1, y, h; };
+
+/** kind 0 = Band (u = Bandposition, v je s), 1 = Last (u = x in px, v px/s); off = Querversatz. */
+struct FlowParticle { float u, v, life, max, len, off; uint8_t kind, on; };
+
+/** Effektzustand eines Painters (nur Render-Thread). Zeit in Uptime-ms. */
+class Flow {
+  public:
+    FlowCaps caps;
+    int cosmetics = 0;            // aktive kosmetische Bits (freigeschaltet, gesehen, nicht abgewaehlt)
+    uint32_t accent = 0xFF4FC3F7, accent2 = 0xFF80DEEA, light = 0xFFFFFFFF, track = 0x33FFFFFF;
+    bool night = true;
+
+    /** Bildbeginn: Zeitschritt begrenzen; nach einer Pause (> 250 ms) nichts nachholen, Spur/Partikel verwerfen. */
+    void begin(int64_t nowU);
+    // ---- Live (HOME)
+    /** u = Bandposition 0..1 (< 0 ungueltig), accel m/s² (NaN = keine), Drehmoment (Nm) und Gueltigkeit. */
+    void live(float u, float accel, float tq, float maxTq, bool loadOk);
+    bool drawBand(Canvas& c, const FlowRail& r);
+    bool drawImpulse(Canvas& c, float cx, float y, float half);
+    bool drawLoad(Canvas& c, const FlowBar& b);
+    // ---- Bedienung
+    void pageChanged(int to, bool home);
+    /** Seitenwechsel: 0..1 (1 = fertig). */
+    float pageEase() const;
+    bool pageRunning() const { return pageStart != 0 && now - pageStart < FLOW_PAGE_MS; }
+    bool drawPageFade(Canvas& c, uint32_t bg);
+    float pageShift() const;      // logische px (hoechstens 12)
+    bool drawSweep(Canvas& c, const FlowRail& r);
+    void press(float l, float t, float r, float b, float x, float y, int64_t at);
+    bool drawRipple(Canvas& c);
+    void cancelRipple() { ripStart = 0; }
+    void hidden() { pageStart = 0; sweepStart = 0; ripStart = 0; clearLive(); }
+    int activeParticles() const;
+    /** Nur Vorschaubilder (Offscreen/Host): eingefrorener Zustand einer Fahrsituation statt Zeitverlauf. */
+    void preview(float u, float accel, float tqRate, const FlowBar& b);
+    float impulseShown() const { return impVis; }
+    int64_t now = 0;
+
+  private:
+    void clearLive();
+    void spawn(int kind, float u, float v, float life, float len);
+    float rnd();
+    void gradStroke(Canvas& c, const FlowRail& r, float u0, float u1, uint32_t c0, uint32_t c1, float w);
+    int64_t last = 0; float dt = 0;
+    // Spur (Ringpuffer)
+    static const int TN = 48;
+    int64_t tT[TN] = {}; float tU[TN] = {}; int tN = 0, tHead = 0;
+    float uCur = -1;
+    // Impuls
+    float impTarget = 0, impVis = 0; bool impValid = false;
+    // Last
+    float tqPrev = NAN, tqRate = 0, tqNow = 0, tqMax = 160; bool tqOk = false; float edgeVis = 0;
+    // Partikel
+    FlowParticle pool[FLOW_MAX_PARTICLES] = {};
+    float bandAcc = 0, loadAcc = 0; uint32_t seed = 0x9E3779B9u;
+    // Bedienung
+    int64_t pageStart = 0, sweepStart = 0, ripStart = 0;
+    float ripL = 0, ripT = 0, ripR = 0, ripB = 0, ripX = 0, ripY = 0;
+    Path pth, clip;
+};
+
+/** Text fuer Diagnose/Http: eingestellte und wirksame Stufe, Thermik, Bildzeit-Absenkungen. */
+std::string flowDescribe(int userLevel, bool calm, const FlowGovernor& g);
+
+}  // namespace k706

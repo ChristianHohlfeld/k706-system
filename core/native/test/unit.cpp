@@ -16,6 +16,12 @@
 #include "../src/painter.h"
 #include "../src/path.h"
 #include "../src/sched.h"
+#include "../src/flow.h"
+#include "../src/progress.h"
+#include "../src/live.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
 #include <android/choreographer.h>
 #include <android/looper.h>
 #include <csignal>
@@ -64,6 +70,209 @@ static int failingSigaction(int sig, const struct sigaction* a, struct sigaction
     g_saCalls++;
     if (sig == SIGFPE && a && (a->sa_flags & SA_SIGINFO)) { errno = EINVAL; return -1; }
     return sigaction(sig, a, o);
+}
+
+
+// ---------------------------------------------------------------- v2.7 Flow + Garage
+static bool flowGl() {
+    EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+    if (d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
+    eglBindAPI(EGL_OPENGL_ES_API);
+    EGLint ca[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
+    EGLConfig cfg = nullptr; EGLint n = 0;
+    if (!eglChooseConfig(d, ca, &cfg, 1, &n) || n < 1) { EGLint none[] = {EGL_NONE}; eglChooseConfig(d, none, &cfg, 1, &n); }
+    EGLint cx[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
+    EGLContext ctx = eglCreateContext(d, n ? cfg : nullptr, EGL_NO_CONTEXT, cx);
+    return ctx != EGL_NO_CONTEXT && eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx);
+}
+
+static std::vector<uint8_t> readTarget(const Texture* t) {
+    std::vector<uint8_t> px((size_t)t->w * t->h * 4);
+    glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+    glReadPixels(0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return px;
+}
+
+/** Unterschiedliche Pixel im Bereich (logisch = Pixel bei 1280 x 720; FBO-Zeilen von unten). */
+static int diffRegion(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int l, int t, int r, int bt) {
+    int n = 0;
+    for (int y = t; y < bt; y++) for (int x = l; x < r; x++) {
+        size_t i = ((size_t)(719 - y) * 1280 + x) * 4;
+        if (memcmp(&a[i], &b[i], 3) != 0) n++;
+    }
+    return n;
+}
+
+static void flowTests() {
+    flowAccel().reset();
+    // Beschleunigung ausschliesslich aus zeitgestempelten CAN-Proben
+    {
+        AccelEstimator a;
+        check(std::isnan(a.value(1000)), "Beschleunigung: ohne Proben keine Aussage");
+        for (int i = 0; i <= 12; i++) a.sample(10000 + i * 100, 50 + 7.2f * i * 0.1f, 1);     // +2 m/s², 10 Hz
+        float v = a.value(11250);
+        check(std::fabs(v - 2.f) < 0.05f, "Beschleunigung 10 Hz: " + std::to_string(v) + " m/s² (soll 2)");
+        check(std::isnan(a.value(11200 + 1600)), "Proben aelter als 1,5 s: keine Aussage");
+        a.sample(11200, 99, 1);
+        check(std::fabs(a.value(11260) - v) < 1e-4f, "Doppelter Zeitstempel ignoriert");
+        a.sample(11300, 60, 2);
+        check(std::isnan(a.value(11300)), "Neue CAN-Sitzung: Neubeginn");
+        AccelEstimator s;                                                                   // 1 Hz, Bremsen -3 m/s²
+        s.sample(0, 100, 1); s.sample(1000, 100 - 10.8f, 1);
+        check(std::fabs(s.value(1000) + 3.f) < 0.05f, "Beschleunigung 1 Hz (zwei Proben ueber 1 s): " + std::to_string(s.value(1000)));
+        AccelEstimator q; q.sample(0, 50, 1); q.sample(200, 52, 1);
+        check(std::isnan(q.value(200)), "Zwei Proben ueber nur 200 ms: keine Aussage");
+        AccelEstimator gl; gl.sample(0, 50, 1); gl.sample(400, 90, 1);
+        check(std::isnan(gl.value(400)), "Unplausibel (> 8 m/s²): keine Aussage");
+        AccelEstimator gp; gp.sample(0, 50, 1); gp.sample(2000, 60, 1); gp.sample(2400, 61, 1);
+        check(std::fabs(gp.value(2400) - (1 / 3.6f / 0.4f)) < 0.02f, "Luecke > 1,5 s: nur Proben danach");
+    }
+    // Grenzen je Stufe, Bewegung reduzieren, Thermik, Bildzeit
+    {
+        FlowCaps o = flowCaps(FLOW_OFF, false, 0, FLOW_VIVID), d = flowCaps(FLOW_SUBTLE, false, 0, FLOW_VIVID), v = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID);
+        check(!o.any(), "Aus: keine neue Bewegung");
+        check(d.fade && d.slide && d.ripple && d.sweep && d.trail && d.impulse && d.edge && !d.particles, "Dezent: ohne Partikel");
+        check(v.particles && v.level == FLOW_VIVID, "Lebendig: mit Partikeln");
+        FlowCaps c = flowCaps(FLOW_VIVID, true, 0, FLOW_VIVID);
+        check(c.fade && !c.slide && !c.ripple && !c.sweep && !c.trail && !c.particles, "Bewegung reduzieren: nur Ueberblendungen");
+        FlowCaps m = flowCaps(FLOW_VIVID, false, 2, FLOW_VIVID);
+        check(!m.particles && !m.trail && !m.sweep && m.fade, "Thermik MODERATE: keine Partikel, Spuren, Lichtlaeufe");
+        check(!flowCaps(FLOW_VIVID, false, 3, FLOW_VIVID).any(), "Thermik SEVERE: keine dekorative Bewegung");
+        check(flowCaps(FLOW_VIVID, false, 0, FLOW_SUBTLE).level == FLOW_SUBTLE && !flowCaps(FLOW_VIVID, false, 0, FLOW_OFF).any(), "Bildzeit-Stufe deckelt");
+        FlowGovernor g;
+        for (int i = 0; i < 89; i++) g.frame(20, true, FLOW_VIVID, 1000 + i * 16);
+        check(g.perfCap == FLOW_VIVID, "Waechter: vor vollem Fenster keine Absenkung");
+        g.frame(20, true, FLOW_VIVID, 3000);
+        check(g.perfCap == FLOW_SUBTLE && g.drops == 1, "Waechter: 90 langsame Effektbilder -> eine Stufe tiefer");
+        for (int i = 0; i < 200; i++) g.frame(20, false, FLOW_SUBTLE, 4000 + i * 16);
+        check(g.perfCap == FLOW_SUBTLE, "Waechter: Bilder ohne Effekte zaehlen nicht");
+        for (int i = 0; i < 90; i++) g.frame(5, true, FLOW_SUBTLE, 10000 + i * 16);
+        check(g.perfCap == FLOW_SUBTLE, "Waechter: kein Anheben vor 60 s");
+        g.frame(5, false, FLOW_SUBTLE, 3000 + FlowGovernor::RECOVER_MS);
+        check(g.perfCap == FLOW_VIVID, "Waechter: nach 60 s Erholung wieder eine Stufe hoeher");
+        FlowGovernor h;
+        for (int i = 0; i < 90; i++) h.frame(i % 4 == 0 ? 20.f : 4.f, true, FLOW_VIVID, i);
+        check(h.perfCap == FLOW_VIVID, "Waechter: 25 % langsame Bilder -> keine Absenkung");
+    }
+    // Garage: Meilensteine je einmal, nie fuer Fahrverhalten; Stillstand nur aus CAN
+    {
+        ProgressInput in; in.targetsSet = 2;
+        check(progressUpdate(0, in) == 0, "2 Startkacheln: kein Meilenstein");
+        in.targetsSet = 3; uint32_t p = progressUpdate(0, in);
+        check(p == MS_TARGETS && progressCount(p) == 1, "3 Startkacheln: Meilenstein");
+        ProgressInput none; check(progressUpdate(p, none) == p, "Meilenstein bleibt (zaehlt genau einmal)");
+        ProgressInput all; all.targetsSet = 3; all.designsApplied = all.customColor = all.diagOpen = true;
+        uint32_t a = progressUpdate(0, all);
+        check(a == MS_ALL && progressCount(a) == MS_COUNT, "alle vier Meilensteine");
+        check(progressUpdate(a | 0x100, none) == (a | 0x100u), "fremde Bits bleiben erhalten");
+        check(progressCosmetics(a, 0, 0) == 0, "Kosmetik erst nach Praesentation in der Garage");
+        check(progressCosmetics(a, MS_TARGETS | MS_COLOR, MS_COLOR) == COS_RING, "Kosmetik: gesehen und nicht abgewaehlt");
+        check(progressUnseen(a, MS_TARGETS) == (MS_ALL & ~MS_TARGETS), "ungesehene Freischaltungen");
+        StandstillGate st;
+        check(!st.update(true, 0, 1000) && !st.update(true, 0, 3999), "Stillstand: < 3 s gesperrt");
+        check(st.update(true, 0, 4000), "Stillstand: CAN 0 km/h seit 3 s frei");
+        check(!st.update(true, 3, 4100) && !st.update(true, 0, 6000), "Bewegung setzt zurueck");
+        check(!st.update(false, 0, 9000) && !st.update(false, 0, 20000), "ohne frische CAN-Daten nie frei");
+        check(!st.update(true, NAN, 30000) && !st.update(true, -1, 40000), "ungueltige Geschwindigkeit nie frei");
+    }
+    // Zeichnen (Mesa): Grenzen, Beruhigung, kein Speicher je Bild, Limitfarben 2.6.4 unberuehrt
+    if (!flowGl()) { check(false, "Flow: kein GL-Kontext (Mesa surfaceless)"); return; }
+    Gfx g;
+    if (!g.init()) { check(false, "Flow: Gfx init"); return; }
+    Fonts F; F.loadSystem("/nonexistent-k706-fonts");
+    TexRef tex = g.makeTarget(1280, 720, 0);
+    {
+        Flow f; f.caps = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID);
+        FlowRail r; FlowBar b{676, 730, 920, 531, 10};
+        int64_t t = 100000; int maxP = 0; bool any = false;
+        int a0 = -1;
+        for (int i = 0; i < 300; i++) {                 // 5 s: Vollgas mit 6 m/s² und schnellem Lastwechsel
+            t += 16; f.begin(t);
+            f.live(0.2f + i * 0.002f, 6.f, (float)(i % 60) * 4.f, 160, true);
+            Canvas c(g, 1280, 720, tex.get());
+            c.begin(); c.clear(0xFF000000);
+            any |= f.drawBand(c, r); f.drawImpulse(c, 640, 497, 70); f.drawLoad(c, b);
+            c.end();
+            maxP = std::max(maxP, f.activeParticles());
+            if (i == 20) a0 = g.scratchAllocs.load();
+        }
+        check(any && maxP > 0 && maxP <= FLOW_MAX_PARTICLES, "Lebendig: hoechstens 24 Lichtsegmente (max " + std::to_string(maxP) + ")");
+        check(g.scratchAllocs.load() == a0, "Effekte: kein neuer Leinwand-Speicher je Bild");
+        t += 400; f.begin(t);
+        check(f.activeParticles() == 0, "nach Pause (400 ms): nichts nachgeholt, Partikel verworfen");
+        // Konstante Fahrt: nach 0,6 s keine Effektbilder mehr (kein Dauerpuls)
+        Flow s; s.caps = flowCaps(FLOW_SUBTLE, false, 0, FLOW_VIVID);
+        bool still = true, moving = false;
+        for (int i = 0; i < 80; i++) {
+            t += 20; s.begin(t);
+            float u = i < 20 ? 0.3f + i * 0.01f : 0.5f;
+            s.live(u, i < 20 ? 2.f : 0.f, 80, 160, true);
+            Canvas c(g, 1280, 720, tex.get());
+            c.begin(); c.clear(0xFF000000);
+            bool fx = s.drawBand(c, r); fx |= s.drawImpulse(c, 640, 497, 70); fx |= s.drawLoad(c, b);
+            c.end();
+            if (i < 20) moving |= fx;
+            if (i >= 70) still &= !fx;
+        }
+        check(moving, "Beschleunigen: Spur/Impuls aktiv");
+        check(still, "konstante Fahrt: Effekte beruhigt (keine Effektbilder)");
+        // Aus: keine Zeichnung, keine Effektbilder
+        Flow off; off.caps = flowCaps(FLOW_OFF, false, 0, FLOW_VIVID);
+        off.begin(t); off.live(0.5f, 3.f, 100, 160, true);
+        Canvas c(g, 1280, 720, tex.get());
+        c.begin(); c.clear(0xFF000000);
+        int dc0 = c.drawCalls;
+        bool fx = off.drawBand(c, r) | off.drawImpulse(c, 640, 497, 70) | off.drawLoad(c, b) | off.drawSweep(c, r) | off.drawRipple(c);
+        c.flush();
+        check(!fx && c.drawCalls == dc0, "Aus: nichts gezeichnet");
+        c.end();
+    }
+    {
+        // Limitfarben 2.6.4: Zahl, Schild und Ringe pixelgleich mit und ohne Flow (alle Designs, Tag/Nacht, ueber/unter Limit)
+        int64_t now = elapsed();
+        CarData d; d.speed = 108; d.rpm = 3420; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = 38;
+        d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = now - 50;
+        car().testInject(d, nullptr, nullptr, 0);
+        int bad = 0, differs = 0, cases = 0;
+        for (int st = 0; st < 4; st++) for (int night = 0; night < 2; night++) for (int lim : {100, 120}) {
+            std::vector<uint8_t> img[2];
+            for (int k = 0; k < 2; k++) {
+                Painter p(g, F);
+                p.prefs.cockpitDay = p.prefs.cockpitNight = st; p.prefs.theme = night ? 2 : 1;
+                p.prefs.flow = k ? FLOW_VIVID : FLOW_OFF; p.previewFlow = k ? 1 : 0; p.previewLimit = lim;
+                p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+                Canvas c(g, 1280, 720, tex.get());
+                p.draw(c, 1280, 720, false, 0);
+                img[k] = readTarget(tex.get());
+            }
+            cases++;
+            int dn = diffRegion(img[0], img[1], 470, 250, 1000, 480);
+            if (dn) { bad++; printf("  info Design %d %s Limit %d: %d Pixel in Zahl/Schild verschieden\n", st, night ? "Nacht" : "Tag", lim, dn); }
+            if (diffRegion(img[0], img[1], 0, 0, 1280, 720) > 500) differs++;
+        }
+        check(bad == 0, "Zahl, Schild, Warn-/Okring pixelgleich mit Flow Lebendig (" + std::to_string(cases) + " Faelle)");
+        check(differs == cases, "Flow sichtbar (Spur, Impuls, Lichtkante, Funken) in " + std::to_string(differs) + "/" + std::to_string(cases) + " Faellen");
+        // Leerlauf ohne Aenderung: keine Effekt-Weckrufe (naechstes Bild erst zur Uhr), Seitenwechsel kurz animiert
+        for (int lv = 0; lv < 3; lv++) {
+            Painter p(g, F);
+            p.prefs.flow = lv; p.prefs.theme = 2;
+            int64_t n1 = 0;
+            // erstes Erscheinen: Tankanzeige laeuft 450 ms ein (Bestand), danach Ruhe
+            { Canvas c(g, 1280, 720, tex.get()); p.draw(c, 1280, 720, true, 0); }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, tex.get()); n1 = p.draw(c, 1280, 720, true, 0); }
+            check(n1 > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": HOME ohne Aenderung -> naechstes Bild nach " + std::to_string(n1) + " ms");
+            p.mode = Painter::SETTINGS;
+            int64_t n2; { Canvas c(g, 1280, 720, tex.get()); n2 = p.draw(c, 1280, 720, true, 0); }
+            if (lv == 0) check(n2 > FLOW_FRAME_MS, "Aus: Seitenwechsel ohne Animation");
+            else check(n2 > 0 && n2 <= FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": Seitenwechsel mit hoechstens 30 Bildern/s (" + std::to_string(n2) + " ms)");
+            std::this_thread::sleep_for(std::chrono::milliseconds(FLOW_PAGE_MS + 40));
+            int64_t n3; { Canvas c(g, 1280, 720, tex.get()); n3 = p.draw(c, 1280, 720, true, 0); }
+            check(n3 > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": nach 180 ms wieder Ruhe (" + std::to_string(n3) + " ms)");
+        }
+        car().reset();
+    }
 }
 
 int main(int argc, char** argv) {
@@ -187,6 +396,7 @@ int main(int argc, char** argv) {
         check(nl && nl - buf > 5 && strncmp(nl - 5, " 4242", 5) == 0 && strstr(buf, " 4242\n") != nullptr, "Markierung traegt den versionCode (v2.6.2)");
         remove(m.c_str());
     }
+    flowTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;
 }

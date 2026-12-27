@@ -9,8 +9,10 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -182,7 +184,8 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     /** Vollstaendiger Satz der Cockpit-Einstellungen (der Renderer setzt vorher auf Standard zurueck). */
     static String prefsSpec(SharedPreferences p) {
         StringBuilder b = new StringBuilder();
-        String[] ints = {"theme", "accent", "surface", "accent_custom", "over_color", "limit_sign", "over_style"};
+        String[] ints = {"theme", "accent", "surface", "accent_custom", "over_color", "limit_sign", "over_style",
+                         "flow", "flow_calm", "flow_cos_off", "garage", "garage_seen"};   // v2.7 Flow + Garage
         for (String k : ints) if (p.contains(k)) { try { b.append("i:").append(k).append('=').append(p.getInt(k, 0)).append(';'); } catch (ClassCastException ignored) {} }
         b.append("i:cockpit_day=").append(DashView.Painter.slotId(p, CockpitStyle.DAY_KEY)).append(';');
         b.append("i:cockpit_night=").append(DashView.Painter.slotId(p, CockpitStyle.NIGHT_KEY)).append(';');
@@ -211,6 +214,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         String g = GuardService.status();
         boolean wifi = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot"), vpn = g.contains("Tailscale: an");
         Native.setStatus(um != Configuration.UI_MODE_NIGHT_NO, wifi, vpn, g.startsWith("Pause"), sysBarPersistent ? sysTop : 0);
+        pushThermal();
         // Update-Hinweis: gleiche Regeln wie im Canvas-Renderer (nur HOME, frei, kein Rueckwaertsgang/Warnung/Fahrt)
         long now = SystemClock.uptimeMillis();
         UpdateToast.alpha(now);                               // abgelaufene Einblendung beenden
@@ -220,6 +224,19 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         }
         if (page == DashView.Painter.DIAG) pushDiag();
         else if (page == DashView.Painter.SETTINGS) Native.setLines(1, DashView.Painter.settingsLines());
+    }
+
+    /** v2.7: Thermalstatus (Android 10+) an den Flow-Waechter, nur bei Aenderung. */
+    private int thermalSent = -1;
+    private void pushThermal() {
+        int s = 0;
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                if (pm != null) s = pm.getCurrentThermalStatus();
+            } catch (RuntimeException e) { s = 0; }
+        }
+        if (s != thermalSent) { thermalSent = s; Native.setThermal(s); }
     }
 
     private void pushDiag() {

@@ -3,6 +3,7 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <csignal>
+#include <future>
 #include <string>
 #include <vector>
 #include "car.h"
@@ -255,6 +256,27 @@ FN(void, setStatus)(JNIEnv*, jclass, jboolean sysNight, jboolean wifi, jboolean 
         p.host.sysNight = sysNight; p.host.wifi = wifi; p.host.vpn = vpn; p.host.paused = paused; p.host.sysTop = sysTop;
         if (redraw) Renderer::get().requestFrame();
     }, false);
+}
+
+/** v2.7: Android-Thermalstatus (PowerManager.THERMAL_STATUS_*, 0 = keine Angabe) fuer den Flow-Waechter. */
+FN(void, setThermal)(JNIEnv*, jclass, jint status) {
+    DomainScope ds(DOM_RENDER);
+    Renderer::get().post([status](Painter&) {
+        if (flowGovernor().thermal != status) { flowGovernor().thermal = status; Renderer::get().requestFrame(); }
+    }, false);
+}
+
+/** v2.7: Flow-Zustand fuer /state und Diagnose (wartet hoechstens 300 ms auf den Render-Thread). */
+FN(jstring, flowState)(JNIEnv* e, jclass) {
+    DomainScope ds(DOM_RENDER);
+    auto pr = std::make_shared<std::promise<std::string>>();
+    auto fu = pr->get_future();
+    Renderer::get().post([pr](Painter& p) {
+        pr->set_value(flowDescribe(p.prefs.flow, p.prefs.flowCalm != 0, flowGovernor()) + " · Abzeichen " +
+                      std::to_string(progressCount((uint32_t)p.prefs.garage)) + "/" + std::to_string(MS_COUNT));
+    }, false);
+    if (fu.wait_for(std::chrono::milliseconds(300)) != std::future_status::ready) return jstr(e, "Render-Thread beschaeftigt");
+    return jstr(e, fu.get());
 }
 
 FN(void, setVersion)(JNIEnv* e, jclass, jstring v) { DomainScope ds(DOM_RENDER); std::string s = str(e, v); Renderer::get().post([s](Painter& p) { p.host.version = s; }); }

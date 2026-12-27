@@ -327,7 +327,8 @@ final class Native {
         });
     }
 
-    static final int CMD_PREFS = 1, CMD_TILE = 2, CMD_LAUNCH = 3, CMD_LOAD_APPS = 4, CMD_PICK_SET = 5, CMD_ANDROID_SETTINGS = 6, CMD_PAGE = 7;
+    static final int CMD_PREFS = 1, CMD_TILE = 2, CMD_LAUNCH = 3, CMD_LOAD_APPS = 4, CMD_PICK_SET = 5, CMD_ANDROID_SETTINGS = 6, CMD_PAGE = 7,
+            CMD_DESIGN = 8;   // v2.9 Meine Designs: arg = Aktion * 1000 + Index (MyDesigns.SAVE ...)
 
     /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}. */
     static float[] stats() {
@@ -372,6 +373,8 @@ final class Native {
     static native void setLines(int kind, String[] lines);
     static native void setApps(String[] labels, String[] keys, String[] pkgs, int[] icons, boolean[] has, int size);
     static native void setFont(int id, byte[] ttf);
+    /** v2.9: Bildmaterial (0 = Maxim-Strecke, w*h ARGB); der Renderer kopiert sofort. */
+    static native void setImage(int id, int[] argb, int w, int h);
     static native boolean back();
     static native void goHome();
     static native int mode();

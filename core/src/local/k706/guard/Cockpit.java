@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
  * Eigen (ID 0) wird hier nie gezeichnet – der Bestandspfad im Painter bleibt unveraendert.
  */
 final class Cockpit {
-    static final String[] NAMES = {"Eigen", "Amethyst", "Clubsport", "Porzellan"};
+    static final String[] NAMES = MyDesigns.ORIGINAL;
     static final float SCALE_MAX = 180f;
     private static final String[] NUM = new String[301];
     static { for (int i = 0; i < NUM.length; i++) NUM[i] = String.valueOf(i); }
@@ -58,12 +58,49 @@ final class Cockpit {
                 case CockpitStyle.AMETHYST: return new int[]{CockpitTypeData.MANROPE, CockpitTypeData.MANROPE_B, CockpitTypeData.JOST, CockpitTypeData.ROBOTO, CockpitTypeData.ROBOTO_B};
                 case CockpitStyle.CLUBSPORT: return new int[]{CockpitTypeData.INTER, CockpitTypeData.INTER_B, CockpitTypeData.BARLOW_B, CockpitTypeData.BARLOW_BI, CockpitTypeData.ROBOTO, CockpitTypeData.ROBOTO_B};
                 case CockpitStyle.PORZELLAN: return new int[]{CockpitTypeData.DM, CockpitTypeData.DM_B, CockpitTypeData.ROBOTO, CockpitTypeData.ROBOTO_B};
+                case CockpitStyle.MAXIM: return new int[]{CockpitTypeData.INTER, CockpitTypeData.INTER_B, CockpitTypeData.BARLOW_B, CockpitTypeData.BARLOW_BI,
+                        CockpitTypeData.DM, CockpitTypeData.DM_B, CockpitTypeData.ROBOTO, CockpitTypeData.ROBOTO_B};
                 default: return new int[0];
             }
         }
 
         /** Fehlende Schnitte eines Designs im Hintergrund entpacken (einmal je Schnitt; Fehler nur einmal). */
-        static void need(Context c, int style) { request(c, idsFor(style), false); }
+        static void need(Context c, int style) {
+            request(c, idsFor(style), false);
+            if (style == CockpitStyle.MAXIM) needCircuit();
+        }
+
+        // v2.9 Maxim: Rennstrecke (einmal dekodiert, ~2 MiB); fehlt sie, zeichnet Maxim die Ersatzflaeche bg
+        private static volatile Bitmap circuit;
+        private static boolean circuitRequested;
+        static Bitmap circuit() { return circuit; }
+        static void needCircuit() {
+            synchronized (Fonts.class) { if (circuitRequested) return; circuitRequested = true; }
+            EXEC.execute(() -> {
+                final Bitmap b = decodeCircuit();
+                if (b == null) return;
+                UI.post(() -> { circuit = b; gen++; DashView.dataChanged(); });
+            });
+        }
+        /** JPEG aus MaximCircuit (Pruefsumme) dekodieren: inScaled=false, ARGB_8888, Groesse geprueft. Nie im UI-Thread. */
+        static Bitmap decodeCircuit() {
+            try {
+                byte[] j = MaximCircuit.jpeg();
+                if (j == null) { android.util.Log.w("K706Dash", "Maxim-Strecke: Pruefsumme falsch"); return null; }
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inScaled = false; o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Bitmap b = android.graphics.BitmapFactory.decodeByteArray(j, 0, j.length, o);
+                if (b == null || b.getWidth() != MaximCircuit.W || b.getHeight() != MaximCircuit.H) {
+                    android.util.Log.w("K706Dash", "Maxim-Strecke nicht dekodierbar");
+                    if (b != null) b.recycle();
+                    return null;
+                }
+                return b;
+            } catch (RuntimeException | OutOfMemoryError e) {
+                android.util.Log.w("K706Dash", "Maxim-Strecke", e);
+                return null;
+            }
+        }
 
         /** Explizite Initialisierung (Designseite): alle Schnitte, fruehere Fehler erneut versuchen. */
         static void needAll(Context c) {
@@ -166,7 +203,7 @@ final class Cockpit {
     private final float[] fil = new float[14], blade = new float[8];
 
     Cockpit(int style, boolean night, DashView.Painter.Pal pal, String versionText) {
-        if (style < 1 || style > 3) throw new IllegalArgumentException("No preset");
+        if (style < 1 || style > 4) throw new IllegalArgumentException("No preset");
         this.style = style; this.night = night; this.pal = pal; this.versionText = versionText;
         this.fontGen = Fonts.gen;
         Typeface[] f = Fonts.snapshot();
@@ -179,6 +216,11 @@ final class Cockpit {
             case CockpitStyle.CLUBSPORT:
                 cText = col(0xFFF7F9FA); cSub = col(0xFFB4BCC6); cLine = col(0xFF38404A); cAcc = col(0xFFFFD128); cDot = col(0xFF101215); cTrack = col(0xFF333A41);
                 break;
+            case CockpitStyle.MAXIM: {
+                MaximTok m = night ? MaximTok.NIGHT : MaximTok.DAY;
+                cText = m.text; cSub = m.text2; cLine = m.divider; cAcc = m.accent; cDot = m.needleRim; cTrack = m.track;
+                break;
+            }
             default:
                 cText = col(0xFF122D30); cSub = col(0xFF4A6263); cLine = col(0xFFAEBDB8); cAcc = col(0xFF007D71); cDot = col(0xFFFBFCF8); cTrack = col(0xFFBCCFC9);
         }
@@ -192,10 +234,11 @@ final class Cockpit {
     }
 
     /** Primaerfarbe aus der Zeichenvorlage in das aktive Licht uebersetzen (Anhang A, genau einmal). */
-    int col(int argb) { return CockpitColors.fromPrimary(style, night, argb); }
+    int col(int argb) { return style == CockpitStyle.MAXIM ? argb : CockpitColors.fromPrimary(style, night, argb); }
 
     private Typeface base(boolean bold) {
         switch (style) {
+            case CockpitStyle.MAXIM: return tf[bold ? CockpitTypeData.INTER_B : CockpitTypeData.INTER];
             case CockpitStyle.AMETHYST: return tf[bold ? CockpitTypeData.MANROPE_B : CockpitTypeData.MANROPE];
             case CockpitStyle.CLUBSPORT: return tf[bold ? CockpitTypeData.INTER_B : CockpitTypeData.INTER];
             default: return tf[bold ? CockpitTypeData.DM_B : CockpitTypeData.DM];
@@ -224,6 +267,7 @@ final class Cockpit {
     private static final String[] ICON_SRC = CockpitIcons.SRC;
 
     private void buildGeometry() {
+        if (style == CockpitStyle.MAXIM) { maximInit(); return; }
         // Lamellen (Clubsport) als ein gemeinsamer Pfad
         if (style == CockpitStyle.CLUBSPORT) {
             for (int i = 0; i < 90; i++) {
@@ -381,6 +425,7 @@ final class Cockpit {
         switch (style) {
             case CockpitStyle.AMETHYST: amethystStatic(c); break;
             case CockpitStyle.CLUBSPORT: clubsportStatic(c); break;
+            case CockpitStyle.MAXIM: maximStatic(c); return;          // eigene Signaturzeile mit Version
             default: porzellanStatic(c);
         }
         text(c, versionText, 1240, 705, 17, cSub, false, RIGHT, .15f);
@@ -396,6 +441,9 @@ final class Cockpit {
                 break;
             case CockpitStyle.CLUBSPORT:
                 fill(c, blades, 0, bandShader);
+                break;
+            case CockpitStyle.MAXIM:
+                fill(c, mxRail, 0, bandShader);
                 break;
             default:
                 bandStroke(c, 0, 1, 0, 0, bandShader, 16, Paint.Cap.ROUND);
@@ -585,6 +633,7 @@ final class Cockpit {
     private void tileFace(Canvas c, int i) {
         float x = 40 + 304 * i;
         switch (style) {
+            case CockpitStyle.MAXIM: maximTile(c, i); break;
             case CockpitStyle.AMETHYST:
                 icon(c, TILE_ICON[i], x + 144, 603, 36, cAcc, 1.65f);
                 text(c, TILE_LABEL[i], x + 144, 650, 23, cText, false, CENTRE, -.1f);
@@ -603,6 +652,14 @@ final class Cockpit {
     static final float LX = 539, LW = 208, LZ = LX + LW * .22f, LCY = 526;
 
     private void loadStatic(Canvas c) {
+        if (style == CockpitStyle.MAXIM) {
+            text(c, "Nm", 485, 537, 23, cSub, tf[CockpitTypeData.BARLOW_B], LEFT, 0, 1f);
+            text(c, "kW", 811, 537, 23, cSub, tf[CockpitTypeData.BARLOW_B], LEFT, 0, 1f);
+            rect(c, LX, 521.5f, LW, 9, 0, cTrack, null);
+            text(c, "Schub", 536, 557, 17, cSub, tf[CockpitTypeData.INTER], LEFT, 0, 1f);
+            text(c, "Zug", 750, 557, 17, cSub, tf[CockpitTypeData.INTER], RIGHT, 0, 1f);
+            return;
+        }
         text(c, "Nm", 485, 536, 21, cSub, false, LEFT, 0);
         text(c, "kW", 811, 536, 21, cSub, false, LEFT, 0);
         if (style == CockpitStyle.CLUBSPORT) {
@@ -622,6 +679,7 @@ final class Cockpit {
         if (ok && nm != nmShown) { nmShown = nm; nmText = num(nm); }
         if (ok && kw != kwShown) { kwShown = kw; kwText = num(kw); }
         String n = ok ? nmText : "—", k = ok ? kwText : "—";
+        if (style == CockpitStyle.MAXIM) { maximLoad(c, ok, n, k, tq, maxTq, bar, schub); return; }
         int tc = ok ? cText : cSub;
         Typeface b = base(true);
         text(c, n, 478, 536, 32, tc, b, RIGHT, -.8f, 1f);
@@ -655,6 +713,7 @@ final class Cockpit {
     // ============================================================== dynamische Teile
     /** Aktive Skala, Ueberschreitungsabschnitt, Limitmarke, Zeiger – in dieser Reihenfolge (7.1 Punkt 3). */
     void band(Canvas c, Bitmap accent, boolean valid, float kmh, boolean over, int limit, int measured, boolean strong, int warn, int ring) {
+        if (style == CockpitStyle.MAXIM) { maximBand(c, accent, valid, kmh, over, limit, measured, strong, warn, ring); return; }
         float uu = valid ? u(kmh) : 0;
         float X = rail.atX(uu), Y = rail.atY(uu);
         if (valid && uu > 0) {
@@ -722,7 +781,8 @@ final class Cockpit {
 
     /** Skalenbeschriftung: hervorgehoben bis zur erreichten 20er-Stufe (Amethyst: nur diese, Clubsport: alle bis dorthin). */
     void scaleLabels(Canvas c, int reached) {
-        if (style == CockpitStyle.AMETHYST) {
+        if (style == CockpitStyle.MAXIM) maximScale(c, reached);
+        else if (style == CockpitStyle.AMETHYST) {
             for (int i = 0; i <= 90; i += 10) {
                 float t = i / 90f, x = CockpitStyle.x(style, t), y = CockpitStyle.y(style, t);
                 float off = (float) (48 * Math.PI * Math.sin(t * 2 * Math.PI) / 1172);
@@ -744,7 +804,7 @@ final class Cockpit {
         Typeface f; float size, track, base;
         switch (style) {
             case CockpitStyle.AMETHYST: f = tf[CockpitTypeData.JOST]; break;
-            case CockpitStyle.CLUBSPORT: f = tf[CockpitTypeData.BARLOW_BI]; break;
+            case CockpitStyle.CLUBSPORT: case CockpitStyle.MAXIM: f = tf[CockpitTypeData.BARLOW_BI]; break;
             default: f = tf[CockpitTypeData.DM_B];
         }
         size = CockpitStyle.speedTextSize(style); track = CockpitStyle.speedTrackingPx(style); base = CockpitStyle.speedBaseline(style);
@@ -754,7 +814,7 @@ final class Cockpit {
             big.getTextBounds(s, 0, s.length(), bounds);
             spInkL = bounds.left; spInkR = bounds.right; spInkW = bounds.width(); spMeasured = s;
         }
-        big.setColor(v == LimitGate.MISSING ? cSub : strongOver ? warn : cText);
+        big.setColor(v == LimitGate.MISSING ? cSub : strongOver ? warn : mxTok != null ? mxTok.digit : cText);
         c.save();
         c.translate(640, base);
         c.scale(CockpitStyle.fitSpeedX(style, spInkW), 1);
@@ -762,7 +822,8 @@ final class Cockpit {
         c.restore();
         String unit = gps ? "km/h · GPS" : "km/h";
         int uc = strongOver ? warn : cSub;
-        if (style == CockpitStyle.CLUBSPORT) text(c, unit, 640, 477, 29, uc, true, CENTRE, -.6f);
+        if (style == CockpitStyle.MAXIM) text(c, unit, 640, 477, 30, uc, tf[CockpitTypeData.BARLOW_BI], CENTRE, .5f, 1f);
+        else if (style == CockpitStyle.CLUBSPORT) text(c, unit, 640, 477, 29, uc, true, CENTRE, -.6f);
         else text(c, unit, 640, style == CockpitStyle.PORZELLAN ? 476 : 477, 29, uc, false, CENTRE, -.35f);
         if (over && strongOver) { fp.setShader(null); fp.setColor(warn); c.drawRect(609, 437, 671, 445, fp); }   // v2.6.4: nur "Deutlich"
     }
@@ -792,6 +853,7 @@ final class Cockpit {
         String s = valid ? rpmText : "—";
         int col = valid ? cText : cSub;
         switch (style) {
+            case CockpitStyle.MAXIM: maximRpm(c, s, col); break;
             case CockpitStyle.AMETHYST: numberUnit(c, s, 50, 349, 76, col, base(false), -1.6f, "U/min", 253, 347, 24, 0, 394); break;
             case CockpitStyle.CLUBSPORT: numberUnit(c, s, 50, 359, 93, col, barlow(), -.7f, "U/min", 250, 358, 24, 0, 380); break;
             default: numberUnit(c, s, 49, 360, 82, col, base(true), -3.4f, "U/min", 279, 357, 24, -.25f, 396);
@@ -820,6 +882,7 @@ final class Cockpit {
         String s = ok ? tempText : "—";
         int col = ok ? cText : cSub;
         switch (style) {
+            case CockpitStyle.MAXIM: maximTemp(c, ok, s); break;
             case CockpitStyle.AMETHYST: numberUnit(c, s, 997, 332, 65, col, base(false), -1, "°C", 1102, 331, 30, 0, 1238); break;
             case CockpitStyle.CLUBSPORT: numberUnit(c, s, 1008, 324, 76, col, barlow(), -1, "°C", 1101, 321, 32, 0, 1238); break;
             default: numberUnit(c, s, 990, 335, 67, col, base(true), -2.6f, "°C", 1100, 334, 30, 0, 1230);
@@ -828,6 +891,7 @@ final class Cockpit {
 
     /** @param litres gerundete Liter oder -1 (ungueltig), frac Fuellanteil 0..1 oder -1 (keine Gauge) */
     void tank(Canvas c, int litres, float frac) {
+        if (style == CockpitStyle.MAXIM) { maximTank(c, litres, frac); return; }
         String s = litres >= 0 ? num(litres) : "—";
         int col = litres >= 0 ? cText : cSub;
         switch (style) {
@@ -874,8 +938,8 @@ final class Cockpit {
     // -------------------------------------------------------------- 30-s-Verlauf (7.3)
     float histX() { return 56; }
     float histW() { return style == CockpitStyle.PORZELLAN ? 304 : 300; }
-    private float histY() { return style == CockpitStyle.AMETHYST ? 375 : style == CockpitStyle.CLUBSPORT ? 390 : 380; }
-    private float histH() { return style == CockpitStyle.PORZELLAN ? 94 : 88; }
+    private float histY() { return style == CockpitStyle.AMETHYST ? 375 : style == CockpitStyle.CLUBSPORT ? 390 : style == CockpitStyle.MAXIM ? 383 : 380; }
+    private float histH() { return style == CockpitStyle.PORZELLAN ? 94 : style == CockpitStyle.MAXIM ? 91 : 88; }
 
     /**
      * Live: zeitbasierte Position, Abschnitte nur ueber echte Probenfolgen (Luecke > gapMax).
@@ -955,7 +1019,7 @@ final class Cockpit {
     private void paintHistory(Canvas c, int n, boolean fresh) {
         float x0 = histX(), w = histW(), y0 = histY(), h = histH();
         boolean linear = style == CockpitStyle.CLUBSPORT;
-        float lw = style == CockpitStyle.PORZELLAN ? 4.5f : 3.8f;
+        float lw = style == CockpitStyle.PORZELLAN ? 4.5f : style == CockpitStyle.MAXIM ? 3.7f : 3.8f;
         c.save();
         c.clipRect(x0 - lw / 2, y0 - 12, x0 + w + 1, y0 + h + 1);
         for (int k = 0; k < hcSeg; k++) {
@@ -967,14 +1031,18 @@ final class Cockpit {
         c.restore();
         if (!fresh) return;
         float ex = px[n - 1], ey = py[n - 1];
-        if (linear) rect(c, ex - 4.5f, ey - 4.5f, 9, 9, 1, cAcc, null);
+        if (mxTok != null) { dot(c, ex, ey, 7.2f, mxTok.needleRim); dot(c, ex, ey, 5, mxTok.needle); }
+        else if (linear) rect(c, ex - 4.5f, ey - 4.5f, 9, 9, 1, cAcc, null);
         else { dot(c, ex, ey, 5.5f, cAcc); ring(c, ex, ey, 5.5f, cDot, 2.4f); }
     }
 
     private static float clamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 
     // -------------------------------------------------------------- Kopfzeile (5.1)
-    void clock(Canvas c, String s) { text(c, s, 40, 53, 31, cText, true, LEFT, -.7f); }
+    void clock(Canvas c, String s) {
+        if (style == CockpitStyle.MAXIM) text(c, s, 40, 53, 33, cText, tf[CockpitTypeData.BARLOW_BI], LEFT, -.7f, 1f);
+        else text(c, s, 40, 53, 31, cText, true, LEFT, -.7f);
+    }
 
     private int voltShown = Integer.MIN_VALUE; private String voltText = "";
     void status(Canvas c, float volt, int hint, boolean wifi, boolean vpn, boolean gnss) {
@@ -983,7 +1051,8 @@ final class Cockpit {
         int key = Math.round(volt * 10);
         if (ok && key != voltShown) { voltShown = key; voltText = String.format(Locale.GERMANY, "%.1f V", key / 10f); }
         icon(c, I_BATTERY, 920, 42, 29, odd ? hint : cSub, 1.45f);
-        text(c, ok ? voltText : "— V", 1021, 51, 24, ok ? (odd ? hint : cText) : cSub, false, RIGHT, -.35f);
+        text(c, ok ? voltText : "— V", 1021, 51, 24, ok ? (odd ? hint : cText) : cSub,
+             style == CockpitStyle.MAXIM ? tf[CockpitTypeData.DM] : base(false), RIGHT, -.35f, 1f);
         icon(c, I_WIFI, 1057, 42, 30, wifi ? cText : cTrack, 1.78f);
         icon(c, I_LOCK, 1110, 42, 26, vpn ? cSub : cTrack, 1.78f);
         icon(c, I_GPS, 1164, 42, 25, gnss ? cSub : cTrack, 1.78f);
@@ -1000,7 +1069,7 @@ final class Cockpit {
         c.save(); c.translate(180, 42); c.rotate((float) Math.toDegrees(0.53 + Math.toRadians(bearing - 96)));
         icon(c, I_NAV, 0, 0, 21, cSub, 1.85f);
         c.restore();
-        text(c, courseText, 199, 50, 21, cSub, false, LEFT, 0);
+        text(c, courseText, 199, 50, 21, cSub, style == CockpitStyle.MAXIM, LEFT, 0);
     }
 
     // -------------------------------------------------------------- Kacheln: gedrueckt / Rueckblende (6.4)
@@ -1026,11 +1095,290 @@ final class Cockpit {
         course(c, 96);
         if (logo) emblem.draw(c, night, 1f);
         status(c, 14.2f, pal.hint, true, true, true);
+        tach(c, true, 3420);                 // Maxim: Bogen vor der grossen Zahl, Vorschau explizit 3420
         speed(c, 108, false, false, 0, false);
         rpm(c, true, 3420);
         historyReference(c);
         load(c, true, 106, 38, .73f * 160f, 160f, true, pal.hint);
         temp(c, true, 8.5f);
         tank(c, 38, 38f / 55f);
+    }
+    // ============================================================== v2.9 Maxim (Astra, Racing HUD Rev. 02)
+    /** Token je Licht explizit (Maxim-Tokens.json und Abschnitt 03); keine automatische Umfaerbung. */
+    static final class MaximTok {
+        final int text, text2, accent, track, tick, divider, digit, needle, needleRim, inactive, tileIcon, tileInk, edge, inner, gridH, gridV, dockLine;
+        final int[] rail, tach, line, dock, ground, mid, side, reserve;
+        MaximTok(int[] a, int[] rail, int[] tach, int[] line, int[] dock, int[] ground, int[] mid, int[] side, int[] reserve) {
+            text = a[0]; text2 = a[1]; accent = a[2]; track = a[3]; tick = a[4]; divider = a[5]; digit = a[6]; needle = a[7]; needleRim = a[8];
+            inactive = a[9]; tileIcon = a[10]; tileInk = a[11]; edge = a[12]; inner = a[13]; gridH = a[14]; gridV = a[15]; dockLine = a[16];
+            this.rail = rail; this.tach = tach; this.line = line; this.dock = dock; this.ground = ground; this.mid = mid; this.side = side; this.reserve = reserve;
+        }
+        static final MaximTok NIGHT = new MaximTok(
+                new int[]{0xFFFFFCF8, 0xFFE4D6DF, 0xFFFF5373, 0xFF57323F, 0xFFBC99A9, 0xFF653146, 0xFFFFFDFC, 0xFFEDFF68, 0xFF1C1115, 0xFF57303D,
+                          0xFFFF708A, 0xFFFFF6F4, 0x994D3742, 0x40EEE5EE, 0x29FCE2EB, 0x18FCE2EB, 0xFFFF5178},
+                new int[]{0xFFC41847, 0xFFFF2856, 0xFFFF8988, 0xFFFF4569}, new int[]{0xFFDE1645, 0xFFFF2B56, 0xFFFFB59D}, new int[]{0xFFFF355F, 0xFFFF9290},
+                new int[]{0xD94D1821, 0xF520101A}, new int[]{0xF00D080F, 0xBD1C0710, 0x94160710, 0x83110810, 0xF5110711},
+                new int[]{0xF2100911, 0xC7180A13, 0x0014080F}, new int[]{0xE8130B14, 0xBF170C17, 0x00160A14}, null);
+        static final MaximTok DAY = new MaximTok(
+                new int[]{0xFF220E18, 0xFF503240, 0xFFAA0032, 0xFFC9B6BF, 0xFF7E5F6F, 0xFFC09DA9, 0xFF4D1821, 0xFFDBFF43, 0xFF260814, 0xFFD3BFC7,
+                          0xFFFFD5DC, 0xFFFFFAF8, 0x99A26678, 0x4046192F, 0x2549182C, 0x1849182C, 0xFFF0607A},
+                new int[]{0xFF4D1821, 0xFFAC002F, 0xFFBE154A, 0xFF780021}, new int[]{0xFF681029, 0xFFBD0137, 0xFFDF2050}, new int[]{0xFF810024, 0xFFBC003A},
+                new int[]{0xFF65172A, 0xFF3C0A19}, new int[]{0xFDFDFBFA, 0xEEF7F2F1, 0xD6FBF9F5, 0xCCFCF9F6, 0xEDEEE4E9},
+                new int[]{0xFFFFFCFA, 0xCCFFFCFA, 0x00FCF8F5}, new int[]{0xFAFAF8F8, 0xE0F7F3F4, 0x00FCF9F6}, new int[]{0xABFFFFFF, 0x00FFFFFF});
+    }
+
+    private MaximTok mxTok;
+    private Path mxRail, mxInner, mxSegs, mxPart, mxFuel, mxClip, mxTab;
+    private Path[] mxSeg, mxGroup;
+    private Shader mxTachSh, mxFuelSh;
+    private Shader[] mxDockSh;
+    private final float[][] mxTip = new float[8][4], mxDigit = new float[8][2];
+    private final float[] mxLabelW = new float[4];
+    private final float[] mxPt = new float[2];
+    private String mxRpmS, mxTempS, mxTankS, mxNmS, mxKwS;
+    private float mxRpmW, mxTempW, mxDegW, mxTankW, mxNmW, mxKwW;
+
+    /** Drehzahlachse: a(u) = 152 + 178u Grad, Halbachsen 228+d / 184+d um (640,380). */
+    private static void at(float u, float d, float[] out) {
+        double a = Math.toRadians(152.0 + 178.0 * u);
+        out[0] = (float) (640.0 + (228.0 + d) * Math.cos(a));
+        out[1] = (float) (380.0 + (184.0 + d) * Math.sin(a));
+    }
+    private static float xm(float kmh) { return 56f + 1168f * kmh / 180f; }
+
+    private void maximPoly(Path p, float lo, float hi, float inside, float outside) {
+        int steps = Math.max(1, (int) Math.ceil((hi - lo) * 240f));
+        for (int k = 0; k <= steps; k++) { at(lo + (hi - lo) * k / steps, outside, mxPt); if (k == 0) p.moveTo(mxPt[0], mxPt[1]); else p.lineTo(mxPt[0], mxPt[1]); }
+        for (int k = steps; k >= 0; k--) { at(lo + (hi - lo) * k / steps, inside, mxPt); p.lineTo(mxPt[0], mxPt[1]); }
+        p.close();
+    }
+
+    private void maximInit() {
+        MaximTok m = mxTok = night ? MaximTok.NIGHT : MaximTok.DAY;
+        mxRail = new Path(); mxRail.moveTo(59, 129); mxRail.lineTo(1227, 129); mxRail.lineTo(1221, 139); mxRail.lineTo(53, 139); mxRail.close();
+        bandShader = new LinearGradient(56, 0, 1224, 0, m.rail, new float[]{0, .36f, .62f, 1}, Shader.TileMode.CLAMP);
+        mxInner = new Path(); maximPoly(mxInner, 0, 1, -17, -15);
+        mxSeg = new Path[70]; mxGroup = new Path[7]; mxSegs = new Path(); mxPart = new Path();
+        for (int g = 0; g < 7; g++) mxGroup[g] = new Path();
+        for (int i = 0; i < 70; i++) {
+            mxSeg[i] = new Path(); maximPoly(mxSeg[i], (i + .10f) / 70f, (i + .90f) / 70f, -8, 8);
+            mxSegs.addPath(mxSeg[i]); mxGroup[i / 10].addPath(mxSeg[i]);
+        }
+        mxTachSh = new LinearGradient(0, 469, 0, 197, m.tach, new float[]{0, .7f, 1}, Shader.TileMode.CLAMP);
+        for (int k = 0; k <= 7; k++) {
+            at(k / 7f, 12, mxPt); mxTip[k][0] = mxPt[0]; mxTip[k][1] = mxPt[1];
+            at(k / 7f, 19, mxPt); mxTip[k][2] = mxPt[0]; mxTip[k][3] = mxPt[1];
+            at(k / 7f, 34, mxPt); mxDigit[k][0] = mxPt[0]; mxDigit[k][1] = mxPt[1] + 7;
+        }
+        histFill = vertical(383, 91, pal.histTop, pal.histBot);
+        histStroke = horizontal(56, 300, m.line[0], m.line[1]);
+        mxFuel = new Path();
+        for (int i = 0; i < 20; i++) {
+            float a = 988 + 11.7f * i;
+            mxFuel.moveTo(a + 5.25f, 440); mxFuel.lineTo(a + 14.45f, 440); mxFuel.lineTo(a + 6.45f, 462); mxFuel.lineTo(a - 2.75f, 462); mxFuel.close();
+        }
+        mxFuelSh = horizontal(988, 234, m.line[0], m.line[1]);
+        loadShader = new LinearGradient(0, 0, 1, 0, m.line, null, Shader.TileMode.CLAMP);
+        mxClip = new Path();
+        mxTab = new Path(); mxTab.moveTo(-3, -14); mxTab.lineTo(3, -14); mxTab.lineTo(3, 5); mxTab.lineTo(10, 15); mxTab.lineTo(-10, 15); mxTab.lineTo(-3, 5); mxTab.close();
+        mxDockSh = new Shader[4];
+        for (int i = 0; i < 4; i++) {
+            float x = 40 + 304 * i;
+            Path p = new Path();
+            p.moveTo(x + 17, 586); p.lineTo(x + 288, 586); p.lineTo(x + 271, 658); p.lineTo(x, 658); p.close();
+            tilePath[i] = p;
+            mxDockSh[i] = horizontal(x, 288, m.dock[0], m.dock[1]);
+        }
+    }
+
+    private void maximGround(Canvas c) {
+        MaximTok m = mxTok;
+        Bitmap b = Fonts.circuit();
+        if (b != null && !b.isRecycled()) { rf.set(0, 0, 1280, 720); c.drawBitmap(b, null, rf, bmp); }
+        else rect(c, 0, 0, 1280, 720, 0, pal.bg, null);   // Ersatzflaeche bei fehlender Ressource
+        rect(c, 0, 0, 1280, 720, 0, 0, new LinearGradient(0, 0, 0, 720, m.ground, new float[]{0, .21f, .49f, .79f, 1}, Shader.TileMode.CLAMP));
+        fp.setShader(new RadialGradient(640, 362, 311, m.mid, new float[]{0, .64f, 1}, Shader.TileMode.CLAMP)); fp.setColor(0xFF000000);
+        c.drawRect(0, 0, 1280, 720, fp); fp.setShader(null);
+        for (int side = 0; side < 2; side++) {
+            c.save(); c.translate(side == 1 ? 1148 : 132, 350); c.scale(1, 240f / 375f);
+            fp.setShader(new RadialGradient(0, 0, 375, m.side, new float[]{0, .60f, 1}, Shader.TileMode.CLAMP)); fp.setColor(0xFF000000);
+            c.drawRect(-375, -375, 375, 375, fp); fp.setShader(null);
+            c.restore();
+        }
+        if (m.reserve != null) {   // Tag: Leseflaeche unter dem Schild, immer an derselben Stelle
+            fp.setShader(new RadialGradient(884, 427, 156, m.reserve, null, Shader.TileMode.CLAMP)); fp.setColor(0xFF000000);
+            c.drawRect(720, 267, 1048, 587, fp); fp.setShader(null);
+        }
+    }
+
+    private void maximStripes(Canvas c, float x, float y, float h) {
+        int[] a = {0x59, 0xB0, 0xFF};
+        for (int j = 0; j < 3; j++) {
+            float xj = x + 8 * j;
+            tmp.reset(); tmp.moveTo(xj + 6, y); tmp.lineTo(xj + 11, y); tmp.lineTo(xj + 5, y + h); tmp.lineTo(xj, y + h); tmp.close();
+            fp.setShader(null); fp.setColor((cAcc & 0x00FFFFFF) | a[j] << 24); c.drawPath(tmp, fp);
+        }
+    }
+
+    private void maximStatic(Canvas c) {
+        MaximTok m = mxTok;
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI], bc = tf[CockpitTypeData.BARLOW_B], ib = tf[CockpitTypeData.INTER_B];
+        maximGround(c);
+        fill(c, mxRail, m.track, null);
+        for (int k = 0; k <= 180; k += 5) {
+            boolean big = k % 20 == 0;
+            float y = big ? 113 : k % 10 == 0 ? 117 : 120;
+            line(c, xm(k), 124, xm(k) + (124 - y) * .34f, y, big ? 2.45f : 1.55f, big ? cSub : m.tick);
+        }
+        for (int k = 0; k <= 180; k += 20) text(c, num(k), xm(k) + 2, 106, 26, cSub, bi, CENTRE, .4f, 1f);
+        maximStripes(c, 53, 231, 15);
+        text(c, "DREHZAHL", 92, 247, 20, cSub, ib, LEFT, 1.4f, 1f);
+        float x = 56, y = 383, w = 300, h = 91;
+        for (int i = 0; i <= 3; i++) line(c, x, y + i * h / 3, x + w, y + i * h / 3, 1, i == 3 ? m.tick : m.gridH);
+        for (int i = 0; i <= 6; i++) line(c, x + 50 * i, y, x + 50 * i, y + h, 1, m.gridV);
+        text(c, "−30 s", x, 503, 18, cSub, ib, LEFT, 0, 1f);
+        text(c, "Jetzt", x + w, 503, 18, cSub, ib, RIGHT, 0, 1f);
+        icon(c, I_TEMP, 998, 239, 28, cAcc, 1.85f);
+        text(c, "AUSSEN", 1024, 247, 20, cSub, ib, LEFT, 1.4f, 1f);
+        icon(c, I_TANK, 998, 399, 28, cAcc, 1.85f);
+        text(c, "TANK", 1024, 407, 20, cSub, ib, LEFT, 1.4f, 1f);
+        text(c, "L", 1225, 411, 28, cSub, bc, RIGHT, 0, 1f);
+        fill(c, mxFuel, m.track, null);
+        text(c, "0", 984, 493, 19, cSub, bc, LEFT, 0, 1f);
+        text(c, "½", 1105, 493, 19, cSub, bc, CENTRE, 0, 1f);
+        text(c, "1", 1225, 493, 19, cSub, bc, RIGHT, 0, 1f);
+        fill(c, mxInner, m.inner, null);
+        fill(c, mxSegs, m.inactive, null);
+        for (int k = 0; k <= 7; k++) {
+            line(c, mxTip[k][0], mxTip[k][1], mxTip[k][2], mxTip[k][3], 2, cSub);
+            text(c, num(k), mxDigit[k][0], mxDigit[k][1], 22, cSub, bc, CENTRE, .25f, 1f);
+        }
+        text(c, "×1000", 883, 277, 19, cSub, bc, LEFT, .25f, 1f);
+        loadStatic(c);
+        for (int i = 0; i < 4; i++) {
+            float tx = 40 + 304 * i;
+            fill(c, tilePath[i], 0, mxDockSh[i]);
+            stroke(c, tilePath[i], m.edge, null, 1.2f, Paint.Cap.BUTT);
+            line(c, tx + 18, 587, tx + 73, 587, 2.2f, m.dockLine);
+            tileFace(c, i);
+        }
+        maximStripes(c, 40, 688, 13);
+        text(c, "MAXIM", 76, 702, 22, cText, bi, LEFT, 3.3f, 1f);
+        float vw = measure(versionText, 17, tf[CockpitTypeData.INTER], .15f);
+        float end = Math.min(1154f, 1240f - vw - 16f);
+        if (end > 170) line(c, 158, 695, end, 695, 1, cLine);
+        text(c, versionText, 1240, 702, 17, cSub, tf[CockpitTypeData.INTER], RIGHT, .15f, 1f);
+    }
+
+    private void maximTile(Canvas c, int i) {
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI];
+        if (mxLabelW[i] <= 0) mxLabelW[i] = measure(TILE_LABEL[i], 29, bi, .4f);
+        float x = 40 + 304 * i, ix = x + 144 - (mxLabelW[i] + 16) / 2;
+        icon(c, TILE_ICON[i], ix, 622, 33, mxTok.tileIcon, 1.85f);
+        text(c, TILE_LABEL[i], ix + 32.5f, 632, 29, mxTok.tileInk, bi, LEFT, .4f, 1f);
+    }
+
+    private void maximBand(Canvas c, Bitmap accent, boolean valid, float kmh, boolean over, int limit, int measured, boolean strong, int warn, int ring) {
+        float uu = valid ? u(kmh) : 0;
+        float X = rail.atX(uu);
+        if (valid && uu > 0) {
+            c.save(); c.clipRect(0, 0, X, 172);
+            if (accent != null) c.drawBitmap(accent, 0, 0, null); else drawAccent(c);
+            c.restore();
+        }
+        if (valid) for (int k = 0; k <= 180 && k <= kmh; k += 20) line(c, xm(k), 124, xm(k) + 11 * .34f, 113, 2.45f, cText);
+        if (over && limit > 0 && limit <= SCALE_MAX) {
+            float xl = rail.atX(u(limit));
+            if (strong) {
+                float xv = rail.atX(u(Math.min(measured, 180)));
+                if (xv > xl) rect(c, xl, 129, xv - xl, 10, 0, warn, null);
+            }
+            line(c, xl, 121, xl, 147, 3, strong ? ring : cSub);
+        }
+        if (!valid) return;
+        c.save(); c.translate(X, 134);
+        stroke(c, mxTab, mxTok.needleRim, null, 3.8f, Paint.Cap.ROUND);
+        fill(c, mxTab, mxTok.needle, null);
+        c.restore();
+    }
+
+    private void maximScale(Canvas c, int reached) {
+        if (reached < 0) return;
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI];
+        for (int k = 0; k <= reached && k <= 180; k += 20)
+            text(c, num(k), xm(k) + 2, 106, 26, k == reached ? (night ? mxTok.needle : cAcc) : cText, bi, CENTRE, .4f, 1f);
+    }
+
+    /** v2.9 Maxim: Drehzahlbogen um die Geschwindigkeit (rpmVis, stetig); andere Designs: nichts. */
+    void tach(Canvas c, boolean valid, float r) {
+        if (style != CockpitStyle.MAXIM || !valid || r < 0 || Float.isNaN(r)) return;
+        float f = Math.max(0f, Math.min(1f, r / 7000f));
+        fp.setShader(mxTachSh); fp.setColor(0xFF000000);
+        int full = 0;
+        while (full < 70 && (full + .90f) / 70f <= f) full++;
+        int g = 0;
+        for (; (g + 1) * 10 <= full; g++) c.drawPath(mxGroup[g], fp);
+        for (int i = g * 10; i < full; i++) c.drawPath(mxSeg[i], fp);
+        if (full < 70) {
+            float a = (full + .10f) / 70f, b = (full + .90f) / 70f;
+            if (f > a) { mxPart.rewind(); maximPoly(mxPart, a, Math.min(b, f), -8, 8); c.drawPath(mxPart, fp); }
+        }
+        fp.setShader(null);
+        Typeface bc = tf[CockpitTypeData.BARLOW_B];
+        for (int k = 0; k <= 7 && k / 7f <= f; k++) {
+            line(c, mxTip[k][0], mxTip[k][1], mxTip[k][2], mxTip[k][3], 2, cText);
+            text(c, num(k), mxDigit[k][0], mxDigit[k][1], 22, cText, bc, CENTRE, .25f, 1f);
+        }
+        at(f, -17, mxPt); float x0 = mxPt[0], y0 = mxPt[1]; at(f, 15, mxPt); line(c, x0, y0, mxPt[0], mxPt[1], 9, mxTok.needleRim);
+        at(f, -16, mxPt); x0 = mxPt[0]; y0 = mxPt[1]; at(f, 14, mxPt); line(c, x0, y0, mxPt[0], mxPt[1], 5, mxTok.needle);
+    }
+
+    private void maximRpm(Canvas c, String s, int color) {
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI];
+        if (!s.equals(mxRpmS)) { mxRpmS = s; mxRpmW = measure(s, 98, bi, -1); }
+        float k = mxRpmW > 213 ? 213 / mxRpmW : 1f;
+        text(c, s, 49, 342, 98, color, bi, LEFT, -1, k);
+        text(c, "U/min", Math.max(255f, 49 + mxRpmW * k + 11), 340, 25, cSub, tf[CockpitTypeData.BARLOW_B], LEFT, .25f, 1f);
+    }
+
+    private void maximTemp(Canvas c, boolean ok, String s) {
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI];
+        if (!s.equals(mxTempS)) { mxTempS = s; mxTempW = measure(s, 98, bi, -1); mxDegW = measure("°C", 36, bi, 0); }
+        float k = mxTempW > 194 ? 194 / mxTempW : 1f;
+        float ux = Math.max(1103f, 982 + mxTempW * k + 12);
+        if (ux + mxDegW > 1238 && mxTempW > 0) { k = Math.max(.5f, Math.min(k, (1238 - mxDegW - 12 - 982) / mxTempW)); ux = Math.max(1103f, 982 + mxTempW * k + 12); }
+        text(c, s, 982, 342, 98, ok ? cText : cSub, bi, LEFT, -1, k);
+        text(c, "°C", ux, 339, 36, cSub, bi, LEFT, 0, 1f);
+    }
+
+    private void maximTank(Canvas c, int litres, float frac) {
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI];
+        String s = litres >= 0 ? num(litres) : "—";
+        if (!s.equals(mxTankS)) { mxTankS = s; mxTankW = measure(s, 58, bi, -.6f); }
+        text(c, s, 1197, 413, 58, litres >= 0 ? cText : cSub, bi, RIGHT, -.6f, mxTankW > 100 ? 100 / mxTankW : 1f);
+        if (frac > 0) {
+            float e = 988 + 234 * Math.min(1f, frac);
+            mxClip.rewind(); mxClip.moveTo(981, 440); mxClip.lineTo(e + 4, 440); mxClip.lineTo(e - 4, 462); mxClip.lineTo(981, 462); mxClip.close();
+            c.save(); c.clipPath(mxClip);
+            fill(c, mxFuel, 0, mxFuelSh);
+            c.restore();
+        }
+    }
+
+    private void maximLoad(Canvas c, boolean ok, String n, String k, float tq, float maxTq, boolean bar, int schub) {
+        Typeface bi = tf[CockpitTypeData.BARLOW_BI];
+        int tc = ok ? cText : cSub;
+        if (!n.equals(mxNmS)) { mxNmS = n; mxNmW = measure(n, 39, bi, -.4f); }
+        if (!k.equals(mxKwS)) { mxKwS = k; mxKwW = measure(k, 39, bi, -.4f); }
+        text(c, n, 478, 537, 39, tc, bi, RIGHT, -.4f, mxNmW > 78 ? 78 / mxNmW : 1f);
+        text(c, k, 804, 537, 39, tc, bi, RIGHT, -.4f, mxKwW > 50 ? 50 / mxKwW : 1f);
+        float end = LZ;
+        if (bar && maxTq > 0) end = tq >= 0 ? LZ + (LX + LW - LZ) * Math.min(1f, tq / maxTq) : LZ - (LZ - LX) * Math.min(1f, -tq / 80f);
+        if (end > LZ) {
+            mx.setScale(end - LZ, 1); mx.postTranslate(LZ, 0); loadShader.setLocalMatrix(mx);
+            rect(c, LZ, 521.5f, end - LZ, 9, 0, 0, loadShader);
+        } else if (end < LZ) rect(c, end, 521.5f, LZ - end, 9, 0, schub, null);
+        line(c, LZ, 516, LZ, 536, 2.4f, cText);
+        if (Math.abs(end - LZ) > .5f) line(c, end, 518.5f, end, 533.5f, 3.6f, cText);
     }
 }

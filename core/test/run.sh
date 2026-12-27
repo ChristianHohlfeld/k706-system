@@ -14,6 +14,11 @@ java -cp "$O" local.k706.guard.FramePacerTest
 # v2.8: Elektronik aus, Kombi-Dimmer, Beifahrer-Zuordnung, Fahrtenbuch-Zahlformat
 javac -encoding UTF-8 -d "$O" $S/Kombi.java KombiTest.java
 java -cp "$O" local.k706.guard.KombiTest
+# v2.9: Meine Designs (Kodierung, Namen) und eingebettete Maxim-Strecke (Pruefsumme, 960 x 540)
+javac -encoding UTF-8 -d "$O" $S/MyDesigns.java $S/MaximCircuit.java MyDesignsTest.java
+java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
+javac -encoding UTF-8 -d "$O" $S/DoorSignal.java DoorSignalTest.java
+java -Djava.awt.headless=true -cp "$O" local.k706.guard.DoorSignalTest
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)
 grep -q 'SIG_FLAGS = PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES' $S/SelfUpdate.java

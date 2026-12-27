@@ -17,6 +17,7 @@ static const float LBZ = LB0 + (LB1 - LB0) * 0.22f;
 static const float TK_L = 1000, TK_T = 424, TK_R = 1228, TK_B = 500;
 static const int64_t HIST_STEP_MS = 82;
 static const float PX_PER_KMH = 7.f, RPM_STEP = 10.f, BAND_MAX = 180.f, BAND_LABEL_MAX = 160.f;
+static const float MAXIM_PX_PER_RPM = (float)(178.0 * M_PI / 180.0 * 244.0 / 7000.0);   // ~0.1083 px je U/min
 
 int64_t framePacerDelay(float pxPerMs, float stepsPerMs) {
     const float FRAME_MS = 1000.f / 60.f, STEP_PX = .5f; const int MAX_FRAMES = 4;
@@ -147,7 +148,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         gestureKey = gk;
     }
     if (mode != reportedMode) { reportedMode = mode; if (sink) sink(CMD_PAGE, mode, ""); }
-    if (mode != DESIGNS && thumbFor != -1) { for (auto& th : thumbs) th.reset(); thumbFor = -1; }
+    if (mode != DESIGNS && mode != MYDESIGNS && thumbFor != 0) { for (auto& th : thumbs) th.reset(); thumbFor = 0; }
     ly0 = headless ? 80.f : 0.f;
     float availH = (float)(h - sysTop), logH = 720 - ly0;
     k = std::min(w / 1280.f, availH / logH);
@@ -198,11 +199,12 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
         c.save();
         if (shift > 0) c.translate(0, shift);
-        if (!headless && mode != DESIGNS) header(c);
+        if (!headless && mode != DESIGNS && mode != MYDESIGNS) header(c);
         if (mode == APPS || mode == PICK) appGrid(c);
         else if (mode == SETTINGS) settings(c);
         else if (mode == THEME) themeEditor(c);
         else if (mode == DESIGNS) designs(c, headless);
+        else if (mode == MYDESIGNS) myDesigns(c, headless);
         else if (mode == GARAGE) fxAnim |= garage(c);
         else diag(c);
         c.restore();
@@ -211,6 +213,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (mode == DIAG) next = std::min<int64_t>(next, 1000);
     }
     fxAnim |= fx.drawRipple(c);
+    if (mode == HOME && !headless) fxAnim |= doorStatus(c, animate, next);
+    else doorLive = false;               // Rueckkehr zu HOME: Zustand sofort, ohne Wiederholung
     if (mode == HOME && !headless && progressUnseen(prefs.garage, prefs.garageSeen)) unseenDot(c, 1236, 24);
     c.restore();
     c.end();
@@ -260,18 +264,6 @@ bool Painter::header(Canvas& c) {
     return anim;
 }
 
-static std::string doorText(int d) {
-    std::vector<std::string> s;
-    if (d & 1) s.push_back("Fahrertür");
-    if (d & 2) s.push_back("Beifahrertür");
-    if (d & 4) s.push_back("Tür hinten links");
-    if (d & 8) s.push_back("Tür hinten rechts");
-    if (d & 0x10) s.push_back("Heckklappe");
-    if (d & 0x20) s.push_back("Motorhaube");
-    if (s.size() > 1) return std::to_string(s.size()) + " Öffnungen offen";
-    return s.empty() ? "" : s[0] + " offen";
-}
-
 int mappedBit(int code, int byteVal) {
     if (code == 0 || byteVal < 0) return -1;
     bool on = (byteVal & (code & 0xff)) != 0;
@@ -300,7 +292,7 @@ bool Painter::slot(Canvas& c) {
     if (cd.g3(nowE) && cd.oilWarn) crit.push_back("Öldruck");
     if (cd.g3(nowE) && cd.battWarn) crit.push_back("Ladekontrolle");
     if (cd.mcuReverse == 1) hint.push_back("Rückwärtsgang");
-    if (cd.doorsFresh(nowE) && (cd.doors & 0x3f) != 0) hint.push_back(doorText(cd.doors));
+    // v2.9: offene Tueren/Klappen zeigt das Symbol links vom VW-Zeichen (doorStatus), nicht mehr das Meldungsfeld
     if (cd.g1(nowE) && cd.handbrake) hint.push_back("Handbremse");
     // v2.8: Gurt je Sitz. Beifahrer nur mit Zuordnung (settings global k706_beifahrer) und wenn der Sitz nicht frei ist.
     bool drv = cd.g1(nowE) && cd.belt;
@@ -750,7 +742,7 @@ void Painter::openTile(int i) {
 // ================================================================== Cockpit-Designs
 void Painter::ensurePresetLayers(int w, int h) {
     int lw = std::max(1, jround(1280 * k)), lh = std::max(1, jround(720 * k)), ah = std::max(1, jround(320 * k));
-    int key = ((F.gen * 8 + style * 2 + (t.night ? 1 : 0)) * 31 + (int)std::hash<std::string>()(host.version)) ^ (lw * 7919);
+    int key = ((F.gen * 10 + style * 2 + (t.night ? 1 : 0)) * 31 + (int)std::hash<std::string>()(host.version)) ^ (lw * 7919);   // v2.9: 5 Designs
     if (psKey == key && psStatic) return;
     if (!psStatic || psStatic->w != lw || psStatic->h != lh) {
         psStatic = g.makeTarget(lw, lh, std::min(4, g.maxSamples));
@@ -788,7 +780,8 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
     float lv = animate ? live().rpm.at(nowE) : cd.rpm;
     if (std::isnan(lv)) lv = cd.rpm;
     rpmVis = rpmValid ? lv : -1;
-    if (rpmValid && animate) paceLive(live().rpm, 0, 1.f / RPM_STEP);
+    // v2.9 Maxim: der Drehzahlbogen bewegt sich raeumlich (Astra: hoechstens 178 Grad * 244 px / 7000 U/min)
+    if (rpmValid && animate) paceLive(live().rpm, style == ST_MAXIM ? MAXIM_PX_PER_RPM : 0, 1.f / RPM_STEP);
     rpmHyst = rpmValid ? hyst(rpmHyst, rpmVis, 10.f, 6.f) : NONE;
     float sp = cd.displaySpeed(nowE);
     bool gps = cd.displaySpeedGps(nowE);
@@ -807,6 +800,7 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
     uint32_t mark = oci == 0 ? SIGN_RING : warnArgb;
     ck->band(c, layered ? psAccent.get() : nullptr, spValid, bandSp, over, fr.limit, fr.speed, strong, warnArgb, mark);
     ck->scaleLabels(c, spValid ? 20 * (int)(std::min(180.f, std::max(0.f, bandSp)) / 20.f) : -1);
+    ck->tach(c, rpmValid, rpmVis);       // v2.9 Maxim (andere Designs: nichts)
     ck->speed(c, v == NONE ? MISSING : v, gps, strong, warnArgb, over);
     if (showSign) ck->sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone,
                            fr.kept(signLimit) ? OK_RING[t.night ? 0 : 1] : 0);
@@ -899,6 +893,33 @@ bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) 
     return a;
 }
 
+/** v2.9 Tuerstatus (Astra Rev. 2, Abschnitt 5): Endlage sofort; nur neu geoeffnete Seitentueren bauen einmalig einen
+ *  Restwinkel ab (Dezent 4 Grad / 100 ms, Lebendig 8 Grad / 140 ms), nie bei Waerme, reduzierter Bewegung oder im Hintergrund. */
+bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
+    DoorSignal s = DoorSignal::read(cd.doors, cd.lastDoors, cd.lastDoor24, nowE);
+    bool motion = animate && fx.caps.slide && flowGovernor().thermal < 2 && fx.caps.level > FLOW_OFF;
+    unsigned added = doorLive ? s.addedSince(doorPrev) & 0x0Fu : 0u;
+    doorPrev = s; doorLive = animate;
+    float angle[4] = {0, 0, 0, 0};
+    bool moving = false;
+    for (int i = 0; i < 4; i++) {
+        if (!(s.open & (1u << i))) { doorAmp[i] = 0; continue; }
+        if ((added & (1u << i)) && motion) {
+            bool vivid = fx.caps.level >= FLOW_VIVID;
+            doorStart[i] = nowU; doorAmp[i] = vivid ? 8.f : 4.f; doorDur[i] = vivid ? 140.f : 100.f;
+        }
+        if (doorAmp[i] <= 0) continue;
+        if (!motion) { doorAmp[i] = 0; continue; }   // Sperre / unterbrochene Sitzung: Endlage
+        float u = std::min(1.f, std::max(0.f, (nowU - doorStart[i]) / doorDur[i]));
+        float r = 1.f - u;
+        angle[i] = doorAmp[i] * r * r * r;
+        if (u >= 1.f) doorAmp[i] = 0; else moving = true;
+    }
+    doorGlyph.draw(c, t, s.open, s.stale(), moving ? angle : nullptr);
+    if (s.nextMs > 0) next = std::min<int64_t>(next, s.nextMs + 1);
+    return moving;
+}
+
 void Painter::frameCost(float ms) { flowGovernor().frame(ms, flowDrew, fx.caps.level, uptime()); }
 
 // ================================================================== Touch
@@ -932,7 +953,7 @@ void Painter::release(bool fire) {
 
 bool Painter::back() {
     if (mode == HOME) return false;
-    mode = mode == DESIGNS ? THEME : mode == DIAG || mode == PICK || mode == THEME || mode == GARAGE ? SETTINGS : HOME;
+    mode = mode == MYDESIGNS ? DESIGNS : mode == DESIGNS ? THEME : mode == DIAG || mode == PICK || mode == THEME || mode == GARAGE ? SETTINGS : HOME;
     return true;
 }
 

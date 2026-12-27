@@ -448,7 +448,7 @@ std::vector<uint8_t> Renderer::offscreen(int w, int h, int theme, int mode, int 
             if (mode == Painter::DESIGNS) p.openDesigns();
             g->fboError.clear();
             TexRef tex = g->makeTarget(w, h, std::min(4, g->maxSamples));
-            for (int i = 0; tex && i < 8; i++) {
+            for (int i = 0; tex && i < Painter::THUMB_PASSES; i++) {
                 Canvas c(*g, w, h, tex.get());
                 int64_t n = p.draw(c, w, h, false, 0);
                 if (mode != Painter::DESIGNS || n != 0) break;

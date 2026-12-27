@@ -35,6 +35,7 @@ struct CarData {
     // v2.8: 0x24 Byte 0 (Bit 2 = Licht/Beleuchtung an, Bit 1 = Rueckwaertsgang laut Mitschnitt 27.12.)
     int body24 = -1;
     int64_t lastDim = 0, last24 = 0;
+    int64_t lastDoor24 = 0;      // v2.9 (Astra Tuerstatus): nur CAN-Box 0x24 traegt das Haubenbit 0x20, eigene Frist
     bool body1Ok = false;      // 41/01 mit 6 Datenbytes empfangen (body1Extra gueltig, auch wenn negativ)
     int64_t lastCan = 0, lastGroup1 = 0, lastGroup2 = 0, lastGroup3 = 0, lastDoors = 0, canFrames = 0;
     int64_t lastSpeed16 = 0, lastSteer = 0, lastMcuVolt = 0, lastMcu = 0, glitchRejected = 0, fastResp = 0;

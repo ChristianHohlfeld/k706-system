@@ -13,6 +13,7 @@
 #include "live.h"
 #include "pal.h"
 #include "flow.h"
+#include "door.h"
 #include "progress.h"
 #include "ui.h"
 
@@ -27,7 +28,9 @@ int mappedBit(int code, int byteVal);
 
 class Painter {
   public:
-    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7 };
+    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8 };
+    /** v2.9: Durchlaeufe fuer Offscreen-Bilder der Designauswahl (8 echte Miniaturen, je eine pro Bild, + Abschluss). */
+    static constexpr int THUMB_PASSES = 10;
     static constexpr int NONE = (int)0x80000000;
     Painter(Gfx& g, Fonts& f);
     ~Painter();
@@ -138,12 +141,21 @@ class Painter {
     void designs(Canvas& c, bool headless);
     void designRow(Canvas& c, float y, bool night);
     void miniature(Canvas& c, float px, float py, const Pal& e);
+    void myDesigns(Canvas& c, bool headless);
+    void swatch(Canvas& c, float x, float y, int style, bool night);
+    std::string styleName(int i) const;
+    int delArm = -1; int64_t delArmT = 0;
     void diag(Canvas& c);
     bool garage(Canvas& c);
     void badge(Canvas& c, float cx, float cy, float r, int i, bool have, float reveal);
     void segmented(Canvas& c, float l, float tp, float r, float b, const char* const* labels, int n, int sel, bool on, std::function<void(int)> a);
     void toggle(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool v, bool on, std::function<void()> a);
     void unseenDot(Canvas& c, float x, float y);
+    // ---- v2.9 Tuerstatus (Astra Rev. 2): Symbol links vom VW-Zeichen, einmalige Bewegung neu geoeffneter Seitentueren
+    DoorGlyph doorGlyph;
+    DoorSignal doorPrev; bool doorLive = false;
+    int64_t doorStart[4] = {}; float doorAmp[4] = {}, doorDur[4] = {};
+    bool doorStatus(Canvas& c, bool animate, int64_t& next);
     // ---- v2.7 Flow
     void flowFrame(bool animate);
     bool flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u);
@@ -159,7 +171,7 @@ class Painter {
     int sliderAt(float x, float y) const;
     void setSlider(int i, float x);
     bool ensureThumbs();
-    TexRef thumbs[8]; int thumbFor = -1;
+    TexRef thumbs[10]; size_t thumbFor = 0;   // Index Design * 2 + Nacht; 0/1 Eigen (Platzhalter), 8/9 Maxim
     int draftDay = 0, draftNight = 0;
     // ---- Symbole (Eigen)
     void tileIcon(Canvas& c, int i, float cx, float cy, uint32_t col);

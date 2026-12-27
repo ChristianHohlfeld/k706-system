@@ -265,7 +265,7 @@ public class NativeJniTest {
         check(!Float.isNaN(tf[0]) && tf[0] > 20 && tf[0] < 400 && tl[0] != 0, "Drehmoment " + tf[0] + " Nm, " + tf[1] + " kW (" + tw + ")");
 
         // v2.8: Elektronik aus -> Platzhalter (-50,0 °C, Tank 0) gelten als unbekannt, nicht als Messwert
-        int[] i2 = new int[19]; long[] l2 = new long[15];
+        int[] i2 = new int[19]; long[] l2 = new long[16];
         byte[] off = canFrame(0x41, new int[]{0x02, 0, 0, 0, 0, 0x05, 0x0f, 0xfe, 0x0c, 0x03, 0x43, 0x73, 0x00});
         Native.onMcu(off); Native.onMcu(off);      // zweimal: der Sprung auf 0 wird erst mit Bestaetigung uebernommen
         Native.carState(f, l2, i2, v);
@@ -280,6 +280,11 @@ public class NativeJniTest {
         Native.carState(f, l2, i2, v);
         check(i2[16] == 0x75 && i2[17] == 0x04 && (i2[0] & 0x3f) == 0 && i2[18] == 1 && i2[6] == 0x8000a040 && l2[13] > 0 && l2[14] > 0,
               "Dimmer " + Integer.toHexString(i2[16]) + ", 0x24 " + Integer.toHexString(i2[17]) + ", 41/01 " + Integer.toHexString(i2[6]));
+        // v2.9 Tuerstatus: nur 0x24 stempelt die Haube (lastDoor24, l[15]); 41/01 laesst ihn unveraendert
+        long door24 = l2[15];
+        Native.onMcu(canFrame(0x41, new int[]{0x01, 0x01}));
+        Native.carState(f, l2, i2, v);
+        check(door24 > 0 && l2[15] == door24 && l2[5] >= door24, "0x24-Stempel " + door24 + " -> " + l2[15] + ", Tueren " + l2[5]);
         // FFT: gleiche Spitze und Prominenz wie die Java-Referenz (Fft.java + EngineSound-Suche)
         Random r = new Random(7);
         int same = 0, total = 0; float maxDiff = 0;

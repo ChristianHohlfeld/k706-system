@@ -2,12 +2,12 @@ package local.k706.guard;
 
 /** Ergänzung für den Painter. Keine Android-Abhängigkeit, kein Zugriff auf Messwerte. */
 final class CockpitStyle {
-    static final int CUSTOM = 0, AMETHYST = 1, CLUBSPORT = 2, PORZELLAN = 3;
+    static final int CUSTOM = 0, AMETHYST = 1, CLUBSPORT = 2, PORZELLAN = 3, MAXIM = 4;   // MAXIM: v2.9, Astra Rev. 02
     static final String DAY_KEY = "cockpit_day", NIGHT_KEY = "cockpit_night";
     static final int AUTO = 0, LIGHT = 1, DARK = 2;
     private CockpitStyle() {}
 
-    static int sanitize(int value) { return value >= 1 && value <= 3 ? value : CUSTOM; }
+    static int sanitize(int value) { return value >= 1 && value <= 4 ? value : CUSTOM; }
 
     /** systemNight = (uiMode & UI_MODE_NIGHT_MASK) != UI_MODE_NIGHT_NO */
     static boolean night(int mode, boolean systemNight) {
@@ -17,7 +17,7 @@ final class CockpitStyle {
         return sanitize(night ? nightStyle : dayStyle);
     }
     static boolean primary(int style, boolean night) {
-        return style == PORZELLAN ? !night : (style == CLUBSPORT || style == AMETHYST) && night;
+        return style == PORZELLAN ? !night : (style == CLUBSPORT || style == AMETHYST || style == MAXIM) && night;
     }
 
     /** Nur zum Bauen des Zeichen-Caches. Der Altpfad behält seine eigenen Funktionen. */
@@ -26,6 +26,7 @@ final class CockpitStyle {
             case CLUBSPORT: return 53f + 1174f * u;
             case PORZELLAN: return 55f + 1170f * u;
             case AMETHYST: return 54f + 1172f * u;
+            case MAXIM: return 56f + 1168f * u;
             default: throw new IllegalArgumentException("No preset");
         }
     }
@@ -34,6 +35,7 @@ final class CockpitStyle {
             case CLUBSPORT: return 147f + 54f * (float)Math.pow(Math.max(0.0,1.0-u/.39),2.1);
             case PORZELLAN: return 140f + 51f*(2f*u-1f)*(2f*u-1f);
             case AMETHYST: return 137f + 24f*(1f-(float)Math.cos(2.0*Math.PI*u));
+            case MAXIM: return 134f;
             default: throw new IllegalArgumentException("No preset");
         }
     }
@@ -83,14 +85,16 @@ final class CockpitStyle {
         return strong ? 255 : (style == CLUBSPORT ? 168 : 150);
     }
     static float speedTextSize(int s) {
-        switch(s) {case AMETHYST:return 241;case CLUBSPORT:return 258;case PORZELLAN:return 224;default:return 198;}
+        switch(s) {case AMETHYST:return 241;case CLUBSPORT:return 258;case PORZELLAN:return 224;case MAXIM:return 239;default:return 198;}
     }
     static float speedBaseline(int s) {
-        return s==PORZELLAN?408f:s==CLUBSPORT||s==AMETHYST?417f:424f;
+        return s==PORZELLAN?408f:s==CLUBSPORT||s==AMETHYST?417f:s==MAXIM?423f:424f;
     }
-    static float speedTrackingPx(int s){return s==CLUBSPORT?-4f:s==PORZELLAN?-11f:-6f;}
-    static float scaleX(int s){return s==CLUBSPORT?1.08f:s==AMETHYST||s==PORZELLAN?.97f:1f;}
+    static float speedTrackingPx(int s){return s==CLUBSPORT||s==MAXIM?-4f:s==PORZELLAN?-11f:-6f;}
+    static float scaleX(int s){return s==MAXIM?1.10f:s==CLUBSPORT?1.08f:s==AMETHYST||s==PORZELLAN?.97f:1f;}
+    /** Maxim: maximale Tintenbreite 318 px (Astra Rev. 02, Abschnitt 05), sonst 350 px. */
+    static float maxInk(int s){return s==MAXIM?318f:350f;}
     static float fitSpeedX(int s, float naturalInkWidth) {
-        return naturalInkWidth>0 ? Math.min(scaleX(s),350f/naturalInkWidth) : scaleX(s);
+        return naturalInkWidth>0 ? Math.min(scaleX(s),maxInk(s)/naturalInkWidth) : scaleX(s);
     }
 }

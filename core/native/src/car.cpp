@@ -154,7 +154,7 @@ int CarC::can(const uint8_t* f, int flen, int64_t now) {
             break;
         case 0x22: case 0x23: if (len >= 4) d.radarSeen = true; ev |= EV_OTHER; break;
         case 0x24:
-            if (len >= 2) { d.doors = f[o + 1] & 0x3f; d.lastDoors = d.lastCan; d.body24 = f[o]; d.last24 = d.lastCan; ev |= EV_DOORS; }
+            if (len >= 2) { d.doors = f[o + 1] & 0x3f; d.lastDoors = d.lastDoor24 = d.lastCan; d.body24 = f[o]; d.last24 = d.lastCan; ev |= EV_DOORS; }
             break;
         case 0x26:
             if (len >= 2) {

@@ -59,7 +59,10 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         }
     };
     private int page = DashView.Painter.HOME, sysTop;
-    private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> pushPrefs();
+    private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> {
+        pushPrefs();
+        if (MyDesigns.KEY.equals(key) || MyDesigns.NAMES_KEY.equals(key)) pushDesigns();   // v2.9
+    };
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!shown) return;
@@ -80,6 +83,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         Native.sink = this;
         prefs.registerOnSharedPreferenceChangeListener(prefListener);
         pushPrefs();
+        pushDesigns();
         Native.setVersion(helper.versionText);
         pushTargets();
         pushStatus();
@@ -202,6 +206,12 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
 
     private void pushPrefs() { Native.setPrefs(prefsSpec(prefs)); }
 
+    /** v2.9 Meine Designs und umbenannte Vorlagen an den Renderer (setLines 2 und 3). */
+    private void pushDesigns() {
+        Native.setLines(2, MyDesigns.lines(MyDesignsUi.load(prefs)));
+        Native.setLines(3, MyDesignsUi.names(prefs));
+    }
+
     private void pushTargets() {
         helper.resolveTargets();
         String[] l = new String[3];
@@ -258,6 +268,16 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                 try { Native.setFont(id, CockpitTypeData.inflate(id)); }
                 catch (Throwable e) { Log.w(TAG, "Schrift " + id, e); }
             }
+            // v2.9 Maxim: Strecke einmal dekodieren, 518 400 ARGB-Werte uebergeben, Bitmap sofort freigeben
+            try {
+                android.graphics.Bitmap b = Cockpit.Fonts.decodeCircuit();
+                if (b != null) {
+                    int[] px = new int[MaximCircuit.W * MaximCircuit.H];
+                    b.getPixels(px, 0, MaximCircuit.W, 0, 0, MaximCircuit.W, MaximCircuit.H);
+                    b.recycle();
+                    Native.setImage(0, px, MaximCircuit.W, MaximCircuit.H);
+                }
+            } catch (Throwable e) { Log.w(TAG, "Maxim-Strecke", e); }
         }, "k706-fonts").start();
     }
 
@@ -318,6 +338,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                 case Native.CMD_ANDROID_SETTINGS:
                     getContext().startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
+                case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg); break;   // v2.9
                 case Native.CMD_PAGE:
                     page = arg;
                     if (arg == DashView.Painter.DIAG) pushDiag();

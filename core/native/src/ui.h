@@ -23,6 +23,11 @@ struct Prefs {
     int pbelt = 0, pseat = 0; bool dimFollow = true;
 };
 
+/** v2.9 Meine Designs: Aktionen fuer CMD_DESIGN (Java besitzt die Liste in den Prefs "my_designs"). */
+enum { DESIGN_SAVE = 1, DESIGN_RENAME = 2, DESIGN_DELETE = 3, DESIGN_RENAME_PRESET = 4 };
+static const int MY_DESIGNS_MAX = 6;
+struct MyDesign { std::string name; int day = 0, night = 0, accent = 0, surface = 0; uint32_t custom = 0xFF4FC3F7; };
+
 struct AppEntry {
     std::string label, key, pkg;
     int iconW = 0, iconH = 0;
@@ -39,6 +44,8 @@ struct HostInfo {
     std::vector<std::string> diag;                      // Diagnosezeilen (Java baut sie aus Waechter-/Kartenstatus)
     std::string setTorque, setModel, setStand;          // Einstellungsseite
     std::string setDim;                                 // v2.8: Zustand Displayhelligkeit (Kombi-Dimmer)
+    std::vector<MyDesign> myDesigns;                    // v2.9: eigene Designs (setLines 2)
+    std::string styleNames[5];                          // v2.9: umbenannte Vorlagen, leer = Originalname (setLines 3)
     std::shared_ptr<std::vector<AppEntry>> apps;        // nullptr = laedt
     uint64_t appsGen = 0;
     int sysTop = 0;
@@ -52,6 +59,7 @@ enum Cmd {
     CMD_PICK_SET = 5,     // arg = Slot, s = Paket
     CMD_ANDROID_SETTINGS = 6,
     CMD_PAGE = 7,         // arg = Seite (Java liefert Diagnose-/Einstellungstexte nur bei Bedarf)
+    CMD_DESIGN = 8,       // v2.9 Meine Designs: arg = Aktion * 1000 + Index (DESIGN_*), Java speichert und fragt Namen ab
 };
 
 using CommandSink = std::function<void(int, int, const std::string&)>;
@@ -66,6 +74,12 @@ struct Fonts {
     Face face[F_COUNT];
     Face regular, bold, medium;
     int gen = 0;
+    // v2.9 Maxim: Rennstrecken-Hintergrund (Astra, 960 x 540 ARGB, aus Java dekodiert); fehlt -> Ersatzflaeche bg
+    std::shared_ptr<const std::vector<uint32_t>> circuit; int circuitW = 0, circuitH = 0;
+    void setCircuit(std::shared_ptr<const std::vector<uint32_t>> px, int w, int h) {
+        if (!px || w <= 0 || h <= 0 || px->size() != (size_t)w * h) return;
+        circuit = std::move(px); circuitW = w; circuitH = h; gen++;
+    }
     void loadSystem(const char* dir);
     void setEmbedded(int id, std::vector<uint8_t> bytes);
     void rebuild();

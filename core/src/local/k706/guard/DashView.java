@@ -200,7 +200,7 @@ public class DashView extends View implements DashSurface {
     // ==========================================================================================
     /** Zeichnet den Zustand; auch offscreen nutzbar (Http /dash.png). */
     static final class Painter {
-        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7;   // GARAGE: nur nativ (v2.7)
+        static final int HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8;   // GARAGE (v2.7), MYDESIGNS (v2.9): nur nativ
 
         /** Zentrale, unveraenderliche Palette je Modus (ASTRA v2.5, opak, Alpha FF). */
         static final class Pal {
@@ -237,7 +237,10 @@ public class DashView extends View implements DashSurface {
                 {preset(false, 0xFFF1F2F1, 0xFFFFFFFF, 0xFFF1E2CA, 0xFFFFFFFF, 0xFF15191F, 0xFF46515B, 0xFF985600, 0xFFB7C1C9, 0xFF596675, 0xFF9FA9B1, 0x60D59013, 0x02D59013, 0xFFE99900),
                  preset(true, 0xFF101216, 0xFF1B1F25, 0xFF3C3420, 0xFF272D34, 0xFFF7F9FA, 0xFFB4BCC6, 0xFFFFD128, 0xFF333A41, 0xFF848B92, 0xFF38404A, 0x60FFCD21, 0x02FFCD21, 0xFFFFE555)},
                 {preset(false, 0xFFF1F1E9, 0xFFFFFFFF, 0xFFD9EDE5, 0xFFFFFFFF, 0xFF122D30, 0xFF4A6263, 0xFF007D71, 0xFFBCCFC9, 0xFF667F7B, 0xFFAEBDB8, 0x60189D85, 0x02189D85, 0xFF29AA88),
-                 preset(true, 0xFF101E20, 0xFF1C3434, 0xFF284B46, 0xFF223F3E, 0xFFF0F9F6, 0xFFB0CBC5, 0xFF65DEC3, 0xFF36504C, 0xFF91B4AC, 0xFF39554E, 0x604DCEB9, 0x024DCEB9, 0xFF7DFAD3)}};
+                 preset(true, 0xFF101E20, 0xFF1C3434, 0xFF284B46, 0xFF223F3E, 0xFFF0F9F6, 0xFFB0CBC5, 0xFF65DEC3, 0xFF36504C, 0xFF91B4AC, 0xFF39554E, 0x604DCEB9, 0x024DCEB9, 0xFF7DFAD3)},
+                // v2.9 Maxim (Astra, Racing HUD Rev. 02, Maxim-Tokens.json)
+                {preset(false, 0xFFF5F1F1, 0xFFFFFFFF, 0xFFF0D8DD, 0xFFFFF9FA, 0xFF220E18, 0xFF503240, 0xFFAA0032, 0xFFC9B6BF, 0xFF7E5F6F, 0xFFC09DA9, 0x64BB1646, 0x02BB1646, 0xFF7A1530),
+                 preset(true, 0xFF100B12, 0xFF4D1821, 0xFF78253B, 0xFF400F20, 0xFFFFFCF8, 0xFFE4D6DF, 0xFFFF5373, 0xFF57323F, 0xFFBC99A9, 0xFF653146, 0x8AFF305B, 0x04FF305B, 0xFFFF93A0)}};
         static final int BG = NIGHT.bg;
         static final String[] THEME_NAMES = {"Auto", "Hell", "Dunkel"};
 
@@ -532,6 +535,11 @@ public class DashView extends View implements DashSurface {
                 else diag(c);
                 anim |= pressed >= 0;
             }
+            if (mode == HOME && !headless) {   // v2.9 Tuerstatus (Astra Rev. 2): Endlage, Ablauf der 10-s-Frist neu zeichnen
+                DoorSignal ds = DoorSignal.read(Car.doors, Car.lastDoors, Car.lastDoor24, SystemClock.elapsedRealtime());
+                doorGlyph.draw(c, t.text, t.text2, t.bg, t.hint, ds.open, ds.stale());
+                if (ds.nextMs > 0) next = Math.min(next, ds.nextMs + 1);
+            }
             c.restore();
             if (anim && animate) return 0;
             // v2.5.15: Messwert-Bewegung (Live-Interpolation, Last, Schwappen) im bewegungsabhaengigen Takt
@@ -544,6 +552,7 @@ public class DashView extends View implements DashSurface {
         private float pacePx, paceSteps;
         /** Groesste Bandbewegung je km/h (Eigen 6,5 px, Designs bis ~7 px); Drehzahlzahl springt in 10er-Stufen. */
         static final float PX_PER_KMH = 7f, RPM_STEP = 10f;
+        static final float MAXIM_PX_PER_RPM = (float) (178.0 * Math.PI / 180.0 * 244.0 / 7000.0);   // ~0.1083 px je U/min
 
         private void pace(float pxPerMs, float stepsPerMs) {
             paceMoving = true;
@@ -615,7 +624,7 @@ public class DashView extends View implements DashSurface {
             if (Car.g3() && Car.oilWarn) crit.add("Öldruck");
             if (Car.g3() && Car.battWarn) crit.add("Ladekontrolle");
             if (Car.mcuReverse == 1) hint.add("Rückwärtsgang");
-            if (Car.doorsFresh() && (Car.doors & 0x3f) != 0) hint.add(doorText(Car.doors));
+            // v2.9: offene Tueren/Klappen zeigt das Symbol links vom VW-Zeichen (DoorGlyph), nicht mehr das Meldungsfeld
             if (Car.g1() && Car.handbrake) hint.add("Handbremse");
             // v2.8: Gurt je Sitz (Beifahrer nur mit Zuordnung k706_beifahrer und nicht freiem Sitz)
             boolean drv = Car.g1() && Car.belt, pas = Car.passengerBelt() == 1 && Car.passengerSeat() != 0;
@@ -694,17 +703,7 @@ public class DashView extends View implements DashSurface {
                 c.drawText(dirs[Math.round(b / 45f) % 8] + " " + b + "°", logoOn(prefs) ? 770 : 640, 50, txt);
             }
         }
-        private static String doorText(int d) {
-            List<String> s = new ArrayList<>();
-            if ((d & 1) != 0) s.add("Fahrertür");
-            if ((d & 2) != 0) s.add("Beifahrertür");
-            if ((d & 4) != 0) s.add("Tür hinten links");
-            if ((d & 8) != 0) s.add("Tür hinten rechts");
-            if ((d & 0x10) != 0) s.add("Heckklappe");
-            if ((d & 0x20) != 0) s.add("Motorhaube");
-            if (s.size() > 1) return s.size() + " Öffnungen offen";
-            return s.isEmpty() ? "" : s.get(0) + " offen";
-        }
+        private final DoorGlyph doorGlyph = new DoorGlyph();
 
         boolean toastAllowed() {
             if (Car.mcuReverse == 1) return false;
@@ -820,7 +819,7 @@ public class DashView extends View implements DashSurface {
         private long presetNext;
         private boolean fontsAsked;
 
-        private int presetKey(int st, boolean night) { return (Cockpit.Fonts.gen * 8 + st * 2 + (night ? 1 : 0)) * 31 + versionText.hashCode(); }
+        private int presetKey(int st, boolean night) { return (Cockpit.Fonts.gen * 10 + st * 2 + (night ? 1 : 0)) * 31 + versionText.hashCode(); }   // v2.9: 5 Designs
 
         /** Layer fuer das aktive Preset im Hintergrund aufbauen; nur vollstaendige, aktuelle Paare werden uebernommen. */
         private void requestPresetLayers(final int key) {
@@ -875,7 +874,8 @@ public class DashView extends View implements DashSurface {
             float lv = animate ? Live.rpm.at(nowE) : Car.rpm;
             if (Float.isNaN(lv)) lv = Car.rpm;
             rpmVis = rpmValid ? lv : -1;
-            if (rpmValid && animate) paceLive(Live.rpm, nowE, 0, 1f / RPM_STEP);
+            // v2.9 Maxim: der Drehzahlbogen bewegt sich raeumlich (hoechstens 178 Grad * 244 px / 7000 U/min)
+            if (rpmValid && animate) paceLive(Live.rpm, nowE, style == CockpitStyle.MAXIM ? MAXIM_PX_PER_RPM : 0, 1f / RPM_STEP);
             rpmHyst = rpmValid ? hyst(rpmHyst, rpmVis, 10f, 6f) : Integer.MIN_VALUE;
             // Tempo: Animation rein visuell; Warnung ausschliesslich aus fr
             float sp = Car.displaySpeed();
@@ -894,6 +894,7 @@ public class DashView extends View implements DashSurface {
             int mark = overColorIdx() == 0 ? SIGN_RING : warnArgb;
             ck.band(c, layered ? psAccent : null, spValid, bandSp, over, fr.limit, fr.speed, strong, warnArgb, mark);
             ck.scaleLabels(c, spValid ? 20 * (int) (Math.min(Cockpit.SCALE_MAX, Math.max(0f, bandSp)) / 20f) : -1);
+            ck.tach(c, rpmValid, rpmVis);         // v2.9 Maxim (andere Designs: nichts)
             ck.speed(c, v == Integer.MIN_VALUE ? LimitGate.MISSING : v, gps, strong, warnArgb, over);
             if (showSign) ck.sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone,
                     limitKept(fr, signLimit) ? okColor() : 0);
@@ -1554,7 +1555,7 @@ public class DashView extends View implements DashSurface {
             txt.setTextSize(26); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
             c.drawText("Theme-Editor", 204, 284, txt);
             txt.setTextSize(20); txt.setColor(t.text2);
-            c.drawText(style != CockpitStyle.CUSTOM ? Cockpit.NAMES[style] + " · " + (t.night ? "Nacht" : "Tag")
+            c.drawText(style != CockpitStyle.CUSTOM ? MyDesigns.styleName(MyDesignsUi.names(prefs), style) + " · " + (t.night ? "Nacht" : "Tag")
                     : ACCENT_NAMES[acc] + " · " + SURFACE_NAMES[t.night ? 0 : 1][surf], 204, 312, txt);
             txt.setTextSize(36); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.accent);
             c.drawText("›", 584, 302, txt);
@@ -1649,7 +1650,7 @@ public class DashView extends View implements DashSurface {
             // Modus
             group(c, 40, 108, 632, 252, "Modus");
             txt.setTypeface(medium); txt.setTextSize(21); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(preset ? t.accent : t.text2);
-            c.drawText(Cockpit.NAMES[style], 605, 148, txt);
+            c.drawText(MyDesigns.styleName(MyDesignsUi.names(prefs), style), 605, 148, txt);
             txt.setTypeface(regular);
             int ch = themeChoice(prefs);
             String[] opts = {"Auto", "Dunkel", "Hell"}; int[] val = {0, 2, 1};
@@ -1761,7 +1762,7 @@ public class DashView extends View implements DashSurface {
         }
 
         // ------------------------------------------------------------------ Cockpit-Designs (v2.5.13, Spezifikation 4.2)
-        private Bitmap[] thumbs;                 // 256 x 144, nur bei geoeffneter Seite; Index Design*2 + Nacht
+        private Bitmap[] thumbs;                 // 208 x 117 (v2.9), nur bei geoeffneter Seite; Index Design*2 + Nacht, 8/9 Maxim
         private volatile int thumbGen;
         private int thumbFor = -1;
         private int draftDay, draftNight;        // Entwurf: erst "Uebernehmen" schreibt
@@ -1772,6 +1773,7 @@ public class DashView extends View implements DashSurface {
             draftDay = slotId(prefs, CockpitStyle.DAY_KEY);
             draftNight = slotId(prefs, CockpitStyle.NIGHT_KEY);
             Cockpit.Fonts.needAll(ctx);
+            Cockpit.Fonts.needCircuit();
             mode = DESIGNS;
         }
 
@@ -1781,7 +1783,7 @@ public class DashView extends View implements DashSurface {
         private void ensureThumbs() {
             final boolean logo = logoOn(prefs);
             int key = Cockpit.Fonts.gen * 2 + (logo ? 1 : 0);
-            if (thumbs == null) thumbs = new Bitmap[8];
+            if (thumbs == null) thumbs = new Bitmap[10];
             if (thumbFor == key) return;
             thumbFor = key;
             final int gen = ++thumbGen;
@@ -1789,12 +1791,12 @@ public class DashView extends View implements DashSurface {
             final String ver = versionText;
             Cockpit.Fonts.EXEC.execute(() -> {
                 VwEmblem em = new VwEmblem();
-                for (int st = 1; st <= 3; st++) for (int n = 0; n < 2; n++) {
+                for (int st = 1; st <= 4; st++) for (int n = 0; n < 2; n++) {
                     if (gen != thumbGen) return;
                     try {
-                        final Bitmap bm = Bitmap.createBitmap(256, 144, Bitmap.Config.ARGB_8888);
+                        final Bitmap bm = Bitmap.createBitmap(208, 117, Bitmap.Config.ARGB_8888);
                         Canvas cv = new Canvas(bm);
-                        cv.scale(0.2f, 0.2f);
+                        cv.scale(0.1625f, 0.1625f);
                         new Cockpit(st, n == 1, PRESET[st][n], ver).preview(cv, logo, em);
                         final int idx = st * 2 + n;
                         Cockpit.Fonts.UI.post(() -> {
@@ -1842,40 +1844,42 @@ public class DashView extends View implements DashSurface {
             });
         }
 
+        /** v2.9 (Astra Rev. 02): fuenf Karten 228 x 196 je Reihe, x = 40 + 243 i, Miniatur 208 x 117 bei (x+10, y+12). */
         private void designRow(Canvas c, float y, final boolean night) {
             txt.setTypeface(bold); txt.setTextSize(24); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text);
             c.drawText(night ? "Nacht" : "Tag", 40, y - 15, txt);
             txt.setTypeface(regular); txt.setTextSize(20); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.text2);
             c.drawText(night ? "Dunkel" : "Hell", 1240, y - 15, txt);
             int sel = night ? draftNight : draftDay;
-            for (int i = 0; i < 4; i++) {
+            String[] names = MyDesignsUi.names(prefs);
+            for (int i = 0; i < 5; i++) {
                 final int id = i;
-                float x = 40 + 304 * i;
+                float x = 40 + 243 * i;
                 int hb = hitBox.size();
                 fill.setColor(pressed == hb ? t.pressed : t.tile);
-                c.drawRoundRect(x, y, x + 288, y + 196, 18, 18, fill);
-                float px = x + 16, py = y + 10;
+                c.drawRoundRect(x, y, x + 228, y + 196, 18, 18, fill);
+                float px = x + 10, py = y + 12;
                 Bitmap th = i == 0 || thumbs == null ? null : thumbs[i * 2 + (night ? 1 : 0)];
                 if (th != null) {
-                    cardRect.set(px, py, px + 256, py + 144);
+                    cardRect.set(px, py, px + 208, py + 117);
                     cardClip.reset(); cardClip.addRoundRect(cardRect, 10, 10, Path.Direction.CW);
                     c.save(); c.clipPath(cardClip); c.drawBitmap(th, px, py, null); c.restore();
                 } else {
                     Pal e = i == 0 ? derive(night ? NIGHT : DAY, prefs.getInt("accent", 0), prefs.getInt("surface", 0), prefs.getInt("accent_custom", DEFAULT_CUSTOM))
                             : PRESET[i][night ? 1 : 0];
-                    miniature(c, px, py, e);
+                    c.save(); c.translate(px, py); c.scale(208f / 256f, 208f / 256f); miniature(c, 0, 0, e); c.restore();
                 }
                 txt.setTypeface(bold); txt.setTextSize(22); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(i == sel ? t.accent : t.text);
-                c.drawText(Cockpit.NAMES[i], x + 20, y + 182, txt);
+                c.drawText(cut(MyDesigns.styleName(names, i), 170), x + 14, y + 170, txt);
                 txt.setTypeface(regular);
                 if (i == sel) {
                     stroke.setColor(t.accent); stroke.setStrokeWidth(4);
-                    c.drawRoundRect(x + 2, y + 2, x + 286, y + 194, 16, 16, stroke);
+                    c.drawRoundRect(x + 2, y + 2, x + 226, y + 194, 16, 16, stroke);
                     stroke.setStrokeWidth(3);
-                    c.drawLine(x + 242, y + 174, x + 248, y + 180, stroke);
-                    c.drawLine(x + 248, y + 180, x + 260, y + 167, stroke);
+                    c.drawLine(x + 188, y + 161, x + 194, y + 167, stroke);
+                    c.drawLine(x + 194, y + 167, x + 206, y + 154, stroke);
                 }
-                hit(x, y, x + 288, y + 196, () -> { if (night) draftNight = id; else draftDay = id; });
+                hit(x, y, x + 228, y + 196, () -> { if (night) draftNight = id; else draftDay = id; });
             }
         }
 

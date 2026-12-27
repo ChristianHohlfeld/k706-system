@@ -59,6 +59,7 @@ Cockpit::Cockpit(Gfx& gg, Fonts& f, int st, bool n, const Pal& p, const std::str
 
 const Face& Cockpit::base(bool bold) const {
     switch (style) {
+        case ST_MAXIM: return F.face[bold ? F_INTER_B : F_INTER];
         case ST_AMETHYST: return F.face[bold ? F_MANROPE_B : F_MANROPE];
         case ST_CLUBSPORT: return F.face[bold ? F_INTER_B : F_INTER];
         default: return F.face[bold ? F_DM_B : F_DM];
@@ -66,6 +67,7 @@ const Face& Cockpit::base(bool bold) const {
 }
 
 void Cockpit::buildGeometry() {
+    if (style == ST_MAXIM) { maximInit(); return; }
     if (style == ST_CLUBSPORT) {
         float b[8];
         for (int i = 0; i < 90; i++) {
@@ -186,6 +188,7 @@ void Cockpit::drawStatic(Canvas& c) {
     switch (style) {
         case ST_AMETHYST: amethystStatic(c); break;
         case ST_CLUBSPORT: clubsportStatic(c); break;
+        case ST_MAXIM: maximStatic(c); return;          // eigene Signaturzeile mit Version
         default: porzellanStatic(c);
     }
     text(c, versionText, 1240, 705, 17, cSub, false, AL_RIGHT, .15f);
@@ -199,6 +202,7 @@ void Cockpit::drawAccent(Canvas& c) {
             for (int i = 0; i <= 90; i++) if (i % 5 != 0) amethystTick(c, i, col(0xFFBFA9D7));
             break;
         case ST_CLUBSPORT: fill(c, blades, 0, &bandShader); break;
+        case ST_MAXIM: fill(c, mxRail, 0, &bandShader); break;
         default: bandStroke(c, 0, 1, 0, 0, &bandShader, 16, CAP_ROUND);
     }
 }
@@ -391,6 +395,7 @@ void Cockpit::porzellanStatic(Canvas& c) {
 void Cockpit::tileFace(Canvas& c, int i) {
     float x = 40 + 304 * i;
     switch (style) {
+        case ST_MAXIM: maximTile(c, i); break;
         case ST_AMETHYST:
             icon(c, TILE_ICON[i], x + 144, 603, 36, cAcc, 1.65f);
             text(c, TILE_LABEL[i], x + 144, 650, 23, cText, false, AL_CENTER, -.1f);
@@ -407,6 +412,14 @@ void Cockpit::tileFace(Canvas& c, int i) {
 
 // -------------------------------------------------------------- Lastzeile
 void Cockpit::loadStatic(Canvas& c) {
+    if (style == ST_MAXIM) {
+        text(c, "Nm", 485, 537, 23, cSub, F.face[F_BARLOW_B], AL_LEFT, 0, 1.f);
+        text(c, "kW", 811, 537, 23, cSub, F.face[F_BARLOW_B], AL_LEFT, 0, 1.f);
+        rect(c, LX, 521.5f, LW, 9, 0, cTrack, nullptr);
+        text(c, "Schub", 536, 557, 17, cSub, F.face[F_INTER], AL_LEFT, 0, 1.f);
+        text(c, "Zug", 750, 557, 17, cSub, F.face[F_INTER], AL_RIGHT, 0, 1.f);
+        return;
+    }
     text(c, "Nm", 485, 536, 21, cSub, false, AL_LEFT, 0);
     text(c, "kW", 811, 536, 21, cSub, false, AL_LEFT, 0);
     if (style == ST_CLUBSPORT) {
@@ -422,6 +435,7 @@ void Cockpit::load(Canvas& c, bool ok, int nm, int kw, float tq, float maxTq, bo
     if (ok && nm != nmShown) { nmShown = nm; nmText = numStr(nm); }
     if (ok && kw != kwShown) { kwShown = kw; kwText = numStr(kw); }
     std::string n = ok ? nmText : "—", k = ok ? kwText : "—";
+    if (style == ST_MAXIM) { maximLoad(c, ok, n, k, tq, maxTq, bar, schub); return; }
     uint32_t tc = ok ? cText : cSub;
     const Face& b = base(true);
     text(c, n, 478, 536, 32, tc, b, AL_RIGHT, -.8f, 1.f);
@@ -454,7 +468,7 @@ void Cockpit::load(Canvas& c, bool ok, int nm, int kw, float tq, float maxTq, bo
 }
 
 FlowBar Cockpit::flowBar() const {
-    return FlowBar{LX, LZ, LX + LW, LCY, style == ST_PORZELLAN ? 9.f : style == ST_CLUBSPORT ? 10.f : 6.f};
+    return FlowBar{LX, LZ, LX + LW, LCY, style == ST_PORZELLAN || style == ST_MAXIM ? 9.f : style == ST_CLUBSPORT ? 10.f : 6.f};
 }
 
 // ============================================================== dynamische Teile
@@ -466,6 +480,7 @@ void Cockpit::slantedClip(float m, float n) {
 }
 
 void Cockpit::band(Canvas& c, const Texture* accent, bool valid, float kmh, bool over, int limit, int measured, bool strong, uint32_t warn, uint32_t ringC) {
+    if (style == ST_MAXIM) { maximBand(c, accent, valid, kmh, over, limit, measured, strong, warn, ringC); return; }
     float uu = valid ? u(kmh) : 0;
     float X = rail.atX(uu), Y = rail.atY(uu);
     if (valid && uu > 0) {
@@ -520,7 +535,8 @@ void Cockpit::band(Canvas& c, const Texture* accent, bool valid, float kmh, bool
 }
 
 void Cockpit::scaleLabels(Canvas& c, int reached) {
-    if (style == ST_AMETHYST) {
+    if (style == ST_MAXIM) maximScale(c, reached);
+    else if (style == ST_AMETHYST) {
         for (int i = 0; i <= 90; i += 10) {
             float t = i / 90.f, x = styleX(style, t), y = styleY(style, t);
             float off = (float)(48 * M_PI * std::sin(t * 2 * M_PI) / 1172);
@@ -539,7 +555,7 @@ void Cockpit::speed(Canvas& c, int v, bool gps, bool strongOver, uint32_t warn, 
     const Face* f;
     switch (style) {
         case ST_AMETHYST: f = &F.face[F_JOST]; break;
-        case ST_CLUBSPORT: f = &F.face[F_BARLOW_BI]; break;
+        case ST_CLUBSPORT: case ST_MAXIM: f = &F.face[F_BARLOW_BI]; break;
         default: f = &F.face[F_DM_B];
     }
     float size = speedTextSize(style), track = speedTrackingPx(style), base_ = speedBaseline(style);
@@ -548,7 +564,7 @@ void Cockpit::speed(Canvas& c, int v, bool gps, bool strongOver, uint32_t warn, 
         float l, t, r, b; c.textBounds(s.c_str(), ts, l, t, r, b);
         spInkL = l; spInkR = r; spInkW = r - l; spMeasured = s;
     }
-    uint32_t colr = v == MISSING ? cSub : strongOver ? warn : cText;
+    uint32_t colr = v == MISSING ? cSub : strongOver ? warn : mx ? mx->digit : cText;
     c.save();
     c.translate(640, base_);
     c.scale(fitSpeedX(style, spInkW), 1);
@@ -556,7 +572,8 @@ void Cockpit::speed(Canvas& c, int v, bool gps, bool strongOver, uint32_t warn, 
     c.restore();
     const char* unit = gps ? "km/h · GPS" : "km/h";
     uint32_t uc = strongOver ? warn : cSub;
-    if (style == ST_CLUBSPORT) text(c, unit, 640, 477, 29, uc, true, AL_CENTER, -.6f);
+    if (style == ST_MAXIM) text(c, unit, 640, 477, 30, uc, F.face[F_BARLOW_BI], AL_CENTER, .5f, 1.f);
+    else if (style == ST_CLUBSPORT) text(c, unit, 640, 477, 29, uc, true, AL_CENTER, -.6f);
     else text(c, unit, 640, style == ST_PORZELLAN ? 476.f : 477.f, 29, uc, false, AL_CENTER, -.35f);
     if (over && strongOver) c.drawRect(609, 437.f, 671, 445.f, Paint(warn));   // v2.6.4: nur "Deutlich"
 }
@@ -581,6 +598,7 @@ void Cockpit::rpm(Canvas& c, bool valid, int r) {
     std::string s = valid ? rpmText : "—";
     uint32_t cl = valid ? cText : cSub;
     switch (style) {
+        case ST_MAXIM: maximRpm(c, s, cl); break;
         case ST_AMETHYST: numberUnit(c, s, 50, 349, 76, cl, base(false), -1.6f, "U/min", 253, 347, 24, 0, 394); break;
         case ST_CLUBSPORT: numberUnit(c, s, 50, 359, 93, cl, barlow(), -.7f, "U/min", 250, 358, 24, 0, 380); break;
         default: numberUnit(c, s, 49, 360, 82, cl, base(true), -3.4f, "U/min", 279, 357, 24, -.25f, 396);
@@ -607,6 +625,7 @@ void Cockpit::temp(Canvas& c, bool ok, float t) {
     std::string s = ok ? tempText : "—";
     uint32_t cl = ok ? cText : cSub;
     switch (style) {
+        case ST_MAXIM: maximTemp(c, ok, s); break;
         case ST_AMETHYST: numberUnit(c, s, 997, 332, 65, cl, base(false), -1, "°C", 1102, 331, 30, 0, 1238); break;
         case ST_CLUBSPORT: numberUnit(c, s, 1008, 324, 76, cl, barlow(), -1, "°C", 1101, 321, 32, 0, 1238); break;
         default: numberUnit(c, s, 990, 335, 67, cl, base(true), -2.6f, "°C", 1100, 334, 30, 0, 1230);
@@ -614,6 +633,7 @@ void Cockpit::temp(Canvas& c, bool ok, float t) {
 }
 
 void Cockpit::tank(Canvas& c, int litres, float frac) {
+    if (style == ST_MAXIM) { maximTank(c, litres, frac); return; }
     std::string s = litres >= 0 ? numStr(litres) : "—";
     uint32_t cl = litres >= 0 ? cText : cSub;
     switch (style) {
@@ -716,7 +736,7 @@ void Cockpit::buildHistory(int n, bool limitCtl) {
 void Cockpit::paintHistory(Canvas& c, int n, bool fresh) {
     float x0 = histX(), w = histW(), y0 = histY(), h = histH();
     bool linear = style == ST_CLUBSPORT;
-    float lw = style == ST_PORZELLAN ? 4.5f : 3.8f;
+    float lw = style == ST_PORZELLAN ? 4.5f : style == ST_MAXIM ? 3.7f : 3.8f;
     c.save();
     c.clipRect(x0 - lw / 2, y0 - 12, x0 + w + 1, y0 + h + 1);
     for (int k = 0; k < hcSeg; k++) {
@@ -728,12 +748,16 @@ void Cockpit::paintHistory(Canvas& c, int n, bool fresh) {
     c.restore();
     if (!fresh) return;
     float ex = px[n - 1], ey = py[n - 1];
-    if (linear) rect(c, ex - 4.5f, ey - 4.5f, 9, 9, 1, cAcc, nullptr);
+    if (mx) { dot(c, ex, ey, 7.2f, mx->needleRim); dot(c, ex, ey, 5, mx->needle); }
+    else if (linear) rect(c, ex - 4.5f, ey - 4.5f, 9, 9, 1, cAcc, nullptr);
     else { dot(c, ex, ey, 5.5f, cAcc); ring(c, ex, ey, 5.5f, cDot, 2.4f); }
 }
 
 // -------------------------------------------------------------- Kopfzeile
-void Cockpit::clock(Canvas& c, const std::string& s) { text(c, s, 40, 53, 31, cText, true, AL_LEFT, -.7f); }
+void Cockpit::clock(Canvas& c, const std::string& s) {
+    if (style == ST_MAXIM) text(c, s, 40, 53, 33, cText, F.face[F_BARLOW_BI], AL_LEFT, -.7f, 1.f);
+    else text(c, s, 40, 53, 31, cText, true, AL_LEFT, -.7f);
+}
 
 void Cockpit::status(Canvas& c, float volt, uint32_t hint, bool wifi, bool vpn, bool gnss) {
     bool ok = volt > 0;
@@ -741,7 +765,7 @@ void Cockpit::status(Canvas& c, float volt, uint32_t hint, bool wifi, bool vpn, 
     int key = jround(volt * 10);
     if (ok && key != voltShown) { voltShown = key; voltText = fmtGerman1(key / 10.f) + " V"; }
     icon(c, I_BATTERY, 920, 42, 29, odd ? hint : cSub, 1.45f);
-    text(c, ok ? voltText : "— V", 1021, 51, 24, ok ? (odd ? hint : cText) : cSub, false, AL_RIGHT, -.35f);
+    text(c, ok ? voltText : "— V", 1021, 51, 24, ok ? (odd ? hint : cText) : cSub, style == ST_MAXIM ? F.face[F_DM] : base(false), AL_RIGHT, -.35f, 1.f);
     icon(c, I_WIFI, 1057, 42, 30, wifi ? cText : cTrack, 1.78f);
     icon(c, I_LOCK, 1110, 42, 26, vpn ? cSub : cTrack, 1.78f);
     icon(c, I_GPS, 1164, 42, 25, gnss ? cSub : cTrack, 1.78f);
@@ -755,7 +779,7 @@ void Cockpit::course(Canvas& c, float bearing) {
     c.save(); c.translate(180, 42); c.rotate((float)((0.53 + (bearing - 96) * M_PI / 180.0) * 180.0 / M_PI));
     icon(c, I_NAV, 0, 0, 21, cSub, 1.85f);
     c.restore();
-    text(c, courseText, 199, 50, 21, cSub, false, AL_LEFT, 0);
+    text(c, courseText, 199, 50, 21, cSub, style == ST_MAXIM, AL_LEFT, 0);
 }
 
 void Cockpit::tileOverlay(Canvas& c, int i, float a) {
@@ -779,6 +803,7 @@ void Cockpit::preview(Canvas& c, bool logo) {
     course(c, 96);
     if (logo) drawEmblemHeader(c, night, 1.f);
     status(c, 14.2f, pal.hint, true, true, true);
+    tach(c, true, 3420);                 // Maxim: Bogen vor der grossen Zahl, Vorschau explizit 3420
     speed(c, 108, false, false, 0, false);
     rpm(c, true, 3420);
     historyReference(c);

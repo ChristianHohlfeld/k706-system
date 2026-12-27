@@ -57,6 +57,16 @@ int main(int argc, char** argv) {
     Fonts F;
     F.loadSystem(fd.c_str());
     for (int i = 0; i < F_COUNT; i++) F.setEmbedded(i, readFile(fd + "/f" + std::to_string(i) + ".ttf"));
+    // v2.9 Maxim: Strecke als rohe ARGB-Datei (960 x 540, uint32 little endian), fehlt sie -> Ersatzflaeche
+    if (const char* cp = getenv("K706_CIRCUIT")) {
+        std::vector<uint8_t> raw = readFile(cp);
+        if (raw.size() == (size_t)960 * 540 * 4) {
+            auto px = std::make_shared<std::vector<uint32_t>>((size_t)960 * 540);
+            memcpy(px->data(), raw.data(), raw.size());
+            F.setCircuit(px, 960, 540);
+            printf("Maxim-Strecke geladen\n");
+        }
+    }
 
     // Referenzszene: 108 km/h, 3.420 U/min, 8,5 °C, 38 L, 14,2 V, Verlauf 30 s
     int64_t now = elapsed();
@@ -77,7 +87,7 @@ int main(int argc, char** argv) {
     p.host.setTorque = "142 Nm · 38 kW"; p.host.setModel = "1390 kg · cw 0,32 · A 2,22 m²"; p.host.setStand = "2026-12-01 · DE";
     for (int i = 0; i < 18; i++) p.host.diag.push_back("Diagnosezeile " + std::to_string(i) + ": CAN live · Alter 40 ms · 10,00 Hz");
     TexRef target = g.makeTarget(1280, 720, std::min(4, g.maxSamples));
-    struct Scene { const char* name; int style; bool night; int mode; int limit; int pf = 0, flow = 1, car = 0; };
+    struct Scene { const char* name; int style; bool night; int mode; int limit; int pf = 0, flow = 1, car = 0, over = 0; };
     Scene sc[] = {
         {"eigen-nacht", 0, true, Painter::HOME, 0}, {"eigen-tag", 0, false, Painter::HOME, 0}, {"eigen-nacht-limit", 0, true, Painter::HOME, 100},
         {"amethyst-nacht", 1, true, Painter::HOME, 0}, {"amethyst-tag", 1, false, Painter::HOME, 0},
@@ -99,6 +109,21 @@ int main(int argc, char** argv) {
         {"v28-gurt-beide-nacht", 0, true, Painter::HOME, 0, 0, 1, 2}, {"v28-gurt-beifahrer-amethyst", 1, true, Painter::HOME, 0, 0, 1, 3},
         {"v28-garage-nacht", 0, true, Painter::GARAGE, 0, 0, 2, 4}, {"v28-garage-tag", 2, false, Painter::GARAGE, 0, 0, 1, 4},
         {"v28-einstellungen-dimmer", 0, true, Painter::SETTINGS, 0, 0, 1},
+        // v2.9 Maxim (Astra Rev. 02): ohne Schild, Limit 120 eingehalten, Limit 100 Dezent/Deutlich; Editor und Meine Designs
+        {"v29-maxim-nacht", 4, true, Painter::HOME, 0, 0, 0}, {"v29-maxim-tag", 4, false, Painter::HOME, 0, 0, 0},
+        {"v29-maxim-nacht-eingehalten", 4, true, Painter::HOME, 120, 0, 0}, {"v29-maxim-tag-eingehalten", 4, false, Painter::HOME, 120, 0, 0},
+        {"v29-maxim-nacht-dezent", 4, true, Painter::HOME, 100, 0, 0}, {"v29-maxim-tag-dezent", 4, false, Painter::HOME, 100, 0, 0},
+        {"v29-maxim-nacht-deutlich", 4, true, Painter::HOME, 100, 0, 0, 0, 1}, {"v29-maxim-tag-deutlich", 4, false, Painter::HOME, 100, 0, 0, 0, 1},
+        {"v29-maxim-flow-nacht", 4, true, Painter::HOME, 0, 1, 2},
+        {"v29-maxim-elektronik-aus", 4, true, Painter::HOME, 100, 0, 0, 1},
+        {"v29-designs-nacht", 4, true, Painter::DESIGNS, 0}, {"v29-designs-tag", 3, false, Painter::DESIGNS, 0},
+        {"v29-meine-designs-nacht", 4, true, Painter::MYDESIGNS, 0}, {"v29-meine-designs-tag", 0, false, Painter::MYDESIGNS, 0},
+        {"v29-theme-maxim", 4, true, Painter::THEME, 0},
+        // v2.9 Tuerstatus (Astra Rev. 2): Symbol in Zelle (368,10), Endlage (kein Live-Frame)
+        {"v29-tuer-fahrer-beifahrer-nacht", 0, true, Painter::HOME, 0, 0, 1, 5}, {"v29-tuer-fahrer-beifahrer-tag", 0, false, Painter::HOME, 0, 0, 1, 5},
+        {"v29-tuer-alle-offen-nacht", 2, true, Painter::HOME, 0, 0, 1, 6}, {"v29-tuer-alle-offen-tag", 3, false, Painter::HOME, 0, 0, 1, 6},
+        {"v29-tuer-veraltet", 0, true, Painter::HOME, 0, 0, 1, 7}, {"v29-tuer-haube-unbekannt", 1, true, Painter::HOME, 0, 0, 1, 8},
+        {"v29-tuer-maxim-nacht", 4, true, Painter::HOME, 0, 0, 1, 5}, {"v29-tuer-maxim-tag", 4, false, Painter::HOME, 0, 0, 1, 6},
     };
     CarData off = d;                     // Elektronik aus: 41/02 mit Platzhaltern (Foto 18:42), Licht aus, Dimmer 0
     off.speed = 0; off.rpm = 0; off.volt = 12.95f; off.outTemp = NAN; off.fuel = -1; off.kombiOff = true;
@@ -106,6 +131,10 @@ int main(int argc, char** argv) {
     CarData belt = d;                    // stehend, Fahrer nicht angeschnallt; Beifahrer-Zuordnung "gurt=2:80,sitz=2:40"
     belt.speed = 0; belt.rpm = 820; belt.belt = true; belt.body1Extra = (int)0xC000a040u; belt.body1Ok = true;
     CarData belt2 = belt; belt2.belt = false;
+    CarData door2 = d; door2.speed = 0; door2.rpm = 820; door2.doors = 0x03; door2.lastDoors = door2.lastDoor24 = now - 50;
+    CarData doorAll = door2; doorAll.doors = 0x3f;
+    CarData doorOld = door2; doorOld.doors = 0x11; doorOld.lastDoors = doorOld.lastDoor24 = now - 12000;   // > 10 s: unklar
+    CarData doorHood = door2; doorHood.doors = 0x29; doorHood.lastDoor24 = 0;   // Haube nie von 0x24 gesehen -> nicht zeigen
     p.host.setDim = "Kombi-Dimmer · 46 %";
     const char* only = getenv("ONLY");
     for (const Scene& s : sc) {
@@ -114,20 +143,65 @@ int main(int argc, char** argv) {
         p.prefs.cockpitDay = p.prefs.cockpitNight = s.style;
         p.prefs.theme = s.night ? 2 : 1;
         p.previewLimit = s.limit;
-        p.previewFlow = s.pf; p.prefs.flow = s.flow;
+        p.previewFlow = s.pf; p.prefs.flow = s.flow; p.prefs.overStyle = s.over;
+        p.host.myDesigns.clear();
+        for (auto& nm : p.host.styleNames) nm.clear();
+        if (s.mode == Painter::MYDESIGNS || strstr(s.name, "v29-designs")) {
+            MyDesign a; a.name = "Maxims Abend"; a.day = 3; a.night = 4; p.host.myDesigns.push_back(a);
+            MyDesign b; b.name = "Burgunder pur"; b.day = 0; b.night = 0; b.accent = 6; b.surface = 3; p.host.myDesigns.push_back(b);
+            MyDesign e; e.name = "Rennstrecke"; e.day = 4; e.night = 4; p.host.myDesigns.push_back(e);
+            p.host.styleNames[2] = "Clubsport GTI";
+            if (s.style == 4) { p.prefs.cockpitDay = 3; p.prefs.cockpitNight = 4; }
+        }
         p.prefs.garage = MS_TARGETS | MS_COLOR | MS_DIAG; p.prefs.garageSeen = MS_TARGETS | MS_COLOR;
         if (s.car == 4) { p.prefs.garage = MS_TARGETS | MS_COLOR | MS_DIAG | MS_LOGBOOK | MS_NIGHT; p.prefs.garageSeen = MS_TARGETS | MS_COLOR | MS_DIAG; }
         if (s.car == 2 || s.car == 3) { p.prefs.pbelt = 2 << 16 | 0x80; p.prefs.pseat = 2 << 16 | 0x40; }
-        car().testInject(s.car == 1 ? off : s.car == 2 ? belt : s.car == 3 ? belt2 : d, nullptr, nullptr, 0);
+        car().testInject(s.car == 1 ? off : s.car == 2 ? belt : s.car == 3 ? belt2 : s.car == 5 ? door2 : s.car == 6 ? doorAll
+                         : s.car == 7 ? doorOld : s.car == 8 ? doorHood : d, nullptr, nullptr, 0);
         p.mode = s.mode;
-        if (s.mode == Painter::DESIGNS) { p.openDesigns(); for (int i = 0; i < 8; i++) { Canvas c(g, 1280, 720, target.get()); p.draw(c, 1280, 720, false, 0); } }
+        if (s.mode == Painter::DESIGNS) { p.openDesigns(); for (int i = 0; i < Painter::THUMB_PASSES; i++) { Canvas c(g, 1280, 720, target.get()); p.draw(c, 1280, 720, false, 0); } }
         int64_t t0 = nanoTime();
         Canvas c(g, 1280, 720, target.get());
         int64_t next = p.draw(c, 1280, 720, false, 0);
         glFinish();
         int64_t t1 = nanoTime();
         writePpm(out + "/" + s.name + ".ppm", target.get());
+        if (s.mode == Painter::MYDESIGNS) {   // zweiter Zustand: Loeschen scharf geschaltet (zweistufig)
+            p.interactive = true;
+            { Canvas c1(g, 1280, 720, target.get()); p.draw(c1, 1280, 720, false, 0); }
+            p.down(762, 156 + 76 + 30); p.release(true);
+            Canvas c2(g, 1280, 720, target.get()); p.draw(c2, 1280, 720, false, 0);
+            p.interactive = false;
+            writePpm(out + "/" + s.name + "-loeschen.ppm", target.get());
+        }
         printf("%-20s next=%lld  %.1f ms  calls=%d  err=0x%x\n", s.name, (long long)next, (t1 - t0) / 1e6, c.drawCalls, glGetError());
+    }
+    // v2.9 Tuerstatus: Astras Raster (Tests/grid.cpp) fuer den Maskenvergleich, 64 Bitmasken x {frisch, unklar}
+    if (getenv("DOORGRID")) {
+        const char* nm[4] = {"eigen", "amethyst", "clubsport", "porzellan"};
+        DoorGlyph glyph;
+        for (int st = 0; st < 4; st++) for (int n = 0; n < 2; n++) for (int ang = 0; ang < 2; ang++) {
+            Pal t = st == 0 ? derivePal(n ? PAL_NIGHT : PAL_DAY, Prefs().accent, Prefs().surface, Prefs().accentCustom) : PAL_PRESET[st][n];
+            Canvas c(g, 1280, 720, target.get());
+            c.begin(); c.clear(t.bg);
+            for (unsigned j = 0; j < 2; j++) for (unsigned i = 0; i < 64; i++) {
+                c.save(); c.translate((i % 8) * 80.f - 360 + 640 * j, 80.f * (i / 8) + 36);
+                const float a8[4] = {8.f, 8.f, 8.f, 8.f};
+                glyph.draw(c, t, i, j > 0, ang ? a8 : nullptr);
+                c.restore();
+            }
+            c.end();
+            glFinish();
+            writePpm(out + "/doorgrid-" + (ang ? "angles-" : "masks-") + nm[st] + "-" + (n ? "nacht" : "tag") + ".ppm", target.get());
+        }
+    }
+    // v2.9: Cockpit::preview (feste Beispieldaten wie Astras Standbilder) fuer den Referenzvergleich
+    for (int n = 0; n < 2; n++) {
+        if (only && !strstr("v29-maxim-referenz", only)) break;
+        Cockpit ck(g, F, ST_MAXIM, n == 1, PAL_PRESET[ST_MAXIM][n], "v2.6.4");
+        Canvas c(g, 1280, 720, target.get());
+        c.begin(); c.clear(0xFF000000); ck.preview(c, true); c.end();
+        writePpm(out + std::string("/v29-maxim-referenz-") + (n ? "nacht" : "tag") + ".ppm", target.get());
     }
     return 0;
 }

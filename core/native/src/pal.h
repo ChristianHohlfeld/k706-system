@@ -16,7 +16,7 @@ struct Pal {
 };
 
 extern const Pal PAL_NIGHT, PAL_DAY;
-extern const Pal PAL_PRESET[4][2];   // [Design 1..3][0 Tag, 1 Nacht]
+extern const Pal PAL_PRESET[5][2];   // [Design 1..4][0 Tag, 1 Nacht]
 static const uint32_t SIGN_RING = 0xFFD53339, SIGN_IN = 0xFFFFFFFF, SIGN_NUM = 0xFF14181B;
 // v2.6.4: gruener Ring ums Schild bei eingehaltenem Limit [0 Nacht, 1 Tag] (wie DashView.Painter.OK_RING)
 static const uint32_t OK_RING[2] = {0xFF30D158, 0xFF248A3D};
@@ -27,7 +27,7 @@ extern const char* const SURFACE_NAMES[2][NSURF];
 extern const uint32_t SURFACES[2][NSURF][5];
 extern const char* const OVER_NAMES[3];
 extern const uint32_t OVER_COLORS[3][2];
-extern const char* const STYLE_NAMES[4];
+extern const char* const STYLE_NAMES[5];
 static const uint32_t DEFAULT_CUSTOM = 0xFF4FC3F7;
 
 uint32_t accentColor(int idx, bool night, uint32_t custom);

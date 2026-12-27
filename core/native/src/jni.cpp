@@ -3,6 +3,7 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <csignal>
+#include <cstdlib>
 #include <future>
 #include <string>
 #include <vector>
@@ -131,13 +132,14 @@ FN(void, carState)(JNIEnv* e, jclass, jfloatArray fa, jlongArray la, jintArray i
     DomainScope ds(DOM_DATA);
     CarData d = car().snapshot();
     jfloat f[8] = {d.speed, d.rpm, d.volt, d.outTemp, d.fuel, d.steerDeg, d.speed16, d.mcuVolt};
-    jlong l[15] = {d.odo, d.lastCan, d.lastGroup1, d.lastGroup2, d.lastGroup3, d.lastDoors, d.canFrames, d.lastSpeed16, d.lastSteer,
-                   d.lastMcuVolt, d.lastMcu, d.glitchRejected, d.fastResp, d.lastDim, d.last24};
+    // v2.9: + lastDoor24 (Haube, Astra Tuerstatus) hinten angehaengt; Empfaenger mit 13/15 Eintraegen bekommen ihren Teil
+    jlong l[16] = {d.odo, d.lastCan, d.lastGroup1, d.lastGroup2, d.lastGroup3, d.lastDoors, d.canFrames, d.lastSpeed16, d.lastSteer,
+                   d.lastMcuVolt, d.lastMcu, d.glitchRejected, d.fastResp, d.lastDim, d.last24, d.lastDoor24};
     // v2.8: + kombiOff, Dimmer (0x14), 0x24 Byte 0, 41/01 Datenbytes 2..5 gueltig
     jint i[19] = {d.doors, d.belt, d.washer, d.handbrake, d.oilWarn, d.battWarn, d.body1Extra, d.swcKey, d.session,
                   d.mcuHandbrake, d.mcuReverse, d.mcuLight, d.mcuAcc, d.acSeen, d.radarSeen, d.kombiOff, d.dimmer, d.body24, d.body1Ok};
     if (fa && e->GetArrayLength(fa) >= 8) e->SetFloatArrayRegion(fa, 0, 8, f);
-    if (la) { jsize n = e->GetArrayLength(la); if (n >= 13) e->SetLongArrayRegion(la, 0, n >= 15 ? 15 : 13, l); }
+    if (la) { jsize n = e->GetArrayLength(la); if (n >= 13) e->SetLongArrayRegion(la, 0, n >= 16 ? 16 : n >= 15 ? 15 : 13, l); }
     if (ia) { jsize n = e->GetArrayLength(ia); if (n >= 15) e->SetIntArrayRegion(ia, 0, n >= 19 ? 19 : 15, i); }
     if (ver && e->GetArrayLength(ver) >= 48) e->SetByteArrayRegion(ver, 0, 48, (const jbyte*)d.canVersion);
 }
@@ -302,9 +304,24 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
     auto l = strs(e, lines);
     Renderer::get().post([kind, l](Painter& p) {
         if (kind == 0) p.host.diag = l;
-        else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : "";
+        else if (kind == 2) {          // v2.9 Meine Designs: "Name\x1fTag\x1fNacht\x1fAkzent\x1fFlaeche\x1fEigene Farbe"
+            p.host.myDesigns.clear();
+            for (const std::string& r : l) {
+                std::vector<std::string> f; size_t a = 0;
+                for (;;) { size_t b = r.find('\x1f', a); f.push_back(r.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }
+                if (f.size() < 6 || p.host.myDesigns.size() >= (size_t)MY_DESIGNS_MAX) continue;
+                MyDesign d; d.name = f[0];
+                d.day = styleSanitize(atoi(f[1].c_str())); d.night = styleSanitize(atoi(f[2].c_str()));
+                d.accent = atoi(f[3].c_str()); d.surface = atoi(f[4].c_str()); d.custom = (uint32_t)strtoll(f[5].c_str(), nullptr, 10);
+                p.host.myDesigns.push_back(d);
+            }
+        } else if (kind == 3) {
+            for (int i = 0; i < 5; i++) p.host.styleNames[i] = i < (int)l.size() ? l[i] : "";
+        } else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : "";
                p.host.setDim = l.size() > 3 ? l[3] : ""; }
-    }, kind == 0 ? Renderer::get().mode() == Painter::DIAG : Renderer::get().mode() == Painter::SETTINGS);
+    }, kind == 0 ? Renderer::get().mode() == Painter::DIAG
+       : kind == 1 ? Renderer::get().mode() == Painter::SETTINGS
+                   : Renderer::get().mode() == Painter::MYDESIGNS || Renderer::get().mode() == Painter::DESIGNS || Renderer::get().mode() == Painter::THEME);
 }
 
 /** Icons: je App size*size ARGB in icons (hat[i] = false -> kein Icon). */
@@ -335,6 +352,15 @@ FN(void, setFont)(JNIEnv* e, jclass, jint id, jbyteArray data) {
     auto v = std::make_shared<std::vector<uint8_t>>((size_t)n);
     e->GetByteArrayRegion(data, 0, n, (jbyte*)v->data());
     Renderer::get().post([id, v](Painter& p) { p.fonts().setEmbedded(id, std::move(*v)); });
+}
+
+/** v2.9: Bildmaterial (id 0 = Maxim-Strecke): genau w*h ARGB kopieren, JNI-Zugriff sofort beenden, Textur erst im GL-Kontext. */
+FN(void, setImage)(JNIEnv* e, jclass, jint id, jintArray px, jint w, jint h) {
+    DomainScope ds(DOM_RENDER);
+    if (id != 0 || !px || w <= 0 || h <= 0 || w > 2048 || h > 2048 || e->GetArrayLength(px) != w * h) return;
+    auto v = std::make_shared<std::vector<uint32_t>>((size_t)w * h);
+    e->GetIntArrayRegion(px, 0, w * h, (jint*)v->data());
+    Renderer::get().post([v, w, h](Painter& p) { p.fonts().setCircuit(v, w, h); });
 }
 
 FN(jboolean, back)(JNIEnv*, jclass) { DomainScope ds(DOM_RENDER); return Renderer::get().back(); }

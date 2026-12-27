@@ -19,14 +19,17 @@ static Pal preset(bool n, uint32_t bg, uint32_t tile, uint32_t pressed, uint32_t
     const Pal& b = n ? PAL_NIGHT : PAL_DAY;
     return mk(n, bg, tile, pressed, toast, text, text2, accent, track, tick, divider, b.over, b.hint, b.crit, histTop, histBot, accent2);
 }
-const Pal PAL_PRESET[4][2] = {
+const Pal PAL_PRESET[5][2] = {
     {PAL_DAY, PAL_NIGHT},
     {preset(false, 0xFFF1EDF8, 0xFFFFFFFF, 0xFFE9D9CF, 0xFFFFFCFF, 0xFF241D38, 0xFF534964, 0xFF8B4F2C, 0xFFCBC1D8, 0xFF77558F, 0xFFAF9FB9, 0x55A565D2, 0x00A565D2, 0xFF6850BB),
      preset(true, 0xFF101020, 0xFF25203B, 0xFF473952, 0xFF312947, 0xFFFCF8FC, 0xFFCBC3D9, 0xFFFFD6A8, 0xFF4B425E, 0xFFBFA9D7, 0xFF565067, 0x55CA93F3, 0x00C391E9, 0xFF9786EE)},
     {preset(false, 0xFFF1F2F1, 0xFFFFFFFF, 0xFFF1E2CA, 0xFFFFFFFF, 0xFF15191F, 0xFF46515B, 0xFF985600, 0xFFB7C1C9, 0xFF596675, 0xFF9FA9B1, 0x60D59013, 0x02D59013, 0xFFE99900),
      preset(true, 0xFF101216, 0xFF1B1F25, 0xFF3C3420, 0xFF272D34, 0xFFF7F9FA, 0xFFB4BCC6, 0xFFFFD128, 0xFF333A41, 0xFF848B92, 0xFF38404A, 0x60FFCD21, 0x02FFCD21, 0xFFFFE555)},
     {preset(false, 0xFFF1F1E9, 0xFFFFFFFF, 0xFFD9EDE5, 0xFFFFFFFF, 0xFF122D30, 0xFF4A6263, 0xFF007D71, 0xFFBCCFC9, 0xFF667F7B, 0xFFAEBDB8, 0x60189D85, 0x02189D85, 0xFF29AA88),
-     preset(true, 0xFF101E20, 0xFF1C3434, 0xFF284B46, 0xFF223F3E, 0xFFF0F9F6, 0xFFB0CBC5, 0xFF65DEC3, 0xFF36504C, 0xFF91B4AC, 0xFF39554E, 0x604DCEB9, 0x024DCEB9, 0xFF7DFAD3)}};
+     preset(true, 0xFF101E20, 0xFF1C3434, 0xFF284B46, 0xFF223F3E, 0xFFF0F9F6, 0xFFB0CBC5, 0xFF65DEC3, 0xFF36504C, 0xFF91B4AC, 0xFF39554E, 0x604DCEB9, 0x024DCEB9, 0xFF7DFAD3)},
+    // v2.9 Maxim (Astra, Racing HUD Rev. 02, Maxim-Tokens.json); over/hint/crit wie vererbt
+    {preset(false, 0xFFF5F1F1, 0xFFFFFFFF, 0xFFF0D8DD, 0xFFFFF9FA, 0xFF220E18, 0xFF503240, 0xFFAA0032, 0xFFC9B6BF, 0xFF7E5F6F, 0xFFC09DA9, 0x64BB1646, 0x02BB1646, 0xFF7A1530),
+     preset(true, 0xFF100B12, 0xFF4D1821, 0xFF78253B, 0xFF400F20, 0xFFFFFCF8, 0xFFE4D6DF, 0xFFFF5373, 0xFF57323F, 0xFFBC99A9, 0xFF653146, 0x8AFF305B, 0x04FF305B, 0xFFFF93A0)}};
 
 const char* const ACCENT_NAMES[NACCENTS] = {"CRT-Grün", "Türkis", "Cosmic Orange", "Blau", "Magenta", "Neutral", "Burgunder", "Eigene"};
 static const uint32_t ORANGE_17 = 0xFFF77E2D, BURGUNDY_18 = 0xFF4D1821;
@@ -50,7 +53,7 @@ const uint32_t SURFACES[2][NSURF][5] = {
      {0xFFF4ECED, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFCDB8BC, 0xFFD9C6CA}}};
 const char* const OVER_NAMES[3] = {"Rot", "Gelb", "Magenta"};
 const uint32_t OVER_COLORS[3][2] = {{0xFFFF453A, 0xFFD70015}, {0xFFFFD60A, 0xFF9A7400}, {0xFFFF2D92, 0xFFC2006B}};
-const char* const STYLE_NAMES[4] = {"Eigen", "Amethyst", "Clubsport", "Porzellan"};
+const char* const STYLE_NAMES[5] = {"Eigen", "Amethyst", "Clubsport", "Porzellan", "Maxim"};
 
 uint32_t accentColor(int idx, bool night, uint32_t custom) {
     return idx == ACC_CUSTOM ? custom | 0xFF000000 : ACCENTS[clampv(idx, 0, NACCENTS - 2)][night ? 0 : 3];

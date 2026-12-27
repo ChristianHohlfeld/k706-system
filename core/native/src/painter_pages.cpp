@@ -90,7 +90,7 @@ void Painter::settings(Canvas& c) {
     rrect(c, 84, 266, 128, 310, 12, t.accent);
     rrect(c, 140, 266, 184, 310, 12, t.tile);
     text(c, "Theme-Editor", 204, 284, F.regular, 26, t.text, AL_LEFT);
-    std::string sub = style != ST_CUSTOM ? std::string(STYLE_NAMES[style]) + " · " + (t.night ? "Nacht" : "Tag")
+    std::string sub = style != ST_CUSTOM ? styleName(style) + " · " + (t.night ? "Nacht" : "Tag")
                                          : std::string(ACCENT_NAMES[acc]) + " · " + SURFACE_NAMES[t.night ? 0 : 1][surf];
     text(c, sub, 204, 312, F.regular, 20, t.text2, AL_LEFT);
     text(c, "›", 584, 302, F.regular, 36, t.accent, AL_RIGHT);
@@ -159,7 +159,7 @@ void Painter::themeEditor(Canvas& c) {
     bool preset = style != ST_CUSTOM;
     std::string slotKey = t.night ? "cockpit_night" : "cockpit_day";
     group(c, 40, 108, 632, 252, "Modus");
-    text(c, STYLE_NAMES[style], 605, 148, F.medium, 21, preset ? t.accent : t.text2, AL_RIGHT);
+    text(c, styleName(style), 605, 148, F.medium, 21, preset ? t.accent : t.text2, AL_RIGHT);
     static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
     for (int i = 0; i < 3; i++) {
         float x = 64 + i * 184.f; int v = val[i]; bool on = prefs.theme == v;
@@ -257,25 +257,31 @@ void Painter::openDesigns() {
     mode = DESIGNS;
 }
 
-/** Miniaturen 256 x 144 als FBO-Texturen; eine je Bild, damit kein Bild lange dauert. @return true = weitere ausstehend. */
+/** Miniaturen 208 x 117 (Faktor 0.1625, Astra Rev. 02) als FBO-Texturen; eine je Bild, damit kein Bild lange dauert.
+ *  Schluessel: Materialgeneration (Schriften, Strecke), Logo, Version, Zielgroesse. @return true = weitere ausstehend. */
 bool Painter::ensureThumbs() {
-    int key = F.gen * 2 + (prefs.oemLogo ? 1 : 0);
-    if (thumbFor != key) { for (auto& th : thumbs) th.reset(); thumbFor = key; }
-    for (int st = 1; st <= 3; st++) for (int n = 0; n < 2; n++) {
+    int tw = std::max(1, jround(208 * k)), th = std::max(1, jround(117 * k));
+    size_t key = (((size_t)F.gen * 2 + (prefs.oemLogo ? 1 : 0)) * 1000003u + (size_t)tw) * 31u + std::hash<std::string>()(host.version) + 1;
+    if (thumbFor != key) { for (auto& tt : thumbs) tt.reset(); thumbFor = key; }
+    for (int st = 1; st < ST_COUNT; st++) for (int n = 0; n < 2; n++) {
         int idx = st * 2 + n;
         if (thumbs[idx]) continue;
-        int tw = std::max(1, jround(256 * k)), th = std::max(1, jround(144 * k));
         TexRef tex = g.makeTarget(tw, th, std::min(4, g.maxSamples));
         if (!tex) return false;                  // v2.6.2: unvollstaendiges FBO (g.fboError) -> ohne Miniatur
         Canvas cv(g, tw, th, tex.get());
-        cv.begin(); cv.clear(0); cv.scale(0.2f * k, 0.2f * k);
+        cv.begin(); cv.clear(0); cv.scale(0.1625f * k, 0.1625f * k);
         Cockpit(g, F, st, n == 1, PAL_PRESET[st][n], host.version).preview(cv, prefs.oemLogo);
         cv.end();
         thumbs[idx] = tex;
-        for (int q = idx + 1; q < 8; q++) if (!thumbs[q]) return true;
+        for (int q = idx + 1; q < 10; q++) if (!thumbs[q]) return true;
         return false;
     }
     return false;
+}
+
+std::string Painter::styleName(int i) const {
+    i = clampI(i, 0, ST_COUNT - 1);
+    return host.styleNames[i].empty() ? STYLE_NAMES[i] : host.styleNames[i];
 }
 
 void Painter::designs(Canvas& c, bool headless) {
@@ -288,41 +294,46 @@ void Painter::designs(Canvas& c, bool headless) {
     }
     designRow(c, 136, false);
     designRow(c, 410, true);
-    rrect(c, 40, 636, 632, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
-    text(c, "Abbrechen", 336, 684, F.regular, 26, t.text, AL_CENTER);
-    hit(40, 636, 632, 712, [this] { mode = THEME; });
-    rrect(c, 648, 636, 1240, 712, 21, pressed == (int)hits.size() ? blendColor(t.accent, t.bg, 0.25f) : t.accent);
-    text(c, "Übernehmen", 944, 684, F.bold, 26, t.bg, AL_CENTER);
-    hit(648, 636, 1240, 712, [this] {
+    rrect(c, 40, 636, 440, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    text(c, "Abbrechen", 240, 684, F.regular, 26, t.text, AL_CENTER);
+    hit(40, 636, 440, 712, [this] { mode = THEME; });
+    // v2.9: eigene Designs speichern, umbenennen, loeschen (Auswahl bleibt bis "Uebernehmen" ein Entwurf)
+    rrect(c, 456, 636, 840, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    text(c, "Meine Designs · " + std::to_string(host.myDesigns.size()), 648, 684, F.regular, 26, t.text, AL_CENTER);
+    hit(456, 636, 840, 712, [this] { delArm = -1; mode = MYDESIGNS; });
+    rrect(c, 856, 636, 1240, 712, 21, pressed == (int)hits.size() ? blendColor(t.accent, t.bg, 0.25f) : t.accent);
+    text(c, "Übernehmen", 1048, 684, F.bold, 26, t.bg, AL_CENTER);
+    hit(856, 636, 1240, 712, [this] {
         edit("i:cockpit_day=" + std::to_string(draftDay) + ";i:cockpit_night=" + std::to_string(draftNight));
         fxDesignsApplied = true;            // v2.7 Meilenstein "Tag & Nacht"
         mode = THEME;
     });
 }
 
+/** v2.9 (Astra Rev. 02): fuenf Karten 228 x 196 je Reihe, x = 40 + 243 i, Miniatur 208 x 117 bei (x+10, y+12). */
 void Painter::designRow(Canvas& c, float y, bool night) {
     text(c, night ? "Nacht" : "Tag", 40, y - 15, F.bold, 24, t.text, AL_LEFT);
     text(c, night ? "Dunkel" : "Hell", 1240, y - 15, F.regular, 20, t.text2, AL_RIGHT);
     int sel = night ? draftNight : draftDay;
-    for (int i = 0; i < 4; i++) {
-        float x = 40 + 304.f * i;
-        rrect(c, x, y, x + 288, y + 196, 18, pressed == (int)hits.size() ? t.pressed : t.tile);
-        float px = x + 16, py = y + 10;
+    for (int i = 0; i < ST_COUNT; i++) {
+        float x = 40 + 243.f * i;
+        rrect(c, x, y, x + 228, y + 196, 18, pressed == (int)hits.size() ? t.pressed : t.tile);
+        float px = x + 10, py = y + 12;
         const Texture* th = i == 0 ? nullptr : thumbs[i * 2 + (night ? 1 : 0)].get();
         if (th) {
-            Path clip; clip.addRoundRect(px, py, px + 256, py + 144, 10, 10);
-            c.save(); c.clipPath(clip); c.drawTexture(th, px, py, px + 256, py + 144, 1, false); c.restore();
+            Path clip; clip.addRoundRect(px, py, px + 208, py + 117, 10, 10);
+            c.save(); c.clipPath(clip); c.drawTexture(th, px, py, px + 208, py + 117, 1, false); c.restore();
         } else {
             Pal e = i == 0 ? derivePal(night ? PAL_NIGHT : PAL_DAY, prefs.accent, prefs.surface, prefs.accentCustom) : PAL_PRESET[i][night ? 1 : 0];
-            miniature(c, px, py, e);
+            c.save(); c.translate(px, py); c.scale(208.f / 256.f, 208.f / 256.f); miniature(c, 0, 0, e); c.restore();
         }
-        text(c, STYLE_NAMES[i], x + 20, y + 182, F.bold, 22, i == sel ? t.accent : t.text, AL_LEFT);
+        text(c, cut(c, styleName(i), 170, F.bold, 22), x + 14, y + 170, F.bold, 22, i == sel ? t.accent : t.text, AL_LEFT);
         if (i == sel) {
-            srrect(c, x + 2, y + 2, x + 286, y + 194, 16, t.accent, 4);
-            ln(c, x + 242, y + 174, x + 248, y + 180, t.accent, 3);
-            ln(c, x + 248, y + 180, x + 260, y + 167, t.accent, 3);
+            srrect(c, x + 2, y + 2, x + 226, y + 194, 16, t.accent, 4);
+            ln(c, x + 188, y + 161, x + 194, y + 167, t.accent, 3);
+            ln(c, x + 194, y + 167, x + 206, y + 154, t.accent, 3);
         }
-        hit(x, y, x + 288, y + 196, [this, night, i] { if (night) draftNight = i; else draftDay = i; });
+        hit(x, y, x + 228, y + 196, [this, night, i] { if (night) draftNight = i; else draftDay = i; });
     }
 }
 
@@ -332,6 +343,85 @@ void Painter::miniature(Canvas& c, float px, float py, const Pal& e) {
     ln(c, px + 20, py + 30, px + 236, py + 30, e.track, 8);
     ln(c, px + 20, py + 30, px + 20 + 216 * 0.6f, py + 30, e.accent, 8);
     text(c, "108", px + 128, py + 94, F.bold, 50, e.text, AL_CENTER);
+}
+
+// ------------------------------------------------------------------ v2.9 Meine Designs (nur nativ, wie die Garage)
+void Painter::swatch(Canvas& c, float x, float y, int st, bool night) {
+    Pal e = st == ST_CUSTOM ? derivePal(night ? PAL_NIGHT : PAL_DAY, prefs.accent, prefs.surface, prefs.accentCustom) : PAL_PRESET[st][night ? 1 : 0];
+    rrect(c, x, y, x + 44, y + 44, 12, e.bg);
+    srrect(c, x, y, x + 44, y + 44, 12, t.night ? 0x40FFFFFF : 0x30000000, 1.5f);
+    rrect(c, x + 7, y + 27, x + 37, y + 35, 4, e.accent);
+    rrect(c, x + 7, y + 9, x + 25, y + 19, 4, e.tile);
+}
+
+void Painter::myDesigns(Canvas& c, bool headless) {
+    const std::vector<MyDesign>& L = host.myDesigns;
+    int n = (int)L.size();
+    if (delArm >= 0 && (nowU - delArmT > 4000 || delArm >= n)) delArm = -1;
+    if (!headless) {
+        if (pressed == (int)hits.size()) rrect(c, 24, 8, 96, 80, 21, t.pressed);
+        ln(c, 66, 30, 54, 44, t.text, 3.5f); ln(c, 54, 44, 66, 58, t.text, 3.5f);
+        hit(24, 8, 96, 80, [this] { mode = DESIGNS; });
+        text(c, "Meine Designs", 112, 54, F.bold, 28, t.text, AL_LEFT);
+        text(c, std::to_string(n) + " von " + std::to_string(MY_DESIGNS_MAX) + " gespeichert", 1236, 52, F.regular, 22, t.text2, AL_RIGHT);
+    }
+    group(c, 40, 108, 832, 620, "Eigene Designs · Tag/Nacht-Paar mit Farben");
+    if (n == 0) {
+        text(c, "Noch nichts gespeichert.", 64, 200, F.bold, 24, t.text, AL_LEFT);
+        text(c, "„Aktuelles speichern“ legt das aktive Tag/Nacht-Paar", 64, 240, F.regular, 21, t.text2, AL_LEFT);
+        text(c, "samt Akzent, Fläche und eigener Farbe unter einem Namen ab.", 64, 270, F.regular, 21, t.text2, AL_LEFT);
+    }
+    for (int i = 0; i < n && i < MY_DESIGNS_MAX; i++) {
+        const MyDesign& d = L[i];
+        float y = 156 + i * 76.f;
+        bool active = d.day == styleSanitize(prefs.cockpitDay) && d.night == styleSanitize(prefs.cockpitNight) &&
+                      ((d.day != ST_CUSTOM && d.night != ST_CUSTOM) ||
+                       (d.accent == prefs.accent && d.surface == prefs.surface && (d.accent != ACC_CUSTOM || d.custom == prefs.accentCustom)));
+        rrect(c, 64, y, 808, y + 68, 16, t.bg);
+        if (active) srrect(c, 64, y, 808, y + 68, 16, t.accent, 2.5f);
+        swatch(c, 78, y + 12, d.day, false);
+        swatch(c, 128, y + 12, d.night, true);
+        text(c, cut(c, d.name, 300, F.bold, 24), 188, y + 31, F.bold, 24, t.text, AL_LEFT);
+        text(c, cut(c, "Tag " + styleName(d.day) + " · Nacht " + styleName(d.night), 320, F.regular, 18), 188, y + 56, F.regular, 18, t.text2, AL_LEFT);
+        // Anwenden
+        rrect(c, 520, y + 12, 630, y + 56, 14, pressed == (int)hits.size() ? t.pressed : active ? t.tile : t.accent);
+        text(c, active ? "Aktiv" : "Anwenden", 575, y + 41, F.bold, 20, active ? t.accent : t.bg, AL_CENTER);
+        hit(520, y + 4, 630, y + 64, [this, d] {
+            edit("i:cockpit_day=" + std::to_string(d.day) + ";i:cockpit_night=" + std::to_string(d.night) + ";i:accent=" + std::to_string(d.accent) +
+                 ";i:surface=" + std::to_string(d.surface) + ";i:accent_custom=" + std::to_string((int32_t)d.custom));
+            draftDay = d.day; draftNight = d.night;
+            fxDesignsApplied = true;
+            delArm = -1;
+        });
+        // Umbenennen (Java-Dialog mit Tastatur)
+        rrect(c, 642, y + 12, 712, y + 56, 14, pressed == (int)hits.size() ? t.pressed : t.tile);
+        text(c, "Name", 677, y + 41, F.regular, 20, t.text, AL_CENTER);
+        hit(642, y + 4, 712, y + 64, [this, i] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_RENAME * 1000 + i, ""); });
+        // Loeschen in zwei Schritten (4 s)
+        bool armed = delArm == i;
+        rrect(c, 724, y + 12, 800, y + 56, 14, pressed == (int)hits.size() ? t.pressed : armed ? t.crit : t.tile);
+        text(c, armed ? "Sicher?" : "Löschen", 762, y + 41, F.regular, armed ? 19.f : 18.f, armed ? t.bg : t.text, AL_CENTER);
+        hit(724, y + 4, 800, y + 64, [this, i, armed] {
+            if (armed) { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_DELETE * 1000 + i, ""); }
+            else { delArm = i; delArmT = uptime(); }
+        });
+    }
+    group(c, 848, 108, 1240, 620, "Vorlagen umbenennen");
+    for (int i = 0; i < ST_COUNT; i++) {
+        float y = 156 + i * 76.f;
+        bool renamed = !host.styleNames[i].empty();
+        rrect(c, 872, y, 1216, y + 68, 16, pressed == (int)hits.size() ? t.pressed : t.bg);
+        swatch(c, 884, y + 12, i, t.night);
+        text(c, cut(c, styleName(i), 220, F.bold, 24), 942, y + 31, F.bold, 24, t.text, AL_LEFT);
+        text(c, renamed ? std::string("Original: ") + STYLE_NAMES[i] : "Tippen zum Umbenennen", 942, y + 56, F.regular, 18, t.text2, AL_LEFT);
+        text(c, "›", 1200, y + 44, F.regular, 32, t.accent, AL_RIGHT);
+        hit(872, y, 1216, y + 68, [this, i] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_RENAME_PRESET * 1000 + i, ""); });
+    }
+    bool full = n >= MY_DESIGNS_MAX;
+    rrect(c, 40, 636, 632, 712, 21, full ? t.tile : pressed == (int)hits.size() ? blendColor(t.accent, t.bg, 0.25f) : t.accent);
+    text(c, full ? "Speicher voll · erst eines löschen" : "Aktuelles speichern", 336, 684, F.bold, 26, full ? t.text2 : t.bg, AL_CENTER);
+    hit(40, 636, 632, 712, [this, full] { delArm = -1; if (!full && sink) sink(CMD_DESIGN, DESIGN_SAVE * 1000, ""); });
+    button(c, 648, 636, 1240, 712, "Zurück zur Auswahl", 26, [this] { delArm = -1; mode = DESIGNS; });
 }
 
 void Painter::group(Canvas& c, float l, float tp, float r, float b, const std::string& title) {

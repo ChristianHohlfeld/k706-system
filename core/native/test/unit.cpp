@@ -167,6 +167,50 @@ static void flowTests() {
         cd.body24 = 4; cd.last24 = t - 10; check(cd.lights(t) == 1, "v2.8: Licht an (0x24 Bit 2)");
         cd.body24 = 0; check(cd.lights(t) == 0, "v2.8: Licht aus"); cd.last24 = t - 20000; check(cd.lights(t) == -1, "v2.8: Licht unbekannt (veraltet)");
     }
+    {   // v2.9 Maxim (Astra Rev. 02): ID 4, Auswahl, Spur, Zahl, Paletten (Tag zuerst) und Warnfarben-Zuordnung
+        bool ok = true;
+        for (int d = -1; d <= 5; d++) for (int k = -1; k <= 5; k++) for (int n = 0; n < 2; n++) {
+            int id = n ? k : d;
+            ok &= styleResolve(n == 1, d, k) == (id < 1 || id > 4 ? 0 : id);
+        }
+        check(ok && styleSanitize(4) == ST_MAXIM && styleSanitize(5) == 0 && styleSanitize(-1) == 0, "v2.9: Maxim = 4, -1/5 verworfen");
+        check(styleX(ST_MAXIM, 0) == 56 && styleX(ST_MAXIM, .5f) == 640 && std::fabs(styleX(ST_MAXIM, 108 / 180.f) - 756.8f) < .01f && styleX(ST_MAXIM, 1) == 1224 &&
+              styleY(ST_MAXIM, .7f) == 134, "v2.9: Maxim-Spur x = 56 + 1168 u, y = 134");
+        bool fit = true; for (int w = 1; w <= 900; w++) fit &= w * fitSpeedX(ST_MAXIM, (float)w) <= 318.001f;
+        check(fit && fitSpeedX(ST_MAXIM, 0) == 1.10f && speedTextSize(ST_MAXIM) == 239 && speedBaseline(ST_MAXIM) == 423, "v2.9: grosse Zahl <= 318 px, 239 px, Grundlinie 423");
+        check(stylePrimary(ST_MAXIM, true) && !stylePrimary(ST_MAXIM, false), "v2.9: Hauptvariante Nacht");
+        check(PAL_PRESET[ST_MAXIM][0].bg == 0xFFF5F1F1 && !PAL_PRESET[ST_MAXIM][0].night && PAL_PRESET[ST_MAXIM][1].bg == 0xFF100B12 && PAL_PRESET[ST_MAXIM][1].night &&
+              PAL_PRESET[ST_MAXIM][1].tile == 0xFF4D1821 && PAL_PRESET[ST_MAXIM][1].hint == PAL_NIGHT.hint && PAL_PRESET[ST_MAXIM][0].crit == PAL_DAY.crit,
+              "v2.9: Maxim-Palette Tag zuerst, Burgund-Flaeche nachts, over/hint/crit vererbt");
+        // PAL_PRESET[style][night ? 1 : 0] gegen OK_RING / OVER_COLORS [night ? 0 : 1] (umgekehrte Lichtreihenfolge, Astra 07)
+        check(OK_RING[0] == 0xFF30D158 && OK_RING[1] == 0xFF248A3D && OVER_COLORS[0][0] == 0xFFFF453A && OVER_COLORS[0][1] == 0xFFD70015, "v2.9: Ring/Warnung Nacht zuerst");
+        check(std::string(STYLE_NAMES[ST_MAXIM]) == "Maxim" && Painter::THUMB_PASSES >= 9, "v2.9: Name und Offscreen-Budget fuer 8 Miniaturen");
+    }
+    {   // v2.9 Tuerstatus (Astra Rev. 2, DoorSignalTest.cpp): Fristen je Gruppe, Haube nur ueber 0x24, Wiederholungsschutz
+        using S = DoorSignal;
+        bool ok = true; int cases = 0;
+        for (unsigned m = 0; m < 64; m++) for (int lo = 0; lo <= 2; lo++) for (int hi = 0; hi <= 2; hi++) {
+            const int stamp[] = {0, 1000, 1001};
+            auto s = S::read(m, stamp[lo], stamp[hi], 11000);
+            ok &= s.known == ((lo == 2 ? 31u : 0) | (hi == 2 ? 32u : 0));
+            ok &= s.open == (m & s.known);
+            ok &= s.unresolved == (m & ((lo == 1 ? 31u : 0) | (hi == 1 ? 32u : 0)));
+            ok &= s.nextMs == (s.open ? 1 : 0);
+            ok &= (s.open & s.unresolved) == 0;
+            ++cases;
+        }
+        check(ok && cases == 576, "v2.9 Tuer: 576 Masken/Alter-Kombinationen");
+        ok = true;
+        for (int m : {-2, -1, 64, 255}) { auto s = S::read(m, 1000, 1000, 1001); ok &= !s.known && !s.open && !s.stale(); }
+        check(ok, "v2.9 Tuer: ungueltige Rohwerte -> nichts");
+        auto staleHood = S::read(35, 11000, 1000, 11001);
+        check(staleHood.stale() && staleHood.open == 3 && staleHood.unresolved == 32 && staleHood.nextMs == 9999, "v2.9 Tuer: Haube veraltet, Tueren frisch");
+        auto a = S::read(1, 1000, 700, 1100), b = S::read(3, 1200, 700, 1250);
+        check(b.addedSince(a) == 2 && b.addedSince({}) == 0 && a.addedSince(b) == 0 && !b.addedSince(b), "v2.9 Tuer: nur neu geoeffnete Teile bewegen");
+        check(!S::read(63, 2000, 2000, 1000).known && S::read(63, 1100, 900, 1200).nextMs == 9700, "v2.9 Tuer: Zukunftsstempel verworfen, naechster Ablauf");
+        // Datenweg: 0x24 setzt lastDoor24, 0x41-Gruppen nie (Haube sonst faelschlich frisch)
+        CarData x; check(x.lastDoor24 == 0, "v2.9 Tuer: lastDoor24 startet bei 0");
+    }
     {
         ProgressInput in; in.targetsSet = 2;
         check(progressUpdate(0, in) == 0, "2 Startkacheln: kein Meilenstein");

@@ -33,6 +33,8 @@ final class Car {
     /** v2.8: 0x14 Dimmer der Kombi-Beleuchtung (-1 unbekannt), 0x24 Byte 0 (Bit 2 Licht). */
     static volatile int dimmer = -1, body24 = -1;
     static volatile long lastDim, last24;
+    /** v2.9 Tuerstatus (Astra Rev. 2): letzter CAN-Box-0x24-Rahmen, einzige Quelle des Haubenbits 0x20. */
+    static volatile long lastDoor24;
     static final int[] radar = new int[8];          // VL3 VL2 VR2 VR3 | HL2 HL3 HR3 HR2 (Hersteller-Reihenfolge)
     static volatile boolean radarSeen, acSeen;
     static volatile boolean acPower, acAc, acAuto, acRecirc, acDual, acDefrost, acRearDefrost;
@@ -286,7 +288,7 @@ final class Car {
 
     // ---------------------------------------------------------------- v2.6: nativer Datenpfad
     private static final float[] mf = new float[8];
-    private static final long[] ml = new long[15];
+    private static final long[] ml = new long[16];
     private static final int[] mi = new int[19];
     private static final byte[] mv = new byte[48];
 
@@ -322,7 +324,7 @@ final class Car {
         doors = mi[0]; belt = mi[1] != 0; washer = mi[2] != 0; handbrake = mi[3] != 0; oilWarn = mi[4] != 0; battWarn = mi[5] != 0;
         body1Extra = mi[6]; swcKey = mi[7]; session = mi[8]; mcuHandbrake = mi[9]; mcuReverse = mi[10]; mcuLight = mi[11]; mcuAcc = mi[12];
         acSeen = mi[13] != 0; radarSeen = mi[14] != 0;
-        kombiOff = mi[15] != 0; dimmer = mi[16]; body24 = mi[17]; body1Ok = mi[18] != 0; lastDim = ml[13]; last24 = ml[14];
+        kombiOff = mi[15] != 0; dimmer = mi[16]; body24 = mi[17]; body1Ok = mi[18] != 0; lastDim = ml[13]; last24 = ml[14]; lastDoor24 = ml[15];
         int n = 0; while (n < mv.length && mv[n] != 0) n++;
         if (n > 0) canVersion = new String(mv, 0, n, java.nio.charset.StandardCharsets.US_ASCII).trim();
     }
@@ -442,7 +444,7 @@ final class Car {
                 if (len >= 2) {
                     int x = u(f, d + 1);
                     doors = x & 0x3f;
-                    lastDoors = lastCan;
+                    lastDoors = lastDoor24 = lastCan;
                     body24 = u(f, d); last24 = lastCan;
                 }
                 break;

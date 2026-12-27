@@ -11,6 +11,12 @@
 
 namespace k706 {
 
+/** v2.9 Maxim-Token (Astra, Maxim-Tokens.json und Abschnitt 03), je Licht explizit. */
+struct MaximTok {
+    uint32_t text, text2, accent, track, tick, divider, digit, needle, needleRim, inactive, tileIcon, tileInk, edge, inner, gridH, gridV, dockLine;
+    uint32_t rail[4], tach[3], line[2], dock[2], ground[5], mid[3], side[3], reserve[2];
+};
+
 class Cockpit {
   public:
     Cockpit(Gfx& g, Fonts& f, int style, bool night, const Pal& pal, const std::string& version);
@@ -35,12 +41,15 @@ class Cockpit {
     void course(Canvas& c, float bearing);
     void tileOverlay(Canvas& c, int i, float a);
     void preview(Canvas& c, bool logo);
+    /** v2.9 Maxim: Drehzahlbogen um die Geschwindigkeit (rpmVis, stetig); andere Designs: nichts. */
+    void tach(Canvas& c, bool valid, float rpm);
     void icon(Canvas& c, int id, float x, float y, float d, uint32_t color, float w);
     /** v2.7 Flow: Band- und Lastbalken-Geometrie dieses Designs. */
-    FlowRail flowRail() const { FlowRail r; r.rail = &rail; r.width = style == ST_AMETHYST ? 10.f : style == ST_CLUBSPORT ? 20.f : 16.f; return r; }
+    FlowRail flowRail() const { FlowRail r; r.rail = &rail; r.width = style == ST_AMETHYST || style == ST_MAXIM ? 10.f : style == ST_CLUBSPORT ? 20.f : 16.f; return r; }
     FlowBar flowBar() const;
   private:
-    uint32_t col(uint32_t argb) const { return cockpitColor(style, night, argb); }
+    // Maxim hat zwei explizite Paletten (Astra Rev. 02) und keine automatische Umfaerbung
+    uint32_t col(uint32_t argb) const { return style == ST_MAXIM ? argb : cockpitColor(style, night, argb); }
     const Face& base(bool bold) const;
     const Face& barlow() const { return F.face[F_BARLOW_B]; }
     void text(Canvas& c, const std::string& s, float x, float y, float size, uint32_t color, const Face& f, int align, float spacing, float scale);
@@ -73,8 +82,31 @@ class Cockpit {
     void paintHistory(Canvas& c, int n, bool fresh);
     void historyReference(Canvas& c);
     void slantedClip(float m, float n);
-    float histY() const { return style == ST_AMETHYST ? 375.f : style == ST_CLUBSPORT ? 390.f : 380.f; }
-    float histH() const { return style == ST_PORZELLAN ? 94.f : 88.f; }
+    float histY() const { return style == ST_AMETHYST ? 375.f : style == ST_CLUBSPORT ? 390.f : style == ST_MAXIM ? 383.f : 380.f; }
+    float histH() const { return style == ST_PORZELLAN ? 94.f : style == ST_MAXIM ? 91.f : 88.f; }
+    // ---- v2.9 Maxim (cockpit_maxim.cpp)
+    void maximInit();
+    void maximStatic(Canvas& c);
+    void maximGround(Canvas& c);
+    void maximStripes(Canvas& c, float x, float y, float h);
+    void maximPoly(Path& p, float lo, float hi, float inside, float outside) const;
+    void maximBand(Canvas& c, const Texture* accent, bool valid, float kmh, bool over, int limit, int measured, bool strong, uint32_t warn, uint32_t ring);
+    void maximScale(Canvas& c, int reached);
+    void maximRpm(Canvas& c, const std::string& s, uint32_t color);
+    void maximTemp(Canvas& c, bool ok, const std::string& s);
+    void maximTank(Canvas& c, int litres, float frac);
+    void maximLoad(Canvas& c, bool ok, const std::string& n, const std::string& k, float tq, float maxTq, bool bar, uint32_t schub);
+    void maximTile(Canvas& c, int i);
+    const MaximTok* mx = nullptr;
+    Path mxRail, mxInner, mxSegs, mxSeg[70], mxGroup[7], mxPart, mxFuel, mxClip, mxTab;
+    Shader mxTachSh, mxLineSh, mxFuelSh, mxDockSh[4];
+    TexRef mxCircuit;
+    float mxTip[8][4];                  // Skalenstriche P(k/7,12)->P(k/7,19)
+    float mxDigit[8][2];                // Ziffermitte P(k/7,34) + (0,7)
+    float mxLabelW[4] = {};             // Dock-Beschriftungsbreiten
+    float mxVerW = 0;
+    std::string mxRpmS, mxTempS, mxTankS, mxNmS, mxKwS;   // Messung nur bei geaendertem Text
+    float mxRpmW = 0, mxTempW = 0, mxDegW = 0, mxTankW = 0, mxNmW = 0, mxKwW = 0;
 
     Gfx& g; Fonts& F;
     std::string versionText;

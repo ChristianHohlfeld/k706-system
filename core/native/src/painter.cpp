@@ -427,7 +427,7 @@ bool Painter::rpmBand(Canvas& c, bool animate, const LimitState& ls) {
     int L = ls.frame.limit;
     if (ls.frame.warning && L <= BAND_MAX) {
         float tl = unit((float)L), x = bx(tl), y = by(tl);
-        uint32_t oc = OVER_COLORS[clampIdx(prefs.overColor, 0, 2)][t.night ? 0 : 1];
+        uint32_t oc = prefs.overStyle == 1 ? OVER_COLORS[clampIdx(prefs.overColor, 0, 2)][t.night ? 0 : 1] : t.text2;   // v2.6.4
         ln(c, x, y - 12, x, y + 12, oc, 3, CAP_BUTT);
     }
     if (spValid) { float x = bx(tv), y = by(tv); rrect(c, x - 2.5f, y - 14, x + 2.5f, y + 14, 2, t.text); }
@@ -459,28 +459,30 @@ bool Painter::speed(Canvas& c, bool animate, const LimitState& ls) {
     uint32_t warn = OVER_COLORS[clampIdx(prefs.overColor, 0, 2)][t.night ? 0 : 1];
     bool strong = prefs.overStyle == 1;
     uint32_t numColor = v == NONE ? t.text2 : over && strong ? warn : t.text;
-    if (over && fr.limit <= BAND_MAX) {
+    // v2.6.4 dezent (Standard): Mitte bleibt weiss; Warnfarbe nur als Ring ums Schild. Deutlich: wie bisher.
+    if (over && strong && fr.limit <= BAND_MAX) {
         c.save();
         c.clipRect(bx(unit((float)fr.limit)), 0, bx(unit((float)fr.speed)) - 3, 320);
-        Paint p(warn); if (!strong) p.alpha(150);
+        Paint p(warn);
         c.drawPath(band, p);
         c.restore();
     }
     float tw = measure(c, s, F.bold, 198, -6.f);
     text(c, s, SPX - tw / 2, 424, F.bold, 198, numColor, AL_LEFT, -6.f);
     text(c, gps ? "km/h · GPS" : "km/h", SPX, 479, F.regular, 30, over && strong ? warn : t.text2, AL_CENTER);
-    if (over) c.drawRect(SPX - 31, strong ? 437.f : 439.f, SPX + 31, strong ? 445.f : 443.f, Paint(warn));
-    if (showSign) sign(c, L, fr.excess, warn, strong, !over && ls.signHeld, ls.zone);
+    if (over && strong) c.drawRect(SPX - 31, 437.f, SPX + 31, 445.f, Paint(warn));
+    if (showSign) sign(c, L, fr.excess, warn, strong, !over && ls.signHeld, ls.zone, fr.kept(L) ? OK_RING[t.night ? 0 : 1] : 0);
     return false;
 }
 
-void Painter::sign(Canvas& c, int L, int overBy, uint32_t warn, bool strong, bool held, bool zone) {
+void Painter::sign(Canvas& c, int L, int overBy, uint32_t warn, bool strong, bool held, bool zone, uint32_t ok) {
     if (overBy > 0) ring(c, SGX, 372, strong ? 54.f : 51.f, warn, strong ? 7.f : 3.f);
+    else if (ok) ring(c, SGX, 372, 51.f, ok, 3.f);
     circle(c, SGX, 372, 44, SIGN_RING);
     circle(c, SGX, 372, 36, SIGN_IN);
     bool three = L >= 100;
     text(c, std::to_string(L), SGX, three ? 383.f : 386.f, F.bold, three ? 32.f : 40.f, SIGN_NUM, AL_CENTER);
-    if (overBy > 0) text(c, "+" + std::to_string(overBy), SGX, strong ? 455.f : 450.f, F.bold, strong ? 26.f : 21.f, warn, AL_CENTER);
+    if (overBy > 0) text(c, "+" + std::to_string(overBy), SGX, strong ? 455.f : 450.f, F.bold, strong ? 26.f : 21.f, strong ? warn : t.text, AL_CENTER);
     else text(c, held ? "OSM ·" : "OSM", SGX, 445, F.regular, 18, t.text2, AL_CENTER);
     if (zone) text(c, "Zone", SGX, 469, F.regular, 18, t.text2, AL_CENTER);
 }
@@ -770,7 +772,8 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
     ck->band(c, layered ? psAccent.get() : nullptr, spValid, bandSp, over, fr.limit, fr.speed, strong, warnArgb, mark);
     ck->scaleLabels(c, spValid ? 20 * (int)(std::min(180.f, std::max(0.f, bandSp)) / 20.f) : -1);
     ck->speed(c, v == NONE ? MISSING : v, gps, strong, warnArgb, over);
-    if (showSign) ck->sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone);
+    if (showSign) ck->sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone,
+                           fr.kept(signLimit) ? OK_RING[t.night ? 0 : 1] : 0);
     ck->rpm(c, rpmValid, rpmHyst);
     int n = histCopy();
     if (n > 0) {

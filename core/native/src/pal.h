@@ -18,6 +18,8 @@ struct Pal {
 extern const Pal PAL_NIGHT, PAL_DAY;
 extern const Pal PAL_PRESET[4][2];   // [Design 1..3][0 Tag, 1 Nacht]
 static const uint32_t SIGN_RING = 0xFFD53339, SIGN_IN = 0xFFFFFFFF, SIGN_NUM = 0xFF14181B;
+// v2.6.4: gruener Ring ums Schild bei eingehaltenem Limit [0 Nacht, 1 Tag] (wie DashView.Painter.OK_RING)
+static const uint32_t OK_RING[2] = {0xFF30D158, 0xFF248A3D};
 static const int NACCENTS = 8, NSURF = 4, ACC_CUSTOM = 7;
 extern const char* const ACCENT_NAMES[NACCENTS];
 extern const uint32_t ACCENTS[NACCENTS - 1][6];

@@ -100,7 +100,7 @@ class Painter {
     void ensureLayers(int w, int h);
     bool rpmBand(Canvas& c, bool animate, const LimitState& ls);
     bool speed(Canvas& c, bool animate, const LimitState& ls);
-    void sign(Canvas& c, int L, int overBy, uint32_t warn, bool strong, bool held, bool zone);
+    void sign(Canvas& c, int L, int overBy, uint32_t warn, bool strong, bool held, bool zone, uint32_t ok);
     bool history(Canvas& c);
     bool load(Canvas& c, bool animate);
     bool loadStep(bool animate);

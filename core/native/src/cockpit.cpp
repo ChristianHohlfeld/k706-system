@@ -475,7 +475,7 @@ void Cockpit::band(Canvas& c, const Texture* accent, bool valid, float kmh, bool
     if (over && limit > 0 && limit <= 180) {
         float uL = u((float)limit), uV = u((float)measured);
         int alpha = warningBandAlpha(style, strong);
-        if (uV > uL) {
+        if (strong && uV > uL) {   // v2.6.4: Bandabschnitt in Warnfarbe nur noch "Deutlich"
             if (style == ST_CLUBSPORT) {
                 c.save();
                 clipPoly.reset();
@@ -499,7 +499,7 @@ void Cockpit::band(Canvas& c, const Texture* accent, bool valid, float kmh, bool
         }
         float half = style == ST_AMETHYST ? 9.5f : style == ST_CLUBSPORT ? 16.f : 13.f;
         float lx = rail.atX(uL), ly = rail.atY(uL);
-        line(c, lx, ly - half, lx, ly + half, 3, ringC);
+        line(c, lx, ly - half, lx, ly + half, 3, strong ? ringC : cSub);
     }
     if (!valid) return;
     if (style == ST_CLUBSPORT) {
@@ -554,19 +554,20 @@ void Cockpit::speed(Canvas& c, int v, bool gps, bool strongOver, uint32_t warn, 
     uint32_t uc = strongOver ? warn : cSub;
     if (style == ST_CLUBSPORT) text(c, unit, 640, 477, 29, uc, true, AL_CENTER, -.6f);
     else text(c, unit, 640, style == ST_PORZELLAN ? 476.f : 477.f, 29, uc, false, AL_CENTER, -.35f);
-    if (over) c.drawRect(609, strongOver ? 437.f : 439.f, 671, strongOver ? 445.f : 443.f, Paint(warn));
+    if (over && strongOver) c.drawRect(609, 437.f, 671, 445.f, Paint(warn));   // v2.6.4: nur "Deutlich"
 }
 
-void Cockpit::sign(Canvas& c, int L, int excess, bool strong, uint32_t warn, bool held, bool zone) {
+void Cockpit::sign(Canvas& c, int L, int excess, bool strong, uint32_t warn, bool held, bool zone, uint32_t ok) {
     bool over = excess > 0;
     if (over) ring(c, 884, 372, strong ? 54.f : 51.f, warn, strong ? 7.f : 3.f);
+    else if (ok) ring(c, 884, 372, 51.f, ok, 3.f);   // v2.6.4: Limit eingehalten
     dot(c, 884, 372, 44, SIGN_RING);
     dot(c, 884, 372, 36, SIGN_IN);
     bool three = L >= 100;
     text(c, numStr(L), 884, three ? 383.f : 386.f, three ? 32.f : 40.f, SIGN_NUM, F.face[F_ROBOTO_B], AL_CENTER, 0, 1.f);
     if (over) {
         if (excess != deltaShown) { deltaShown = excess; deltaText = "+" + std::to_string(excess); }
-        text(c, deltaText, 884, strong ? 455.f : 450.f, strong ? 26.f : 21.f, warn, F.face[F_ROBOTO_B], AL_CENTER, 0, 1.f);
+        text(c, deltaText, 884, strong ? 455.f : 450.f, strong ? 26.f : 21.f, strong ? warn : cText, F.face[F_ROBOTO_B], AL_CENTER, 0, 1.f);
     } else text(c, held ? "OSM ·" : "OSM", 884, 445, 18, cSub, F.face[F_ROBOTO], AL_CENTER, 0, 1.f);
     if (zone) text(c, "Zone", 884, over && strong ? 479.f : 469.f, 18, cSub, F.face[F_ROBOTO], AL_CENTER, 0, 1.f);
 }

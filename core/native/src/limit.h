@@ -19,6 +19,8 @@ struct LimitFrame {
         excess = warning ? speed - limit : 0;
     }
     LimitFrame withoutWarning() const { return warning ? LimitFrame(speed, limit, false) : *this; }
+    /** v2.6.4: Limit eingehalten (gruener Ring) – frischer Messwert, freigegebenes Limit = Schild, Tempo <= Limit. */
+    bool kept(int signLimit) const { return !warning && speed != MISSING && limit > 0 && limit == signLimit && speed <= limit; }
 };
 
 class LimitGateC {

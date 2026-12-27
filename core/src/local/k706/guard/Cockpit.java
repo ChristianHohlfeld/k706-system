@@ -669,7 +669,7 @@ final class Cockpit {
         if (over && limit > 0 && limit <= SCALE_MAX) {
             float uL = u(limit), uV = u(measured);
             int alpha = CockpitStyle.warningBandAlpha(style, strong);
-            if (uV > uL) {
+            if (strong && uV > uL) {   // v2.6.4: Bandabschnitt in Warnfarbe nur noch "Deutlich"
                 if (style == CockpitStyle.CLUBSPORT) {
                     c.save();
                     clipPoly.reset();
@@ -693,7 +693,7 @@ final class Cockpit {
             }
             float half = style == CockpitStyle.AMETHYST ? 9.5f : style == CockpitStyle.CLUBSPORT ? 16 : 13;
             float lx = rail.atX(uL), ly = rail.atY(uL);
-            line(c, lx, ly - half, lx, ly + half, 3, ring);
+            line(c, lx, ly - half, lx, ly + half, 3, strong ? ring : cSub);
         }
         if (!valid) return;
         if (style == CockpitStyle.CLUBSPORT) {
@@ -764,22 +764,23 @@ final class Cockpit {
         int uc = strongOver ? warn : cSub;
         if (style == CockpitStyle.CLUBSPORT) text(c, unit, 640, 477, 29, uc, true, CENTRE, -.6f);
         else text(c, unit, 640, style == CockpitStyle.PORZELLAN ? 476 : 477, 29, uc, false, CENTRE, -.35f);
-        if (over) { fp.setShader(null); fp.setColor(warn); c.drawRect(609, strongOver ? 437 : 439, 671, strongOver ? 445 : 443, fp); }
+        if (over && strongOver) { fp.setShader(null); fp.setColor(warn); c.drawRect(609, 437, 671, 445, fp); }   // v2.6.4: nur "Deutlich"
     }
 
     private int deltaShown = -1; private String deltaText = "";
 
-    /** Schild (7.2). excess > 0 nur bei fr.warning. */
-    void sign(Canvas c, int L, int excess, boolean strong, int warn, boolean held, boolean zone) {
+    /** Schild (7.2). excess > 0 nur bei fr.warning. ok != 0: Ringfarbe bei eingehaltenem Limit (v2.6.4). */
+    void sign(Canvas c, int L, int excess, boolean strong, int warn, boolean held, boolean zone, int ok) {
         boolean over = excess > 0;
         if (over) ring(c, 884, 372, strong ? 54 : 51, warn, strong ? 7 : 3);
+        else if (ok != 0) ring(c, 884, 372, 51, ok, 3);
         dot(c, 884, 372, 44, DashView.Painter.SIGN_RING);
         dot(c, 884, 372, 36, DashView.Painter.SIGN_IN);
         boolean three = L >= 100;
         text(c, num(L), 884, three ? 383 : 386, three ? 32 : 40, DashView.Painter.SIGN_NUM, tf[CockpitTypeData.ROBOTO_B], CENTRE, 0, 1f);
         if (over) {
             if (excess != deltaShown) { deltaShown = excess; deltaText = "+" + excess; }
-            text(c, deltaText, 884, strong ? 455 : 450, strong ? 26 : 21, warn, tf[CockpitTypeData.ROBOTO_B], CENTRE, 0, 1f);
+            text(c, deltaText, 884, strong ? 455 : 450, strong ? 26 : 21, strong ? warn : cText, tf[CockpitTypeData.ROBOTO_B], CENTRE, 0, 1f);
         } else text(c, held ? "OSM ·" : "OSM", 884, 445, 18, cSub, tf[CockpitTypeData.ROBOTO], CENTRE, 0, 1f);
         if (zone) text(c, "Zone", 884, over && strong ? 479 : 469, 18, cSub, tf[CockpitTypeData.ROBOTO], CENTRE, 0, 1f);
     }

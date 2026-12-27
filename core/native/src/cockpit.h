@@ -21,7 +21,7 @@ class Cockpit {
     void band(Canvas& c, const Texture* accent, bool valid, float kmh, bool over, int limit, int measured, bool strong, uint32_t warn, uint32_t ring);
     void scaleLabels(Canvas& c, int reached);
     void speed(Canvas& c, int v, bool gps, bool strongOver, uint32_t warn, bool over);
-    void sign(Canvas& c, int L, int excess, bool strong, uint32_t warn, bool held, bool zone);
+    void sign(Canvas& c, int L, int excess, bool strong, uint32_t warn, bool held, bool zone, uint32_t ok);
     void rpm(Canvas& c, bool valid, int rpm);
     void temp(Canvas& c, bool ok, float t);
     void tank(Canvas& c, int litres, float frac);

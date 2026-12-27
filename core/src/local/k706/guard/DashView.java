@@ -221,6 +221,8 @@ public class DashView extends View implements DashSurface {
         static final Pal DAY = new Pal(false, 0xFFEBEFF0, 0xFFFFFFFF, 0xFFD6EBDD, 0xFFFFFFFF, 0xFF142025, 0xFF45575E,
                 0xFF087438, 0xFFB8C6C9, 0xFF5D747A, 0xFFC4D0D3, 0xFF462C1B, 0xFF9B4800, 0xFFB32624, 0x70087438, 0x00087438, 0xFF168348);
         static final int SIGN_RING = 0xFFD53339, SIGN_IN = 0xFFFFFFFF, SIGN_NUM = 0xFF14181B;
+        /** v2.6.4: gruener Ring ums Schild, solange das gemessene Tempo das Limit einhaelt [0 Nacht, 1 Tag]. */
+        static final int[] OK_RING = {0xFF30D158, 0xFF248A3D};
         // v2.5.13 Cockpit-Designs (Astra, Spezifikation 4.3): je Design und Licht eine feste, flache UI-Palette.
         // over/hint/crit aus den Grundpaletten. Index [Design 1..3][0 Tag, 1 Nacht] – nicht die Modus-IDs.
         private static Pal preset(boolean n, int bg, int tile, int pressed, int toast, int text, int text2, int accent, int track,
@@ -350,6 +352,14 @@ public class DashView extends View implements DashSurface {
         boolean signOnlyOver() { return prefs.getInt("limit_sign", 0) == 1; }
         /** v2.5.11: Darstellungsstaerke der Ueberschreitung – 0 = dezent (Standard), 1 = deutlich (wie 2.5.10). */
         boolean overStrong() { return prefs.getInt("over_style", 0) == 1; }
+        int okColor() { return OK_RING[t.night ? 0 : 1]; }
+        /**
+         * v2.6.4: Limit eingehalten = frischer Messwert, freigegebenes Limit (dasselbe, das das Schild zeigt) und
+         * Tempo <= Limit. Kein eigener Warnfilter: nur aus demselben LimitGate-Frame wie die Warnung.
+         */
+        static boolean limitKept(LimitGate.Frame fr, int signLimit) {
+            return !fr.warning && fr.speed != LimitGate.MISSING && fr.limit > 0 && fr.limit == signLimit && fr.speed <= fr.limit;
+        }
         static int accentColor(int idx, boolean night, int custom) {
             return idx == CUSTOM ? custom | 0xFF000000 : ACCENTS[idx][night ? 0 : 3];
         }
@@ -881,7 +891,8 @@ public class DashView extends View implements DashSurface {
             ck.band(c, layered ? psAccent : null, spValid, bandSp, over, fr.limit, fr.speed, strong, warnArgb, mark);
             ck.scaleLabels(c, spValid ? 20 * (int) (Math.min(Cockpit.SCALE_MAX, Math.max(0f, bandSp)) / 20f) : -1);
             ck.speed(c, v == Integer.MIN_VALUE ? LimitGate.MISSING : v, gps, strong, warnArgb, over);
-            if (showSign) ck.sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone);
+            if (showSign) ck.sign(c, signLimit, over ? fr.excess : 0, strong, warnArgb, !over && ls.signHeld, ls.zone,
+                    limitKept(fr, signLimit) ? okColor() : 0);
             // links: Drehzahl + 30 s
             ck.rpm(c, rpmValid, rpmHyst);
             int n = histCopy(nowE);
@@ -1008,11 +1019,12 @@ public class DashView extends View implements DashSurface {
                 else { fill.setColor(t.accent); c.drawPath(band, fill); separators(c); }
                 c.restore();
             }
-            // Tempolimit-Marke auf dem Band: v2.5.12 nur bei aktiver Warnung (und nur innerhalb der Skala)
+            // Tempolimit-Marke auf dem Band: v2.5.12 nur bei aktiver Warnung (und nur innerhalb der Skala);
+            // v2.6.4: Warnfarbe nur noch "Deutlich", "Dezent" neutral grau
             int L = ls.frame.limit;
             if (ls.frame.warning && L <= BAND_MAX) {
                 float tl = unit(L), x = bx(tl), y = by(tl);
-                stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(overColor()); stroke.setStrokeWidth(3);
+                stroke.setStrokeCap(Paint.Cap.BUTT); stroke.setColor(overStrong() ? overColor() : t.text2); stroke.setStrokeWidth(3);
                 c.drawLine(x, y - 12, x, y + 12, stroke);
                 stroke.setStrokeCap(Paint.Cap.ROUND);
             }
@@ -1065,12 +1077,13 @@ public class DashView extends View implements DashSurface {
             boolean anim = false;
             int warn = overColor();
             boolean strong = overStrong();
-            // dezent (Standard): Tempozahl bleibt in Textfarbe; Hinweis nur ueber Band, Strich, feinen Ring und "+N"
+            // v2.6.4 dezent (Standard): Mitte bleibt weiss (Zahl, Band, "+N"); Warnfarbe nur noch als Ring ums Schild.
+            // Deutlich: wie bisher Zahl, Einheit, Bandabschnitt und Strich in Warnfarbe.
             int numColor = v == Integer.MIN_VALUE ? t.text2 : over && strong ? warn : t.text;
-            if (over && fr.limit <= BAND_MAX) {   // Band zwischen Limit und Tempo in Warnfarbe (dezent: halbtransparent)
+            if (over && strong && fr.limit <= BAND_MAX) {   // Band zwischen Limit und Tempo in Warnfarbe
                 c.save();
                 c.clipRect(bx(unit(fr.limit)), 0, bx(unit(fr.speed)) - 3, 320);
-                fill.setColor(warn); if (!strong) fill.setAlpha(150);
+                fill.setColor(warn);
                 c.drawPath(band, fill);
                 fill.setAlpha(255);
                 c.restore();
@@ -1090,19 +1103,22 @@ public class DashView extends View implements DashSurface {
             txt.setTypeface(regular); txt.setTextSize(30); txt.setTextAlign(Paint.Align.CENTER);
             txt.setColor(over && strong ? warn : t.text2);
             c.drawText(gps ? "km/h · GPS" : "km/h", SPX, 479, txt);
-            if (over) {   // Warnstrich unter der Zahl nur bei Ueberschreitung (kein Gleichheits-Unterstrich mehr)
+            if (over && strong) {   // Warnstrich unter der Zahl nur bei Ueberschreitung und "Deutlich"
                 fill.setColor(warn);
-                c.drawRect(SPX - 31, strong ? 437 : 439, SPX + 31, strong ? 445 : 443, fill);
+                c.drawRect(SPX - 31, 437, SPX + 31, 445, fill);
             }
-            if (showSign) sign(c, L, fr.excess, warn, strong, !over && ls.signHeld, ls.zone);
+            if (showSign) sign(c, L, fr.excess, warn, strong, !over && ls.signHeld, ls.zone, limitKept(fr, L) ? okColor() : 0);
             return anim;
         }
 
         private float[] wds = new float[8];
 
-        private void sign(Canvas c, int L, int overBy, int warn, boolean strong, boolean held, boolean zone) {
+        /** ok != 0: Farbe des Rings bei eingehaltenem Limit (v2.6.4, gruen), 0 = kein Ring. */
+        private void sign(Canvas c, int L, int overBy, int warn, boolean strong, boolean held, boolean zone, int ok) {
             if (overBy > 0) {   // Ueberschreitung: Warnring um das Schild (statisch, kein Blinken; dezent = fein)
                 stroke.setColor(warn); stroke.setStrokeWidth(strong ? 7 : 3); c.drawCircle(SGX, 372, strong ? 54 : 51, stroke);
+            } else if (ok != 0) {   // Limit eingehalten: feiner gruener Ring (gleiche Lage wie der dezente Warnring)
+                stroke.setColor(ok); stroke.setStrokeWidth(3); c.drawCircle(SGX, 372, 51, stroke);
             }
             fill.setColor(SIGN_RING); c.drawCircle(SGX, 372, 44, fill);
             fill.setColor(SIGN_IN); c.drawCircle(SGX, 372, 36, fill);
@@ -1112,7 +1128,7 @@ public class DashView extends View implements DashSurface {
             c.drawText(String.valueOf(L), SGX, three ? 383 : 386, big);
             txt.setTypeface(regular); txt.setTextSize(18); txt.setTextAlign(Paint.Align.CENTER); txt.setColor(t.text2);
             if (overBy > 0) {
-                txt.setTypeface(bold); txt.setTextSize(strong ? 26 : 21); txt.setColor(warn);
+                txt.setTypeface(bold); txt.setTextSize(strong ? 26 : 21); txt.setColor(strong ? warn : t.text);
                 c.drawText("+" + overBy, SGX, strong ? 455 : 450, txt);
                 txt.setTypeface(regular); txt.setTextSize(18); txt.setColor(t.text2);
             } else c.drawText(held ? "OSM ·" : "OSM", SGX, 445, txt);

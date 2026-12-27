@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 J=${JAVA_HOME:-}; [ -n "$J" ] && PATH=$J/bin:$PATH
 O=$(mktemp -d); trap 'rm -rf "$O"' EXIT
 S=../src/local/k706/guard
-javac -encoding UTF-8 -d "$O" stubs/android/*/*.java $S/LimitGate.java $S/SpeedLimit.java $S/FramePacer.java LimitGateTest.java SpeedLimitTest.java FramePacerTest.java
+javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/LimitGate.java $S/SpeedLimit.java $S/FramePacer.java LimitGateTest.java SpeedLimitTest.java FramePacerTest.java
 java -cp "$O" local.k706.guard.LimitGateTest
 java -cp "$O" local.k706.guard.SpeedLimitTest
 java -cp "$O" local.k706.guard.FramePacerTest

@@ -132,6 +132,27 @@ public class NativeJniTest {
                 check(st == Native.RS_READY, "GL-Initialisierung abgeschlossen (ohne Frist)");
                 break;
             }
+            case "gate-install": {
+                // v2.6.5: pm install -r beendet den frisch gestarteten Prozess beim Laden (SIGKILL) -> keine Sperre
+                long inst = System.currentTimeMillis() - 1_000;
+                android.content.pm.PackageManager.lastUpdateTime = inst;
+                write(new File(nd, "loading"), BuildInfo.CODE + " " + (inst + 300));
+                write(new File(nd, "glpending"), BuildInfo.CODE + " " + (inst + 400));
+                Native.init(c);
+                check(Native.active && Native.fft && Native.bans().isEmpty(), "Markierungen aus der Installationsphase: nativ aktiv, keine Sperre (" + Native.why + ")");
+                check(!new File(nd, "glpending").exists() && !new File(nd, "loading").exists(), "Installations-Markierungen verbraucht");
+                break;
+            }
+            case "gate-install-late": {
+                // dieselbe Markierung deutlich nach der Installation: weiterhin Tod beim Laden -> alles gesperrt
+                long inst = System.currentTimeMillis() - 120_000;
+                android.content.pm.PackageManager.lastUpdateTime = inst;
+                write(new File(nd, "loading"), BuildInfo.CODE + " " + (inst + Native.INSTALL_GRACE_MS + 5_000));
+                Native.init(c);
+                check(!Native.active && !Native.fft && !Native.loaded, "Tod beim Laden nach der Installationsphase -> alles Java (" + Native.why + ")");
+                check(Native.bans().startsWith(Native.DOM_ALL + " " + BuildInfo.CODE + " "), "Sperre alle Bereiche: " + Native.bans());
+                break;
+            }
             case "gate-old-markers": {
                 // Markierungen aelterer Versionen (unversioniert bis v2.6.1 bzw. anderer versionCode) sperren nichts
                 write(new File(nd, "crash"), "render 11 1\ndata 11 2 " + (BuildInfo.CODE - 1) + "\n");

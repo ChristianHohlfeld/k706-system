@@ -42,6 +42,11 @@ import java.nio.charset.StandardCharsets;
  *     nach erfolgreicher Speicherung geloescht. Scheitert das Speichern, gelten die Sperren fuer diesen Prozess, und
  *     die Markierungen bleiben fuer den naechsten Start stehen. Laesst sich die Lade-Markierung nicht schreiben,
  *     bleibt der native Kern aus (ohne Markierung kein Absturzschutz beim Laden).
+ * v2.6.5: Ein Selbst-Update (pm install -r) beendet den Prozess auf Android 10 zweimal kurz hintereinander
+ *   (Paketwechsel, ~0,4 s spaeter nochmals nach dem Rechte-Commit). Der zweite SIGKILL trifft den neu gestarteten
+ *   Prozess beim Laden – das ist kein Absturz. loading/glpending, die innerhalb von INSTALL_GRACE_MS nach der
+ *   Installation (PackageInfo.lastUpdateTime) geschrieben wurden, sperren deshalb nichts. Echte Signal-Abstuerze
+ *   (files/native/crash) sperren unveraendert.
  * Schalter: settings put global k706_renderer java|native (Standard native), k706_native off|on (Standard on).
  * Ein nativer Segfault legt Launcher, CAN-Leser, Firewall und SelfUpdate damit hoechstens einen Start lang lahm.
  */
@@ -49,6 +54,8 @@ final class Native {
     static final String TAG = "K706Native";
     static final int DOM_ALL = 0, DOM_RENDER = 1, DOM_DATA = 2, DOM_FFT = 3;
     static final long BAN_MS = 24 * 3600_000L;
+    /** v2.6.5: Fenster nach der Installation, in dem ein Prozessende beim Laden/vor dem ersten Bild nicht sperrt. */
+    static final long INSTALL_GRACE_MS = 15_000;
     /** Laengste Wartezeit auf die GL-Initialisierung im Render-Thread (normal < 100 ms). */
     static final int INIT_WAIT_MS = 2500;
     /** Zustand des nativen Renderers (renderer.h RenderState). */
@@ -97,14 +104,21 @@ final class Native {
                 nb.append(d).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
                 Log.w(TAG, "nativer Absturz im Bereich " + p[0] + " (Signal " + (p.length > 1 ? p[1] : "?") + ") -> Rueckfall");
             }
+            long installedAt = installedAt(app);
             if (loading.exists()) {
-                if (ownVersion(read(loading))) {
+                String l = read(loading);
+                if (ownVersion(l) && installPhase(l, installedAt)) {
+                    Log.w(TAG, "Lade-Markierung aus der Installationsphase (Prozessende durch pm install) -> keine Sperre");
+                } else if (ownVersion(l)) {
                     nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
                     Log.w(TAG, "Prozess starb beim Laden/Start der nativen Bibliothek -> Rueckfall");
                 } else Log.w(TAG, "Lade-Markierung einer anderen Version verworfen");
             }
             if (pending.exists()) {
-                if (ownVersion(read(pending))) {
+                String g = read(pending);
+                if (ownVersion(g) && installPhase(g, installedAt)) {
+                    Log.w(TAG, "GL-Markierung aus der Installationsphase (Prozessende durch pm install) -> keine Sperre");
+                } else if (ownVersion(g)) {
                     nb.append(DOM_RENDER).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
                     Log.w(TAG, "Prozess endete vor dem ersten GL-Bild bei sichtbarer Surface -> Canvas");
                 } else Log.w(TAG, "GL-Markierung einer anderen Version verworfen");
@@ -180,6 +194,23 @@ final class Native {
 
     /** Inhalt von loading/glpending: "<versionCode> <ms>" (v2.6.2). */
     static String stamp(long ms) { return BuildInfo.CODE + " " + ms; }
+
+    /** v2.6.5: Zeitpunkt der Installation dieses Pakets (ms, Wanduhr) oder -1. Nie werfend. */
+    static long installedAt(Context c) {
+        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime; }
+        catch (Throwable t) { return -1; }
+    }
+
+    /**
+     * v2.6.5: Markierung ("<versionCode> <ms>") innerhalb von INSTALL_GRACE_MS nach der Installation geschrieben?
+     * Dann beendete pm install den Prozess (SIGKILL), kein Absturz. Ohne Installationszeit: nein.
+     */
+    static boolean installPhase(String content, long installedAt) {
+        String[] p = content.trim().split(" ");
+        if (installedAt <= 0 || p.length < 2) return false;
+        long t = parse(p[1]);
+        return t > 0 && t >= installedAt - 2_000 && t < installedAt + INSTALL_GRACE_MS;
+    }
 
     /** Markierung dieser Version? Unversionierte (vor v2.6.2) oder fremde Markierungen sperren nichts. */
     static boolean ownVersion(String content) {
@@ -347,4 +378,9 @@ final class Native {
     static native void openPage(int mode, int slot);
     static native byte[] offscreen(int w, int h, int theme, int mode, int limit);
     static native String frameStats(float[] out);
+    // v2.7 Flow
+    /** PowerManager.THERMAL_STATUS_* (0 = keine Angabe); der Renderer drosselt dekorative Bewegung ab MODERATE. */
+    static native void setThermal(int status);
+    /** Flow-Stufe (eingestellt/wirksam), Thermik, Bildzeit-Absenkungen, Abzeichen – fuer /state und Diagnose. */
+    static native String flowState();
 }

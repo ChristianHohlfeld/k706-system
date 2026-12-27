@@ -9,4 +9,6 @@ public class Context {
     public Context getApplicationContext() { return this; }
     public Context createDeviceProtectedStorageContext() { return this; }
     public ContentResolver getContentResolver() { return new ContentResolver(); }
+    public String getPackageName() { return "local.k706.guard"; }
+    public android.content.pm.PackageManager getPackageManager() { return new android.content.pm.PackageManager(); }
 }

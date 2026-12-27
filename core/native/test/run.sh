@@ -60,7 +60,7 @@ run crash-unbound "$W/s-cu" crash; run after-crash-unbound "$W/s-cu"
 for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/s-$sc"; done
 run gl-pending-dies "$W/s-gpd"; run gl-pending-after "$W/s-gpd"
 echo "== v2.6.2 Astra-Full-Review: Surface-Zugriff nach Zerstoerung (Blocker A), eingefrorenes Cockpit (Blocker B), gelbe Befunde"
-for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers; do run $sc "$W/s-$sc"; done
+for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/s-$sc"; done
 run gate-bans-unwritable "$W/s-bu"; run gate-bans-after "$W/s-bu"
 echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
 (cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)

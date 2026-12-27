@@ -32,6 +32,11 @@ echo "CAN: einzige Sende-Stelle Car.sendFrame <- CanTx (Allowlist)"
 # v2.11 (Gegencheck 05/09): Fahrtenbuch – kollisionsfreie IDs, Gzip-Members/Reparatur, Schreibfehler, Paar-Loeschung, km/-1 °C, Ereignisse
 javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/FahrdatenEvents.java $S/BuildInfo.java FahrdatenTest.java
 java -cp "$O" local.k706.guard.FahrdatenTest
+# v2.12: Fahrt = Motor an bis Motor aus; Update/Prozessende setzt dieselbe Fahrt fort (offen.json, 2.11-Uebernahme)
+javac -encoding UTF-8 -d "$O" $S/FahrtGrenze.java $S/FahrdatenStore.java $S/BuildInfo.java FahrtGrenzeTest.java
+java -cp "$O" local.k706.guard.FahrtGrenzeTest
+grep -q 'Fahrdaten.suspendForUpdate' $S/SelfUpdate.java && ! grep -q 'finishForUpdate' $S/*.java \
+  || { echo 'SelfUpdate: Fahrt vor dem Update beenden statt sichern'; exit 1; }
 bash ../../ops/test/fahrdaten-export-test.sh
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)
@@ -40,12 +45,12 @@ grep -q 'getPackageArchiveInfo(f.getPath(), SIG_FLAGS)' $S/SelfUpdate.java
 if grep -n 'getPackageArchiveInfo([^)]*, PackageManager.GET_SIGNING_CERTIFICATES)' $S/SelfUpdate.java; then echo 'SelfUpdate: Archiv ohne GET_SIGNATURES'; exit 1; fi
 echo "SelfUpdate: Archiv-Signaturflags ok"
 # v2.11: release.json verbindlich an APK/SHA256SUMS gebunden; Installation haengt NICHT vom Fahrzustand ab (Entscheidung Chris),
-# das Fahrtenbuch wird vor "pm install" geordnet abgeschlossen
+# das Fahrtenbuch wird vor "pm install" gesichert und danach fortgesetzt (v2.12)
 javac -encoding UTF-8 -d "$O" $S/UpdateMeta.java UpdateMetaTest.java
 java -cp "$O" local.k706.guard.UpdateMetaTest
 if grep -nE 'Car\.|LimitWarn|displaySpeed|gpsSpeed|Garage|parked|geparkt' $S/SelfUpdate.java; then echo 'SelfUpdate: Installation darf nicht vom Fahrzustand abhaengen'; exit 1; fi
-awk '/Fahrdaten.finishForUpdate/{f=NR} /pm install -r/{i=NR} END{exit !(f && i && f < i)}' $S/SelfUpdate.java || { echo 'SelfUpdate: Fahrtenbuch nicht vor pm install abgeschlossen'; exit 1; }
-echo "SelfUpdate: Metadaten verbindlich, Installation fahrzustandsunabhaengig, Fahrtenbuch vorher abgeschlossen"
+awk '/Fahrdaten.suspendForUpdate/{f=NR} /pm install -r/{i=NR} END{exit !(f && i && f < i)}' $S/SelfUpdate.java || { echo 'SelfUpdate: Fahrtenbuch nicht vor pm install gesichert'; exit 1; }
+echo "SelfUpdate: Metadaten verbindlich, Installation fahrzustandsunabhaengig, Fahrtenbuch vorher gesichert (wird fortgesetzt)"
 # v2.11 (Gegencheck 03): Firewall atomar, kein "ok" bei Teilfehler (iptables-Testdoppel); Root.HTTP_PORT = Http.PORT
 javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/Root.java FirewallPrint.java
 bash ./firewall-test.sh "$O"

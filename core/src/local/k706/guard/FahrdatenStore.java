@@ -267,19 +267,54 @@ final class FahrdatenStore {
         long samples; long pT = 0; float pV = -1; long gpsUtc = 0; boolean complete = true; boolean gps = true;
         String endReason = "", error = null;
         long cutBytes = -1; int salvagedBytes = -1;
+        /** v2.12: Start-/Zielposition (nur mit k706_fahrdaten_gps), Unterbrechungen (Update, Prozessende) und ihre Dauer. */
+        double startLat = Double.NaN, startLon = Double.NaN, endLat = Double.NaN, endLon = Double.NaN;
+        int resumes; long gapMs;
+        /** v2.12: einmalig darf die naechste Probe eine Unterbrechung bis zu dieser Laenge ueberbruecken (Trapez). */
+        long bridgeMs;
 
         void sample(long t, float kmh, float rpm) {
             samples++;
             if (kmh >= 0) {
                 vmax = Math.max(vmax, kmh);
-                if (pT != 0 && t > pT && t - pT < 2_000 && pV >= 0) {
-                    double h = (t - pT) / 3_600_000.0;
+                long dt = t - pT;
+                if (pT != 0 && t > pT && (dt < 2_000 || dt <= bridgeMs) && pV >= 0) {
+                    double h = dt / 3_600_000.0;
                     kmInt += h * (kmh + pV) / 2;
-                    if (kmh > 0.5f || pV > 0.5f) moveMs += t - pT;
+                    if (kmh > 0.5f || pV > 0.5f) moveMs += dt;
                 }
-                pT = t; pV = kmh;
+                pT = t; pV = kmh; bridgeMs = 0;
             }
             if (rpm >= 0) rpmMax = Math.max(rpmMax, rpm);
+        }
+
+        void position(double lat, double lon) {
+            if (Double.isNaN(lat) || Double.isNaN(lon)) return;
+            if (Double.isNaN(startLat)) { startLat = lat; startLon = lon; }
+            endLat = lat; endLon = lon;
+        }
+
+        /** v2.12: Zusammenfassung aus JSON (eigene Sicherung offen.json oder Zusammenfassung bis 2.11). */
+        static Summary fromJson(Map<String, String> m) {
+            Summary s = new Summary();
+            s.id = m.get("id");
+            s.startWall = lng(m, "startMs", 0); s.endWall = lng(m, "endeMs", 0);
+            s.durMs = m.containsKey("dauerMs") ? lng(m, "dauerMs", 0) : lng(m, "dauerS", 0) * 1000;
+            s.moveMs = m.containsKey("fahrzeitMs") ? lng(m, "fahrzeitMs", 0) : lng(m, "fahrzeitS", 0) * 1000;
+            s.kmInt = dbl(m, "kmIntegriert", 0);
+            s.odo0 = lng(m, "kmStandStart", -1); s.odo1 = lng(m, "kmStandEnde", -1);
+            s.vmax = (float) dbl(m, "vmaxKmh", 0); s.rpmMax = (float) dbl(m, "rpmMax", 0);
+            s.fuel0 = (float) dbl(m, "tankStartL", -1); s.fuel1 = (float) dbl(m, "tankEndeL", -1);
+            s.tMin = (float) dbl(m, "aussenMinC", Double.NaN); s.tMax = (float) dbl(m, "aussenMaxC", Double.NaN);
+            s.voltMin = (float) dbl(m, "spannungMinV", Double.NaN);
+            s.samples = lng(m, "proben", 0); s.gpsUtc = lng(m, "gpsUtcStart", 0);
+            s.gps = !"false".equals(m.get("gps"));
+            s.startLat = dbl(m, "startLat", Double.NaN); s.startLon = dbl(m, "startLon", Double.NaN);
+            s.endLat = dbl(m, "zielLat", Double.NaN); s.endLon = dbl(m, "zielLon", Double.NaN);
+            s.resumes = (int) lng(m, "unterbrechungen", 0); s.gapMs = lng(m, "lueckeMs", 0);
+            String e = m.get("endeGrund"); s.endReason = e == null ? "" : e;
+            s.complete = !"false".equals(m.get("vollstaendig"));
+            return s;
         }
 
         /** Kilometerstand hat 1 km Aufloesung: erst ab 5 km Differenz massgeblich, kuerzere Wege aus der Integration. */
@@ -302,12 +337,150 @@ final class FahrdatenStore {
             q(b, "aussenMinC", Float.isNaN(tMin) ? null : (Object) tMin); q(b, "aussenMaxC", Float.isNaN(tMax) ? null : (Object) tMax);
             q(b, "spannungMinV", Float.isNaN(voltMin) ? null : (Object) voltMin);
             q(b, "proben", samples); q(b, "gpsUtcStart", gpsUtc); q(b, "gps", gps);
+            q(b, "fahrtRegel", "Motor an bis Motor aus");                                  // v2.12
+            q(b, "dauerMs", durMs); q(b, "fahrzeitMs", moveMs);
+            boolean pos = gps && !Double.isNaN(startLat);
+            q(b, "startLat", pos ? (Object) round(startLat, 5) : null); q(b, "startLon", pos ? (Object) round(startLon, 5) : null);
+            q(b, "zielLat", pos ? (Object) round(endLat, 5) : null); q(b, "zielLon", pos ? (Object) round(endLon, 5) : null);
+            q(b, "unterbrechungen", resumes); q(b, "lueckeS", gapMs / 1000); q(b, "lueckeMs", gapMs);
             q(b, "vollstaendig", complete); q(b, "endeGrund", endReason);
             if (error != null) q(b, "fehler", error);
             if (cutBytes >= 0) { q(b, "archivGeprueft", true); q(b, "abgeschnittenBytes", cutBytes); q(b, "gerettetBytes", salvagedBytes); }
             b.setLength(b.length() - 1);
             return b.append('}').toString();
         }
+    }
+
+    // ------------------------------------------------------------------ v2.12: Fortsetzen nach Prozessende
+    /**
+     * Gesicherter Stand einer offenen Fahrt (Datei offen.json im Fahrtenbuch-Ordner, keine Fahrt-ID im Namen -> nie im Index
+     * und nie von der Aufbewahrung erfasst). Inhalt: Zusammenfassung plus Zeitbezug. Nach jedem bestaetigt geschriebenen
+     * Archiv-Member neu geschrieben (atomar, fsync), passt also immer zum Archiv.
+     */
+    static final String OPEN = "offen.json";
+
+    static final class Offen {
+        Summary sum;
+        /** ms seit Fahrtbeginn bei der Sicherung; Motor-Stillstand seit (ms seit Fahrtbeginn, -1 = Motor lief). */
+        long relMs, stopRelMs = -1;
+        /** elapsedRealtime und Wanduhr bei der Sicherung (Uptime 0 = unbekannt, z. B. Fahrt von 2.11). */
+        long uptime, wall;
+        /** Letzte Probe (ms seit Fahrtbeginn) und ihr Tempo – zum Ueberbruecken der Unterbrechung in kmIntegriert. */
+        long lastSampleRel = -1; float lastKmh = -1;
+        /** true = aus einer mit "unterbrochen: Update" abgeschlossenen Fahrt von 2.11 (Zusammenfassung liegt schon vor). */
+        boolean legacy;
+
+        String json() {
+            String j = sum.json();
+            StringBuilder b = new StringBuilder(j.substring(0, j.length() - 1)).append(',');
+            q(b, "offenRelMs", relMs); q(b, "offenStopRelMs", stopRelMs); q(b, "offenUptimeMs", uptime); q(b, "offenWandMs", wall);
+            q(b, "offenProbeRelMs", lastSampleRel); q(b, "offenKmh", lastKmh);
+            b.setLength(b.length() - 1);
+            return b.append('}').toString();
+        }
+
+        static Offen parse(String json) {
+            Map<String, String> m = parseFlat(json);
+            if (m == null || !validId(m.get("id")) || !m.containsKey("offenRelMs")) return null;
+            Offen o = new Offen();
+            o.sum = Summary.fromJson(m);
+            o.relMs = lng(m, "offenRelMs", 0); o.stopRelMs = lng(m, "offenStopRelMs", -1);
+            o.uptime = lng(m, "offenUptimeMs", 0); o.wall = lng(m, "offenWandMs", 0);
+            o.lastSampleRel = lng(m, "offenProbeRelMs", -1); o.lastKmh = (float) dbl(m, "offenKmh", -1);
+            o.sum.durMs = o.relMs;
+            return o.relMs >= 0 && o.wall > 0 ? o : null;
+        }
+
+        /**
+         * Kompatibilitaet 2.11 -> 2.12: 2.11 schliesst die laufende Fahrt vor dem Update mit endeGrund "unterbrochen: Update ..."
+         * ab. Diese Zusammenfassung wird zum offenen Stand (Wanduhr-Bezug), damit auch das erste Update auf 2.12 die Fahrt
+         * nicht teilt. null, wenn die Zusammenfassung keine solche Unterbrechung ist.
+         */
+        static Offen fromInterrupted(String json) {
+            Map<String, String> m = parseFlat(json);
+            if (m == null || !validId(m.get("id"))) return null;
+            String why = m.get("endeGrund");
+            if (why == null || !why.startsWith("unterbrochen: Update") || m.containsKey("archivGeprueft")) return null;
+            Offen o = new Offen();
+            o.sum = Summary.fromJson(m);
+            long start = o.sum.startWall, end = o.sum.endWall;
+            if (start <= 0 || end < start) return null;
+            o.relMs = Math.max(o.sum.durMs, 0);
+            o.wall = end; o.uptime = 0; o.legacy = true;
+            o.sum.complete = true; o.sum.endReason = "";
+            return o;
+        }
+    }
+
+    /** Flaches JSON-Objekt (Zahlen, Strings, true/false/null) -> Rohwerte (null fuer JSON-null). null bei Syntaxfehler. */
+    static Map<String, String> parseFlat(String s) {
+        if (s == null) return null;
+        Map<String, String> m = new HashMap<>();
+        int i = skip(s, 0);
+        if (i >= s.length() || s.charAt(i) != '{') return null;
+        i = skip(s, i + 1);
+        if (i < s.length() && s.charAt(i) == '}') return m;
+        try {
+            while (true) {
+                i = skip(s, i);
+                if (s.charAt(i) != '"') return null;
+                StringBuilder k = new StringBuilder();
+                i = str(s, i, k);
+                i = skip(s, i);
+                if (s.charAt(i) != ':') return null;
+                i = skip(s, i + 1);
+                String v;
+                if (s.charAt(i) == '"') { StringBuilder b = new StringBuilder(); i = str(s, i, b); v = b.toString(); }
+                else {
+                    int j = i;
+                    while (j < s.length() && ",} \t\r\n".indexOf(s.charAt(j)) < 0) j++;
+                    v = s.substring(i, j);
+                    if (v.isEmpty() || v.charAt(0) == '{' || v.charAt(0) == '[') return null;
+                    if (v.equals("null")) v = null;
+                    i = j;
+                }
+                m.put(k.toString(), v);
+                i = skip(s, i);
+                if (s.charAt(i) == ',') { i++; continue; }
+                if (s.charAt(i) == '}') return m;
+                return null;
+            }
+        } catch (RuntimeException e) { return null; }
+    }
+
+    private static int skip(String s, int i) { while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++; return i; }
+
+    private static int str(String s, int i, StringBuilder out) {
+        i++;
+        while (true) {
+            char c = s.charAt(i++);
+            if (c == '"') return i;
+            if (c != '\\') { out.append(c); continue; }
+            char e = s.charAt(i++);
+            switch (e) {
+                case 'n': out.append('\n'); break;
+                case 't': out.append('\t'); break;
+                case 'r': out.append('\r'); break;
+                case 'b': out.append('\b'); break;
+                case 'f': out.append('\f'); break;
+                case 'u': out.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; break;
+                default: out.append(e);
+            }
+        }
+    }
+
+    static long lng(Map<String, String> m, String k, long def) {
+        String v = m.get(k);
+        if (v == null) return def;
+        try { return Long.parseLong(v); } catch (NumberFormatException e) {
+            try { double d = Double.parseDouble(v); return Double.isNaN(d) ? def : Math.round(d); } catch (NumberFormatException e2) { return def; }
+        }
+    }
+
+    static double dbl(Map<String, String> m, String k, double def) {
+        String v = m.get(k);
+        if (v == null) return def;
+        try { return Double.parseDouble(v); } catch (NumberFormatException e) { return def; }
     }
 
     static String iso(long ms) {

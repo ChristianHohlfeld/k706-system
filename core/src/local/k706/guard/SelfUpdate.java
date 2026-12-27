@@ -41,8 +41,9 @@ import java.util.List;
  * v2.11 (Astra-Gegencheck 02/11, Entscheidung Chris: "Updates sollen weiter auch waehrend der Fahrt installiert werden"):
  *  - Die Installation bleibt vollautomatisch und haengt NICHT vom Fahrzustand ab (keine Parkfreigabe, keine Bestaetigung,
  *    keine Sperre ueber Tempo/GPS). Nur ein laufendes Telefonat verschiebt sie wie bisher um eine Runde.
- *  - Vor "pm install -r" wird das Fahrtenbuch geordnet abgeschlossen (Fahrdaten.finishForUpdate, hoechstens ~3 s);
- *    das Ergebnis wird protokolliert, die Installation folgt in jedem Fall.
+ *  - Vor "pm install -r" wird die laufende Fahrtenbuch-Fahrt gesichert, nicht beendet (v2.12 Fahrdaten.suspendForUpdate,
+ *    hoechstens ~3 s); der neue Prozess setzt dieselbe Fahrt fort. Das Ergebnis wird protokolliert, die Installation folgt
+ *    in jedem Fall.
  *  - release.json ist Pflicht und wird verbindlich gegen SHA256SUMS und die APK geprueft (SHA-256 und versionCode).
  *    Ein gemischter Stand (Upload laeuft noch) installiert nie, sondern wird in der naechsten Runde erneut geprueft.
  *  - Eindeutige Zustaende in status.txt: nach dem Neustart "installiert" bzw. "nicht abgeschlossen".
@@ -221,9 +222,10 @@ final class SelfUpdate {
         if (mm != null) { writeStatus("Release " + tag + ": " + mm + " – spaeter erneut"); return; }
         if (busy()) { writeStatus("Telefonat aktiv, spaeter"); return; }
 
-        // v2.11: Fahrtenbuch geordnet abschliessen (Daten, Gzip, fsync). Blockiert die Installation nicht: sie folgt in jedem Fall.
+        // v2.12: laufende Fahrt sichern (Daten, Gzip, fsync, offen.json) – der neue Prozess setzt sie fort, statt sie zu teilen.
+        // Blockiert die Installation nicht: sie folgt in jedem Fall.
         boolean closed = false;
-        try { closed = Fahrdaten.finishForUpdate("Update auf " + (remoteName.isEmpty() ? arc.versionName : remoteName)); }
+        try { closed = Fahrdaten.suspendForUpdate("Update auf " + (remoteName.isEmpty() ? arc.versionName : remoteName)); }
         catch (Throwable e) { Log.w(TAG, "fahrdaten", e); }
 
         // Toast nach dem Neustart des Pakets zeigen
@@ -232,11 +234,11 @@ final class SelfUpdate {
             o.write(txt.getBytes("UTF-8"));
         }
         writeStatus("installiere " + (remoteName.isEmpty() ? arc.versionName : remoteName) + " (versionCode " + installed + " -> " + arc.versionCode
-                + ", Fahrtenbuch " + (closed ? "abgeschlossen" : "nicht bestaetigt abgeschlossen") + ")");
+                + ", Fahrtenbuch " + (closed ? "gesichert" : "nicht bestaetigt gesichert") + ")");
         String out = Root.sh("pm install -r " + f.getPath() + " 2>&1");
         // Wenn wir hier ankommen, wurde der eigene Prozess nicht beendet -> Installation fehlgeschlagen
         writeStatus("Installation fehlgeschlagen (bleibt " + installed + "): " + out);
-        try { Fahrdaten.resumeAfterUpdate(); } catch (Throwable e) { Log.w(TAG, "fahrdaten", e); }   // Aufzeichnung sofort wieder frei
+        try { Fahrdaten.resumeAfterUpdate(); } catch (Throwable e) { Log.w(TAG, "fahrdaten", e); }   // dieselbe Fahrt laeuft weiter
         //noinspection ResultOfMethodCallIgnored
         new File(dir(), "pending_toast").delete();
     }

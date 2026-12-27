@@ -13,9 +13,15 @@ import java.util.*;
 
 /**
  * v2.8 Privates Fahrtenbuch (Chris: "eine Schnittstelle ... um alle Logdaten ... Geschwindigkeitsfahrverhalten, Motor,
- * Zeit aufzeichnen"). Zeichnet je Kombi-Sitzung (Zuendung an bis aus) eine Datei auf – nur auf dem K706, in den privaten
- * App-Daten (/data/user_de/0/local.k706.guard/files/fahrdaten, nur die App selbst und root lesen). Nichts geht ins Netz,
- * nichts ins Repository.
+ * Zeit aufzeichnen"). Zeichnet je Fahrt eine Datei auf – nur auf dem K706, in den privaten App-Daten
+ * (/data/user_de/0/local.k706.guard/files/fahrdaten, nur die App selbst und root lesen). Nichts geht ins Netz, nichts ins
+ * Repository.
+ *
+ * v2.12 Fahrt = MOTOR AN bis MOTOR AUS (Regeln und Begruendung: FahrtGrenze). Bis 2.11 galt Kombi an bis Kombi aus.
+ * Eine begonnene Fahrt wird nach jedem Schreiben in offen.json gesichert. Ein Selbst-Update (suspendForUpdate), ein Absturz
+ * oder ein Neustart des Radios teilt die Fahrt nicht mehr: der neue Prozess setzt dieselbe Fahrt (gleiche ID, gleiche Datei,
+ * Zeitachse ms seit Fahrtbeginn laeuft weiter) fort, sobald der Motor innerhalb von 5 min wieder laeuft – Ereignisse
+ * "unterbrochen" und "fortgesetzt" markieren die Luecke, die Zusammenfassung zaehlt Unterbrechungen und ihre Dauer.
  *
  * Datei <id>.csv.gz (id = Startzeit JJJJMMTT-hhmmss-xxxx, v2.11 mit 4 Hex-Zeichen Zufall und exklusiv angelegt; alte IDs ohne
  * Zusatz bleiben lesbar). gzip aus abgeschlossenen Members, alle 10 s geschrieben und synchronisiert -> auch eine laufende oder
@@ -38,7 +44,7 @@ import java.util.*;
 final class Fahrdaten {
     static final String TAG = "K706Fahrdaten";
     static final int FORMAT = FahrdatenStore.FORMAT;
-    static final long END_STALE_MS = 60_000, END_OFF_MS = 5_000, FLUSH_MS = 10_000;
+    static final long FLUSH_MS = 10_000, SUSPEND_MS = 120_000;
     static final long MAX_BYTES = 256L << 20;
     static final int MAX_TRIPS = 4000;
     static final String S_HEAD = "#S,ms,kmh,rpm";
@@ -55,10 +61,15 @@ final class Fahrdaten {
 
     // Fahrt (unter lock)
     private static String tripId;
-    private static long t0E, t0W, lastG2, offSince, lastFlush, lastS, beginFailAt, holdUntil;
+    private static long t0E, t0W, lastFlush, lastS, beginFailAt;
     private static FahrdatenStore.Summary sum;
     private static boolean gpsTimeLogged;
     private static final FahrdatenEvents events = new FahrdatenEvents();
+    /** v2.12: Motor an/aus, Zuendung (FahrtGrenze); Update-Pause (elapsedRealtime, 0 = keine); gesicherte offene Fahrt. */
+    private static final FahrtGrenze grenze = new FahrtGrenze();
+    private static long suspendedAt, suspendedUntil;
+    private static FahrdatenStore.Offen pending;
+    static volatile String pendingId;
 
     static volatile String status = "startet";
     static volatile long bytesTotal;
@@ -84,7 +95,10 @@ final class Fahrdaten {
                 File d = new File(app.createDeviceProtectedStorageContext().getFilesDir(), "fahrdaten");
                 if (!d.isDirectory() && !d.mkdirs()) { status = "Ordner fehlt"; return; }
                 key(app);
-                recover(d);
+                FahrdatenStore.Offen p = loadOpen(d);
+                recover(d, p == null ? null : p.sum.id);
+                if (p == null) p = legacyOpen(d);
+                synchronized (lock) { pending = p; pendingId = p == null ? null : p.sum.id; }
                 dir = d;
                 retention(d);
                 status = "bereit";
@@ -144,38 +158,62 @@ final class Fahrdaten {
     static void onG2(long t, float kmh, float rpm) {
         if (app == null) return;
         synchronized (lock) {
-            if (Car.kombiOff) { if (offSince == 0) offSince = t; return; }
-            offSince = 0;
-            lastG2 = t;
-            if (tripId == null && !begin(t)) return;
+            if (suspendedUntil != 0) { if (t < suspendedUntil) return; unsuspend(t, "Installation nicht abgeschlossen"); }
+            if (Car.kombiOff) {
+                boolean was = grenze.offSince != 0;
+                grenze.kombiOff(t);
+                if (tripId != null && !was) { event(t, "kombi", "aus"); flush(t, null); }   // sichern: das Radio geht evtl. gleich aus
+                return;
+            }
+            boolean wasOff = grenze.offSince != 0, wasRunning = grenze.running;
+            boolean run = grenze.sample(t, kmh, rpm);
+            if (tripId == null) {
+                if (!run) return;                                    // Zuendung an ohne Motor: keine Fahrt
+                if (pending != null) checkPending(t, true);          // gesicherte Fahrt fortsetzen oder abschliessen
+                if (tripId == null && !begin(t)) return;
+            } else {
+                if (wasOff) event(t, "kombi", "an");
+                if (wasRunning != run) event(t, "motor", run ? "an" : "aus");
+            }
+            boolean stopNow = tripId != null && wasRunning && !run;
             if (t <= lastS) return;
             lastS = t;
             sum.sample(t, kmh, rpm);
             buf.append("S,").append(t - t0E).append(',');
             num(buf, kmh, 2).append(',');
             num(buf, rpm, 0).append('\n');
+            if (stopNow) flush(t, null);                              // Motor aus: Stillstand sofort sichern
         }
+    }
+
+    private static void event(long t, String name, String value) {
+        buf.append("E,").append(Math.max(0, t - t0E)).append(',').append(name).append(',').append(value).append('\n');
     }
 
     /** Jeder MCU-Frame: nur Aenderungen validierter Rohdaten werden Ereignisse (hoechstens 20 je Sekunde, Luecken markiert). */
     static void onFrame(byte[] b) {
         if (app == null || b == null || b.length < 2) return;
         synchronized (lock) {
-            if (tripId == null) return;
+            if (tripId == null || suspendedUntil != 0) return;
             events.onFrame(SystemClock.elapsedRealtime(), t0E, b, buf);
         }
     }
 
-    /** 1 Hz aus dem Car-Takt: Messzeile, Fahrtende, periodisches Schreiben. */
+    /** 1 Hz aus dem Car-Takt: Messzeile, Fahrtende, gesicherte Fahrt, periodisches Schreiben. */
     static void tick() {
         if (app == null) return;
         readSettings(false);
         long now = SystemClock.elapsedRealtime();
         synchronized (lock) {
+            if (suspendedUntil != 0) { if (now < suspendedUntil) return; unsuspend(now, "Installation nicht abgeschlossen"); }
+            if (pending != null) {
+                if (!recordOn) closePending(pending, "Aufzeichnung ausgeschaltet");
+                else checkPending(now, false);
+            }
             if (tripId == null) return;
-            if (!recordOn) { finish(now, "Aufzeichnung ausgeschaltet"); return; }
-            boolean off = offSince != 0 && now - offSince >= END_OFF_MS;
-            if (off || now - lastG2 >= END_STALE_MS) { finish(now, off ? "Kombi aus" : "keine CAN-Daten"); return; }
+            if (!recordOn) { finish(now, "Aufzeichnung ausgeschaltet", now); return; }
+            String why = grenze.end(now);
+            if (why != null) { finish(now, why, grenze.endAt); return; }
             mrow(now);
             if (now - lastFlush >= FLUSH_MS || buf.length() > 48 * 1024) flush(now, null);
         }
@@ -184,7 +222,7 @@ final class Fahrdaten {
     /** Neue Fahrt: ID und Datei exklusiv anlegen. false = (noch) keine Aufzeichnung. */
     private static boolean begin(long t) {
         File d = dir;
-        if (d == null || !recordOn || t < holdUntil) return false;
+        if (d == null || !recordOn) return false;
         if (beginFailAt != 0 && t - beginFailAt < 30_000) return false;
         long w = System.currentTimeMillis();
         String id;
@@ -197,10 +235,88 @@ final class Fahrdaten {
         events.reset();
         buf.setLength(0);
         buf.append("# k706-fahrdaten v").append(FORMAT).append(";start=").append(iso(t0W)).append(";version=").append(BuildInfo.VERSION)
-           .append(";zeit=ms seit Fahrtbeginn;leer=unbekannt").append(gpsOn ? "" : ";gps=aus").append('\n');
+           .append(";zeit=ms seit Fahrtbeginn;leer=unbekannt;fahrt=Motor an bis Motor aus").append(gpsOn ? "" : ";gps=aus").append('\n');
         buf.append(S_HEAD).append('\n').append(M_HEAD).append('\n').append(E_HEAD).append('\n');
+        event(t, "motor", "an");
         status = "zeichnet auf: " + tripId;
         return true;
+    }
+
+    // ------------------------------------------------------------------ v2.12: Fortsetzen
+    /** Gesicherte offene Fahrt: fortsetzen (Motor laeuft wieder), abschliessen (Zuendung aus, zu lange her) oder warten. */
+    private static void checkPending(long now, boolean running) {
+        FahrdatenStore.Offen p = pending;
+        long gap = FahrtGrenze.gap(p.uptime, p.wall, now, System.currentTimeMillis());
+        long stoppedFor = p.stopRelMs >= 0 ? Math.max(0, p.relMs - p.stopRelMs) : -1;
+        long offFor = grenze.offSince != 0 ? now - grenze.offSince : -1;
+        int d = FahrtGrenze.decide(gap, stoppedFor, offFor, running && dir != null && recordOn);
+        if (d == FahrtGrenze.FORTSETZEN) resume(p, now, gap);
+        else if (d == FahrtGrenze.ABSCHLIESSEN) closePending(p, FahrtGrenze.closeReason(gap, stoppedFor, offFor));
+    }
+
+    /** Dieselbe Fahrt weiterfuehren: Zeitachse laeuft ueber die Luecke weiter, km ueber die Luecke als Trapez geschaetzt. */
+    private static void resume(FahrdatenStore.Offen p, long now, long gap) {
+        pending = null; pendingId = null;
+        tripId = p.sum.id;
+        sum = p.sum;
+        t0E = now - (p.relMs + gap);
+        t0W = sum.startWall;
+        sum.complete = true; sum.endReason = ""; sum.error = null;
+        sum.resumes++; sum.gapMs += gap;
+        if (p.lastSampleRel >= 0 && p.lastKmh >= 0) { sum.pT = t0E + p.lastSampleRel; sum.pV = p.lastKmh; sum.bridgeMs = FahrtGrenze.RESUME_MS + 60_000; }
+        else { sum.pT = 0; sum.pV = -1; }
+        lastS = 0; gpsTimeLogged = sum.gpsUtc != 0;
+        events.reset();
+        buf.setLength(0);
+        buf.append("E,").append(now - t0E).append(",fortgesetzt,").append(gap).append(" ms Luecke, ").append(BuildInfo.VERSION)
+           .append(p.legacy ? " (Fahrt von 2.11)" : "").append('\n');
+        event(now, "motor", "an");
+        status = "zeichnet auf: " + tripId + " (fortgesetzt)";
+        flush(now, null);                                         // Sicherung sofort erneuern (2.11: alte Zusammenfassung entfernen)
+    }
+
+    /** Gesicherte Fahrt mit ihrem gesicherten Stand abschliessen (Ende = Motor aus bzw. letzte Sicherung). */
+    private static void closePending(FahrdatenStore.Offen p, String why) {
+        pending = null; pendingId = null;
+        if (p.legacy) return;                                     // 2.11 hat die Zusammenfassung schon geschrieben
+        FahrdatenStore.Summary s = p.sum;
+        long endRel = p.stopRelMs >= 0 && p.stopRelMs <= p.relMs ? p.stopRelMs : p.relMs;
+        s.durMs = endRel;
+        s.endWall = p.wall - (p.relMs - endRel);
+        s.endReason = why;
+        s.complete = true;
+        if (!gpsOn) s.gps = false;
+        final String id = s.id, text = "E," + p.relMs + ",ende," + why + "\n";
+        if (io != null) io.post(() -> write(id, text, s, null));
+        if (s.durMs >= 60_000 && s.samples >= 100) Garage.unlock(app, Garage.MS_LOGBOOK);
+        status = "bereit (letzte Fahrt " + id + ")";
+    }
+
+    /** Update-Pause aufheben (Installation gescheitert oder dauert zu lange): dieselbe Fahrt laeuft weiter. */
+    private static void unsuspend(long now, String why) {
+        long gap = Math.max(0, now - suspendedAt);
+        suspendedUntil = 0; suspendedAt = 0;
+        if (grenze.lastData != 0) grenze.lastData = Math.max(grenze.lastData, now);   // Pause ist keine CAN-Luecke
+        if (tripId == null) return;
+        sum.resumes++; sum.gapMs += gap;
+        sum.bridgeMs = gap + 60_000;
+        events.reset();
+        buf.append("E,").append(now - t0E).append(",fortgesetzt,").append(gap).append(" ms Luecke, ").append(why).append('\n');
+        status = "zeichnet auf: " + tripId + " (fortgesetzt)";
+    }
+
+    /** Sicherung der laufenden Fahrt (unter lock gebaut, damit die Zusammenfassung zum Puffer passt). */
+    private static String snapshot(long now) {
+        FahrdatenStore.Offen o = new FahrdatenStore.Offen();
+        o.sum = sum;
+        o.relMs = now - t0E;
+        o.stopRelMs = !grenze.running && grenze.stopSince != 0 ? Math.max(0, grenze.stopSince - t0E) : -1;
+        o.uptime = now; o.wall = System.currentTimeMillis();
+        o.lastSampleRel = sum.pT != 0 ? sum.pT - t0E : -1; o.lastKmh = sum.pV;
+        sum.durMs = o.relMs; sum.endWall = o.wall; sum.complete = false; sum.endReason = "laeuft";
+        String j = o.json();
+        sum.complete = true; sum.endReason = "";
+        return j;
     }
 
     private static void mrow(long now) {
@@ -229,8 +345,10 @@ final class Fahrdaten {
         if (limit > 0) b.append(limit); b.append(',');
         b.append(ls.frame.warning ? 1 : 0).append(',');
         boolean pos = gps && gpsOn;                       // v2.11: k706_fahrdaten_gps=0 -> ohne Koordinaten, Hoehe und Kurs
-        if (pos && !Double.isNaN(Car.gpsLat) && !Double.isNaN(Car.gpsLon)) b.append(String.format(Locale.ROOT, "%.5f,%.5f", Car.gpsLat, Car.gpsLon));
-        else b.append(',');
+        if (pos && !Double.isNaN(Car.gpsLat) && !Double.isNaN(Car.gpsLon)) {
+            b.append(String.format(Locale.ROOT, "%.5f,%.5f", Car.gpsLat, Car.gpsLon));
+            sum.position(Car.gpsLat, Car.gpsLon);                // v2.12: Start-/Zielposition der Zusammenfassung
+        } else b.append(',');
         b.append(',');
         num(b, pos && !Double.isNaN(Car.gpsAlt) ? (float) Car.gpsAlt : Float.NaN, 0).append(',');
         num(b, gps && Car.gpsSpeed >= 0 ? Car.gpsSpeed : Float.NaN, 1).append(',');
@@ -257,45 +375,52 @@ final class Fahrdaten {
         }
     }
 
-    private static void finish(long now, String why) {
-        sum.endWall = System.currentTimeMillis();
-        sum.durMs = now - t0E;
+    /** Fahrt abschliessen; endAt = Zeitpunkt Motor aus (elapsedRealtime), Dauer und Ende der Zusammenfassung beziehen sich darauf. */
+    private static void finish(long now, String why, long endAt) {
+        long endRel = Math.max(0, Math.min(now, endAt) - t0E);
+        sum.endWall = System.currentTimeMillis() - (now - Math.min(now, endAt));
+        sum.durMs = endRel;
         sum.endReason = why;
         if (!gpsOn) sum.gps = false;
         events.drain(now, t0E, buf);                              // verworfene Zustaende noch nachliefern
-        buf.append("E,").append(now - t0E).append(",ende,").append(why).append('\n');
+        buf.append("E,").append(now - t0E).append(",ende,").append(why).append(";motorAusMs=").append(endRel).append('\n');
         boolean logbook = sum.durMs >= 60_000 && sum.samples >= 100;
         flush(now, sum);
         status = "bereit (letzte Fahrt " + tripId + ")";
-        tripId = null; sum = null; offSince = 0;
+        tripId = null; sum = null;
         if (logbook) Garage.unlock(app, Garage.MS_LOGBOOK);
     }
 
-    /** Puffer an den Schreib-Thread geben; close != null beendet die Datei (Zusammenfassung erst nach bestaetigtem Schreiben). */
+    /**
+     * Puffer an den Schreib-Thread geben; close != null beendet die Datei (Zusammenfassung erst nach bestaetigtem Schreiben),
+     * sonst wird die Fahrt danach in offen.json gesichert (v2.12).
+     */
     private static void flush(long now, FahrdatenStore.Summary close) {
         lastFlush = now;
-        final String id = tripId, text = buf.toString();
+        final String id = tripId, text = buf.toString(), state = close == null && tripId != null ? snapshot(now) : null;
         buf = new StringBuilder(32 * 1024);
-        if (io != null) io.post(() -> write(id, text, close));
+        if (io != null) io.post(() -> write(id, text, close, state));
     }
 
     // ------------------------------------------------------------------ Schreiben (eigener Thread)
     static final int MAX_PENDING = 512 * 1024;
-    private static String pendingId, errTrip, closedId;
+    private static String pendingDataId, errTrip;
     private static byte[] pendingData;
-    private static volatile boolean closedOk;
+    /** v2.12: zuletzt bestaetigt gesicherte Fahrt (offen.json passt zum Archiv). */
+    private static volatile String savedId;
+    private static volatile long savedSeq, writeSeq;
 
-    private static void write(String id, String text, FahrdatenStore.Summary close) {
+    private static void write(String id, String text, FahrdatenStore.Summary close, String state) {
         File d = dir;
         if (d == null || id == null) return;
         byte[] data = text.getBytes(StandardCharsets.UTF_8);
         if (pendingData != null) {
-            if (id.equals(pendingId)) {                         // Wiederholung nach Schreibfehler
+            if (id.equals(pendingDataId)) {                     // Wiederholung nach Schreibfehler
                 byte[] all = Arrays.copyOf(pendingData, pendingData.length + data.length);
                 System.arraycopy(data, 0, all, pendingData.length, data.length);
                 data = all;
             } else lostBytes += pendingData.length;
-            pendingData = null; pendingId = null;
+            pendingData = null; pendingDataId = null;
         }
         if (data.length > 0) {
             try {
@@ -305,12 +430,21 @@ final class Fahrdaten {
                 errTrip = id;
                 lastError = "Schreiben: " + e.getMessage();
                 status = "Schreibfehler: " + e.getMessage();
-                if (data.length <= MAX_PENDING) { pendingData = data; pendingId = id; } else lostBytes += data.length;
+                if (data.length <= MAX_PENDING) { pendingData = data; pendingDataId = id; } else lostBytes += data.length;
             }
         }
-        if (close == null) return;
+        if (close == null) {
+            if (state == null || pendingData != null) return;      // Sicherung nur, wenn das Archiv auf demselben Stand ist
+            try {
+                FahrdatenStore.writeAtomic(new File(d, FahrdatenStore.OPEN), state);
+                File js = new File(d, id + FahrdatenStore.JSON);       // 2.11-Fahrt fortgesetzt: alte Zusammenfassung entfernen
+                if (js.exists() && !js.delete()) Log.w(TAG, "json " + id);
+                savedId = id; savedSeq = ++writeSeq;
+            } catch (IOException e) { Log.w(TAG, "offen", e); lastError = "Sicherung: " + e.getMessage(); }
+            return;
+        }
         boolean ok = pendingData == null && !id.equals(errTrip);
-        if (pendingData != null) { lostBytes += pendingData.length; pendingData = null; pendingId = null; }
+        if (pendingData != null) { lostBytes += pendingData.length; pendingData = null; pendingDataId = null; }
         close.complete = ok;
         if (!ok) close.error = lastError == null ? "Schreibfehler" : lastError;
         try {
@@ -322,8 +456,18 @@ final class Fahrdaten {
             status = "Schreibfehler: " + e.getMessage();
         }
         if (id.equals(errTrip)) errTrip = null;
-        closedId = id; closedOk = ok;
+        dropOpen(d, id);
         retention(d);
+    }
+
+    /** offen.json entfernen, wenn sie zu dieser (jetzt abgeschlossenen) Fahrt gehoert. */
+    private static void dropOpen(File d, String id) {
+        File f = new File(d, FahrdatenStore.OPEN);
+        if (!f.isFile()) return;
+        try {
+            Map<String, String> m = FahrdatenStore.parseFlat(new String(readAll(f), StandardCharsets.UTF_8));
+            if (m == null || id.equals(m.get("id"))) { if (!f.delete()) Log.w(TAG, "offen.json nicht loeschbar"); }
+        } catch (IOException e) { Log.w(TAG, "offen", e); }
     }
 
     /** Wartet hoechstens ms, bis der Schreib-Thread alles Vorherige erledigt hat. */
@@ -348,39 +492,83 @@ final class Fahrdaten {
     }
 
     /**
-     * v2.11 (Gegencheck 02): vor der Selbst-Installation die laufende Fahrt geordnet abschliessen – Puffer schreiben, letztes
-     * Gzip-Member abschliessen und synchronisieren, Zusammenfassung mit endeGrund "unterbrochen: <why>" schreiben.
+     * v2.12 (Chris: "Update sollte es resumable machen, wenn die Strecke schon angefangen hat, nicht upcutten"): vor der
+     * Selbst-Installation die laufende Fahrt NICHT abschliessen, sondern sichern – Puffer als abgeschlossenes Gzip-Member
+     * schreiben (fsync), Ereignis "unterbrochen", Stand in offen.json. Der neue Prozess setzt dieselbe Fahrt fort (init ->
+     * loadOpen, checkPending). Bis die Installation den Prozess ersetzt, ruht die Aufzeichnung (hoechstens SUSPEND_MS);
+     * scheitert sie, laeuft dieselbe Fahrt weiter (resumeAfterUpdate).
      * Blockiert hoechstens ca. 3 s, wirft nie und schiebt die Installation NICHT auf (der Aufrufer installiert danach in
-     * jedem Fall). Danach beginnt 120 s lang keine neue Fahrt (der Prozess wird ersetzt); resumeAfterUpdate() hebt das auf,
-     * falls die Installation scheitert. Nach dem Neustart beginnt bei weiterer Fahrt einfach eine neue Fahrt.
-     * @return true, wenn keine Fahrt lief oder ihr Abschluss bestaetigt geschrieben wurde.
+     * jedem Fall; keine Abhaengigkeit vom Fahrzustand).
+     * @return true, wenn keine Fahrt lief oder ihre Sicherung bestaetigt geschrieben wurde.
      */
-    static boolean finishForUpdate(String why) {
+    static boolean suspendForUpdate(String why) {
         try {
             if (app == null || io == null) return true;
             String id;
+            long seq;
             synchronized (lock) {
                 long now = SystemClock.elapsedRealtime();
-                holdUntil = now + 120_000;
+                if (suspendedUntil == 0) suspendedAt = now;
+                suspendedUntil = now + SUSPEND_MS;
                 id = tripId;
-                if (id != null) finish(now, "unterbrochen: " + (why == null ? "Update" : why));
+                seq = writeSeq;
+                if (id != null) {
+                    events.drain(now, t0E, buf);
+                    buf.append("E,").append(now - t0E).append(",unterbrochen,").append(why == null ? "Update" : why).append('\n');
+                    flush(now, null);
+                }
             }
             if (!waitIo(3_000)) return false;
-            return id == null || (id.equals(closedId) && closedOk);
+            return id == null || (id.equals(savedId) && savedSeq > seq);
         } catch (Throwable e) {
-            Log.w(TAG, "finishForUpdate", e);
+            Log.w(TAG, "suspendForUpdate", e);
             return false;
         }
     }
 
-    /** Installation gescheitert: Aufzeichnung sofort wieder erlauben. */
-    static void resumeAfterUpdate() { synchronized (lock) { holdUntil = 0; } }
+    /** Installation gescheitert: dieselbe Fahrt sofort weiter aufzeichnen. */
+    static void resumeAfterUpdate() {
+        synchronized (lock) { if (suspendedUntil != 0) unsuspend(SystemClock.elapsedRealtime(), "Installation fehlgeschlagen"); }
+    }
+
+    /** v2.12: gesicherte offene Fahrt (offen.json) laden; schon abgeschlossene oder verwaiste Sicherung entfernen. */
+    private static FahrdatenStore.Offen loadOpen(File d) {
+        File f = new File(d, FahrdatenStore.OPEN);
+        if (!f.isFile()) return null;
+        try {
+            FahrdatenStore.Offen o = FahrdatenStore.Offen.parse(new String(readAll(f), StandardCharsets.UTF_8));
+            if (o != null && new File(d, o.sum.id + FahrdatenStore.CSV).isFile()) {
+                File js = new File(d, o.sum.id + FahrdatenStore.JSON);
+                if (!js.isFile()) return o;
+                String m = new String(readAll(js), StandardCharsets.UTF_8);
+                FahrdatenStore.Offen leg = FahrdatenStore.Offen.fromInterrupted(m);
+                if (leg != null) return o;                          // 2.11-Fahrt fortgesetzt, Zusammenfassung noch nicht entfernt
+            }
+        } catch (IOException e) { Log.w(TAG, "offen", e); }
+        if (!f.delete()) Log.w(TAG, "offen.json nicht loeschbar");
+        return null;
+    }
+
+    /** v2.12: von 2.11 vor dem Update abgeschlossene Fahrt (neueste, hoechstens RESUME_MS her) als fortsetzbar uebernehmen. */
+    private static FahrdatenStore.Offen legacyOpen(File d) {
+        File[] fs = d.listFiles((x, n) -> n.endsWith(FahrdatenStore.JSON) && FahrdatenStore.idOf(n) != null);
+        if (fs == null || fs.length == 0) return null;
+        Arrays.sort(fs, (x, y) -> y.getName().compareTo(x.getName()));
+        try {
+            String id = FahrdatenStore.idOf(fs[0].getName());
+            if (!new File(d, id + FahrdatenStore.CSV).isFile()) return null;
+            FahrdatenStore.Offen o = FahrdatenStore.Offen.fromInterrupted(new String(readAll(fs[0]), StandardCharsets.UTF_8));
+            if (o == null) return null;
+            long age = System.currentTimeMillis() - o.wall;
+            return age >= 0 && age <= FahrtGrenze.RESUME_MS ? o : null;
+        } catch (IOException e) { Log.w(TAG, "legacy", e); return null; }
+    }
 
     /**
      * Nach einem Prozessende: Archive ohne Zusammenfassung (oder bis 2.10 als unvollstaendig markierte, nie reparierte) pruefen,
      * defekten Rest abschneiden, lesbare Zeilen retten und eine als unvollstaendig markierte Zusammenfassung schreiben.
      */
-    private static void recover(File d) {
+    private static void recover(File d, String openId) {
         File[] fs = d.listFiles();
         if (fs == null) return;
         for (File f : fs) {
@@ -388,6 +576,10 @@ final class Fahrdaten {
             if (!n.endsWith(FahrdatenStore.CSV)) continue;
             String id = FahrdatenStore.idOf(n);
             if (id == null) continue;
+            if (id.equals(openId)) {                              // v2.12: offene Fahrt nur reparieren, sie wird fortgesetzt
+                try { FahrdatenStore.repair(f); } catch (IOException e) { Log.w(TAG, "recover", e); }
+                continue;
+            }
             File js = new File(d, id + FahrdatenStore.JSON);
             String old = null;
             if (js.isFile()) {
@@ -415,8 +607,8 @@ final class Fahrdaten {
     /** Hoechstens MAX_BYTES und MAX_TRIPS (optional k706_fahrdaten_tage); die aeltesten Fahrten (csv.gz + json) gehen gemeinsam. */
     static void retention(File d) {
         List<String> protect = new ArrayList<>();
-        synchronized (lock) { if (tripId != null) protect.add(tripId); }
-        if (pendingId != null) protect.add(pendingId);
+        synchronized (lock) { if (tripId != null) protect.add(tripId); if (pending != null) protect.add(pending.sum.id); }
+        if (pendingDataId != null) protect.add(pendingDataId);
         int days = keepDays;
         FahrdatenStore.Bilanz r = FahrdatenStore.retention(d, MAX_BYTES, MAX_TRIPS, days > 0 ? days * 86_400_000L : 0, System.currentTimeMillis(), protect);
         if (r.deleteFailed > 0) lastError = r.deleteFailed + " Fahrt(en) nicht loeschbar";
@@ -434,9 +626,10 @@ final class Fahrdaten {
         b.append("\"status\":\"").append(esc(status)).append("\",");
         b.append("\"einstellungen\":{\"aufzeichnung\":").append(recordOn).append(",\"gps\":").append(gpsOn)
          .append(",\"tage\":").append(keepDays).append(",\"maxMiB\":").append(MAX_BYTES >> 20).append(",\"maxFahrten\":").append(MAX_TRIPS).append("},");
-        String cur; String live;
-        synchronized (lock) { cur = tripId; live = sum == null ? null : liveJson(); }
+        String cur, live, open;
+        synchronized (lock) { cur = tripId; live = sum == null ? null : liveJson(); open = pending == null ? null : pending.sum.id; }
         b.append("\"aktuell\":").append(cur == null ? "null" : "\"" + cur + "\"").append(',');
+        b.append("\"fortsetzbar\":").append(open == null ? "null" : "\"" + open + "\"").append(',');
         if (live != null) b.append("\"aktuellZusammenfassung\":").append(live).append(',');
         b.append("\"fahrten\":[");
         if (d != null) {
@@ -452,7 +645,7 @@ final class Fahrdaten {
                     if (!first) b.append(',');
                     first = false;
                     b.append("{\"id\":\"").append(id).append("\",\"datei\":\"").append(id).append(".csv.gz\",\"bytes\":").append(f.length())
-                     .append(",\"laeuft\":").append(id.equals(cur)).append(",\"zusammenfassung\":").append(meta != null && meta.startsWith("{") ? meta : "null").append('}');
+                     .append(",\"laeuft\":").append(id.equals(cur) || id.equals(open)).append(",\"zusammenfassung\":").append(meta != null && meta.startsWith("{") ? meta : "null").append('}');
                 }
             }
         }
@@ -480,9 +673,14 @@ final class Fahrdaten {
                 + "   gurtFahrer 1 = nicht angelegt, gurtBeifahrer/sitzBeifahrer nur mit Zuordnung (settings global k706_beifahrer),\n"
                 + "   lat/lon/hoeheM/kurs leer bei k706_fahrdaten_gps=0\n"
                 + E_HEAD + "   41/xx (ausser 41/02), 24, 14, andere Frame-Typen: volle Nutzlast hex bei Aenderung (nur gueltige Pruefsumme);\n"
-                + "   mcu22/23/24/28; gpsUtc; luecke = Anzahl wegen Begrenzung (20/s) verworfener Ereignisse, danach letzte Zustaende; ende\n"
+                + "   mcu22/23/24/28; gpsUtc; luecke = Anzahl wegen Begrenzung (20/s) verworfener Ereignisse, danach letzte Zustaende;\n"
+                + "   v2.12: motor an/aus, kombi an/aus, unterbrochen (Update, Daten gesichert), fortgesetzt (Luecke in ms; Zeitachse laeuft\n"
+                + "   weiter), ende (Grund;motorAusMs = Fahrtende = Motor aus, ms seit Fahrtbeginn)\n"
+                + "Fahrt (v2.12) = Motor an (>= 400 U/min oder >= 3 km/h bei Kombi an) bis Motor aus (Zuendung 5 s aus, 3 min Motor- und\n"
+                + "   Fahrzeugstillstand bei Zuendung an, oder 60 s keine CAN-Daten); Update/Prozessende setzt dieselbe Fahrt fort (bis 5 min)\n"
                 + "Zusammenfassung <id>.json: km aus dem Kilometerstand erst ab 5 km Differenz, sonst integriert (kmQuelle);\n"
-                + "   vollstaendig = Abschluss bestaetigt geschrieben; endeGrund; null = Feld unbekannt\n";
+                + "   vollstaendig = Abschluss bestaetigt geschrieben; endeGrund; null = Feld unbekannt;\n"
+                + "   v2.12: dauerS/ende bis Motor aus, start/zielLat/Lon (nur mit GPS), unterbrechungen, lueckeS\n";
     }
 
     // ------------------------------------------------------------------ Hilfen
@@ -492,6 +690,8 @@ final class Fahrdaten {
                 + (keepDays > 0 ? "/" + keepDays + " Tage" : ", ohne Frist");
         long lost = events.droppedTotal, bad = events.invalid;
         if (lost > 0 || bad > 0) s += " · Ereignisse verworfen " + lost + ", ungueltig " + bad;
+        String open = pendingId;
+        if (open != null) s += " · fortsetzbar: " + open;
         String e = lastError;
         if (e != null) s += " · letzter Fehler: " + e;
         if (lostBytes > 0) s += " · verloren " + (lostBytes / 1024) + " KB";

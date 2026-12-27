@@ -1,0 +1,8 @@
+/* Exporte von libk706.so: nur JNI (alles andere, auch libc++-Vorlagen, bleibt lokal). */
+{
+  global:
+    JNI_OnLoad;
+    Java_local_k706_guard_Native_*;
+  local:
+    *;
+};

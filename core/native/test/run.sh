@@ -16,7 +16,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 mkdir -p "$W/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
-CXX="g++ -std=c++17 -O1 -g -fPIC -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
+CXX="g++ -std=c++17 -O1 -g -fPIC -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
 LIBS="-l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread"
 echo "== Host-Build libk706 (Test)"
 $CXX -shared -fvisibility=hidden -o "$W/libk706.so" ../src/*.cpp host/host_android.cpp $LIBS

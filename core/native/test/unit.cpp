@@ -317,12 +317,17 @@ static void flowTests() {
         check(differs == cases, "Flow sichtbar (Spur, Impuls, Lichtkante, Funken) in " + std::to_string(differs) + "/" + std::to_string(cases) + " Faellen");
         // Leerlauf ohne Aenderung: keine Effekt-Weckrufe (naechstes Bild erst zur Uhr), Seitenwechsel kurz animiert
         for (int lv = 0; lv < 3; lv++) {
+            // v2.10: CAN-Daten je Stufe frisch halten (die Startsequenz verlaengert den Durchlauf ueber die 3-s-Frist)
+            d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
+            car().testInject(d, nullptr, nullptr, 0);
             Painter p(g, F);
             p.prefs.flow = lv; p.prefs.theme = 2;
             int64_t n1 = 0;
-            // erstes Erscheinen: Tankanzeige laeuft 450 ms ein (Bestand), danach Ruhe
-            { Canvas c(g, 1280, 720, tex.get()); p.draw(c, 1280, 720, true, 0); }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            // erstes Erscheinen: Tankanzeige laeuft 450 ms ein (Bestand), v2.10 Startsequenz (Eigen 700 ms), danach Ruhe
+            int64_t n0; { Canvas c(g, 1280, 720, tex.get()); n0 = p.draw(c, 1280, 720, true, 0); }
+            if (lv > 0) check(n0 <= FLOW_FRAME_MS && p.fx.introRunning(), "Stufe " + std::to_string(lv) + ": Startsequenz beim Erscheinen");
+            else check(!p.fx.introRunning(), "Aus: keine Startsequenz");
+            std::this_thread::sleep_for(std::chrono::milliseconds(flowIntroMs(0) + 60));
             for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, tex.get()); n1 = p.draw(c, 1280, 720, true, 0); }
             check(n1 > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": HOME ohne Aenderung -> naechstes Bild nach " + std::to_string(n1) + " ms");
             p.mode = Painter::SETTINGS;
@@ -334,6 +339,62 @@ static void flowTests() {
             check(n3 > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": nach 180 ms wieder Ruhe (" + std::to_string(n3) + " ms)");
         }
         car().reset();
+    }
+    {
+        // v2.10 Signaturen: jedes Design zeichnet eigene Startsequenz, Spitzenmarke, Impuls, Funken, Tipp und Uebergang;
+        // Sequenz endet nach flowIntroMs (<= 1,2 s), kein Speicher je Bild, Zahl/Schild-Zone unberuehrt
+        int distinct = 0; std::vector<std::vector<uint8_t>> shots;
+        for (int st = 0; st < FLOW_SIG_COUNT; st++) {
+            check(flowIntroMs(st) > 0 && flowIntroMs(st) <= 1200, std::string("Signatur ") + FLOW_SIG_NAME[st] + ": Dauer <= 1,2 s");
+            Flow f; f.caps = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID); f.style = st; f.night = true;
+            Rail rail(st == 0 ? ST_CLUBSPORT : st);
+            FlowRail r; if (st != 0) r.rail = &rail;
+            int64_t t = 500000; f.begin(t); f.intro();
+            int a0 = -1; bool zone = true, ended = false; int frames = 0;
+            for (int i = 0; i < 60; i++) {
+                t += 33; f.begin(t);
+                f.live(0.55f, 2.5f, 60.f + i, 160, true);
+                f.press(100, 600, 300, 680, 150, 640, t - 40);
+                Canvas c(g, 1280, 720, tex.get());
+                c.begin(); c.clear(0xFF000000);
+                bool any = f.drawBand(c, r); f.drawTip(c, r); any |= f.drawSweep(c, r); any |= f.drawImpulse(c, 640, 497, 70);
+                any |= f.drawRipple(c);
+                c.end();
+                if (i == 9) { shots.push_back(readTarget(tex.get())); }
+                if (i == 12) a0 = g.scratchAllocs.load();
+                if (!f.introRunning() && !ended) { ended = true; frames = i; }
+                std::vector<uint8_t> img = readTarget(tex.get());
+                for (int y = 250; y < 480 && zone; y += 3) for (int x = 470; x < 1000; x += 3) {
+                    const uint8_t* q = &img[((size_t)(719 - y) * 1280 + x) * 4];
+                    if (q[0] | q[1] | q[2]) { zone = false; break; }
+                }
+            }
+            check(ended && frames * 33 <= flowIntroMs(st) + 66, std::string("Signatur ") + FLOW_SIG_NAME[st] + ": Startsequenz endet (" + std::to_string(frames * 33) + " ms)");
+            check(zone, std::string("Signatur ") + FLOW_SIG_NAME[st] + ": nichts in der Zone von Zahl und Schild");
+            check(a0 < 0 || g.scratchAllocs.load() == a0, std::string("Signatur ") + FLOW_SIG_NAME[st] + ": kein Speicher je Bild");
+        }
+        for (size_t i = 0; i < shots.size(); i++) {
+            bool uniq = true;
+            for (size_t j = 0; j < shots.size(); j++) if (i != j && diffRegion(shots[i], shots[j], 0, 0, 1280, 720) < 2000) uniq = false;
+            distinct += uniq;
+        }
+        check(distinct == FLOW_SIG_COUNT, "Signaturen unverwechselbar: " + std::to_string(distinct) + "/5 Bilder deutlich verschieden");
+        // Seitenwechsel je Design: Ueberblendung laeuft 180 ms, danach Ruhe
+        for (int st = 0; st < FLOW_SIG_COUNT; st++) {
+            Flow f; f.caps = flowCaps(FLOW_SUBTLE, false, 0, FLOW_VIVID); f.style = st;
+            int64_t t = 900000; f.begin(t); f.pageChanged(1, false);
+            bool run = false, done = false;
+            for (int i = 0; i < 10; i++) {
+                t += 25; f.begin(t);
+                Canvas c(g, 1280, 720, tex.get());
+                c.begin(); c.clear(0xFF000000);
+                bool r1 = f.drawPageFade(c, 0xFF101010);
+                c.end();
+                if (i == 0) run = r1;
+                if (i >= 8) done = !r1;
+            }
+            check(run && done, std::string("Signatur ") + FLOW_SIG_NAME[st] + ": Seitenwechsel 180 ms");
+        }
     }
 }
 

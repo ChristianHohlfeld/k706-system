@@ -23,6 +23,18 @@ static const int FLOW_MAX_PARTICLES = 24;
 static const int64_t FLOW_FRAME_MS = 25;
 static const int64_t FLOW_PAGE_MS = 180, FLOW_SWEEP_MS = 450, FLOW_RIPPLE_MS = 320, FLOW_TRAIL_MS = 600;
 
+/**
+ * v2.10 Signaturen: jedes Design hat eine eigene Bewegungssprache (Racing-Game-UI statt Hersteller-Radio).
+ * Eigen "Neon", Amethyst "Prisma", Clubsport "Startampel", Porzellan "Glanz", Maxim "HUD".
+ * Startsequenz beim Erscheinen von HOME, Marke an der Bandspitze, Impulsform, Partikelform, Tipp und Seitenwechsel.
+ */
+static const int FLOW_SIG_COUNT = 5;
+/** Dauer der Startsequenz je Design (ms, hoechstens 1200). */
+inline int64_t flowIntroMs(int style) { static const int64_t M[FLOW_SIG_COUNT] = {700, 900, 1200, 800, 1000}; return M[style >= 0 && style < FLOW_SIG_COUNT ? style : 0]; }
+extern const char* const FLOW_SIG_NAME[FLOW_SIG_COUNT];
+extern const char* const FLOW_SIG_DESC[FLOW_SIG_COUNT];
+inline uint32_t flowAlpha(uint32_t c, float a) { return (c & 0x00FFFFFF) | ((uint32_t)clampv(jround(255 * a), 0, 255) << 24); }
+
 /** Kosmetische Freischaltungen (Garage), Bit = Meilenstein (progress.h). */
 enum { COS_RING = 1, COS_SWEEP2 = 2, COS_TWOTONE = 4, COS_COMET = 8, COS_FLAG = 16, COS_GLOW = 32 };   // v2.8: Zielflagge, Nachtglut
 
@@ -87,6 +99,7 @@ class Flow {
     int cosmetics = 0;            // aktive kosmetische Bits (freigeschaltet, gesehen, nicht abgewaehlt)
     uint32_t accent = 0xFF4FC3F7, accent2 = 0xFF80DEEA, light = 0xFFFFFFFF, track = 0x33FFFFFF;
     bool night = true;
+    int style = 0;                // v2.10: Design (ST_*) bestimmt die Signatur
 
     /** Bildbeginn: Zeitschritt begrenzen; nach einer Pause (> 250 ms) nichts nachholen, Spur/Partikel verwerfen. */
     void begin(int64_t nowU);
@@ -104,6 +117,11 @@ class Flow {
     bool drawPageFade(Canvas& c, uint32_t bg);
     float pageShift() const;      // logische px (hoechstens 12)
     bool drawSweep(Canvas& c, const FlowRail& r);
+    /** v2.10: Startsequenz der Signatur (Erscheinen von HOME, auch nach Rueckkehr aus einer App). */
+    void intro() { sweepStart = caps.sweep ? std::max<int64_t>(1, now) : 0; }
+    bool introRunning() const { return sweepStart != 0; }
+    /** v2.10: Signaturmarke an der Bandspitze (statisch, folgt nur dem Band). */
+    void drawTip(Canvas& c, const FlowRail& r);
     void press(float l, float t, float r, float b, float x, float y, int64_t at);
     bool drawRipple(Canvas& c);
     void cancelRipple() { ripStart = 0; }
@@ -119,6 +137,20 @@ class Flow {
     void spawn(int kind, float u, float v, float life, float len);
     float rnd();
     void gradStroke(Canvas& c, const FlowRail& r, float u0, float u1, uint32_t c0, uint32_t c1, float w);
+    // v2.10 Signaturen (flow_sig.cpp)
+    bool classicSweep(Canvas& c, const FlowRail& r, float e, bool firstPass);
+    void introNeon(Canvas& c, const FlowRail& r, float e);
+    void introPrisma(Canvas& c, const FlowRail& r, float e);
+    void introLights(Canvas& c, const FlowRail& r, float e);
+    void introGloss(Canvas& c, const FlowRail& r, float e);
+    void introHud(Canvas& c, const FlowRail& r, float e);
+    void particle(Canvas& c, const FlowRail& r, const FlowParticle& p, uint32_t pc, float a);
+    void impulseShape(Canvas& c, float cx, float y, float half, float x);
+    void rippleShape(Canvas& c, float u, float rad);
+    void pageShape(Canvas& c, uint32_t bg, float e);
+    void diamond(Canvas& c, float x, float y, float rx, float ry, uint32_t col);
+    void chevron(Canvas& c, float x, float y, float h, float dir, uint32_t col, float w);
+    void brackets(Canvas& c, float l, float t, float r, float b, float arm, uint32_t col, float w);
     int64_t last = 0; float dt = 0;
     // Spur (Ringpuffer)
     static const int TN = 48;
@@ -134,7 +166,7 @@ class Flow {
     // Bedienung
     int64_t pageStart = 0, sweepStart = 0, ripStart = 0;
     float ripL = 0, ripT = 0, ripR = 0, ripB = 0, ripX = 0, ripY = 0;
-    Path pth, clip;
+    Path pth, clip, sig;
 };
 
 /** Text fuer Diagnose/Http: eingestellte und wirksame Stufe, Thermik, Bildzeit-Absenkungen. */

@@ -89,7 +89,7 @@ float FlowRail::y(float u) const {
     return 152.f + 146.f * (float)std::pow(std::max(0.f, 1.f - t / 0.52f), 2.8);
 }
 
-static uint32_t alphaOf(uint32_t c, float a) { return (c & 0x00FFFFFF) | ((uint32_t)clampv(jround(255 * a), 0, 255) << 24); }
+static uint32_t alphaOf(uint32_t c, float a) { return flowAlpha(c, a); }
 
 // ================================================================== Effektzustand
 void Flow::begin(int64_t nowU) {
@@ -193,11 +193,7 @@ bool Flow::drawBand(Canvas& c, const FlowRail& r) {
         for (const auto& p : pool) {
             if (!p.on || p.kind != 0) continue;
             float a = std::min(1.f, p.life / p.max * 1.6f) * 0.8f;
-            float dir = p.v < 0 ? 1.f : -1.f;      // Schweif zur Herkunft
-            float u0 = p.u, u1 = clampv(p.u + dir * p.len, 0.f, 1.f);
-            float dy = p.off * r.width * 0.32f;
-            Paint q = Paint::strokeP(alphaOf(pc, a), 2.6f, CAP_ROUND);
-            c.drawLine(r.x(u0), r.y(u0) + dy, r.x(u1), r.y(u1) + dy, q);
+            particle(c, r, p, pc, a);           // v2.10: Form je Design (Streif, Kristall, Chevron, Perle, Datenbit)
             anim = true;
         }
     }
@@ -207,17 +203,13 @@ bool Flow::drawBand(Canvas& c, const FlowRail& r) {
 bool Flow::drawImpulse(Canvas& c, float cx, float y, float half) {
     if (!caps.impulse || uCur < 0) return false;
     if (!impValid && std::fabs(impVis) < 0.01f) return false;
-    c.drawLine(cx - half, y, cx + half, y, Paint::strokeP(track, 3, CAP_ROUND));
     float x = cx + impVis * half;
-    if (std::fabs(x - cx) > 0.8f)
-        c.drawLine(cx, y, x, y, Paint::strokeP(alphaOf(accent, impVis >= 0 ? 1.f : 0.72f), 5, CAP_ROUND));
-    c.drawRect(cx - 1, y - 6, cx + 1, y + 6, Paint(alphaOf(night ? light : accent, 0.55f)));
+    impulseShape(c, cx, y, half, x);         // v2.10: Form je Design
     if (cosmetics & COS_GLOW) {                          // v2.8 "Nachtglut": weicher Schein um den Impulspunkt
         Shader sh = Shader::radial(x, y, 14.f, alphaOf(night ? light : accent, night ? 0.42f : 0.3f), alphaOf(night ? light : accent, 0.f));
         Paint q(0xFF000000); q.shader = &sh;
         c.drawRect(x - 14, y - 14, x + 14, y + 14, q);
     }
-    c.drawCircle(x, y, 4.2f, Paint(night ? light : accent));
     return std::fabs(impTarget - impVis) > 0.004f;
 }
 
@@ -302,25 +294,50 @@ float Flow::pageShift() const { return caps.slide && pageRunning() ? 12.f * (1.f
 
 bool Flow::drawPageFade(Canvas& c, uint32_t bg) {
     if (!pageRunning()) { pageStart = 0; return false; }
-    float a = (1.f - pageEase()) * 0.85f;
-    if (a > 0.004f) c.drawRect(0, -100, 1280, 820, Paint(alphaOf(bg, a)));
+    pageShape(c, bg, pageEase());            // v2.10: Uebergang je Design (Blende, Iris, Schraegwischer, Vorhang, Jalousie)
     return true;
 }
 
 bool Flow::drawSweep(Canvas& c, const FlowRail& r) {
     if (sweepStart == 0) return false;
     if (!caps.sweep) { sweepStart = 0; return false; }
-    float e = (now - sweepStart) / (float)FLOW_SWEEP_MS;
+    int64_t el = now - sweepStart;
+    float dur = (float)flowIntroMs(style);
+    // Garage-Kosmetik (zweiter Lauf, Zielflagge): klassischer Lichtlauf als Zieldurchfahrt, bei Eigen von Anfang an
+    bool classic = style == 0 || (cosmetics & (COS_SWEEP2 | COS_FLAG));
+    float cOff = style == 0 ? 0.f : dur * 0.55f;
     int passes = (cosmetics & COS_SWEEP2) ? 2 : 1;
-    if (e > 1.f + 0.3f * (passes - 1)) { sweepStart = 0; return false; }
+    float cEnd = cOff + FLOW_SWEEP_MS * (1.f + 0.3f * (passes - 1));
+    float end = std::max(dur, classic ? cEnd : 0.f);
+    if (el > end || el < 0) { sweepStart = 0; return false; }
+    float e = el / dur;
+    if (e <= 1.f) {
+        switch (style) {
+            case 1: introPrisma(c, r, e); break;
+            case 2: introLights(c, r, e); break;
+            case 3: introGloss(c, r, e); break;
+            case 4: introHud(c, r, e); break;
+            default: introNeon(c, r, e); break;
+        }
+    }
+    if (classic && el >= cOff) classicSweep(c, r, (el - cOff) / (float)FLOW_SWEEP_MS, style == 0);
+    return true;
+}
+
+bool Flow::classicSweep(Canvas& c, const FlowRail& r, float e, bool firstPass) {
+    int passes = (cosmetics & COS_SWEEP2) ? 2 : 1;
+    bool drew = false;
     for (int k = 0; k < passes; k++) {
         float le = e - 0.3f * k;
         if (le < 0 || le > 1) continue;
+        if (k == 0 && !firstPass && !(cosmetics & COS_FLAG)) continue;
         float s = -0.1f + 1.2f * (1.f - (1.f - le) * (1.f - le)), h = 0.08f;
         uint32_t col = k == 0 ? (night ? light : accent) : accent2;
         float a = (night ? 0.55f : 0.6f) * std::min(1.f, (1.f - le) * 4.f);
-        gradStroke(c, r, s - h, s, alphaOf(col, 0.f), alphaOf(col, a), r.width * 0.8f);
-        gradStroke(c, r, s, s + h, alphaOf(col, a), alphaOf(col, 0.f), r.width * 0.8f);
+        if (k > 0 || firstPass) {
+            gradStroke(c, r, s - h, s, alphaOf(col, 0.f), alphaOf(col, a), r.width * 0.8f);
+            gradStroke(c, r, s, s + h, alphaOf(col, a), alphaOf(col, 0.f), r.width * 0.8f);
+        }
         if (k == 0 && (cosmetics & COS_FLAG)) {          // v2.8 "Zielflagge": Karomuster an der Spitze des Lichtlaufs
             float q = r.width * 0.26f, step = 0.012f;
             for (int j = 0; j < 6; j++) {
@@ -330,8 +347,9 @@ bool Flow::drawSweep(Canvas& c, const FlowRail& r) {
                 c.drawLine(r.x(u0), r.y(u0) + dy, r.x(u1), r.y(u1) + dy, Paint::strokeP(alphaOf(col, a * (1.f - j / 7.f)), q * 1.6f, CAP_BUTT));
             }
         }
+        drew = true;
     }
-    return true;
+    return drew;
 }
 
 void Flow::press(float l, float t, float r, float b, float x, float y, int64_t at) {
@@ -351,12 +369,9 @@ bool Flow::drawRipple(Canvas& c) {
     clip.addRoundRect(ripL, ripT, ripR, ripB, cr, cr);
     c.save();
     c.clipPath(clip);
-    if (cosmetics & COS_RING) {
+    rippleShape(c, u, rad);                  // v2.10: Tipp-Rueckmeldung je Design
+    if (cosmetics & COS_RING)
         c.drawCircle(ripX, ripY, std::max(1.f, rad), Paint::strokeP(alphaOf(accent, 0.55f * (1.f - u)), 3.5f, CAP_ROUND));
-        c.drawCircle(ripX, ripY, std::max(1.f, rad * 0.6f), Paint(alphaOf(accent, 0.12f * (1.f - u))));
-    } else {
-        c.drawCircle(ripX, ripY, std::max(1.f, rad), Paint(alphaOf(accent, 0.2f * (1.f - u))));
-    }
     c.restore();
     return true;
 }

@@ -4,6 +4,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <cstdio>
+#include <unistd.h>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -137,6 +138,53 @@ int main(int argc, char** argv) {
     CarData doorHood = door2; doorHood.doors = 0x29; doorHood.lastDoor24 = 0;   // Haube nie von 0x24 gesehen -> nicht zeigen
     p.host.setDim = "Kombi-Dimmer · 46 %";
     const char* only = getenv("ONLY");
+    // v2.10 Signaturen: Bildfolge je Design in Echtzeit (33 ms): Startsequenz, Beschleunigen, Seitenwechsel, Tipp, Rueckkehr
+    if (const char* sv = getenv("SIGVIDEO")) {
+        struct V { const char* name; int style; bool night; };
+        const V vs[] = {{"eigen-nacht", 0, true}, {"eigen-tag", 0, false}, {"amethyst-nacht", 1, true}, {"amethyst-tag", 1, false},
+                        {"clubsport-nacht", 2, true}, {"clubsport-tag", 2, false}, {"porzellan-tag", 3, false}, {"porzellan-nacht", 3, true},
+                        {"maxim-nacht", 4, true}, {"maxim-tag", 4, false}};
+        for (const V& v : vs) {
+            if (only && !strstr(v.name, only)) continue;
+            p.prefs = Prefs(); p.prefs.cockpitDay = p.prefs.cockpitNight = v.style; p.prefs.theme = v.night ? 2 : 1;
+            p.prefs.flow = FLOW_VIVID; p.previewFlow = 3; p.previewAccel = 0; p.previewLimit = 120; p.mode = Painter::HOME;
+            p.prefs.garage = MS_TARGETS | MS_COLOR | MS_DIAG; p.prefs.garageSeen = p.prefs.garage;
+            CarData dv = d; dv.speed = 72;
+            car().testInject(dv, nullptr, nullptr, 0);
+            p.hidden();
+            int64_t t0 = uptime(); int fr = 0;
+            auto shot = [&](void) {
+                int64_t due = t0 + fr * 33;
+                while (uptime() < due) usleep(1000);
+                dv.lastCan = dv.lastGroup1 = dv.lastGroup2 = dv.lastGroup3 = dv.lastDoors = elapsed() - 50; dv.fixTime = elapsed() - 300;
+                car().testInject(dv, nullptr, nullptr, 0);
+                Canvas c(g, 1280, 720, target.get());
+                p.draw(c, 1280, 720, false, 0);
+                glFinish();
+                char nm[256]; snprintf(nm, sizeof nm, "%s/%s-%03d.ppm", sv, v.name, fr);
+                writePpm(nm, target.get());
+                fr++;
+            };
+            for (int i = 0; i < 40; i++) shot();                                     // Startsequenz (bis 1,2 s)
+            for (int i = 0; i < 45; i++) {                                           // Beschleunigen 72 -> 128 km/h
+                dv.speed = 72 + i * 1.25f; dv.rpm = 2200 + i * 45;
+                p.previewAccel = 2.8f; shot();
+            }
+            for (int i = 0; i < 20; i++) {                                           // Verzoegern
+                dv.speed = 128 - i * 1.6f;
+                p.previewAccel = -3.2f; shot();
+            }
+            p.previewAccel = 0;
+            for (int i = 0; i < 6; i++) shot();
+            p.mode = Painter::SETTINGS;                                              // Seitenwechsel + Tipp
+            for (int i = 0; i < 9; i++) shot();
+            p.down(320, 220); for (int i = 0; i < 11; i++) shot(); p.release(false);
+            p.mode = Painter::HOME;                                                  // Rueckkehr: Startsequenz erneut
+            for (int i = 0; i < 40; i++) shot();
+            printf("SIGVIDEO %s: %d Bilder\n", v.name, fr);
+        }
+        return 0;
+    }
     for (const Scene& s : sc) {
         if (only && !strstr(s.name, only)) continue;
         p.prefs = Prefs();

@@ -48,6 +48,8 @@ class Painter {
     bool hasForced = false; Pal forcedPal{};    // Offscreen-Vorschau theme=day|night
     int previewLimit = 0;                      // Offscreen-Vorschau limit=NN
     int previewFlow = 0;                       // v2.7 Vorschau der Live-Effekte: 1 = Beschleunigen, 2 = Verzoegern
+                                               // v2.10: 3 = Zeitverlauf mit previewAccel (m/s²) statt CAN-Schaetzung
+    float previewAccel = 0;
 
     int mode = HOME, page = 0, pickSlot = 0, pressed = -1;
     float k = 1, ox = 0, oy = 0, ly0 = 0;

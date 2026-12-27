@@ -509,8 +509,8 @@ bool Painter::garage(Canvas& c) {
     // ---- Flow
     group(c, 40, 108, 632, 452, "Flow · Bewegung im Cockpit");
     static const char* const LV[3] = {"Aus", "Dezent", "Lebendig"};
-    static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Spur, Impuls, Lichtkante, weiche Übergänge",
-                                       "Zusätzlich Lichtsegmente an Band und Last"};
+    static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Startsequenz, Spitzenmarke, Impuls, Übergänge",
+                                       "Zusätzlich Design-Funken an Band und Last"};
     int lv = clampI(prefs.flow, 0, 2);
     segmented(c, 64, 160, 608, 224, LV, 3, lv, on, [this](int i) { edit("i:flow=" + std::to_string(i)); });
     text(c, LVD[lv], 64, 260, F.regular, 20, t.text2, AL_LEFT);
@@ -522,7 +522,9 @@ bool Painter::garage(Canvas& c) {
     else if (cp.level < lv) eff += " · Bildzeit: Effekte gedrosselt";
     else eff += " · höchstens 30 Effektbilder/s";
     text(c, eff, 64, 392, F.regular, 20, t.text2, AL_LEFT);
-    text(c, "Tempo-Farben (Limit) bleiben unverändert.", 64, 424, F.regular, 20, t.text2, AL_LEFT);
+    int sg = clampI(style, 0, FLOW_SIG_COUNT - 1);   // v2.10: Signatur des aktuellen Designs
+    text(c, std::string("Signatur ") + STYLE_NAMES[sg] + ": „" + FLOW_SIG_NAME[sg] + "“ · Tempo-Farben unverändert", 64, 424, F.regular, 20,
+         t.accent, AL_LEFT);
     group(c, 40, 468, 632, 620, "Fortschritt");
     text(c, "Zählt nur Einrichten und Entdecken, je einmal.", 64, 544, F.regular, 20, t.text, AL_LEFT);
     text(c, "Keine Punkte für Tempo, Drehmoment oder Strecke.", 64, 576, F.regular, 20, t.text2, AL_LEFT);

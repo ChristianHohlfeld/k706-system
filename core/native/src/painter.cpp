@@ -856,11 +856,13 @@ void Painter::flowFrame(bool animate) {
     fx.caps = on ? flowCaps(prefs.flow, prefs.flowCalm != 0, previewFlow ? 0 : gv.thermal, previewFlow ? (int)FLOW_VIVID : gv.perfCap) : FlowCaps();
     fx.cosmetics = progressCosmetics((uint32_t)prefs.garage, (uint32_t)prefs.garageSeen, (uint32_t)prefs.flowCosOff);
     fx.accent = t.accent; fx.accent2 = t.accent2; fx.track = t.track; fx.night = t.night; fx.light = 0xFFFFFFFF;
+    fx.style = style;                    // v2.10: Signatur des sichtbaren Designs
     fx.begin(nowU);
     bool canFresh = cd.g2show(nowE);
     standOk = stand.update(canFresh, canFresh ? cd.speed : -1.f, nowE);
     if (mode != fxMode) {
         if (fxMode != -1) fx.pageChanged(mode, mode == HOME);
+        else if (mode == HOME && (animate || previewFlow == 3)) fx.intro();   // v2.10: Startsequenz beim Erscheinen
         fxMode = mode;
         if (mode == GARAGE) {
             // Praesentation neuer Freischaltungen genau beim Oeffnen der Garage, danach als gesehen vermerkt
@@ -884,9 +886,10 @@ void Painter::progressStep() {
 
 bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) {
     if (!fx.caps.any() && previewFlow == 0) { fx.live(-1, NAN, 0, maxTq, false); return false; }
-    fx.live(u, flowAccel().value(nowE), tqVis, maxTq, loadOk);
-    if (previewFlow) fx.preview(u, previewFlow == 1 ? 1.9f : -2.2f, previewFlow == 1 ? 160.f : -140.f, b);
+    fx.live(u, previewFlow == 3 ? previewAccel : flowAccel().value(nowE), tqVis, maxTq, loadOk);
+    if (previewFlow == 1 || previewFlow == 2) fx.preview(u, previewFlow == 1 ? 1.9f : -2.2f, previewFlow == 1 ? 160.f : -140.f, b);
     bool a = fx.drawBand(c, r);
+    fx.drawTip(c, r);                    // v2.10: Signaturmarke an der Bandspitze
     a |= fx.drawSweep(c, r);
     a |= fx.drawImpulse(c, 640, 497, 70);
     a |= fx.drawLoad(c, b);

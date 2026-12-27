@@ -1,0 +1,306 @@
+// JNI-Bruecke fuer local.k706.guard.Native. Jeder Einstieg laeuft in einem Absturzbereich (crash.h), damit ein
+// nativer Fehler beim naechsten Start genau diesen Bereich auf den Java-Rueckfall schaltet.
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <csignal>
+#include <string>
+#include <vector>
+#include "car.h"
+#include "crash.h"
+#include "fft.h"
+#include "k706.h"
+#include "limit.h"
+#include "live.h"
+#include "renderer.h"
+#include "torque.h"
+
+using namespace k706;
+
+static JavaVM* g_vm = nullptr;
+static jclass g_cls = nullptr;
+static jmethodID g_onCommand = nullptr;
+
+#define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_local_k706_guard_Native_##name
+
+static std::string str(JNIEnv* e, jstring s) {
+    if (!s) return "";
+    const char* c = e->GetStringUTFChars(s, nullptr);
+    std::string r = c ? c : "";
+    if (c) e->ReleaseStringUTFChars(s, c);
+    return r;
+}
+
+static std::vector<std::string> strs(JNIEnv* e, jobjectArray a) {
+    std::vector<std::string> r;
+    if (!a) return r;
+    jsize n = e->GetArrayLength(a);
+    for (jsize i = 0; i < n; i++) {
+        jstring s = (jstring)e->GetObjectArrayElement(a, i);
+        r.push_back(str(e, s));
+        if (s) e->DeleteLocalRef(s);
+    }
+    return r;
+}
+
+/** Modifiziertes UTF-8 (JNI) ist fuer BMP-Zeichen ohne U+0000 identisch mit UTF-8; Ersatzpaare sind selten (Emoji in App-Namen). */
+static jstring jstr(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str()); }
+
+jint JNI_OnLoad(JavaVM* vm, void*) {
+    g_vm = vm;
+    JNIEnv* e = nullptr;
+    if (vm->GetEnv((void**)&e, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    jclass c = e->FindClass("local/k706/guard/Native");
+    if (!c) return JNI_ERR;
+    g_cls = (jclass)e->NewGlobalRef(c);
+    g_onCommand = e->GetStaticMethodID(c, "onCommand", "(IILjava/lang/String;)V");
+    return JNI_VERSION_1_6;
+}
+
+static JNIEnv* renderEnv() {
+    static thread_local JNIEnv* env = nullptr;
+    if (!env && g_vm) {
+        JavaVMAttachArgs a{JNI_VERSION_1_6, const_cast<char*>("k706-render"), nullptr};
+#if defined(__ANDROID__)
+        if (g_vm->AttachCurrentThread(&env, &a) != JNI_OK) env = nullptr;
+#else
+        if (g_vm->AttachCurrentThread((void**)&env, &a) != JNI_OK) env = nullptr;   // Host-JVM (Tests)
+#endif
+    }
+    return env;
+}
+
+// ------------------------------------------------------------------ Start
+FN(jboolean, nInit)(JNIEnv* e, jclass, jstring marker, jstring fontDir, jboolean render) {
+    std::string m = str(e, marker);
+    if (!m.empty()) crashInstall(m.c_str());
+    if (render) {
+        Renderer& r = Renderer::get();
+        r.onThreadStart = [] { renderEnv(); };
+        r.sink = [](int cmd, int arg, const std::string& s) {
+            JNIEnv* env = renderEnv();
+            if (!env || !g_cls || !g_onCommand) return;
+            jstring js = jstr(env, s);
+            DomainScope java(DOM_NONE);          // Java-Code ist kein nativer Absturz (VM-eigene Signale durchlassen)
+            env->CallStaticVoidMethod(g_cls, g_onCommand, (jint)cmd, (jint)arg, js);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(js);
+        };
+        r.start(str(e, fontDir));
+    }
+    return JNI_TRUE;
+}
+
+FN(void, crashTest)(JNIEnv*, jclass, jint domain) {
+    DomainScope ds(domain);
+    KLOGW("Absturztest Bereich %d", domain);
+    raise(SIGSEGV);
+}
+
+// ------------------------------------------------------------------ Fahrzeugdaten
+static const int UI_EV = EV_MCU | EV_G1 | EV_G2 | EV_G3 | EV_DOORS;
+
+FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
+    DomainScope ds(DOM_DATA);
+    if (!b) return 0;
+    jsize n = e->GetArrayLength(b);
+    if (n <= 0 || n > 4096) return 0;
+    uint8_t buf[4096];
+    e->GetByteArrayRegion(b, 0, n, (jbyte*)buf);
+    int ev = car().onMcu(buf, n, elapsed());
+    if (ev & UI_EV) Renderer::get().dataChanged();
+    return ev;
+}
+
+FN(void, onGps)(JNIEnv*, jclass, jlong fixT, jfloat kmh, jfloat acc, jfloat bearing, jfloat bearingAcc, jfloat latAcc, jlong latAt, jfloat speedAcc) {
+    DomainScope ds(DOM_DATA);
+    car().onGps(fixT, kmh, acc, bearing, bearingAcc, latAcc, latAt, elapsed());
+    limitWarn().onGps(fixT, kmh, acc, speedAcc);
+    Renderer::get().dataChanged();
+}
+
+/** Spiegel fuer die Java-Huelle (Http, Diagnose, GuardService, EngineSound lesen weiter Car.*). */
+FN(void, carState)(JNIEnv* e, jclass, jfloatArray fa, jlongArray la, jintArray ia, jbyteArray ver) {
+    DomainScope ds(DOM_DATA);
+    CarData d = car().snapshot();
+    jfloat f[8] = {d.speed, d.rpm, d.volt, d.outTemp, d.fuel, d.steerDeg, d.speed16, d.mcuVolt};
+    jlong l[13] = {d.odo, d.lastCan, d.lastGroup1, d.lastGroup2, d.lastGroup3, d.lastDoors, d.canFrames, d.lastSpeed16, d.lastSteer,
+                   d.lastMcuVolt, d.lastMcu, d.glitchRejected, d.fastResp};
+    jint i[15] = {d.doors, d.belt, d.washer, d.handbrake, d.oilWarn, d.battWarn, d.body1Extra, d.swcKey, d.session,
+                  d.mcuHandbrake, d.mcuReverse, d.mcuLight, d.mcuAcc, d.acSeen, d.radarSeen};
+    if (fa && e->GetArrayLength(fa) >= 8) e->SetFloatArrayRegion(fa, 0, 8, f);
+    if (la && e->GetArrayLength(la) >= 13) e->SetLongArrayRegion(la, 0, 13, l);
+    if (ia && e->GetArrayLength(ia) >= 15) e->SetIntArrayRegion(ia, 0, 15, i);
+    if (ver && e->GetArrayLength(ver) >= 48) e->SetByteArrayRegion(ver, 0, 48, (const jbyte*)d.canVersion);
+}
+
+// ------------------------------------------------------------------ Tempowarnung
+FN(jint, limitSelect)(JNIEnv* e, jclass, jlong now, jlongArray la, jfloatArray fa) {
+    DomainScope ds(DOM_DATA);
+    LimitWarnC::Sel s = limitWarn().select(now);
+    jlong l[4] = {s.at, s.ttl, s.distT0, s.distValid ? 1 : 0};
+    jfloat f[2] = {s.v, s.distV0};
+    e->SetLongArrayRegion(la, 0, 4, l);
+    e->SetFloatArrayRegion(fa, 0, 2, f);
+    return s.src;
+}
+
+FN(void, limitEvaluate)(JNIEnv* e, jclass, jlong now, jint src, jfloat v, jlong at, jlong ttl, jint limit, jint sign, jboolean usable,
+                        jboolean held, jboolean zone, jlong generation, jlong usableUntil, jstring why, jint session) {
+    DomainScope ds(DOM_DATA);
+    LimitWarnC::Sel s{}; s.src = src; s.v = v; s.at = at; s.ttl = ttl;
+    LimitSnap sn; sn.limit = limit; sn.sign = sign; sn.usable = usable; sn.held = held; sn.zone = zone; sn.generation = generation;
+    sn.usableUntil = usableUntil; sn.why = str(e, why);
+    limitWarn().evaluate(now, s, sn, session);
+    Renderer::get().dataChanged();
+}
+
+/** i = {speed, limit, excess, warning, sign, held, zone, source}, l = {until}; Rueckgabe: Begruendung. */
+FN(jstring, limitState)(JNIEnv* e, jclass, jlong now, jintArray ia, jlongArray la) {
+    DomainScope ds(DOM_DATA);
+    LimitState s = limitWarn().current(now);
+    jint i[8] = {s.frame.speed, s.frame.limit, s.frame.excess, s.frame.warning, s.sign, s.signHeld, s.zone, s.source};
+    jlong l[1] = {s.until};
+    e->SetIntArrayRegion(ia, 0, 8, i);
+    e->SetLongArrayRegion(la, 0, 1, l);
+    return jstr(e, s.why);
+}
+
+FN(jstring, limitDescribe)(JNIEnv* e, jclass, jlong now) { DomainScope ds(DOM_DATA); return jstr(e, limitWarn().describe(now)); }
+
+// ------------------------------------------------------------------ Drehmoment
+FN(void, torqueParams)(JNIEnv* e, jclass, jfloatArray fa) {
+    if (!fa || e->GetArrayLength(fa) < 11) return;
+    float f[11]; e->GetFloatArrayRegion(fa, 0, 11, f);
+    TorqueParams p;
+    p.mass = f[0]; p.load = f[1]; p.cw = f[2]; p.area = f[3]; p.crr = f[4]; p.rdyn = f[5]; p.eta = f[6]; p.jEng = f[7]; p.jWheels = f[8];
+    p.dragBase = f[9]; p.dragPerRpm = f[10];
+    torque().setParams(p);
+}
+
+FN(void, torqueGps)(JNIEnv*, jclass, jlong t, jdouble alt, jfloat vAcc) { DomainScope ds(DOM_DATA); torque().onGps(t, alt, vAcc); }
+
+/** f = {nm, kw, sigmaNm, accel, grade, rho, ratio, massNow}, l = {at, braking, gradeFromGps}; Rueckgabe: why. */
+FN(jstring, torqueOut)(JNIEnv* e, jclass, jfloatArray fa, jlongArray la) {
+    DomainScope ds(DOM_DATA);
+    TorqueOut o = torque().out();
+    jfloat f[8] = {o.nm, o.kw, o.sigmaNm, o.accel, o.grade, o.rho, o.ratio, o.massNow};
+    jlong l[3] = {o.at, o.braking, o.gradeFromGps};
+    e->SetFloatArrayRegion(fa, 0, 8, f);
+    e->SetLongArrayRegion(la, 0, 3, l);
+    return jstr(e, o.why);
+}
+
+// ------------------------------------------------------------------ FFT (Motorgeraeusch)
+FN(jint, fftPeak)(JNIEnv* e, jclass, jshortArray buf, jint rate, jfloatArray out) {
+    DomainScope ds(DOM_FFT);
+    static FftC* f = nullptr;
+    static std::vector<float> p;
+    static std::vector<int16_t> x;
+    jsize n = e->GetArrayLength(buf);
+    if (n < 64 || (n & (n - 1))) return -1;
+    if (!f || f->n != n) { delete f; f = new FftC(n); p.assign(n / 2, 0); x.assign(n, 0); }
+    e->GetShortArrayRegion(buf, 0, n, (jshort*)x.data());
+    int64_t t0 = nanoTime();
+    f->power(x.data(), p.data());
+    PeakResult r = analyzePeak(p.data(), n, rate);
+    jfloat o[2] = {r.prominenceDb, (nanoTime() - t0) / 1000.f};
+    e->SetFloatArrayRegion(out, 0, 2, o);
+    return r.bin;
+}
+
+// ------------------------------------------------------------------ Renderer
+FN(void, setSurface)(JNIEnv* e, jclass, jobject surface) {
+    ANativeWindow* w = surface ? ANativeWindow_fromSurface(e, surface) : nullptr;
+    Renderer::get().setWindow(w);
+}
+
+FN(void, setVisible)(JNIEnv*, jclass, jboolean v) { Renderer::get().setVisible(v); }
+FN(void, touch)(JNIEnv*, jclass, jint a, jfloat x, jfloat y) { Renderer::get().touch(a, x, y); }
+
+FN(void, setPrefs)(JNIEnv* e, jclass, jstring spec) {
+    std::string s = str(e, spec);
+    Renderer::get().post([s](Painter& p) { p.prefs = Prefs(); /* vollstaendiger Satz */ p.edit2(s); });
+}
+
+FN(void, setStatus)(JNIEnv*, jclass, jboolean sysNight, jboolean wifi, jboolean vpn, jboolean paused, jint sysTop) {
+    Renderer::get().post([=](Painter& p) {
+        bool redraw = p.host.sysNight != (bool)sysNight || p.host.wifi != (bool)wifi || p.host.vpn != (bool)vpn || p.host.paused != (bool)paused || p.host.sysTop != sysTop;
+        p.host.sysNight = sysNight; p.host.wifi = wifi; p.host.vpn = vpn; p.host.paused = paused; p.host.sysTop = sysTop;
+        (void)redraw;
+    });
+}
+
+FN(void, setVersion)(JNIEnv* e, jclass, jstring v) { std::string s = str(e, v); Renderer::get().post([s](Painter& p) { p.host.version = s; }); }
+
+FN(void, setToast)(JNIEnv* e, jclass, jstring text, jlong start) {
+    std::string s = str(e, text);
+    Renderer::get().post([s, start](Painter& p) { p.host.toastText = s; p.host.toastStart = start; });
+}
+
+FN(void, setTargets)(JNIEnv* e, jclass, jobjectArray pkgs, jobjectArray labels) {
+    auto a = strs(e, pkgs), b = strs(e, labels);
+    Renderer::get().post([a, b](Painter& p) {
+        for (int i = 0; i < 3; i++) { p.host.target[i] = i < (int)a.size() ? a[i] : ""; p.host.targetLabel[i] = i < (int)b.size() ? b[i] : ""; }
+    });
+}
+
+/** kind 0 = Diagnosezeilen, 1 = Einstellungen {Drehmoment, Modell, Stand}. */
+FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
+    auto l = strs(e, lines);
+    Renderer::get().post([kind, l](Painter& p) {
+        if (kind == 0) p.host.diag = l;
+        else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : ""; }
+    }, kind == 0 ? Renderer::get().mode() == Painter::DIAG : Renderer::get().mode() == Painter::SETTINGS);
+}
+
+/** Icons: je App size*size ARGB in icons (hat[i] = false -> kein Icon). */
+FN(void, setApps)(JNIEnv* e, jclass, jobjectArray labels, jobjectArray keys, jobjectArray pkgs, jintArray icons, jbooleanArray has, jint size) {
+    auto L = strs(e, labels), K = strs(e, keys), P = strs(e, pkgs);
+    auto list = std::make_shared<std::vector<AppEntry>>();
+    jsize n = (jsize)std::min(L.size(), std::min(K.size(), P.size()));
+    std::vector<jboolean> h(n, JNI_FALSE);
+    if (has && e->GetArrayLength(has) >= n) e->GetBooleanArrayRegion(has, 0, n, h.data());
+    jsize total = icons ? e->GetArrayLength(icons) : 0;
+    for (jsize i = 0; i < n; i++) {
+        AppEntry a; a.label = L[i]; a.key = K[i]; a.pkg = P[i];
+        if (h[i] && size > 0 && (jsize)((i + 1) * size * size) <= total) {
+            a.iconW = a.iconH = size;
+            a.iconArgb = std::make_shared<std::vector<uint32_t>>((size_t)size * size);
+            e->GetIntArrayRegion(icons, i * size * size, size * size, (jint*)a.iconArgb->data());
+        }
+        list->push_back(std::move(a));
+    }
+    Renderer::get().post([list](Painter& p) { p.host.apps = list; p.host.appsGen++; });
+}
+
+FN(void, setFont)(JNIEnv* e, jclass, jint id, jbyteArray data) {
+    if (!data) return;
+    jsize n = e->GetArrayLength(data);
+    auto v = std::make_shared<std::vector<uint8_t>>((size_t)n);
+    e->GetByteArrayRegion(data, 0, n, (jbyte*)v->data());
+    Renderer::get().post([id, v](Painter& p) { p.fonts().setEmbedded(id, std::move(*v)); });
+}
+
+FN(jboolean, back)(JNIEnv*, jclass) { return Renderer::get().back(); }
+FN(void, goHome)(JNIEnv*, jclass) { Renderer::get().goHome(); }
+FN(jint, mode)(JNIEnv*, jclass) { return Renderer::get().mode(); }
+FN(void, openPage)(JNIEnv*, jclass, jint mode, jint slot) {
+    Renderer::get().post([mode, slot](Painter& p) { p.mode = mode; p.page = 0; if (mode == Painter::PICK) p.pickSlot = slot; });
+}
+
+FN(jbyteArray, offscreen)(JNIEnv* e, jclass, jint w, jint h, jint theme, jint mode, jint limit) {
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return nullptr;
+    std::vector<uint8_t> px = Renderer::get().offscreen(w, h, theme, mode, limit, 5000);
+    if (px.empty()) return nullptr;
+    jbyteArray a = e->NewByteArray((jsize)px.size());
+    if (a) e->SetByteArrayRegion(a, 0, (jsize)px.size(), (const jbyte*)px.data());
+    return a;
+}
+
+/** out = {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}; Rueckgabe: GL-Name. */
+FN(jstring, frameStats)(JNIEnv* e, jclass, jfloatArray out) {
+    FrameStats s = Renderer::get().stats();
+    jfloat o[12] = {s.workP50, s.workP95, s.workP99, s.workMax, s.gapP50, s.gapP95, s.missedPct, s.fps, (float)s.frames, (float)s.missed, (float)s.timed, (float)s.msaa};
+    if (out && e->GetArrayLength(out) >= 12) e->SetFloatArrayRegion(out, 0, 12, o);
+    return jstr(e, s.gl);
+}

@@ -15,11 +15,12 @@ import android.view.WindowManager;
  * v2.5: echtes immersives Vollbild – Statusleiste und Navigationsleiste werden bei jedem Fokus-,
  * Sichtbarkeits- und Wake-Wechsel erneut ausgeblendet. Bleibt die QF-Systemleiste dauerhaft stehen,
  * unterdrueckt DashView die eigene Kopfzeile und passt den Rest darunter ein (keine doppelte Leiste).
+ * v2.6: Renderer ueber DashSurface – GlDashView (nativ, Standard) oder DashView (Canvas-Rueckfall).
  * Absturzschutz: >= 3 UI-Abstuerze in 10 min -> Waechter stellt Lawnchair als Startbildschirm her.
  */
 public class DashActivity extends Activity {
     static volatile boolean visible;
-    private DashView v;
+    private DashSurface v;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int reHide;
     private final Runnable hide = this::immersive;
@@ -37,12 +38,14 @@ public class DashActivity extends Activity {
         WindowManager.LayoutParams lp = w.getAttributes();
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         w.setAttributes(lp);
-        v = new DashView(this);
+        // v2.6: nativer OpenGL-ES-Renderer (libk706) oder Canvas-Rueckfall – je Prozessstart entschieden (NativeGate)
+        Native.init(this);
+        v = Native.active ? new GlDashView(this) : new DashView(this);
         int bg = DashView.Painter.palette(this).bg;
         w.setStatusBarColor(bg);
         w.setNavigationBarColor(bg);
         w.getDecorView().setBackgroundColor(bg);
-        setContentView(v);
+        setContentView(v.view());
         w.getDecorView().setOnSystemUiVisibilityChangeListener(vis -> {
             boolean barShown = (vis & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0;
             if (barShown && visible) {
@@ -87,7 +90,7 @@ public class DashActivity extends Activity {
         getWindow().setNavigationBarColor(bg);
         getWindow().getDecorView().setBackgroundColor(bg);
         immersive();
-        v.invalidate();
+        v.view().invalidate();
     }
 
     /**

@@ -69,6 +69,7 @@ final class EngineSound {
         Fft f = new Fft(N);
         short[] buf = new short[N];
         float[] p = new float[N / 2], tmp = new float[101];
+        float[] nOut = new float[2];
         float[] hOrder = new float[16], hRpm = new float[16];
         int hn = 0;
         rec.startRecording();
@@ -86,14 +87,21 @@ final class EngineSound {
                 filled += r;
                 if (filled < N) continue;
                 long a = System.nanoTime();
-                f.power(buf, 0, p);
-                // staerkster tonaler Peak 500 Hz..12 kHz, Prominenz gegen lokalen Median (+-50 Bins)
-                int lo = 500 * N / RATE, hi = 12000 * N / RATE, best = -1;
+                int best = -1;
                 float bestProm = 0;
-                for (int i = lo; i < hi; i++) {
-                    if (p[i] < p[i - 1] || p[i] < p[i + 1]) continue;
-                    float prom = (float) (10 * Math.log10((p[i] + 1e-9f) / (median(p, i, tmp) + 1e-9f)));
-                    if (prom > bestProm) { bestProm = prom; best = i; }
+                if (Native.fft) {
+                    // v2.6: FFT + Peaksuche in libk706 (gleiche Fensterung/Prominenz wie unten)
+                    best = Native.fftPeak(buf, RATE, nOut);
+                    bestProm = nOut[0];
+                } else {
+                    f.power(buf, 0, p);
+                    // staerkster tonaler Peak 500 Hz..12 kHz, Prominenz gegen lokalen Median (+-50 Bins)
+                    int lo = 500 * N / RATE, hi = 12000 * N / RATE;
+                    for (int i = lo; i < hi; i++) {
+                        if (p[i] < p[i - 1] || p[i] < p[i + 1]) continue;
+                        float prom = (float) (10 * Math.log10((p[i] + 1e-9f) / (median(p, i, tmp) + 1e-9f)));
+                        if (prom > bestProm) { bestProm = prom; best = i; }
+                    }
                 }
                 lastFftUs = (System.nanoTime() - a) / 1000f;
                 float rpm = Car.g2() ? Car.rpm : -1;

@@ -1,0 +1,69 @@
+// Eingaben der Java-Huelle an den nativen Renderer (Einstellungen, Status, Texte, Apps) und Befehle zurueck.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "font.h"
+#include "gfx.h"
+
+namespace k706 {
+
+/** Persistente Einstellungen (SharedPreferences "k706"), von Java gespiegelt; Aenderungen gehen als Befehl zurueck. */
+struct Prefs {
+    int theme = 0, accent = 0, surface = 0, overColor = 0, limitSign = 0, overStyle = 0, cockpitDay = 0, cockpitNight = 0;
+    uint32_t accentCustom = 0xFF4FC3F7;
+    bool oemLogo = true;
+    float tankCap = 55.f;
+};
+
+struct AppEntry {
+    std::string label, key, pkg;
+    int iconW = 0, iconH = 0;
+    std::shared_ptr<std::vector<uint32_t>> iconArgb;   // ARGB (nicht vormultipliziert), wird beim Zeichnen zur Textur
+};
+
+/** Von Java geschobene Werte (Mutex; der Renderer kopiert einmal je Bild). */
+struct HostInfo {
+    bool sysNight = true, wifi = false, vpn = false, paused = false;
+    std::string version = "v?";
+    std::string toastText; int64_t toastStart = 0;     // uptime ms, 0 = nichts
+    bool toastAllowed = true;
+    std::string target[3]; std::string targetLabel[3];
+    std::vector<std::string> diag;                      // Diagnosezeilen (Java baut sie aus Waechter-/Kartenstatus)
+    std::string setTorque, setModel, setStand;          // Einstellungsseite
+    std::shared_ptr<std::vector<AppEntry>> apps;        // nullptr = laedt
+    uint64_t appsGen = 0;
+    int sysTop = 0;
+};
+
+enum Cmd {
+    CMD_PREFS = 1,        // s = "i:key=1;b:key=0;s:key=x;-key"
+    CMD_TILE = 2,         // arg = Kachel 0..2 (Java prueft Ziel; fehlt es: setMode(PICK))
+    CMD_LAUNCH = 3,       // s = "pkg/act" oder "pkg"
+    CMD_LOAD_APPS = 4,
+    CMD_PICK_SET = 5,     // arg = Slot, s = Paket
+    CMD_ANDROID_SETTINGS = 6,
+    CMD_PAGE = 7,         // arg = Seite (Java liefert Diagnose-/Einstellungstexte nur bei Bedarf)
+};
+
+using CommandSink = std::function<void(int, int, const std::string&)>;
+
+enum { F_INTER = 0, F_INTER_B, F_BARLOW_B, F_BARLOW_BI, F_DM, F_DM_B, F_MANROPE, F_MANROPE_B, F_JOST, F_ROBOTO, F_ROBOTO_B, F_COUNT };
+
+/** Schriften: eingebettete OFL-Teilmengen (von Java entpackt) + Systemschriften, mit Ausweichketten. */
+struct Fonts {
+    FontRef emb[F_COUNT];
+    FontRef sysReg, sysBold, sysMed, condB, condBI;
+    std::vector<FontRef> extra;    // Symbole/CJK
+    Face face[F_COUNT];
+    Face regular, bold, medium;
+    int gen = 0;
+    void loadSystem(const char* dir);
+    void setEmbedded(int id, std::vector<uint8_t> bytes);
+    void rebuild();
+};
+
+}  // namespace k706

@@ -49,13 +49,43 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Android SDK (platform 29 = Android 10, build-tools 34)
+      - name: Android SDK (platform 29 = Android 10, build-tools 34, NDK r27c)
         run: |
           SDK=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-29" "build-tools;34.0.0" >/dev/null
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-29" "build-tools;34.0.0" "ndk;27.2.12479018" >/dev/null
           echo "ANDROID_JAR=$SDK/platforms/android-29/android.jar" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$SDK/build-tools/34.0.0" >> "$GITHUB_ENV"
-      - name: Build core (local.k706.guard, throwaway key)
-        run: bash ops/ci-build.sh core local.k706.guard
+          echo "ANDROID_NDK=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Native core libk706.so (arm64-v8a + armeabi-v7a)
+        run: |
+          bash ops/build-native.sh "$ANDROID_NDK" "$RUNNER_TEMP/native"
+          for abi in arm64-v8a armeabi-v7a; do
+            so="$RUNNER_TEMP/native/lib/$abi/libk706.so"
+            exp=$("$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | grep -vE '^(JNI_OnLoad|Java_local_k706_guard_Native_[A-Za-z]+)$' || true)
+            [ -z "$exp" ] || { echo "::error::$abi exportiert fremde Symbole: $exp"; exit 1; }
+          done
+      - name: Build core (local.k706.guard, throwaway key, with native libs)
+        run: bash ops/ci-build.sh core local.k706.guard "$RUNNER_TEMP/native"
       - name: Build rollback guard (schritt1)
         run: bash ops/ci-build.sh rollback/schritt1-guard local.k706.guard
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Mesa (EGL/GLES 3 ohne Bildschirm) und NDK-Header
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri >/dev/null
+          SDK=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" >/dev/null
+          echo "ANDROID_NDK=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Java-Tests (LimitGate, SpeedLimit, FramePacer, Cockpit-Designs) + native Tests (Paritaet, JNI, Absturz-Rueckfall, Offscreen-GL)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: bash core/test/run.sh

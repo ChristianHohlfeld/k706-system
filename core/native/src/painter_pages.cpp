@@ -1,0 +1,444 @@
+// Unterseiten des Painters (Apps/Ziel waehlen, Einstellungen, Theme-Editor, Cockpit-Designs, Diagnose) und Eigen-Symbole.
+#include <cstdio>
+#include "emblem.h"
+#include "k706.h"
+#include "painter.h"
+#include "torque.h"
+
+namespace k706 {
+
+static const char* const TILE_LABEL[4] = {"Browser", "Grokbot", "YouTube", "Apps"};
+static const char* const THEME_NAMES[3] = {"Auto", "Hell", "Dunkel"};
+static const float SL_X0 = 800, SL_X1 = 1212, SL_Y0 = 428, SL_DY = 62;
+static int clampI(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static size_t u8len(const char* s) { size_t n = 0; for (; *s; s++) if ((*s & 0xC0) != 0x80) n++; return n; }
+
+// ------------------------------------------------------------------ App-Raster (5 x 3)
+void Painter::appGrid(Canvas& c) {
+    subHeader(c, mode == PICK ? std::string("Ziel für ") + TILE_LABEL[clampI(pickSlot, 0, 3)] : "Apps", [this] { mode = mode == PICK ? SETTINGS : HOME; });
+    auto l = host.apps;
+    if (!l) { text(c, "Apps werden geladen …", 640, 360, F.regular, 24, t.text2, AL_CENTER); return; }
+    if (host.appsGen != appIconsGen) { appIcons.assign(l->size(), nullptr); appIconsGen = host.appsGen; }
+    int per = 15, pages = std::max(1, ((int)l->size() + per - 1) / per);
+    page = std::min(page, pages - 1);
+    for (int i = 0; i < per; i++) {
+        int idx = page * per + i;
+        if (idx >= (int)l->size()) break;
+        const AppEntry& ri = (*l)[idx];
+        float x = 40 + (i % 5) * 244.f, y = 108 + (i / 5) * 176.f;
+        bool pr = pressed == (int)hits.size();
+        rrect(c, x, y, x + 224, y + 160, 21, pr ? t.pressed : t.tile);
+        if (ri.iconArgb && ri.iconW > 0 && ri.iconH > 0) {
+            if (!appIcons[idx]) appIcons[idx] = g.makeTexture(ri.iconW, ri.iconH, ri.iconArgb->data(), false, true);
+            c.drawTexture(appIcons[idx].get(), x + 84, y + 30, x + 140, y + 86, 1, true);
+        } else if (ri.pkg == "k706.mag") {
+            rrect(c, x + 84, y + 30, x + 140, y + 86, 14, 0xFF121212);
+            text(c, "M", x + 112, y + 69, F.bold, 30, t.accent, AL_CENTER);
+        }
+        text(c, cut(c, ri.label.empty() ? ri.pkg : ri.label, 200, F.regular, 22), x + 112, y + 128, F.regular, 22, t.text, AL_CENTER);
+        std::string pkg = ri.pkg, key = ri.key;
+        hit(x, y, x + 224, y + 160, [this, pkg, key] {
+            if (mode == PICK) {
+                if (sink) sink(CMD_PICK_SET, pickSlot, pkg);
+                host.target[clampI(pickSlot, 0, 2)] = pkg;
+                mode = SETTINGS;
+            } else {
+                mode = HOME;
+                if (sink) sink(CMD_LAUNCH, 0, key);
+            }
+        });
+    }
+    if (pages > 1) {
+        navBtn(c, 520, true, page > 0, [this] { page = std::max(0, page - 1); });
+        text(c, std::to_string(page + 1) + " / " + std::to_string(pages), 640, 681, F.regular, 24, t.text2, AL_CENTER);
+        int last = pages - 1;
+        navBtn(c, 680, false, page < last, [this, last] { page = std::min(last, page + 1); });
+    }
+}
+
+void Painter::navBtn(Canvas& c, float x, bool left, bool on, std::function<void()> a) {
+    rrect(c, x, 636, x + 80, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    float cx = x + 40, d = left ? 1.f : -1.f;
+    uint32_t col = on ? t.text : t.track;
+    ln(c, cx + 6 * d, 662, cx - 6 * d, 674, col, 3.5f);
+    ln(c, cx - 6 * d, 674, cx + 6 * d, 686, col, 3.5f);
+    hit(x, 636, x + 80, 712, on ? a : [] {});
+}
+
+void Painter::subHeader(Canvas& c, const std::string& title, std::function<void()> back) {
+    c.drawRect(24, 0, 860, 80, Paint(t.bg));
+    if (pressed == (int)hits.size()) rrect(c, 24, 8, 96, 80, 21, t.pressed);
+    ln(c, 66, 30, 54, 44, t.text, 3.5f); ln(c, 54, 44, 66, 58, t.text, 3.5f);
+    hit(24, 8, 96, 80, back);
+    text(c, title, 112, 54, F.bold, 28, t.text, AL_LEFT);
+}
+
+// ------------------------------------------------------------------ Einstellungen
+void Painter::settings(Canvas& c) {
+    subHeader(c, "Einstellungen", [this] { mode = HOME; });
+    int acc = clampI(prefs.accent, 0, NACCENTS - 1), surf = clampI(prefs.surface, 0, NSURF - 1);
+    group(c, 40, 108, 632, 356, "Anzeige");
+    static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
+    for (int i = 0; i < 3; i++) {
+        float x = 64 + i * 184.f; int v = val[i]; bool on = prefs.theme == v;
+        rrect(c, x, 160, x + 168, 224, 18, on ? t.accent : t.bg);
+        text(c, opts[i], x + 84, 202, F.regular, 28, on ? t.bg : t.text, AL_CENTER);
+        hit(x, 160, x + 168, 224, [this, v] { edit("i:theme=" + std::to_string(v)); });
+    }
+    rrect(c, 64, 248, 608, 328, 18, t.bg);
+    rrect(c, 84, 266, 128, 310, 12, t.accent);
+    rrect(c, 140, 266, 184, 310, 12, t.tile);
+    text(c, "Theme-Editor", 204, 284, F.regular, 26, t.text, AL_LEFT);
+    std::string sub = style != ST_CUSTOM ? std::string(STYLE_NAMES[style]) + " · " + (t.night ? "Nacht" : "Tag")
+                                         : std::string(ACCENT_NAMES[acc]) + " · " + SURFACE_NAMES[t.night ? 0 : 1][surf];
+    text(c, sub, 204, 312, F.regular, 20, t.text2, AL_LEFT);
+    text(c, "›", 584, 302, F.regular, 36, t.accent, AL_RIGHT);
+    hit(64, 248, 608, 328, [this] { mode = THEME; });
+    group(c, 40, 372, 632, 620, "Startziele");
+    for (int i = 0; i < 3; i++) {
+        float y = 422 + i * 66.f;
+        rrect(c, 64, y, 608, y + 60, 16, t.bg);
+        text(c, TILE_LABEL[i], 88, y + 39, F.regular, 24, t.text2, AL_LEFT);
+        const std::string& p = host.target[i];
+        std::string lab = p.empty() ? "nicht zugeordnet" : host.targetLabel[i].empty() ? p : host.targetLabel[i];
+        text(c, cut(c, lab, 300, F.regular, 26), 584, y + 40, F.regular, 26, p.empty() ? t.hint : t.text, AL_RIGHT);
+        hit(64, y, 608, y + 60, [this, i] { pickSlot = i; mode = PICK; page = 0; loadApps(); });
+    }
+    group(c, 648, 108, 1240, 360, "Fahrzeugdaten");
+    float y = 196;
+    char tank[48]; snprintf(tank, sizeof tank, "Kapazität %.0f L", (double)prefs.tankCap);
+    line(c, 672, y, "Drehmoment", host.setTorque);
+    line(c, 672, y + 48, "Modell", host.setModel);
+    line(c, 672, y + 96, "Tank", tank);
+    line(c, 672, y + 144, "Quelle", "CAN 41/02 · GPS · MCU 0x29");
+    group(c, 648, 376, 1240, 620, "Datenquellen");
+    line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
+    line(c, 672, 512, "Stand", host.setStand);
+    text(c, "openstreetmap.org/copyright · Lizenz ODbL 1.0", 672, 560, F.regular, 20, t.text2, AL_LEFT);
+    text(c, "Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 594, F.regular, 20, t.text2, AL_LEFT);
+    button(c, 648, 636, 1236, 712, "Diagnose", 26, [this] { mode = DIAG; });
+    button(c, 40, 636, 632, 712, "Android-Einstellungen", 26, [this] { mode = HOME; if (sink) sink(CMD_ANDROID_SETTINGS, 0, ""); });
+}
+
+// ------------------------------------------------------------------ Farbwaehler
+int Painter::sliderAt(float x, float y) const {
+    if (x < SL_X0 - 24 || x > SL_X1 + 24) return -1;
+    for (int i = 0; i < 3; i++) { float sy = SL_Y0 + i * SL_DY; if (y >= sy - 6 && y < sy + 46) return i; }
+    return -1;
+}
+
+void Painter::setSlider(int i, float x) {
+    float f = std::max(0.f, std::min(1.f, (x - SL_X0) / (SL_X1 - SL_X0)));
+    float hsv[3]; colorToHSV(prefs.accentCustom, hsv);
+    if (i == 0) hsv[0] = f * 359.9f; else hsv[i] = f;
+    int32_t col = (int32_t)hsvToColor(hsv);
+    edit("i:accent_custom=" + std::to_string(col) + ";i:accent=" + std::to_string(ACC_CUSTOM) + (dragNight ? ";i:cockpit_night=0" : ";i:cockpit_day=0"));
+}
+
+// ------------------------------------------------------------------ Theme-Editor
+void Painter::themeEditor(Canvas& c) {
+    subHeader(c, "Theme-Editor", [this] { mode = SETTINGS; });
+    int acc = clampI(prefs.accent, 0, NACCENTS - 1), surf = clampI(prefs.surface, 0, NSURF - 1);
+    int ni = t.night ? 0 : 1;
+    bool preset = style != ST_CUSTOM;
+    std::string slotKey = t.night ? "cockpit_night" : "cockpit_day";
+    group(c, 40, 108, 632, 252, "Modus");
+    text(c, STYLE_NAMES[style], 605, 148, F.medium, 21, preset ? t.accent : t.text2, AL_RIGHT);
+    static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
+    for (int i = 0; i < 3; i++) {
+        float x = 64 + i * 184.f; int v = val[i]; bool on = prefs.theme == v;
+        rrect(c, x, 164, x + 168, 228, 18, on ? t.accent : t.bg);
+        text(c, opts[i], x + 84, 206, F.regular, 28, on ? t.bg : t.text, AL_CENTER);
+        hit(x, 164, x + 168, 228, [this, v] { edit("i:theme=" + std::to_string(v)); });
+    }
+    group(c, 40, 268, 632, 620, preset ? "Fläche · Auswahl aktiviert Eigen" : std::string("Fläche (") + (t.night ? "Dunkel" : "Hell") + ")");
+    for (int i = 0; i < NSURF; i++) {
+        float y = 322 + i * 55.f;
+        const uint32_t* f = SURFACES[ni][i];
+        bool on = i == surf && !preset;
+        rrect(c, 64, y, 608, y + 48, 14, f[0]);
+        rrect(c, 80, y + 8, 220, y + 40, 9, f[1]);
+        rrect(c, 96, y + 21, 184, y + 29, 4, t.accent);
+        text(c, SURFACE_NAMES[ni][i], 248, y + 33, F.regular, 24, t.night ? 0xFFF6F8F9 : 0xFF142025, AL_LEFT);
+        if (on) {
+            srrect(c, 62, y - 2, 610, y + 50, 16, t.accent, 4);
+            text(c, "✓", 584, y + 35, F.regular, 24, t.accent, AL_RIGHT);
+        }
+        hit(64, y, 608, y + 48, [this, i, slotKey] { edit("i:surface=" + std::to_string(i) + ";i:" + slotKey + "=0"); });
+    }
+    text(c, "Über Limit", 64, 576, F.regular, 20, t.text2, AL_LEFT);
+    int oc = clampI(prefs.overColor, 0, 2);
+    for (int i = 0; i < 3; i++) {
+        float x = 176 + i * 58.f;
+        circle(c, x + 22, 570, 18, OVER_COLORS[i][t.night ? 0 : 1]);
+        if (i == oc) ring(c, x + 22, 570, 24, t.text, 3);
+        hit(x - 4, 544, x + 48, 598, [this, i] { edit("i:over_color=" + std::to_string(i)); });
+    }
+    bool onlyOver = prefs.limitSign == 1, strong = prefs.overStyle == 1;
+    rrect(c, 356, 548, 476, 594, 14, t.bg);
+    text(c, onlyOver ? "Nur drüber" : "Schild ein", 416, 578, F.regular, 20, t.text, AL_CENTER);
+    hit(356, 548, 476, 594, [this] { edit(std::string("i:limit_sign=") + (prefs.limitSign == 1 ? "0" : "1")); });
+    rrect(c, 488, 548, 608, 594, 14, t.bg);
+    text(c, strong ? "Deutlich" : "Dezent", 548, 578, F.regular, 20, t.text, AL_CENTER);
+    hit(488, 548, 608, 594, [this] { edit(std::string("i:over_style=") + (prefs.overStyle == 1 ? "0" : "1")); });
+    uint32_t custom = prefs.accentCustom;
+    group(c, 648, 108, 1240, 620, preset ? "Akzentfarbe · Auswahl aktiviert Eigen" : "Akzentfarbe · Band, Kurve, Tank, Regler");
+    for (int i = 0; i < NACCENTS; i++) {
+        int col = i % 4, row = i / 4;
+        float x = 672 + col * 140.f, y = 164 + row * 108.f;
+        bool on = i == acc && !preset;
+        rrect(c, x, y, x + 128, y + 98, 16, t.bg);
+        rrect(c, x + 14, y + 14, x + 114, y + 52, 12, accentColor(i, t.night, custom));
+        float sz = u8len(ACCENT_NAMES[i]) > 10 ? 16.f : 18.f;
+        text(c, cut(c, ACCENT_NAMES[i], 122, F.regular, sz), x + 64, y + 82, F.regular, sz, on ? t.text : t.text2, AL_CENTER);
+        if (on) srrect(c, x - 2, y - 2, x + 130, y + 100, 18, t.text, 4);
+        hit(x, y, x + 128, y + 98, [this, i, slotKey] { edit("i:accent=" + std::to_string(i) + ";i:" + slotKey + "=0"); });
+    }
+    float hsv[3]; colorToHSV(custom, hsv);
+    text(c, "Eigene Farbe", 672, 410, F.regular, 20, t.text2, AL_LEFT);
+    rrect(c, 1112, 388, 1216, 418, 10, custom | 0xFF000000);
+    char hex[16]; snprintf(hex, sizeof hex, "#%06X", (unsigned)(custom & 0xFFFFFF));
+    text(c, hex, 1100, 410, F.regular, 18, t.text2, AL_RIGHT);
+    static const char* const sl[3] = {"Farbton", "Sättigung", "Helligkeit"};
+    for (int i = 0; i < 3; i++) {
+        float y = SL_Y0 + i * SL_DY;
+        text(c, sl[i], 672, y + 27, F.regular, 20, t.text2, AL_LEFT);
+        int n = i == 0 ? 7 : 2;
+        Shader s; s.kind = Shader::LINEAR; s.x0 = SL_X0; s.y0 = 0; s.x1 = SL_X1; s.y1 = 0; s.n = n;
+        for (int j = 0; j < n; j++) {
+            float f = j / (float)(n - 1);
+            float h3[3];
+            if (i == 0) { h3[0] = f * 360.f; h3[1] = 1; h3[2] = 1; }
+            else if (i == 1) { h3[0] = hsv[0]; h3[1] = f; h3[2] = std::max(hsv[2], 0.35f); }
+            else { h3[0] = hsv[0]; h3[1] = hsv[1]; h3[2] = f; }
+            s.colors[j] = hsvToColor(h3); s.pos[j] = f;
+        }
+        Paint fp(0xFF000000); fp.shader = &s;
+        c.drawRoundRect(SL_X0, y + 6, SL_X1, y + 34, 14, 14, fp);
+        float v = i == 0 ? hsv[0] / 360.f : hsv[i];
+        float kx = SL_X0 + (SL_X1 - SL_X0) * v;
+        circle(c, kx, y + 20, 17, 0xFFFFFFFF);
+        ring(c, kx, y + 20, 17, 0xFF142025, 3);
+    }
+    button(c, 40, 636, 232, 712, "Standard", 24, [this] {
+        edit("i:accent=0;i:surface=0;i:theme=0;-accent_custom;-oem_logo;-over_color;-over_tol;-over_style;-limit_sign;-cockpit_day;-cockpit_night");
+    });
+    button(c, 248, 636, 440, 712, "Designs", 24, [this] { openDesigns(); });
+    bool lg = prefs.oemLogo;
+    rrect(c, 456, 636, 840, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    drawEmblem(c, 494, 674, 40, t.night ? 0xF6F8F9 : 0x142025, lg ? (t.night ? 0.80f : 0.70f) : 0.25f);
+    text(c, "Herstellerlogo", 528, 683, F.regular, 26, t.text, AL_LEFT);
+    rrect(c, 740, 656, 812, 692, 18, lg ? t.accent : t.track);
+    circle(c, lg ? 794.f : 758.f, 674, 13, lg ? t.bg : t.text2);
+    hit(456, 636, 840, 712, [this] { edit(std::string("b:oem_logo=") + (prefs.oemLogo ? "0" : "1")); });
+    button(c, 856, 636, 1236, 712, "Fertig", 26, [this] { mode = SETTINGS; });
+}
+
+// ------------------------------------------------------------------ Cockpit-Designs
+void Painter::openDesigns() {
+    draftDay = styleSanitize(prefs.cockpitDay);
+    draftNight = styleSanitize(prefs.cockpitNight);
+    mode = DESIGNS;
+}
+
+/** Miniaturen 256 x 144 als FBO-Texturen; eine je Bild, damit kein Bild lange dauert. @return true = weitere ausstehend. */
+bool Painter::ensureThumbs() {
+    int key = F.gen * 2 + (prefs.oemLogo ? 1 : 0);
+    if (thumbFor != key) { for (auto& th : thumbs) th.reset(); thumbFor = key; }
+    for (int st = 1; st <= 3; st++) for (int n = 0; n < 2; n++) {
+        int idx = st * 2 + n;
+        if (thumbs[idx]) continue;
+        int tw = std::max(1, jround(256 * k)), th = std::max(1, jround(144 * k));
+        TexRef tex = g.makeTarget(tw, th, std::min(4, g.maxSamples));
+        Canvas cv(g, tw, th, tex.get());
+        cv.begin(); cv.clear(0); cv.scale(0.2f * k, 0.2f * k);
+        Cockpit(g, F, st, n == 1, PAL_PRESET[st][n], host.version).preview(cv, prefs.oemLogo);
+        cv.end();
+        thumbs[idx] = tex;
+        for (int q = idx + 1; q < 8; q++) if (!thumbs[q]) return true;
+        return false;
+    }
+    return false;
+}
+
+void Painter::designs(Canvas& c, bool headless) {
+    if (!headless) {
+        if (pressed == (int)hits.size()) rrect(c, 24, 8, 96, 80, 21, t.pressed);
+        ln(c, 66, 30, 54, 44, t.text, 3.5f); ln(c, 54, 44, 66, 58, t.text, 3.5f);
+        hit(24, 8, 96, 80, [this] { mode = THEME; });
+        text(c, "Cockpit-Designs", 112, 54, F.bold, 28, t.text, AL_LEFT);
+        text(c, std::string(THEME_NAMES[clampI(prefs.theme, 0, 2)]) + " · Vorschau", 1236, 52, F.regular, 22, t.text2, AL_RIGHT);
+    }
+    designRow(c, 136, false);
+    designRow(c, 410, true);
+    rrect(c, 40, 636, 632, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    text(c, "Abbrechen", 336, 684, F.regular, 26, t.text, AL_CENTER);
+    hit(40, 636, 632, 712, [this] { mode = THEME; });
+    rrect(c, 648, 636, 1240, 712, 21, pressed == (int)hits.size() ? blendColor(t.accent, t.bg, 0.25f) : t.accent);
+    text(c, "Übernehmen", 944, 684, F.bold, 26, t.bg, AL_CENTER);
+    hit(648, 636, 1240, 712, [this] {
+        edit("i:cockpit_day=" + std::to_string(draftDay) + ";i:cockpit_night=" + std::to_string(draftNight));
+        mode = THEME;
+    });
+}
+
+void Painter::designRow(Canvas& c, float y, bool night) {
+    text(c, night ? "Nacht" : "Tag", 40, y - 15, F.bold, 24, t.text, AL_LEFT);
+    text(c, night ? "Dunkel" : "Hell", 1240, y - 15, F.regular, 20, t.text2, AL_RIGHT);
+    int sel = night ? draftNight : draftDay;
+    for (int i = 0; i < 4; i++) {
+        float x = 40 + 304.f * i;
+        rrect(c, x, y, x + 288, y + 196, 18, pressed == (int)hits.size() ? t.pressed : t.tile);
+        float px = x + 16, py = y + 10;
+        const Texture* th = i == 0 ? nullptr : thumbs[i * 2 + (night ? 1 : 0)].get();
+        if (th) {
+            Path clip; clip.addRoundRect(px, py, px + 256, py + 144, 10, 10);
+            c.save(); c.clipPath(clip); c.drawTexture(th, px, py, px + 256, py + 144, 1, false); c.restore();
+        } else {
+            Pal e = i == 0 ? derivePal(night ? PAL_NIGHT : PAL_DAY, prefs.accent, prefs.surface, prefs.accentCustom) : PAL_PRESET[i][night ? 1 : 0];
+            miniature(c, px, py, e);
+        }
+        text(c, STYLE_NAMES[i], x + 20, y + 182, F.bold, 22, i == sel ? t.accent : t.text, AL_LEFT);
+        if (i == sel) {
+            srrect(c, x + 2, y + 2, x + 286, y + 194, 16, t.accent, 4);
+            ln(c, x + 242, y + 174, x + 248, y + 180, t.accent, 3);
+            ln(c, x + 248, y + 180, x + 260, y + 167, t.accent, 3);
+        }
+        hit(x, y, x + 288, y + 196, [this, night, i] { if (night) draftNight = i; else draftDay = i; });
+    }
+}
+
+void Painter::miniature(Canvas& c, float px, float py, const Pal& e) {
+    rrect(c, px, py, px + 256, py + 144, 10, e.bg);
+    rrect(c, px + 12, py + 112, px + 244, py + 134, 6, e.tile);
+    ln(c, px + 20, py + 30, px + 236, py + 30, e.track, 8);
+    ln(c, px + 20, py + 30, px + 20 + 216 * 0.6f, py + 30, e.accent, 8);
+    text(c, "108", px + 128, py + 94, F.bold, 50, e.text, AL_CENTER);
+}
+
+void Painter::group(Canvas& c, float l, float tp, float r, float b, const std::string& title) {
+    rrect(c, l, tp, r, b, 21, t.tile);
+    text(c, title, l + 24, tp + 40, F.regular, 24, t.text2, AL_LEFT);
+}
+
+void Painter::line(Canvas& c, float x, float y, const std::string& kk, const std::string& v) {
+    text(c, kk, x, y, F.regular, 22, t.text2, AL_LEFT);
+    text(c, cut(c, v, 400, F.regular, 26), x + 144, y, F.regular, 26, t.text, AL_LEFT);
+}
+
+void Painter::button(Canvas& c, float l, float tp, float r, float b, const std::string& label, float size, std::function<void()> a) {
+    rrect(c, l, tp, r, b, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    text(c, label, (l + r) / 2, (tp + b) / 2 + 9, F.regular, size, t.text, AL_CENTER);
+    hit(l, tp, r, b, std::move(a));
+}
+
+// ------------------------------------------------------------------ Diagnose (Zeilen baut die Java-Huelle)
+void Painter::diag(Canvas& c) {
+    subHeader(c, "Diagnose", [this] { mode = SETTINGS; });
+    float y = 120;
+    for (const std::string& s : host.diag) {
+        text(c, cut(c, s, 1200, F.regular, 20), 40, y, F.regular, 20, t.text, AL_LEFT);
+        y += 38;
+        if (y > 720) break;
+    }
+    if (host.diag.empty()) text(c, "Diagnose wird geladen …", 40, y, F.regular, 20, t.text2, AL_LEFT);
+}
+
+// ------------------------------------------------------------------ Symbole (Eigen)
+void Painter::tileIcon(Canvas& c, int i, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 3, CAP_ROUND, JOIN_ROUND);
+    Paint fp(col);
+    switch (i) {
+        case 0:
+            c.drawCircle(cx, cy, 17, sp);
+            c.drawOval(cx - 7.5f, cy - 17, cx + 7.5f, cy + 17, sp);
+            c.drawLine(cx - 17, cy, cx + 17, cy, sp);
+            break;
+        case 1: {
+            c.drawCircle(cx, cy, 16.5f, sp);
+            Path p; p.moveTo(cx - 11.7f, cy + 11.7f); p.lineTo(cx - 18, cy + 18); p.lineTo(cx - 7, cy + 15.5f);
+            c.drawPath(p, sp);
+            for (int k2 = -1; k2 <= 1; k2++) c.drawCircle(cx + k2 * 7, cy, 2.2f, fp);
+            break;
+        }
+        case 2: {
+            c.drawRoundRect(cx - 19, cy - 13, cx + 19, cy + 13, 8, 8, sp);
+            Path p; p.moveTo(cx - 5, cy - 7); p.lineTo(cx + 8, cy); p.lineTo(cx - 5, cy + 7); p.close();
+            c.drawPath(p, fp);
+            break;
+        }
+        default:
+            for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) {
+                float x = cx - 15 + a * 19, y = cy - 15 + b * 19;
+                c.drawRoundRect(x, y, x + 11, y + 11, 2, 2, sp);
+            }
+    }
+}
+
+void Painter::battery(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.2f, CAP_ROUND, JOIN_ROUND); Paint fp(col);
+    c.drawRoundRect(cx - 13, cy - 8, cx + 13, cy + 10, 2, 2, sp);
+    c.drawRect(cx - 9, cy - 12, cx - 5, cy - 8, fp);
+    c.drawRect(cx + 5, cy - 12, cx + 9, cy - 8, fp);
+    c.drawLine(cx - 9.5f, cy + 1, cx - 4.5f, cy + 1, sp);
+    c.drawLine(cx + 4.5f, cy + 1, cx + 9.5f, cy + 1, sp);
+    c.drawLine(cx + 7, cy - 1.5f, cx + 7, cy + 3.5f, sp);
+}
+
+void Painter::wifi(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.6f, CAP_ROUND, JOIN_ROUND);
+    float y = cy + 10;
+    for (int i = 1; i <= 3; i++) { float rr = i * 7.f; c.drawArc(cx - rr, y - rr, cx + rr, y + rr, 225, 90, false, sp); }
+    c.drawCircle(cx, y - 1, 2.4f, Paint(col));
+}
+
+void Painter::lock(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.2f, CAP_ROUND, JOIN_ROUND);
+    c.drawArc(cx - 5.5f, cy - 12, cx + 5.5f, cy - 1, 180, 180, false, sp);
+    c.drawLine(cx - 5.5f, cy - 6.5f, cx - 5.5f, cy - 2, sp);
+    c.drawLine(cx + 5.5f, cy - 6.5f, cx + 5.5f, cy - 2, sp);
+    c.drawRoundRect(cx - 8.5f, cy - 2, cx + 8.5f, cy + 11, 2, 2, sp);
+    c.drawCircle(cx, cy + 4.5f, 1.6f, Paint(col));
+}
+
+void Painter::gnss(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.2f, CAP_ROUND, JOIN_ROUND);
+    c.drawCircle(cx, cy, 8, sp);
+    c.drawCircle(cx, cy, 3, Paint(col));
+    c.drawLine(cx, cy - 13, cx, cy - 8, sp); c.drawLine(cx, cy + 8, cx, cy + 13, sp);
+    c.drawLine(cx - 13, cy, cx - 8, cy, sp); c.drawLine(cx + 8, cy, cx + 13, cy, sp);
+}
+
+void Painter::modeIcon(Canvas& c, float cx, float cy, uint32_t col) {
+    c.drawCircle(cx, cy, 12.5f, Paint::strokeP(col, 2.4f, CAP_ROUND, JOIN_ROUND));
+    c.drawArc(cx - 12.5f, cy - 12.5f, cx + 12.5f, cy + 12.5f, 270, 180, true, Paint(col));
+}
+
+void Painter::thermo(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.2f, CAP_ROUND, JOIN_ROUND);
+    c.drawRoundRect(cx - 4, cy - 15, cx + 4, cy + 4, 4, 4, sp);
+    c.drawCircle(cx, cy + 8, 6, sp);
+    c.drawCircle(cx, cy + 8, 2.5f, Paint(col));
+    c.drawLine(cx, cy + 5, cx, cy - 4, sp);
+    c.drawLine(cx + 8, cy - 12, cx + 12, cy - 12, sp);
+    c.drawLine(cx + 8, cy - 7, cx + 12, cy - 7, sp);
+}
+
+void Painter::pump(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.2f, CAP_ROUND, JOIN_ROUND);
+    c.drawRoundRect(cx - 11, cy - 13, cx + 3, cy + 14, 2, 2, sp);
+    c.drawLine(cx - 8, cy - 4, cx, cy - 4, sp);
+    Path p;
+    p.moveTo(cx + 3, cy - 2); p.lineTo(cx + 8, cy - 2); p.lineTo(cx + 8, cy + 9);
+    p.lineTo(cx + 11, cy + 9); p.lineTo(cx + 11, cy - 7); p.lineTo(cx + 7, cy - 12);
+    c.drawPath(p, sp);
+}
+
+void Painter::torqueIcon(Canvas& c, float cx, float cy, uint32_t col) {
+    Paint sp = Paint::strokeP(col, 2.4f, CAP_ROUND, JOIN_ROUND);
+    c.drawArc(cx - 12, cy - 12, cx + 12, cy + 12, 140, 260, false, sp);
+    c.drawLine(cx, cy, cx + 7, cy - 8, sp);
+    c.drawCircle(cx, cy, 2.6f, Paint(col));
+}
+
+}  // namespace k706

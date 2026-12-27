@@ -91,6 +91,7 @@ final class Car {
     static synchronized void start(Context c) {
         if (h != null) return;
         app = c.getApplicationContext();
+        Native.init(app);                // v2.6: NDK-Kern laden (oder Java-Rueckfall) – vor dem ersten Frame
         Torque.GuardServiceRef.app = app;
         HandlerThread t = new HandlerThread("car");
         t.start();
@@ -245,6 +246,7 @@ final class Car {
     // ---------------------------------------------------------------- Parser
     private static void onMcu(byte[] b) {
         if (b.length < 2) return;
+        if (Native.active) { nativeMcu(b); return; }
         int cmd = b[0] & 0xff;
         lastMcu = SystemClock.elapsedRealtime();
         switch (cmd) {
@@ -255,6 +257,70 @@ final class Car {
             case 0x24: mcuAcc = b[1] & 0xff; break;
             case 0x28: mcuReverse = b[1] & 0xff; break;
             default:
+        }
+    }
+
+    // ---------------------------------------------------------------- v2.6: nativer Datenpfad
+    private static final float[] mf = new float[8];
+    private static final long[] ml = new long[13];
+    private static final int[] mi = new int[15];
+    private static final byte[] mv = new byte[48];
+
+    /**
+     * Fahrdaten (0x41/01-03, 0x16, 0x20, 0x24, 0x26, 0x30, MCU 0x22-0x29) wertet libk706 aus – inklusive
+     * Plausibilitaetsfilter, Sitzung, Live-Interpolation, Tempowarnung und Drehmoment. Java spiegelt danach nur
+     * die Werte in die bisherigen Felder (Http, Diagnose, GuardService, EngineSound lesen unveraendert Car.*)
+     * und fuehrt die rein diagnostische Inventur (Rohframes, Klima, Radar) wie bisher.
+     */
+    private static void nativeMcu(byte[] b) {
+        int ev = Native.onMcu(b);
+        if (ev == 0) return;
+        mirror();
+        if ((ev & Native.EV_CAN) != 0 && (b[0] & 0xff) == 0x41 && b.length >= 5 && b[1] == 0x2e) canDiag(java.util.Arrays.copyOfRange(b, 1, b.length));
+        if ((ev & Native.EV_G2) != 0) {
+            rpmLog.add(lastGroup2, rpm);
+            speedLog.add(lastGroup2, speed);
+            try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
+            try { Torque.nativeMirror(); } catch (Throwable e) { Log.w(TAG, "torque", e); }
+        }
+        if ((ev & Native.EV_STEER) != 0) steerLog.add(lastSteer, steerDeg);
+    }
+
+    private static void mirror() {
+        Native.carState(mf, ml, mi, mv);
+        speed = mf[0]; rpm = mf[1]; volt = mf[2]; outTemp = mf[3]; fuel = mf[4]; steerDeg = mf[5]; speed16 = mf[6]; mcuVolt = mf[7];
+        odo = ml[0]; lastCan = ml[1]; lastGroup1 = ml[2]; lastGroup2 = ml[3]; lastGroup3 = ml[4]; lastDoors = ml[5]; canFrames = ml[6];
+        lastSpeed16 = ml[7]; lastSteer = ml[8]; lastMcuVolt = ml[9]; lastMcu = ml[10]; glitchRejected = ml[11]; fastResp = ml[12];
+        doors = mi[0]; belt = mi[1] != 0; washer = mi[2] != 0; handbrake = mi[3] != 0; oilWarn = mi[4] != 0; battWarn = mi[5] != 0;
+        body1Extra = mi[6]; swcKey = mi[7]; session = mi[8]; mcuHandbrake = mi[9]; mcuReverse = mi[10]; mcuLight = mi[11]; mcuAcc = mi[12];
+        acSeen = mi[13] != 0; radarSeen = mi[14] != 0;
+        int n = 0; while (n < mv.length && mv[n] != 0) n++;
+        if (n > 0) canVersion = new String(mv, 0, n, java.nio.charset.StandardCharsets.US_ASCII).trim();
+    }
+
+    /** Nur Diagnose (nativer Pfad): Rohframe-Inventur, Klima- und Radar-Details. Keine Fahrdaten. */
+    private static void canDiag(byte[] f) {
+        int type = u(f, 1), len = u(f, 2);
+        if (f.length < 4 + len) return;
+        int s = 0;
+        for (int i = 1; i < 3 + len; i++) s += f[i] & 0xff;
+        if ((byte) (s ^ 0xff) != f[3 + len]) return;
+        int key = type == 0x41 && len > 0 ? (type << 9) | 0x100 | u(f, 3) : type << 9;
+        synchronized (seenRaw) {
+            byte[] raw = seenRaw.get(key);
+            if (raw == null || raw.length != len) { raw = new byte[len]; seenRaw.put(key, raw); }
+            System.arraycopy(f, 3, raw, 0, len);
+        }
+        final int d = 3;
+        if (type == 0x21 && len >= 5) {
+            int a = u(f, d), w = u(f, d + 1);
+            acPower = (a & 0x80) != 0; acAc = (a & 0x40) != 0; acRecirc = (a & 0x20) != 0;
+            acAuto = (a & 0x08) != 0; acDual = (a & 0x04) != 0; acDefrost = (a & 0x02) != 0;
+            acRearDefrost = (a & 0x01) != 0; acFan = w & 0x0f;
+            acLeft = temp(f[d + 2]); acRight = temp(f[d + 3]);
+        } else if ((type == 0x22 || type == 0x23) && len >= 4) {
+            int o = type == 0x23 ? 0 : 4;
+            synchronized (radar) { for (int i = 0; i < 4; i++) radar[o + i] = u(f, d + i); }
         }
     }
 
@@ -407,9 +473,18 @@ final class Car {
                     }
                     prevBearing = l.hasBearing() && gpsSpeed >= 10 ? l.getBearing() : -1; prevBearingT = ft;
                     fixLog.add(ft, gpsSpeed);
+                    float spAcc = l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1;
+                    if (Native.active) {
+                        // v2.6: GPS bleibt in Java (LocationListener); Werte gehen an den nativen Kern
+                        try { Native.torqueGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
+                        try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
+                        Native.onGps(ft, gpsSpeed, gpsAcc, gpsBearing, gpsBearingAcc, latAcc, latAt, spAcc);
+                        try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
+                        return;
+                    }
                     try { Torque.onGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
                     try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
-                    try { LimitWarn.onGps(ft, gpsSpeed, gpsAcc, l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
+                    try { LimitWarn.onGps(ft, gpsSpeed, gpsAcc, spAcc); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
                     DashView.dataChanged();
                 }
                 @Override public void onStatusChanged(String p, int s, Bundle e) {}
@@ -491,9 +566,21 @@ final class Car {
     /** Ringpuffer fuer zeitgestempelte Proben; thread-sicher, Lesen als Kopie. */
     static final class Samples {
         final long[] t; final float[] v; int n, head;
+        /** v2.6: zaehlt jede Probe (inkrementelles Kopieren im Verlauf, Astra-Fix 2). */
+        private long version;
         Samples(int cap) { t = new long[cap]; v = new float[cap]; }
         synchronized void add(long time, float value) {
             t[head] = time; v[head] = value; head = (head + 1) % t.length; if (n < t.length) n++;
+            version++;
+        }
+        synchronized long version() { return version; }
+        /** v2.6: nur Proben mit Zeit > after (zeitlich geordnet); @return Anzahl. */
+        synchronized int copyAfter(long after, long[] ot, float[] ov) {
+            int first = n;
+            for (int i = n - 1; i >= 0; i--) { if (t[(head - n + i + t.length) % t.length] <= after) break; first = i; }
+            int m = 0;
+            for (int i = first; i < n && m < ot.length; i++) { int j = (head - n + i + t.length) % t.length; ot[m] = t[j]; ov[m] = v[j]; m++; }
+            return m;
         }
         /** Kopiert Proben juenger als since in zeitlicher Reihenfolge; @return Anzahl. */
         synchronized int copy(long since, long[] ot, float[] ov) {

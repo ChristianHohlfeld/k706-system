@@ -36,7 +36,7 @@ import java.util.*;
  * Animation am Displaytakt (postInvalidateOnAnimation) nur solange sich etwas bewegt; Daten kommen
  * als unveraenderliche Werte aus Car (Empfang/Zeitstempel im Dienst). Keine IO/Binder in onDraw.
  */
-public class DashView extends View {
+public class DashView extends View implements DashSurface {
     private static volatile WeakReference<DashView> live = new WeakReference<>(null);
     private final Painter p;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -49,8 +49,14 @@ public class DashView extends View {
     private int workIdx, workCnt, gapIdx, gapCnt;
     private long lastDrawNs;
     static volatile float workP50 = -1, workP95 = -1, workP99 = -1, gapP50 = -1, gapP95 = -1, missedPct = -1;
-    static volatile float drawP95Ms = -1, drawMaxMs = -1;
+    static volatile float drawP95Ms = -1, drawMaxMs = -1, fps = -1;
     static volatile long framesDrawn, framesMissed, framesTimed;
+    /** v2.6 (Astra-Fix 1): geplanter Zeitpunkt des naechsten Bildes und Zeit des letzten Bildes (System.nanoTime). */
+    private volatile long dueNs = Long.MAX_VALUE, lastFrameNs;
+    private volatile boolean dataPending;
+    private final Runnable dataTick = () -> { dataPending = false; if (shown) invalidate(); };
+    static final long VSYNC_NS = 16_666_667L;
+    private long fpsT0; private int fpsN;
 
     public DashView(Context c) {
         super(c);
@@ -60,22 +66,36 @@ public class DashView extends View {
         setFocusable(true);
     }
 
-    /** Aus dem Car-Thread: neue Messung -> neu zeichnen (nur wenn sichtbar). */
+    /**
+     * Aus dem Car-Thread: neue Messung -> neu zeichnen (nur wenn sichtbar).
+     * v2.6 (Astra-Fix 1): vorher postInvalidateOnAnimation je Messung – das umging den adaptiven Bildtakt
+     * (FramePacer) und trieb das Cockpit mit jedem CAN-/GPS-Frame an. Jetzt zieht eine Messung das naechste
+     * Bild hoechstens bis zum 4. Displaytakt nach dem letzten Bild vor; steht ohnehin frueher ein Bild an,
+     * passiert nichts.
+     */
     static void dataChanged() {
         DashView v = live.get();
-        if (v != null && v.shown) v.postInvalidateOnAnimation();
+        if (v == null || !v.shown) return;
+        long now = System.nanoTime();
+        long target = Math.max(now, v.lastFrameNs + 4 * VSYNC_NS - VSYNC_NS / 2);
+        if (v.dueNs <= target || v.dataPending) return;
+        v.dataPending = true;
+        v.dueNs = target;
+        v.ui.postDelayed(v.dataTick, Math.max(0, (target - now) / 1_000_000L));
     }
 
-    void onShown() {
+    @Override public void onShown() {
         shown = true;
         p.onShown();
         lastDrawNs = 0;
         invalidate();
     }
 
-    void onHidden() { shown = false; ui.removeCallbacks(tick); p.release(false); p.clearFade(); }
+    @Override public void onHidden() { shown = false; ui.removeCallbacks(tick); ui.removeCallbacks(dataTick); dataPending = false; p.release(false); p.clearFade(); }
 
-    void setSystemBarPersistent(boolean b) {
+    @Override public View view() { return this; }
+
+    @Override public void setSystemBarPersistent(boolean b) {
         if (b == sysBarPersistent) return;
         sysBarPersistent = b;
         sysTop = b ? Math.max(24, getRootWindowInsets() == null ? 0 : getRootWindowInsets().getStableInsetTop()) : 0;
@@ -92,22 +112,33 @@ public class DashView extends View {
             next = 1000;
         }
         long t1 = System.nanoTime();
-        stat(t1 - t0, next == 0 && lastDrawNs != 0 ? t0 - lastDrawNs : -1);
-        lastDrawNs = next == 0 ? t0 : 0;
+        // v2.6 (Astra-Fix 3): jedes Intervall messen – auch gestaffelte Bilder (vorher setzte ein gestaffeltes
+        // Bild lastDrawNs = 0, seine Abstaende fielen aus der Statistik und reduzierte Raten wurden falsch gemeldet).
+        // Verpasst = mehr als einen halben Displaytakt nach dem Displaytakt, auf den das Bild geplant war.
+        long planned = dueNs;
+        boolean missed = planned != Long.MAX_VALUE && t0 > planned + VSYNC_NS + VSYNC_NS / 2;
+        stat(t1 - t0, lastDrawNs != 0 ? t0 - lastDrawNs : -1, missed);
+        lastDrawNs = t0; lastFrameNs = t1;
         ui.removeCallbacks(tick);
-        if (!shown) return;                      // ausgeblendet: keine Render-Schleife
+        ui.removeCallbacks(dataTick); dataPending = false;
+        if (!shown) { dueNs = Long.MAX_VALUE; return; }          // ausgeblendet: keine Render-Schleife
+        dueNs = next == 0 ? t1 : t1 + next * 1_000_000L;
         if (next == 0) postInvalidateOnAnimation();
         else ui.postDelayed(tick, next);
     }
 
-    private void stat(long work, long gap) {
+    private void stat(long work, long gap, boolean missed) {
         workNs[workIdx] = work; workIdx = (workIdx + 1) % workNs.length; if (workCnt < workNs.length) workCnt++;
         if (gap > 0) {
             gapNs[gapIdx] = gap; gapIdx = (gapIdx + 1) % gapNs.length; if (gapCnt < gapNs.length) gapCnt++;
             framesTimed++;
-            if (gap > 25_900_000L) framesMissed++;       // > 1,5 Vsync-Perioden (58 Hz) -> verpasst
+            if (missed) framesMissed++;
         }
         framesDrawn++;
+        long now = System.nanoTime();
+        if (fpsT0 == 0) fpsT0 = now;
+        fpsN++;
+        if (now - fpsT0 >= 5_000_000_000L) { fps = fpsN * 1e9f / (now - fpsT0); fpsT0 = now; fpsN = 0; }
         if (framesDrawn % 30 != 0 && workCnt > 30) return;
         long[] s = Arrays.copyOf(workNs, workCnt); Arrays.sort(s);
         workP50 = pct(s, 0.50); workP95 = pct(s, 0.95); workP99 = pct(s, 0.99);
@@ -149,7 +180,7 @@ public class DashView extends View {
     @Override public boolean performClick() { return super.performClick(); }
 
     /** Home-Taste (physisch oder Navigationsleiste): immer zurueck aufs Cockpit, Unterseiten/Druck verwerfen. */
-    void goHome() {
+    @Override public void goHome() {
         p.mode = Painter.HOME;
         p.pressed = -1;
         p.clearFade();
@@ -157,7 +188,7 @@ public class DashView extends View {
     }
 
     /** Zurueck-Taste: Unterseite schliessen. @return true, wenn etwas geschlossen wurde. */
-    boolean back() {
+    @Override public boolean back() {
         if (p.mode == Painter.HOME) return false;
         // v2.5.13: Cockpit-Designs -> Theme-Editor (Entwurf wird verworfen)
         p.mode = p.mode == Painter.DESIGNS ? Painter.THEME
@@ -246,11 +277,11 @@ public class DashView extends View {
         private final List<float[]> hitBox = new ArrayList<>();
         private final List<Runnable> hitAct = new ArrayList<>();
         // Ziele / Apps (aufgeloest ausserhalb onDraw)
-        private final String[] target = new String[3];
-        private volatile List<ResolveInfo> apps;
-        private final Map<String, Drawable> icons = new HashMap<>();
-        private final Map<String, String> labels = new HashMap<>();
-        private String versionText = "";
+        final String[] target = new String[3];
+        volatile List<ResolveInfo> apps;
+        final Map<String, Drawable> icons = new HashMap<>();
+        final Map<String, String> labels = new HashMap<>();
+        String versionText = "";
         private String updateStatus = "";
 
         Painter(Context c) {
@@ -905,9 +936,32 @@ public class DashView extends View {
             return anim;
         }
 
-        /** Proben der letzten 31,5 s kopieren; Lueckenstatistik nur je neuer Probe (wie Bestand). */
+        /**
+         * Proben der letzten 31,5 s; Lueckenstatistik nur je neuer Probe (wie Bestand).
+         * v2.6 (Astra-Fix 2): inkrementell – nur neue Proben (Versionszaehler in Car.Samples) werden angehaengt,
+         * veraltete vorn verworfen. Vorher wurde je Bild die ganze Historie (bis 31,5 s) neu kopiert.
+         */
+        private int hN; private long hVer = -1;
+        private final long[] nT = new long[512]; private final float[] nV = new float[512];
         private int histCopy(long nowE) {
-            int n = Car.rpmLog.copy(nowE - 31_500, hT, hV);
+            long from = nowE - 31_500;
+            long ver = Car.rpmLog.version();
+            if (ver < hVer) hN = 0;
+            if (ver != hVer) {
+                long after = hN > 0 ? hT[hN - 1] : from - 1;
+                int m = Car.rpmLog.copyAfter(after, nT, nV);
+                hVer = ver;
+                if (hN + m > hT.length) {
+                    int drop = Math.min(hN, hN + m - hT.length);
+                    System.arraycopy(hT, drop, hT, 0, hN - drop); System.arraycopy(hV, drop, hV, 0, hN - drop); hN -= drop;
+                    if (hN + m > hT.length) { int skip = hN + m - hT.length; System.arraycopy(nT, skip, nT, 0, m - skip); System.arraycopy(nV, skip, nV, 0, m - skip); m -= skip; }
+                }
+                System.arraycopy(nT, 0, hT, hN, m); System.arraycopy(nV, 0, hV, hN, m); hN += m;
+            }
+            int drop = 0;
+            while (drop < hN && hT[drop] < from) drop++;
+            if (drop > 0) { System.arraycopy(hT, drop, hT, 0, hN - drop); System.arraycopy(hV, drop, hV, 0, hN - drop); hN -= drop; }
+            int n = hN;
             long lastT = n == 0 ? -1 : hT[n - 1];
             // v2.5.15: Abstandsstatistik (Sortierung ~300 Werte) hoechstens einmal je Sekunde statt je Probe
             if (lastT != gapStatsFor && (nowE - gapStatsAt >= 1000 || gapStatsAt == 0 || n < 2)) {
@@ -1501,18 +1555,27 @@ public class DashView extends View {
             // rechts: Fahrzeugdaten + Datenquellen + Aktionen
             group(c, 648, 108, 1240, 360, "Fahrzeugdaten");
             float y = 196;
-            line(c, 672, y, "Drehmoment", Torque.valid() ? String.format(Locale.GERMANY, "%d Nm · %d kW", Math.round(Torque.nm), Math.round(Torque.kw)) : "— (" + Torque.why + ")");
-            line(c, 672, y + 48, "Modell", String.format(Locale.GERMANY, "%.0f kg · cw %.2f · A %.2f m²", Torque.mass + Torque.load, Torque.cw, Torque.area));
+            String[] sl = settingsLines();
+            line(c, 672, y, "Drehmoment", sl[0]);
+            line(c, 672, y + 48, "Modell", sl[1]);
             line(c, 672, y + 96, "Tank", String.format(Locale.GERMANY, "Kapazität %.0f L", tankCapacity()));
             line(c, 672, y + 144, "Quelle", "CAN 41/02 · GPS · MCU 0x29");
             group(c, 648, 376, 1240, 620, "Datenquellen");
             line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
-            line(c, 672, 512, "Stand", SpeedLimit.datenstand.isEmpty() ? "kein Index" : SpeedLimit.datenstand + " · " + SpeedLimit.abdeckung);
+            line(c, 672, 512, "Stand", sl[2]);
             txt.setTextSize(20); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
             c.drawText("openstreetmap.org/copyright · Lizenz ODbL 1.0", 672, 560, txt);
             c.drawText("Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 594, txt);
             button(c, 648, 636, 1236, 712, "Diagnose", () -> { mode = DIAG; readUpdateStatus(); });
             button(c, 40, 636, 632, 712, "Android-Einstellungen", () -> { mode = HOME; launch("com.android.settings", null); });
+        }
+
+        /** v2.6: Einstellungszeilen {Drehmoment, Modell, Stand} fuer beide Renderer. */
+        static String[] settingsLines() {
+            return new String[]{
+                    Torque.valid() ? String.format(Locale.GERMANY, "%d Nm · %d kW", Math.round(Torque.nm), Math.round(Torque.kw)) : "— (" + Torque.why + ")",
+                    String.format(Locale.GERMANY, "%.0f kg · cw %.2f · A %.2f m²", Torque.mass + Torque.load, Torque.cw, Torque.area),
+                    SpeedLimit.datenstand.isEmpty() ? "kein Index" : SpeedLimit.datenstand + " · " + SpeedLimit.abdeckung};
         }
 
         // ------------------------------------------------------------------ Farbwaehler (v2.5.7)
@@ -1821,6 +1884,18 @@ public class DashView extends View {
         // ------------------------------------------------------------------ Diagnose
         private void diag(Canvas c) {
             subHeader(c, "Diagnose", () -> mode = SETTINGS);
+            List<String> l = diagLines(prefs, versionText, updateStatus);
+            txt.setTypeface(regular); txt.setTextAlign(Paint.Align.LEFT); txt.setTextSize(20);
+            float y = 120;
+            for (String s : l) {
+                txt.setColor(t.text);
+                c.drawText(cut(s, 1200), 40, y, txt);
+                y += 38;
+            }
+        }
+
+        /** v2.6: Diagnosezeilen fuer beide Renderer (Canvas und nativ). */
+        static List<String> diagLines(SharedPreferences prefs, String versionText, String updateStatus) {
             List<String> l = new ArrayList<>();
             l.add("Wächter: " + GuardService.status());
             l.add("Systemschicht: " + GuardService.rootStatus + " · Firewall " + GuardService.fwAt());
@@ -1842,25 +1917,28 @@ public class DashView extends View {
                     + " · Index " + (SpeedLimit.indexOk ? SpeedLimit.datenstand : "fehlt") + " · " + SpeedLimit.matches + " Zuordnungen, " + SpeedLimit.ambiguous + " mehrdeutig");
             l.add("Tempowarnung: " + LimitWarn.describe(SystemClock.elapsedRealtime()));
             l.add("Drehmoment: " + Torque.describe());
-            l.add(String.format(Locale.GERMANY, "Render: p50 %.2f · p95 %.2f · p99 %.2f ms · Frameabstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %d Bilder",
-                    workP50, workP95, workP99, gapP50, gapP95, missedPct, framesDrawn));
+            if (Native.active) {
+                float[] f = Native.stats();
+                l.add(String.format(Locale.GERMANY, "Render nativ (GL, MSAA %.0fx): p50 %.2f · p95 %.2f · p99 %.2f ms · Abstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %.1f B/s · %.0f Bilder",
+                        f[11], f[0], f[1], f[2], f[4], f[5], f[6], f[7], f[8]));
+            } else l.add(String.format(Locale.GERMANY, "Render Canvas: p50 %.2f · p95 %.2f · p99 %.2f ms · Abstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %.1f B/s · %d Bilder",
+                    workP50, workP95, workP99, gapP50, gapP95, missedPct, fps, framesDrawn));
+            l.add("NDK-Kern: " + Native.why + (Native.fft ? " · FFT nativ" : " · FFT Java") + (Native.bans().isEmpty() ? "" : " · Sperren " + Native.bans()));
             l.add("Motorgeräusch (FFT): " + EngineSound.state + (EngineSound.result.isEmpty() ? "" : " · " + EngineSound.result));
             l.add("Update: " + (updateStatus.isEmpty() ? "–" : updateStatus) + " · Hinweis " + (UpdateToast.last.isEmpty() ? "–" : UpdateToast.last));
             l.add("Startbildschirm: " + GuardService.prop("persist.sys.qf.launcher") + " · " + versionText + " (" + BuildInfo.CODE + ")"
                     + " · Abstürze 10 min: " + Prefs.recentCrashes(prefs));
-            txt.setTypeface(regular); txt.setTextAlign(Paint.Align.LEFT); txt.setTextSize(20);
-            float y = 120;
-            for (String s : l) {
-                txt.setColor(t.text);
-                c.drawText(cut(s, 1200), 40, y, txt);
-                y += 38;
-            }
+            return l;
         }
 
-        private void readUpdateStatus() {
+        private void readUpdateStatus() { updateStatus = updateStatus(ctx); }
+
+        /** Kurzstatus aus files/update/status.txt (SelfUpdate). */
+        static String updateStatus(Context ctx) {
+            String updateStatus;
             try {
                 File f = new File(ctx.createDeviceProtectedStorageContext().getFilesDir(), "update/status.txt");
-                if (!f.isFile()) { updateStatus = "kein Status"; return; }
+                if (!f.isFile()) return "kein Status";
                 try (FileInputStream in = new FileInputStream(f)) {
                     byte[] b = new byte[512]; int n = in.read(b);
                     String s = new String(b, 0, Math.max(0, n), "UTF-8").trim();
@@ -1868,6 +1946,7 @@ public class DashView extends View {
                     updateStatus = sp > 0 ? s.substring(sp + 1) : s;
                 }
             } catch (Exception e) { updateStatus = "Status unlesbar"; }
+            return updateStatus;
         }
 
         private static String rate(Car.Samples s) {
@@ -2055,7 +2134,7 @@ public class DashView extends View {
             return u;
         }
 
-        private void openMag() {
+        void openMag() {
             String u = magUrl();
             if (u.isEmpty()) { android.util.Log.w("K706Dash", "MAG-URL fehlt (files/mag_url)"); return; }
             try {
@@ -2069,7 +2148,7 @@ public class DashView extends View {
             } catch (RuntimeException e) { android.util.Log.w("K706Dash", "MAG", e); }
         }
 
-        private void launch(String pkg, String act) {
+        void launch(String pkg, String act) {
             if (MAG_PKG.equals(pkg)) { openMag(); return; }
             try {
                 Intent i = act == null ? pm.getLaunchIntentForPackage(pkg)
@@ -2079,7 +2158,7 @@ public class DashView extends View {
             } catch (RuntimeException e) { android.util.Log.w("K706Dash", "launch " + pkg, e); }
         }
 
-        private String findBrowser() {
+        String findBrowser() {
             try {
                 ResolveInfo ri = pm.resolveActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org")), 0);
                 if (ri != null && ri.activityInfo != null && !"android".equals(ri.activityInfo.packageName)
@@ -2137,7 +2216,7 @@ public class DashView extends View {
             };
         }
 
-        private String label(String pkg) {
+        String label(String pkg) {
             if (MAG_PKG.equals(pkg)) return "MAG";
             try { return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); }
             catch (Exception e) { return pkg; }

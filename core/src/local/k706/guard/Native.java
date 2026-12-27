@@ -1,0 +1,195 @@
+package local.k706.guard;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * v2.6 NDK-Kern: Laden von libk706.so, Absturz-Rueckfall (NativeGate) und die JNI-Schnittstelle.
+ *
+ * Zwei Betriebsarten (einmal je Prozessstart entschieden):
+ *   NATIVE: CAN-Auswertung, Interpolation, Tempowarnung, Drehmoment und der GL-Renderer laufen in C++.
+ *   JAVA:   der bisherige Java-Pfad (Car-Parser, Live, LimitWarn, Torque, Canvas-DashView) – unveraendert.
+ * Die FFT (Motorgeraeusch) ist davon unabhaengig.
+ *
+ * Absturzschutz: ein nativer Signal-Handler schreibt bei einem Absturz in eigenem Code den Bereich
+ * (render/data/fft) signalsicher in files/native/crash. Beim naechsten Start sperrt NativeGate diesen Bereich
+ * fuer diesen versionCode bzw. 24 h; ein Absturz in render oder data schaltet komplett auf JAVA. Bleibt die
+ * Lade-Markierung (files/native/loading) stehen, weil der Prozess beim Laden/nInit starb, wird alles gesperrt.
+ * Schalter: settings put global k706_renderer java|native (Standard native), k706_native off|on (Standard on).
+ * Ein nativer Segfault legt Launcher, CAN-Leser, Firewall und SelfUpdate damit hoechstens einen Start lang lahm.
+ */
+final class Native {
+    static final String TAG = "K706Native";
+    static final int DOM_ALL = 0, DOM_RENDER = 1, DOM_DATA = 2, DOM_FFT = 3;
+    static final long BAN_MS = 24 * 3600_000L;
+    // Ergebnis-Bits von onMcu (car.h)
+    static final int EV_MCU = 1, EV_CAN = 2, EV_G1 = 4, EV_G2 = 8, EV_G3 = 16, EV_DOORS = 32, EV_STEER = 64, EV_OTHER = 128, EV_GLITCH = 256;
+
+    /** true: Fahrzeugdaten und Startbildschirm laufen nativ. */
+    static volatile boolean active;
+    /** true: FFT nativ. */
+    static volatile boolean fft;
+    static volatile boolean loaded;
+    static volatile String why = "nicht gestartet";
+    private static boolean decided;
+    private static File dir;
+
+    private Native() {}
+
+    /** Einmal je Prozess (DashActivity/GuardService): Sperren auswerten, ggf. laden. Nie werfend. */
+    static synchronized void init(Context c) {
+        if (decided) return;
+        decided = true;
+        try {
+            Context app = c.getApplicationContext();
+            dir = new File(app.createDeviceProtectedStorageContext().getFilesDir(), "native");
+            if (!dir.isDirectory() && !dir.mkdirs()) { why = "kein Verzeichnis"; return; }
+            File marker = new File(dir, "crash"), loading = new File(dir, "loading");
+            String bans = read(new File(dir, "bans"));
+            long now = System.currentTimeMillis();
+            StringBuilder nb = new StringBuilder();
+            // alte Sperren behalten, solange gueltig (gleicher versionCode, < 24 h)
+            for (String l : bans.split("\n")) {
+                String[] p = l.trim().split(" ");
+                if (p.length == 3 && p[1].equals(String.valueOf(BuildInfo.CODE)) && now < parse(p[2])) nb.append(l.trim()).append('\n');
+            }
+            String crash = read(marker);
+            for (String l : crash.split("\n")) {
+                String[] p = l.trim().split(" ");
+                if (p.length < 1 || p[0].isEmpty()) continue;
+                int d = p[0].equals("render") ? DOM_RENDER : p[0].equals("data") ? DOM_DATA : p[0].equals("fft") ? DOM_FFT : DOM_ALL;
+                nb.append(d).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
+                Log.w(TAG, "nativer Absturz im Bereich " + p[0] + " (Signal " + (p.length > 1 ? p[1] : "?") + ") -> Rueckfall");
+            }
+            if (loading.exists()) {
+                nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
+                Log.w(TAG, "Prozess starb beim Laden/Start der nativen Bibliothek -> Rueckfall");
+            }
+            write(new File(dir, "bans"), nb.toString());
+            if (marker.exists() && !marker.delete()) Log.w(TAG, "Markierung nicht loeschbar");
+            if (loading.exists() && !loading.delete()) Log.w(TAG, "Lade-Markierung nicht loeschbar");
+            String b = nb.toString();
+            boolean all = banned(b, DOM_ALL), off = "off".equals(global(app, "k706_native"));
+            boolean wantRender = !"java".equals(global(app, "k706_renderer"));
+            boolean nat = !all && !off && wantRender && !banned(b, DOM_RENDER) && !banned(b, DOM_DATA);
+            boolean nf = !all && !off && !banned(b, DOM_FFT);
+            if (!nat && !nf) {
+                why = all ? "gesperrt nach Absturz (alle Bereiche)" : off ? "per Schalter aus" : !wantRender ? "Renderer per Schalter java" : "gesperrt nach Absturz";
+                return;
+            }
+            write(loading, String.valueOf(now));
+            System.loadLibrary("k706");
+            loaded = true;
+            nInit(new File(dir, "crash").getAbsolutePath(), "/system/fonts", nat);
+            active = nat; fft = nf;
+            why = nat ? "nativ" : "Java (Renderer/Daten gesperrt), FFT nativ";
+            // Laden + Start ueberstanden: Markierung sofort weg. Spaetere Abstuerze markiert der Signal-Handler; so
+            // fuehrt ein normales Prozessende kurz nach dem Start (Zuendung aus, Update) nie zu einer Fehlsperre.
+            if (!loading.delete()) Log.w(TAG, "Lade-Markierung bleibt");
+            Log.i(TAG, "libk706 geladen: " + why);
+        } catch (Throwable e) {          // UnsatisfiedLinkError, SecurityException ...
+            active = false; fft = false;
+            why = "nicht ladbar: " + e;
+            Log.w(TAG, "native Bibliothek nicht verfuegbar, Java-Pfad", e);
+            try { new File(dir, "loading").delete(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Diagnose: Sperren lesbar. */
+    static String bans() { return dir == null ? "" : read(new File(dir, "bans")).trim().replace('\n', ';'); }
+
+    private static boolean banned(String bans, int d) {
+        for (String l : bans.split("\n")) { String[] p = l.trim().split(" "); if (p.length == 3 && p[0].equals(String.valueOf(d))) return true; }
+        return false;
+    }
+
+    private static long parse(String s) { try { return Long.parseLong(s); } catch (NumberFormatException e) { return 0; } }
+
+    static String global(Context c, String k) {
+        try { String v = android.provider.Settings.Global.getString(c.getContentResolver(), k); return v == null ? "" : v.trim(); }
+        catch (RuntimeException e) { return ""; }
+    }
+
+    private static String read(File f) {
+        if (!f.isFile()) return "";
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[(int) Math.min(16384, f.length())];
+            int n = in.read(b);
+            return n <= 0 ? "" : new String(b, 0, n, StandardCharsets.UTF_8);
+        } catch (Exception e) { return ""; }
+    }
+
+    private static void write(File f, String s) {
+        try (FileOutputStream o = new FileOutputStream(f)) { o.write(s.getBytes(StandardCharsets.UTF_8)); o.getFD().sync(); }
+        catch (Exception e) { Log.w(TAG, "schreiben " + f, e); }
+    }
+
+    // ------------------------------------------------------------------ Befehle aus dem Render-Thread
+    /** Vom nativen Render-Thread; ausgefuehrt im UI-Thread durch GlDashView. */
+    interface Sink { void command(int cmd, int arg, String s); }
+    static volatile Sink sink;
+    private static final Handler UI = new Handler(Looper.getMainLooper());
+
+    @SuppressWarnings("unused")   // JNI
+    static void onCommand(final int cmd, final int arg, final String s) {
+        UI.post(() -> {
+            Sink k = sink;
+            if (k != null) try { k.command(cmd, arg, s); } catch (RuntimeException e) { Log.w(TAG, "Befehl " + cmd, e); }
+        });
+    }
+
+    static final int CMD_PREFS = 1, CMD_TILE = 2, CMD_LAUNCH = 3, CMD_LOAD_APPS = 4, CMD_PICK_SET = 5, CMD_ANDROID_SETTINGS = 6, CMD_PAGE = 7;
+
+    /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}. */
+    static float[] stats() {
+        float[] f = new float[12];
+        if (!active) { java.util.Arrays.fill(f, -1); return f; }
+        glInfo = frameStats(f);
+        return f;
+    }
+    static volatile String glInfo = "";
+
+    static long now() { return SystemClock.elapsedRealtime(); }
+
+    // ------------------------------------------------------------------ JNI
+    static native boolean nInit(String crashMarker, String fontDir, boolean render);
+    static native void crashTest(int domain);
+    // Daten
+    static native int onMcu(byte[] frame);
+    static native void onGps(long fixT, float kmh, float acc, float bearing, float bearingAcc, float latAcc, long latAt, float speedAcc);
+    static native void carState(float[] f, long[] l, int[] i, byte[] canVersion);
+    static native int limitSelect(long now, long[] l, float[] f);
+    static native void limitEvaluate(long now, int src, float v, long at, long ttl, int limit, int sign, boolean usable, boolean held,
+                                     boolean zone, long generation, long usableUntil, String why, int session);
+    static native String limitState(long now, int[] i, long[] l);
+    static native String limitDescribe(long now);
+    static native void torqueParams(float[] p);
+    static native void torqueGps(long t, double alt, float vAcc);
+    static native String torqueOut(float[] f, long[] l);
+    static native int fftPeak(short[] buf, int rate, float[] out);
+    // Renderer
+    static native void setSurface(android.view.Surface s);
+    static native void setVisible(boolean v);
+    static native void touch(int action, float x, float y);
+    static native void setPrefs(String spec);
+    static native void setStatus(boolean sysNight, boolean wifi, boolean vpn, boolean paused, int sysTop);
+    static native void setVersion(String v);
+    static native void setToast(String text, long startUptime);
+    static native void setTargets(String[] pkgs, String[] labels);
+    static native void setLines(int kind, String[] lines);
+    static native void setApps(String[] labels, String[] keys, String[] pkgs, int[] icons, boolean[] has, int size);
+    static native void setFont(int id, byte[] ttf);
+    static native boolean back();
+    static native void goHome();
+    static native int mode();
+    static native void openPage(int mode, int slot);
+    static native byte[] offscreen(int w, int h, int theme, int mode, int limit);
+    static native String frameStats(float[] out);
+}

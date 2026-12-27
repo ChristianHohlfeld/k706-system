@@ -14,7 +14,7 @@ import java.util.Locale;
  * Server-Seite des Systems: winziger HTTP-Endpunkt auf 127.0.0.1:8706 (v2.4: nur Loopback; mag liest
  * ueber "adb forward"; zusaetzlich per iptables abgesichert, siehe Root.firewall).
  *   GET /state     -> JSON mit allen Live-Werten
- *   GET /dash.png  -> das Dashboard, auf dem Geraet offscreen gerendert (1280x720)
+ *   GET /dash.png  -> das Dashboard, auf dem Geraet offscreen gerendert (1280x720; v2.6 nativ, ?renderer=java = Canvas)
  */
 final class Http {
     static final int PORT = 8706;
@@ -52,7 +52,30 @@ final class Http {
         if (line == null) return;
         String path = line.split(" ").length > 1 ? line.split(" ")[1] : "/";
         OutputStream o = s.getOutputStream();
-        if (path.startsWith("/dash.png")) {
+        if (path.startsWith("/dash.png") && Native.active && !path.contains("renderer=java")) {
+            // v2.6: Vorschau mit dem nativen Renderer (eigener Offscreen-Painter im Render-Thread, Vordergrund unberuehrt)
+            int theme = path.contains("theme=day") ? 1 : path.contains("theme=night") ? 2 : 0;
+            int mode = DashView.Painter.HOME;
+            if (path.contains("mode=apps")) { mode = DashView.Painter.APPS; GlDashView.sendApps(new DashView.Painter(app)); }
+            else if (path.contains("mode=settings")) { mode = DashView.Painter.SETTINGS; Native.setLines(1, DashView.Painter.settingsLines()); }
+            else if (path.contains("mode=designs")) mode = DashView.Painter.DESIGNS;
+            else if (path.contains("mode=theme")) mode = DashView.Painter.THEME;
+            else if (path.contains("mode=diag")) {
+                mode = DashView.Painter.DIAG;
+                Native.setLines(0, DashView.Painter.diagLines(Prefs.get(app), "v" + BuildInfo.VERSION, DashView.Painter.updateStatus(app)).toArray(new String[0]));
+            }
+            java.util.regex.Matcher lm = java.util.regex.Pattern.compile("limit=(\\d{2,3})").matcher(path);
+            int limit = lm.find() ? Integer.parseInt(lm.group(1)) : -1;
+            byte[] rgba = Native.offscreen(1280, 720, theme, mode, limit);
+            if (rgba == null) { byte[] j = "{\"error\":\"offscreen\"}".getBytes(StandardCharsets.UTF_8); head(o, "application/json; charset=utf-8", j.length); o.write(j); o.flush(); return; }
+            Bitmap bm = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+            bm.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba));
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            bm.compress(Bitmap.CompressFormat.PNG, 100, png);
+            bm.recycle();
+            head(o, "image/png", png.size());
+            png.writeTo(o);
+        } else if (path.startsWith("/dash.png")) {
             Bitmap bm = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
             DashView.Painter p = new DashView.Painter(app);
             // Vorschau ohne Eingriff in den Vordergrund: /dash.png?mode=apps|settings|diag&theme=day|night
@@ -101,6 +124,15 @@ final class Http {
         kv(b, "workP50Ms", DashView.workP50); kv(b, "workP95Ms", DashView.workP95); kv(b, "workP99Ms", DashView.workP99);
         kv(b, "frameGapP50Ms", DashView.gapP50); kv(b, "frameGapP95Ms", DashView.gapP95);
         kv(b, "missedPct", DashView.missedPct); kv(b, "framesTimed", DashView.framesTimed); kv(b, "framesMissed", DashView.framesMissed);
+        kv(b, "fps", DashView.fps);
+        kv(b, "renderer", Native.active ? "native" : "canvas"); kv(b, "nativeWhy", Native.why); kv(b, "nativeBans", Native.bans()); kv(b, "fftNative", Native.fft);
+        if (Native.active) {
+            float[] n = Native.stats();
+            kv(b, "nWorkP50Ms", n[0]); kv(b, "nWorkP95Ms", n[1]); kv(b, "nWorkP99Ms", n[2]); kv(b, "nWorkMaxMs", n[3]);
+            kv(b, "nGapP50Ms", n[4]); kv(b, "nGapP95Ms", n[5]); kv(b, "nMissedPct", n[6]); kv(b, "nFps", n[7]);
+            kv(b, "nFrames", (long) n[8]); kv(b, "nMissed", (long) n[9]); kv(b, "nTimed", (long) n[10]); kv(b, "msaa", (long) n[11]);
+            kv(b, "gl", Native.glInfo);
+        }
         kv(b, "lastToast", UpdateToast.last); kv(b, "lastToastWall", UpdateToast.lastShownWall);
         end(b); b.append(",\"fresh\":{");
         kv(b, "speedSource", Car.speedSource());

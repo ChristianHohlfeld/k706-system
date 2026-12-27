@@ -1,0 +1,149 @@
+// Zeichenschicht (v2.6 nativ): Teilmenge von android.graphics.Canvas auf OpenGL ES 3.
+//  - Fuellungen: konvex direkt, sonst Stencil-Nicht-Null + Deckflaeche; Striche: Dreiecke, durchscheinend per Stencil
+//  - Kantenglaettung ueber MSAA (Fenster 4x, Ebenen-FBOs bis 8x), Text ueber den Glyphen-Atlas
+//  - Farbverlaeufe linear/radial, Muster, weiche Schatten (analytisch), Texturen; Clip: Rechteck (Scissor) + ein Pfad (Stencil)
+#pragma once
+#include <GLES3/gl3.h>
+#include <memory>
+#include <string>
+#include <vector>
+#include "font.h"
+#include "k706.h"
+#include "path.h"
+
+namespace k706 {
+
+struct Texture {
+    GLuint id = 0; int w = 0, h = 0; bool flipY = false;   // flipY: aus einem FBO (Zeile 0 = unten)
+    GLuint fbo = 0, msFbo = 0, msColor = 0, msDepth = 0; int samples = 0;
+    ~Texture();
+    void release();
+};
+using TexRef = std::shared_ptr<Texture>;
+
+struct Shader {
+    enum Kind { LINEAR, RADIAL, PATTERN } kind = LINEAR;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0, r = 0;     // linear: Punkte; radial: Mitte x0,y0, Radius r
+    int n = 0; uint32_t colors[8] = {}; float pos[8] = {};
+    Mat local;                                        // setLocalMatrix
+    TexRef tex;                                       // Muster (REPEAT)
+    static Shader linear(float x0, float y0, float x1, float y1, std::initializer_list<uint32_t> cs);
+    static Shader radial(float cx, float cy, float r, uint32_t c0, uint32_t c1);
+};
+
+enum Xfer { XF_SRC_OVER, XF_CLEAR };
+
+struct Paint {
+    uint32_t color = 0xFF000000;      // ARGB, nicht vormultipliziert; mit Shader: nur Alpha moduliert
+    bool stroke = false;
+    float width = 0;
+    Cap cap = CAP_BUTT; Join join = JOIN_MITER; float miter = 4;
+    const Shader* shader = nullptr;
+    Xfer xfer = XF_SRC_OVER;
+    Paint() {}
+    explicit Paint(uint32_t c) : color(c) {}
+    static Paint fill(uint32_t c) { return Paint(c); }
+    static Paint strokeP(uint32_t c, float w, Cap cap = CAP_BUTT, Join j = JOIN_ROUND) { Paint p(c); p.stroke = true; p.width = w; p.cap = cap; p.join = j; return p; }
+    Paint& alpha(int a) { color = (color & 0x00FFFFFF) | ((uint32_t)clampv(a, 0, 255) << 24); return *this; }
+    Paint& sh(const Shader* s) { shader = s; return *this; }
+};
+
+enum Align { AL_LEFT = 0, AL_CENTER = 1, AL_RIGHT = 2 };
+
+struct TextStyle {
+    const Face* face = nullptr;
+    float size = 12;
+    float spacing = 0;   // Buchstabenabstand in px (Android: letterSpacing * size)
+    float scaleX = 1;
+    Align align = AL_LEFT;
+};
+
+class Gfx;
+
+/** Gemeinsamer GL-Zustand (Programme, Puffer, Atlas) fuer alle Leinwaende eines Kontexts. */
+class Gfx {
+  public:
+    bool init();
+    void destroy();
+    GlyphAtlas atlas;
+    TexRef atlasTex;
+    uint32_t atlasGen = ~0u;
+    GLuint prog = 0, vao = 0, vbo = 0;
+    GLint uView, uFlip, uMode, uTex, uM0, uM1, uStops, uPos, uN, uAlpha, uRect, uSig;
+    int maxSamples = 4;
+    void uploadAtlas();
+    TexRef makeTarget(int w, int h, int samples);
+    TexRef makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter);
+    static bool hasStencil;
+};
+
+class Canvas {
+  public:
+    Canvas(Gfx& g, int w, int h, Texture* target);   // target nullptr = aktuelles Fenster (FBO 0)
+    ~Canvas();
+    void begin();                    // Ziel binden, Zustand setzen
+    void end();                      // Rest zeichnen, ggf. MSAA aufloesen
+    int width() const { return W; }
+    int height() const { return H; }
+    // Zustand
+    int save();
+    void restore();
+    void restoreToCount(int n);
+    void translate(float x, float y);
+    void scale(float sx, float sy);
+    void scale(float sx, float sy, float px, float py);
+    void rotate(float deg);
+    void concat(const Mat& m);
+    const Mat& matrix() const { return st.back().m; }
+    void clipRect(float l, float t, float r, float b);
+    void clipPath(const Path& p);
+    // Zeichnen
+    void clear(uint32_t argb);
+    void drawColor(uint32_t argb);
+    void drawRect(float l, float t, float r, float b, const Paint& p);
+    void drawRoundRect(float l, float t, float r, float b, float rx, float ry, const Paint& p);
+    void drawCircle(float cx, float cy, float r, const Paint& p);
+    void drawOval(float l, float t, float r, float b, const Paint& p);
+    void drawLine(float x0, float y0, float x1, float y1, const Paint& p);
+    void drawArc(float l, float t, float r, float b, float start, float sweep, bool useCenter, const Paint& p);
+    void drawPath(const Path& path, const Paint& p, bool convex = false);
+    void drawTexture(const Texture* t, float l, float tp, float r, float b, float alpha = 1, bool filter = true);
+    void drawTextureRegion(const Texture* t, float sl, float st_, float sr, float sb, float l, float tp, float r, float b, float alpha);
+    /** Schatten wie Paint.setShadowLayer(radius, dx, dy, color) unter einem Rundrechteck/Kreis. */
+    void drawShadowRRect(float l, float t, float r, float b, float rad, float blur, float dx, float dy, uint32_t color);
+    // Text
+    float measureText(const char* s, const TextStyle& ts);
+    void textBounds(const char* s, const TextStyle& ts, float& l, float& t, float& r, float& b);
+    void drawText(const char* s, float x, float y, const TextStyle& ts, uint32_t color);
+    /** Text, der hoechstens maxW breit ist (sonst mit "…" gekuerzt) – wie Painter.cut. */
+    std::string cut(const char* s, float maxW, const TextStyle& ts);
+    void flush();
+    int drawCalls = 0;
+    Gfx& g;
+  private:
+    struct V { float x, y, u, v; uint32_t c; };
+    struct State { Mat m; float cl, ct, cr, cb; int clipId; std::shared_ptr<Path> clipPath; Mat clipM; };
+    enum Mode { M_SOLID = 0, M_TEX = 1, M_GLYPH = 2, M_LINEAR = 3, M_RADIAL = 4, M_PATTERN = 5, M_SHADOW = 6 };
+    void setBatch(int mode, GLuint tex, int stencil, Xfer xf);
+    void applyScissor();
+    void applyClipPath();
+    void emitTris(const std::vector<Pt>& tris, uint32_t pm);
+    void paintTris(const std::vector<Pt>& tris, const Paint& p, bool overlapping, bool nonzeroFan, float bl, float bt, float br, float bb);
+    void setPaintUniforms(const Paint& p, int& mode, GLuint& tex);
+    void pushQuad(float l, float t, float r, float b, float u0, float v0, float u1, float v1, uint32_t c);
+    void layout(const char* s, const TextStyle& ts, std::vector<uint32_t>& cps, std::vector<const Font*>& fs, std::vector<int>& gids, std::vector<float>& adv);
+    float tol() const;
+    int W, H;
+    Texture* target;
+    std::vector<State> st;
+    std::vector<V> verts;
+    int curMode = -1; GLuint curTex = 0; int curStencil = -1; Xfer curXf = XF_SRC_OVER;
+    int appliedClip = 0, clipCounter = 0;
+    bool scissorDirty = true;
+    std::vector<std::vector<Pt>> cs; std::vector<bool> cl; std::vector<Pt> tris;
+    std::vector<uint32_t> cps; std::vector<const Font*> fts; std::vector<int> gids; std::vector<float> advs;
+};
+
+uint32_t premul(uint32_t argb, float alphaMul = 1);
+
+}  // namespace k706

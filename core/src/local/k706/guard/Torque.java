@@ -148,6 +148,17 @@ final class Torque {
 
     private static float sq(float x) { return x * x; }
 
+    private static final float[] of = new float[8];
+    private static final long[] ol = new long[3];
+
+    /** v2.6 nativer Pfad: Parameter (60-s-Takt) an libk706, Ergebnis in die bisherigen Felder spiegeln. */
+    static synchronized void nativeMirror() {
+        config();
+        why = Native.torqueOut(of, ol);
+        nm = of[0]; kw = of[1]; sigmaNm = of[2]; accel = of[3]; grade = of[4]; rho = of[5]; ratio = of[6]; massNow = of[7];
+        at = ol[0]; braking = ol[1] != 0; gradeFromGps = ol[2] != 0;
+    }
+
     private static void config() {
         long now = SystemClock.elapsedRealtime();
         if (cfgAt != 0 && now - cfgAt < 60_000) return;
@@ -158,6 +169,7 @@ final class Torque {
         area = f(c, "k706_tq_area", 2.22f); crr = f(c, "k706_tq_crr", 0.011f); rdyn = f(c, "k706_tq_rdyn", 0.308f);
         dragBase = f(c, "k706_tq_drag0", 12f); dragPerRpm = f(c, "k706_tq_drag_rpm", 0.008f);
         eta = f(c, "k706_tq_eta", 0.90f); jEng = f(c, "k706_tq_jeng", 0.16f); jWheels = f(c, "k706_tq_jwheels", 3.6f);
+        if (Native.active) Native.torqueParams(new float[]{mass, load, cw, area, crr, rdyn, eta, jEng, jWheels, dragBase, dragPerRpm});
     }
 
     private static float f(Context c, String k, float d) {

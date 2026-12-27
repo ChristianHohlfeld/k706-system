@@ -14,6 +14,8 @@ Privates Repository für das einheitliche K706-Autoradio-System (Android 10): W�
 | `docs/` | Übergaben und Berichte |
 | `ops/osm-speed-index.py` | Baut auf mag den lokalen OSM-Tempolimit-Index (v2.5) |
 | `docs/v2.5-cockpit.md` | v2.5-OEM-Cockpit: Umsetzung, Drehmomentmodell, Messwerte |
+| `core/native/` | v2.6: nativer Kern `libk706.so` (C++/NDK: GL-Renderer, CAN, Tempowarnung, Drehmoment, FFT) und Host-Tests |
+| `docs/v2.6-ndk.md` | v2.6-NDK-Umbau: Aufteilung nativ/Java, Absturz-Rückfall, Schalter, Bauen und Testen |
 | `.github/workflows/build-check.yml` | CI-Prüfung (Syntax, Hygiene, Probebau) |
 | `.github/workflows/release.yml` | Baut und signiert bei jedem Push auf `main` die APK und veröffentlicht das Release `latest` |
 
@@ -22,7 +24,7 @@ Der feste Signaturschlüssel liegt als GitHub-Actions-Secret `K706_KEYSTORE_BASE
 ## Gesamtkonzept: Commit -> CI-Release -> K706 holt selbst -> Update-Toast
 
 1. **Entwicklung:** Claude Opus 5.5 und ChatGPT Astra arbeiten auf Branches (`claude/...`, `astra/...`) und bringen Änderungen per Pull Request nach `main`. mag dient nur zum Programmieren.
-2. **Release:** Jeder Push auf `main` startet `release`. GitHub Actions baut `core/`, signiert mit dem festen Schlüssel und aktualisiert das Release `latest` mit `k706-core.apk`, `SHA256SUMS` und `release.json` (versionCode, versionName, Commit, SHA-256).
+2. **Release:** Jeder Push auf `main` startet `release`. GitHub Actions baut `core/` (ab v2.6 inkl. `libk706.so` für arm64-v8a und armeabi-v7a aus `core/native/src`), signiert mit dem festen Schlüssel und aktualisiert das Release `latest` mit `k706-core.apk`, `SHA256SUMS` und `release.json` (versionCode, versionName, Commit, SHA-256).
 3. **Pull durch das Radio:** Das K706 fragt selbst alle 2 Minuten `releases/latest` ab (in `local.k706.guard`, `SelfUpdate`, per `HttpsURLConnection`). Dafür liegt ein nur lesender GitHub-Token privat auf dem K706 in den App-Daten (`github.token`, chmod 600).
 4. **Prüfung:** SHA-256 gegen `SHA256SUMS`, Paketname, Signaturzertifikat gleich der installierten App, versionCode muss höher sein. Bei Telefonat wird gewartet.
 5. **Installation:** per lokalem Root (`pm install -r`). Schlägt sie fehl, bleibt die bisherige Version.

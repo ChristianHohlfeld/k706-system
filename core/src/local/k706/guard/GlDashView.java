@@ -1,0 +1,297 @@
+package local.k706.guard;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+
+import java.util.List;
+
+/**
+ * v2.6: duenne Java-Huelle um den nativen Cockpit-Renderer (libk706, C++/EGL/OpenGL ES 3).
+ *
+ * Gezeichnet wird ausschliesslich nativ auf einem eigenen Render-Thread (AChoreographer-getakteter Bildtakt,
+ * FramePacer wie bisher). Diese Klasse liefert nur, was Android-APIs braucht:
+ *   - Surface-Lebenszyklus und Touch-Ereignisse (unveraendert als Pixelkoordinaten),
+ *   - SharedPreferences-Spiegel (vollstaendiger Satz bei jeder Aenderung), Version, Waechterstatus, Update-Hinweis,
+ *   - Kachelziele, App-Liste mit Icons, Diagnose-/Einstellungstexte (nur wenn die Seite offen ist),
+ *   - Befehle des Renderers (App starten, Ziel setzen, Prefs schreiben, Android-Einstellungen) auf dem UI-Thread.
+ * Der Painter (DashView.Painter) wird hier nicht zum Zeichnen benutzt, nur fuer Zielaufloesung, App-Liste und Start.
+ */
+final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder.Callback, Native.Sink {
+    private static final String TAG = "K706Gl";
+    static final int ICON = 96;
+
+    private final DashView.Painter helper;
+    private final SharedPreferences prefs;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean shown, sysBarPersistent, appsSent, appsLoading;
+    private int page = DashView.Painter.HOME, sysTop;
+    private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> pushPrefs();
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!shown) return;
+            pushStatus();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    GlDashView(Context c) {
+        super(c);
+        helper = new DashView.Painter(c);
+        prefs = Prefs.get(c);
+        getHolder().addCallback(this);
+        setFocusable(true);
+        Native.sink = this;
+        prefs.registerOnSharedPreferenceChangeListener(prefListener);
+        pushPrefs();
+        Native.setVersion(helper.versionText);
+        pushTargets();
+        pushStatus();
+        loadFonts();
+    }
+
+    // ------------------------------------------------------------------ Lebenszyklus
+    @Override public void surfaceCreated(SurfaceHolder h) { Native.setSurface(h.getSurface()); }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { Native.setSurface(h.getSurface()); }
+    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(null); }
+
+    @Override public void onShown() {
+        shown = true;
+        helper.onShown();
+        pushTargets();
+        pushPrefs();
+        ui.removeCallbacks(tick);
+        tick.run();
+        Native.setVisible(true);
+    }
+
+    @Override public void onHidden() {
+        shown = false;
+        ui.removeCallbacks(tick);
+        Native.touch(3, 0, 0);
+        Native.setVisible(false);
+    }
+
+    @Override public View view() { return this; }
+
+    @Override public void setSystemBarPersistent(boolean b) {
+        if (b == sysBarPersistent) return;
+        sysBarPersistent = b;
+        sysTop = b ? Math.max(24, getRootWindowInsets() == null ? 0 : getRootWindowInsets().getStableInsetTop()) : 0;
+        pushStatus();
+    }
+
+    @Override public void goHome() { Native.goHome(); }
+    @Override public boolean back() { return Native.back(); }
+
+    @Override protected void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); pushStatus(); }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        int a;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: a = 0; break;
+            case MotionEvent.ACTION_UP: a = 1; performClick(); break;
+            case MotionEvent.ACTION_MOVE: a = 2; break;
+            case MotionEvent.ACTION_CANCEL: a = 3; break;
+            default: return true;
+        }
+        Native.touch(a, e.getX(), e.getY());
+        return true;
+    }
+
+    @Override public boolean performClick() { return super.performClick(); }
+
+    // ------------------------------------------------------------------ Werte an den Renderer
+    /** Vollstaendiger Satz der Cockpit-Einstellungen (der Renderer setzt vorher auf Standard zurueck). */
+    static String prefsSpec(SharedPreferences p) {
+        StringBuilder b = new StringBuilder();
+        String[] ints = {"theme", "accent", "surface", "accent_custom", "over_color", "limit_sign", "over_style"};
+        for (String k : ints) if (p.contains(k)) { try { b.append("i:").append(k).append('=').append(p.getInt(k, 0)).append(';'); } catch (ClassCastException ignored) {} }
+        b.append("i:cockpit_day=").append(DashView.Painter.slotId(p, CockpitStyle.DAY_KEY)).append(';');
+        b.append("i:cockpit_night=").append(DashView.Painter.slotId(p, CockpitStyle.NIGHT_KEY)).append(';');
+        b.append("b:oem_logo=").append(DashView.Painter.logoOn(p) ? 1 : 0).append(';');
+        float cap = 55f;
+        try { cap = p.getFloat("tankCap", 55f); } catch (ClassCastException ignored) {}
+        b.append("f:tankCap=").append(cap).append(';');
+        return b.toString();
+    }
+
+    private void pushPrefs() { Native.setPrefs(prefsSpec(prefs)); }
+
+    private void pushTargets() {
+        helper.resolveTargets();
+        String[] l = new String[3];
+        for (int i = 0; i < 3; i++) {
+            String pk = helper.target[i];
+            String lab = pk == null ? null : helper.labels.get(pk);
+            l[i] = lab == null ? "" : lab;
+        }
+        Native.setTargets(helper.target.clone(), l);
+    }
+
+    private void pushStatus() {
+        int um = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        String g = GuardService.status();
+        boolean wifi = g.contains("WLAN: verbunden") || g.contains("eigener Hotspot"), vpn = g.contains("Tailscale: an");
+        Native.setStatus(um != Configuration.UI_MODE_NIGHT_NO, wifi, vpn, g.startsWith("Pause"), sysBarPersistent ? sysTop : 0);
+        // Update-Hinweis: gleiche Regeln wie im Canvas-Renderer (nur HOME, frei, kein Rueckwaertsgang/Warnung/Fahrt)
+        long now = SystemClock.uptimeMillis();
+        UpdateToast.alpha(now);                               // abgelaufene Einblendung beenden
+        if (shown && Native.mode() == DashView.Painter.HOME && UpdateToast.dashStart == 0 && helper.toastAllowed()) {
+            UpdateToast.takePending(getContext());
+            if (UpdateToast.dashStart != 0) Native.setToast(UpdateToast.dashText, UpdateToast.dashStart);
+        }
+        if (page == DashView.Painter.DIAG) pushDiag();
+        else if (page == DashView.Painter.SETTINGS) Native.setLines(1, DashView.Painter.settingsLines());
+    }
+
+    private void pushDiag() {
+        List<String> l = DashView.Painter.diagLines(prefs, helper.versionText, DashView.Painter.updateStatus(getContext()));
+        Native.setLines(0, l.toArray(new String[0]));
+    }
+
+    /** Eingebettete OFL-Schriften (zlib im Code) im Hintergrund entpacken und an den Renderer geben. */
+    private static volatile boolean fontsSent;
+    private static void loadFonts() {
+        if (fontsSent) return;
+        fontsSent = true;
+        new Thread(() -> {
+            for (int id = 0; id < CockpitTypeData.COUNT; id++) {
+                try { Native.setFont(id, CockpitTypeData.inflate(id)); }
+                catch (Throwable e) { Log.w(TAG, "Schrift " + id, e); }
+            }
+        }, "k706-fonts").start();
+    }
+
+    private void loadApps() {
+        if (appsLoading) return;
+        if (appsSent && helper.apps != null) return;
+        appsLoading = true;
+        new Thread(() -> {
+            try { sendApps(helper); } finally { ui.post(() -> { appsLoading = false; appsSent = true; }); }
+        }, "apps").start();
+    }
+
+    /** App-Liste (Painter-Sortierung, MAG vorn) samt 96-px-Icons an den Renderer; blockiert (Hintergrund/Http). */
+    static void sendApps(DashView.Painter h) {
+        h.loadAppsNow();
+        List<ResolveInfo> l = h.apps;
+        if (l == null) return;
+        int n = l.size();
+        String[] lab = new String[n], key = new String[n], pkg = new String[n];
+        int[] px = new int[n * ICON * ICON];
+        boolean[] has = new boolean[n];
+        Bitmap bm = Bitmap.createBitmap(ICON, ICON, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bm);
+        for (int i = 0; i < n; i++) {
+            ResolveInfo ri = l.get(i);
+            pkg[i] = ri.activityInfo.packageName;
+            key[i] = pkg[i] + "/" + ri.activityInfo.name;
+            Drawable d;
+            synchronized (h) { String s = h.labels.get(key[i]); lab[i] = s == null ? pkg[i] : s; d = h.icons.get(key[i]); }
+            if (d == null) continue;
+            try {
+                bm.eraseColor(0);
+                d.setBounds(0, 0, ICON, ICON);
+                d.draw(cv);
+                bm.getPixels(px, i * ICON * ICON, ICON, 0, 0, ICON, ICON);
+                has[i] = true;
+            } catch (RuntimeException e) { Log.w(TAG, "icon " + pkg[i], e); }
+        }
+        bm.recycle();
+        Native.setApps(lab, key, pkg, px, has, ICON);
+    }
+
+    // ------------------------------------------------------------------ Befehle des Renderers (UI-Thread)
+    @Override public void command(int cmd, int arg, String s) {
+        try {
+            switch (cmd) {
+                case Native.CMD_PREFS: applyPrefs(prefs, s); break;
+                case Native.CMD_TILE: openTile(arg, s); break;
+                case Native.CMD_LAUNCH: {
+                    int sl = s.indexOf('/');
+                    helper.launch(sl < 0 ? s : s.substring(0, sl), sl < 0 ? null : s.substring(sl + 1));
+                    break;
+                }
+                case Native.CMD_LOAD_APPS: loadApps(); break;
+                case Native.CMD_PICK_SET:
+                    if (arg >= 0 && arg < 3) { prefs.edit().putString(DashView.Painter.TARGET_KEY[arg], s).apply(); pushTargets(); }
+                    break;
+                case Native.CMD_ANDROID_SETTINGS:
+                    getContext().startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    break;
+                case Native.CMD_PAGE:
+                    page = arg;
+                    if (arg == DashView.Painter.DIAG) pushDiag();
+                    else if (arg == DashView.Painter.SETTINGS) Native.setLines(1, DashView.Painter.settingsLines());
+                    else if (arg == DashView.Painter.HOME) pushTargets();
+                    break;
+                default: break;
+            }
+        } catch (RuntimeException e) { Log.w(TAG, "Befehl " + cmd, e); }
+    }
+
+    /** "i:key=1;b:key=0;f:key=1.5;s:key=x;-key" in die SharedPreferences schreiben. */
+    static void applyPrefs(SharedPreferences p, String spec) {
+        SharedPreferences.Editor e = p.edit();
+        for (String it : spec.split(";")) {
+            if (it.isEmpty()) continue;
+            if (it.charAt(0) == '-') { e.remove(it.substring(1)); continue; }
+            int c = it.indexOf(':'), q = it.indexOf('=');
+            if (c < 0 || q < c) continue;
+            String type = it.substring(0, c), key = it.substring(c + 1, q), val = it.substring(q + 1);
+            try {
+                switch (type) {
+                    case "i": e.putInt(key, (int) Long.parseLong(val)); break;
+                    case "b": e.putBoolean(key, !"0".equals(val)); break;
+                    case "f": e.putFloat(key, Float.parseFloat(val)); break;
+                    default: e.putString(key, val); break;
+                }
+            } catch (NumberFormatException ex) { Log.w(TAG, "prefs " + it); }
+        }
+        e.apply();
+    }
+
+    /** Wie DashView.Painter.openTile: MAG, fehlendes Ziel -> Raster zur Zuordnung, Grok-URL, sonst starten. */
+    private void openTile(int i, String pkg) {
+        if (i < 0 || i > 2) return;
+        if (DashView.Painter.MAG_PKG.equals(pkg)) { helper.openMag(); return; }
+        if (pkg == null || pkg.isEmpty() || getContext().getPackageManager().getLaunchIntentForPackage(pkg) == null) {
+            Native.openPage(DashView.Painter.PICK, i);
+            loadApps();
+            return;
+        }
+        if (i == 1) {
+            String url = prefs.getString("grokUrl", "");
+            if (!url.isEmpty()) {
+                try {
+                    getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                } catch (RuntimeException ignored) {}
+            }
+        }
+        helper.launch(pkg, null);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
+        ui.removeCallbacks(tick);
+        if (Native.sink == this) Native.sink = null;
+    }
+}

@@ -74,8 +74,34 @@ final class LimitWarn {
         state = new State(f, s.sign, s.held, s.zone, until, src, s.why);
     }
 
+    // ---------------------------------------------------------------- v2.6: nativer Kern
+    private static final long[] sl = new long[4];
+    private static final float[] sf = new float[2];
+    private static final int[] ni = new int[8];
+    private static final long[] nl = new long[1];
+
+    /**
+     * Nativer Pfad (Car-Thread, nach CAN 0x41/02 bzw. GPS-Fix): Quellenwahl und Bewertung laufen in libk706,
+     * die Kartenzuordnung bleibt hier (SpeedLimit). Gleiche Reihenfolge wie evaluate(): Quelle waehlen,
+     * Strecke an SpeedLimit, Schnappschuss, LimitGate.
+     */
+    static synchronized void nativeEvaluate() {
+        long now = SystemClock.elapsedRealtime();
+        int src = Native.limitSelect(now, sl, sf);
+        if (sl[3] != 0) SpeedLimit.onSpeed(sl[2], sf[1], sl[0], sf[0]);
+        SpeedLimit.Snap s = SpeedLimit.snap(now);
+        Native.limitEvaluate(now, src, sf[0], sl[0], sl[1], s.limit, s.sign, s.usable, s.held, s.zone, s.generation, s.usableUntil, s.why, Car.session);
+    }
+
     /** UI-Thread: genau einmal je Bild lesen. Abgelaufene Warnung (Datenstopp) ist sofort aus. */
     static State current(long now) {
+        if (Native.active) {
+            synchronized (ni) {
+                String why = Native.limitState(now, ni, nl);
+                LimitGate.Frame f = new LimitGate.Frame(ni[0], ni[1], ni[3] != 0);
+                return new State(f, ni[4], ni[5] != 0, ni[6] != 0, nl[0], ni[7], why);
+            }
+        }
         State s = state;
         if (s.frame.warning && now >= s.until)
             return new State(s.frame.withoutWarning(), s.sign, true, s.zone, -1, s.source, "Frist abgelaufen");
@@ -84,6 +110,7 @@ final class LimitWarn {
 
     /** Diagnose: Messperiode CAN und daraus abgeleitete Frist. */
     static synchronized String describe(long now) {
+        if (Native.active) return Native.limitDescribe(now);
         State s = current(now);
         String src = s.source == LimitGate.CAN ? "CAN" : s.source == LimitGate.GPS ? "GPS" : "keine";
         LimitGate.Frame f = s.frame;

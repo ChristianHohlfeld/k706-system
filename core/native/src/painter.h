@@ -1,0 +1,177 @@
+// Startbildschirm-Painter (Port von DashView.Painter, v2.5.16): HOME Eigen + Cockpit-Designs, Unterseiten, Touch.
+// Laeuft ausschliesslich im Render-Thread. Daten kommen aus den nativen Quellen (car(), live(), limitWarn(),
+// torque()) bzw. als von Java geschobene Werte (Prefs, HostInfo). Keine Datenlogik ausser der Darstellung.
+#pragma once
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "car.h"
+#include "cockpit.h"
+#include "gfx.h"
+#include "limit.h"
+#include "live.h"
+#include "pal.h"
+#include "ui.h"
+
+namespace k706 {
+
+/** FramePacer.delay (v2.5.15): 0 = naechster Displaytakt, sonst Verzoegerung in ms. */
+int64_t framePacerDelay(float pxPerMs, float stepsPerMs);
+/** Painter.hyst: angezeigte Stufe wechselt erst jenseits Stufengrenze + band. */
+int hyst(int shown, float v, float step, float band);
+
+class Painter {
+  public:
+    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6 };
+    static constexpr int NONE = (int)0x80000000;
+    Painter(Gfx& g, Fonts& f);
+    ~Painter();
+
+    /** Ein Bild: Canvas c ist noch nicht begonnen (Ebenen/Miniaturen werden vorher offscreen gebaut).
+     *  @return 0 = naechstes Bild am Displaytakt, sonst Verzoegerung in ms. */
+    int64_t draw(Canvas& c, int w, int h, bool animate, int sysTop);
+    /** GL-Objekte verwerfen (Kontextverlust / Surface weg). */
+    void dropGl();
+
+    Prefs prefs;          // vom Renderer je Bild aktualisiert
+    HostInfo host;
+    CommandSink sink;
+    bool interactive = false;
+    bool hasForced = false; Pal forcedPal{};    // Offscreen-Vorschau theme=day|night
+    int previewLimit = 0;                      // Offscreen-Vorschau limit=NN
+
+    int mode = HOME, page = 0, pickSlot = 0, pressed = -1;
+    float k = 1, ox = 0, oy = 0, ly0 = 0;
+    float toLogicalX(float sx) const { return (sx - ox) / k; }
+    float toLogicalY(float sy) const { return (sy - oy) / k + ly0; }
+    int hitIndex(float x, float y) const;
+    void down(float x, float y);
+    bool drag(float x, float y);
+    void release(bool fire);
+    void clearFade() { fadeTile = -1; }
+    void goHome() { mode = HOME; pressed = -1; clearFade(); }
+    bool back();
+    void openDesigns();
+    int style = ST_CUSTOM;
+    Pal t;
+    /** Vollstaendigen Prefs-Satz aus Java uebernehmen (ohne Rueckmeldung). */
+    void edit2(const std::string& spec) { applyPrefs(spec); }
+    Fonts& fonts() { return F; }
+
+  private:
+    struct Hit { float l, t, r, b; std::function<void()> a; };
+    Gfx& g; Fonts& F;
+    std::vector<Hit> hits;
+    int64_t nowU = 0, nowE = 0;
+    CarData cd;
+    // ---- Hilfen
+    TextStyle ts(const Face& f, float size, Align a, float spacing = 0) const { TextStyle s; s.face = &f; s.size = size; s.align = a; s.spacing = spacing; return s; }
+    void text(Canvas& c, const std::string& s, float x, float y, const Face& f, float size, uint32_t col, Align a, float spacing = 0);
+    float measure(Canvas& c, const std::string& s, const Face& f, float size, float spacing = 0);
+    std::string cut(Canvas& c, const std::string& s, float max, const Face& f, float size);
+    void rrect(Canvas& c, float l, float tp, float r, float b, float rad, uint32_t col);
+    void srrect(Canvas& c, float l, float tp, float r, float b, float rad, uint32_t col, float w);
+    void ln(Canvas& c, float x0, float y0, float x1, float y1, uint32_t col, float w, Cap cap = CAP_ROUND);
+    void circle(Canvas& c, float x, float y, float r, uint32_t col);
+    void ring(Canvas& c, float x, float y, float r, uint32_t col, float w);
+    void hit(float l, float tp, float r, float b, std::function<void()> a);
+    void edit(const std::string& spec);
+    void applyPrefs(const std::string& spec);
+    void openTile(int i);
+    void loadApps();
+    // ---- Eigen
+    Path band;
+    void buildBand();
+    static float bx(float t) { return 52.f + 1176.f * t; }
+    static float by(float t) { return 152.f + 146.f * (float)std::pow(std::max(0.f, 1.f - t / 0.52f), 2.8); }
+    static float unit(float kmh) { return std::max(0.f, std::min(1.f, kmh / 180.f)); }
+    bool header(Canvas& c);
+    bool slot(Canvas& c);
+    bool logo(Canvas& c, float target);
+    void pill(Canvas& c, const std::vector<std::string>& s, uint32_t col);
+    void toast(Canvas& c, float a);
+    void bonus(Canvas& c);
+    float toastAlpha() const;
+    bool toastAllowed() const;
+    void separators(Canvas& c);
+    void drawStatic(Canvas& c);
+    void tile(Canvas& c, int i, uint32_t bgc, uint32_t ic);
+    void ensureLayers(int w, int h);
+    bool rpmBand(Canvas& c, bool animate, const LimitState& ls);
+    bool speed(Canvas& c, bool animate, const LimitState& ls);
+    void sign(Canvas& c, int L, int overBy, uint32_t warn, bool strong, bool held, bool zone);
+    bool history(Canvas& c);
+    bool load(Canvas& c, bool animate);
+    bool loadStep(bool animate);
+    bool right(Canvas& c, bool animate);
+    float tankStep(float fuel, float cap, bool animate);
+    void tank(Canvas& c, float frac, bool animate);
+    bool tiles(Canvas& c);
+    LimitState limitState();
+    int histCopy();
+    // ---- Designs
+    std::unique_ptr<Cockpit> ck;
+    TexRef psStatic, psAccent; int psKey = -1;
+    void ensurePresetLayers(int w, int h);
+    bool presetHome(Canvas& c, bool animate, bool headless);
+    bool presetHeader(Canvas& c);
+    bool presetTiles(Canvas& c);
+    int64_t presetNext = 0;
+    // ---- Seiten
+    void appGrid(Canvas& c);
+    void navBtn(Canvas& c, float x, bool left, bool on, std::function<void()> a);
+    void subHeader(Canvas& c, const std::string& title, std::function<void()> back);
+    void settings(Canvas& c);
+    void themeEditor(Canvas& c);
+    void designs(Canvas& c, bool headless);
+    void designRow(Canvas& c, float y, bool night);
+    void miniature(Canvas& c, float px, float py, const Pal& e);
+    void diag(Canvas& c);
+    void group(Canvas& c, float l, float tp, float r, float b, const std::string& title);
+    void line(Canvas& c, float x, float y, const std::string& k, const std::string& v);
+    void button(Canvas& c, float l, float tp, float r, float b, const std::string& label, float size, std::function<void()> a);
+    int sliderAt(float x, float y) const;
+    void setSlider(int i, float x);
+    bool ensureThumbs();
+    TexRef thumbs[8]; int thumbFor = -1;
+    int draftDay = 0, draftNight = 0;
+    // ---- Symbole (Eigen)
+    void tileIcon(Canvas& c, int i, float cx, float cy, uint32_t col);
+    void battery(Canvas& c, float cx, float cy, uint32_t col);
+    void wifi(Canvas& c, float cx, float cy, uint32_t col);
+    void lock(Canvas& c, float cx, float cy, uint32_t col);
+    void gnss(Canvas& c, float cx, float cy, uint32_t col);
+    void modeIcon(Canvas& c, float cx, float cy, uint32_t col);
+    void thermo(Canvas& c, float cx, float cy, uint32_t col);
+    void pump(Canvas& c, float cx, float cy, uint32_t col);
+    void torqueIcon(Canvas& c, float cx, float cy, uint32_t col);
+    // ---- Zustand
+    TexRef staticLayer, accentLayer; Pal layerPal{}; bool layerValid = false; int layerW = 0, layerH = 0, layerGen = -1;
+    int gestureKey = NONE, reportedMode = -1;
+    bool paceMoving = false; float pacePx = 0, paceSteps = 0;
+    void pace(float pxPerMs, float stepsPerMs);
+    void paceLive(Track& tr, float pxPerUnit, float stepsPerUnit);
+    float rpmVis = -1;
+    int spHyst = NONE, rpmHyst = NONE, nmHyst = NONE, kwHyst = NONE;
+    int rpmKey = NONE, tempKey = NONE, fuelKey = NONE, voltKey = NONE;
+    std::string rpmStr, tempStr, fuelStr, voltStr;
+    float tankFrom = -1, tankTo = -1, tankVis = -1; int64_t tankAnim = 0; bool tankMoving = false;
+    float tqVis = 0, kwVis = 0, maxTq = 160.f; int64_t tqT = 0; bool loadOk = false;
+    int fadeTile = -1; int64_t fadeStart = 0;
+    float logoVis = -1; int64_t logoT = 0;
+    int64_t clockMin = -1; std::string clockText;
+    // Verlauf (inkrementell, Astra-Fix 2)
+    int64_t hT[Samples::CAP]; float hV[Samples::CAP]; int hN = 0; uint64_t hVer = ~0ull;
+    int64_t gapStatsFor = -1, gapStatsAt = 0; float gapMaxCached = 1500.f;
+    int64_t hcNow = INT64_MIN, hcFirst = 0, hcLast = 0; int hcN = -1, hcSeg = 0; float hcGap = -1;
+    std::vector<Path> hcLine, hcArea; std::vector<float> hcDot;
+    // Tank-Physik
+    float slTheta = 0, slThetaV = 0, slWave = 0, slWaveV = 0, slPhase = 0, slLastAcc = 0, slLastLat = 0; int64_t slLastT = 0;
+    Path liquid, surface, tankClip;
+    // Touch
+    float tapX = 0, tapY = 0; int dragSlider = -1; bool dragNight = false;
+    std::vector<std::shared_ptr<Texture>> appIcons; uint64_t appIconsGen = ~0ull;
+};
+
+}  // namespace k706

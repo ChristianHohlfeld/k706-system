@@ -15,6 +15,7 @@
 namespace k706 {
 
 static char g_path[512];
+static int g_code = 0;          // versionCode der laufenden App (v2.6.2: in jeder Markierung)
 static std::atomic<bool> g_installed{false};
 static const int SIGS[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGSYS, SIGTRAP};
 static const int NSIG_ = sizeof(SIGS) / sizeof(SIGS[0]);
@@ -69,7 +70,8 @@ void crashWriteMarker(int domain, int sig) {
     char buf[128]; char* p = buf;
     const char* name = domain == DOM_RENDER ? "render" : domain == DOM_DATA ? "data" : domain == DOM_FFT ? "fft" : "other";
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-    put(p, name); *p++ = ' '; putNum(p, sig); *p++ = ' '; putNum(p, (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000); *p++ = '\n';
+    put(p, name); *p++ = ' '; putNum(p, sig); *p++ = ' '; putNum(p, (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    *p++ = ' '; putNum(p, g_code); *p++ = '\n';
     ssize_t w = write(fd, buf, (size_t)(p - buf)); (void)w;
     fsync(fd);
     close(fd);
@@ -139,7 +141,8 @@ static int findSelf(struct dl_phdr_info* info, size_t, void* data) {
 
 bool crashCodeRangeKnown() { return g_segs > 0; }
 
-bool crashInstall(const char* markerPath) {
+bool crashInstall(const char* markerPath, int versionCode) {
+    g_code = versionCode;
     size_t n = strlen(markerPath);
     if (n >= sizeof(g_path)) n = sizeof(g_path) - 1;
     memcpy(g_path, markerPath, n); g_path[n] = 0;

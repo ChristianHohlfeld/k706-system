@@ -17,7 +17,7 @@ Privates Repository für das einheitliche K706-Autoradio-System (Android 10): W�
 | `core/native/` | v2.6: nativer Kern `libk706.so` (C++/NDK: GL-Renderer, CAN, Tempowarnung, Drehmoment, FFT) und Host-Tests |
 | `docs/v2.6-ndk.md` | v2.6-NDK-Umbau: Aufteilung nativ/Java, Absturz-Rückfall, Schalter, Bauen und Testen |
 | `.github/workflows/build-check.yml` | CI-Prüfung (Syntax, Hygiene, Probebau) |
-| `.github/workflows/release.yml` | Baut und signiert die APK und veröffentlicht das Release `latest` – ab v2.6.1 erst, wenn `build-check` für genau diesen Commit grün ist |
+| `.github/workflows/release.yml` | Baut und signiert die APK und veröffentlicht das Release `latest` – ab v2.6.1 erst, wenn `build-check` für genau diesen Commit grün ist; ab v2.6.2 zieht es auch den Git-Tag `latest` auf diesen Commit |
 
 Der feste Signaturschlüssel liegt als GitHub-Actions-Secret `K706_KEYSTORE_BASE64` (+ `K706_KEYSTORE_PASSWORD`) und lokal auf mag unter `core/guard.jks` (gitignored).
 

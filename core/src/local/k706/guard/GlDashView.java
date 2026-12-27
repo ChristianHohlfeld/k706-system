@@ -35,6 +35,8 @@ import java.util.List;
  * v2.6.1: Surface-Lebenszyklus synchron (setSurface kehrt erst nach bestaetigter Freigabe im Render-Thread zurueck)
  * und RenderWatch als Waechter gegen einen schwarzen Bildschirm: GL-Fehler, Swap-Fehler, haengender Render-Thread
  * oder kein erstes Bild bei sichtbarer Surface -> DashActivity tauscht diese Ansicht gegen den Canvas-Renderer.
+ * v2.6.2: zusaetzlich Stillstand nach dem ersten Bild (Aktualisierung > 4 s ausstehend, Bildzaehler steht) -> Canvas;
+ * Verbergen bzw. Surface-Abbau setzen den Waechter zurueck.
  */
 final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder.Callback, Native.Sink {
     private static final String TAG = "K706Gl";
@@ -61,6 +63,8 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
             if (!shown) return;
             pushStatus();
             checkRender();
+            // v2.6.2: droht ein Stillstand (Aktualisierung ausstehend), alle 100 ms pruefen statt jede Sekunde
+            if (!fellBack && hasSurface && watch.waiting()) { ui.removeCallbacks(watchTick); ui.postDelayed(watchTick, 100); }
             ui.postDelayed(this, 1000);
         }
     };
@@ -102,6 +106,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     @Override public void surfaceDestroyed(SurfaceHolder h) {
         hasSurface = false;
         ui.removeCallbacks(watchTick);
+        watch.reset();                           // v2.6.2: Fristen neu, sobald wieder eine Surface sichtbar ist
         if (!Native.setSurface(null) && !fellBack) fallback("Surface-Abbau nicht bestaetigt (Render-Thread haengt)");
     }
 
@@ -131,10 +136,15 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         watchTick.run();
     }
 
+    /**
+     * v2.6.2 (Astra): Verbergen setzt den Waechter zurueck. Sonst liefe die Erstbild-Frist einer Pause vor dem ersten
+     * Bild weiter, und das Wiederanzeigen loeste sofort eine Fehlsperre aus.
+     */
     @Override public void onHidden() {
         shown = false;
         ui.removeCallbacks(tick);
         ui.removeCallbacks(watchTick);
+        watch.reset();
         Native.touch(3, 0, 0);
         Native.setVisible(false);
     }

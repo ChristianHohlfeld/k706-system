@@ -86,7 +86,13 @@ class Gfx {
     GLint uView, uFlip, uMode, uTex, uM0, uM1, uStops, uPos, uN, uAlpha, uRect, uSig;
     int maxSamples = 4;
     void uploadAtlas();
+    /**
+     * Zeichenziel (Textur + FBO, bei samples > 1 zusaetzlich MSAA-FBO). v2.6.2: beide FBOs werden geprueft;
+     * unvollstaendig -> nullptr und fboError gesetzt (der Renderer schaltet dann auf den Canvas-Rueckfall).
+     */
     TexRef makeTarget(int w, int h, int samples);
+    /** Letzter FBO-Fehler (nur Render-Thread; leer = keiner). */
+    std::string fboError;
     TexRef makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter);
     static bool hasStencil;
     /** Leinwand-Arbeitsspeicher aus dem Vorrat (nur Render-Thread). */

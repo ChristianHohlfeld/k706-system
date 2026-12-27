@@ -28,6 +28,7 @@ enum RenderState { RS_FAILED = -1, RS_PENDING = 0, RS_READY = 1 };
 struct RenderHealth {
     int state = RS_PENDING;
     int64_t winFrames = 0;     // erfolgreich praesentierte Bilder auf dem aktuellen Fenster
+    int64_t stallMs = 0;       // v2.6.2: Alter der aeltesten ausstehenden Aktualisierung bzw. des laufenden Bildes (0 = keine)
     std::string why;
 };
 
@@ -36,11 +37,16 @@ class Renderer {
     static Renderer& get();
     void start(const std::string& fontDir);
     /**
-     * Fenster setzen (nullptr = weg), synchron (Astra-Blocker 3): sofort danach zeichnet der Render-Thread nicht
-     * mehr auf das alte Fenster; true erst, wenn er die EGL-Surface zerstoert und das Fenster freigegeben hat.
-     * false = keine Bestaetigung in timeoutMs (Render-Thread haengt) -> Zustand RS_FAILED, die Huelle faellt zurueck.
+     * Fenster setzen (nullptr = weg), synchron (Astra-Blocker 3, v2.6.2 Blocker A): ab dem Aufruf beginnt der
+     * Render-Thread keinen Zugriff auf die alte Surface mehr (Fenster-Generation, geprueft unter amu vor jedem Bild,
+     * nach jedem blockierenden EGL-Aufruf und unmittelbar vor dem Swap). true erst, wenn er die EGL-Surface
+     * zerstoert und das Fenster freigegeben hat. Laeuft nach timeoutMs noch ein Surface-Zugriff (Treiber blockiert
+     * in Query/MakeCurrent/Zeichnen/Swap), wird auf dessen tatsaechliches Ende gewartet, hoechstens HARD_WAIT_MS.
+     * false = keine Bestaetigung (Render-Thread haengt) -> Zustand RS_FAILED, die Huelle faellt zurueck.
      */
     bool setWindow(ANativeWindow* w, int timeoutMs = 2000);
+    /** Obergrenze fuer das Warten auf einen laufenden Surface-Zugriff (UI-Thread, unter der 5-s-ANR-Grenze). */
+    static const int HARD_WAIT_MS = 4000;
     void setVisible(bool v);
     /** Wartet hoechstens timeoutMs auf das Ende der GL-Initialisierung; Rueckgabe RenderState. */
     int waitInit(int timeoutMs);
@@ -50,6 +56,10 @@ class Renderer {
     void touch(int action, float x, float y);
     /** Aufgabe im Render-Thread (Prefs, HostInfo, Schriften ...). */
     void post(std::function<void(Painter&)> fn, bool redraw = true);
+    /** Nur im Render-Thread (aus einer post-Aufgabe): Aufgabe hat sichtbaren Zustand geaendert -> Bild anfordern. */
+    void requestFrame() { taskRedraw = true; }
+    /** Nur Host-Tests (Render-Thread): gemeinsamer GL-Zustand. */
+    Gfx* gfx() { return g; }
     /** Neue Messwerte: Bild spaetestens im 4. Displaytakt (nie schneller als der adaptive Takt). */
     void dataChanged();
     bool back();
@@ -71,6 +81,10 @@ class Renderer {
     void fail(const std::string& why);
     bool failed() const { return stateA.load() == RS_FAILED; }
     void applyWindow(ANativeWindow* w, uint32_t gen);
+    bool beginAccess();
+    void endAccess();
+    bool stale() const { return winGen.load() != curWinGen; }
+    void stamp();
     bool recoverContext();
     static int onFd(int fd, int events, void* data);
     static void onFrame(long frameTimeNanos, void* data);
@@ -86,6 +100,7 @@ class Renderer {
     std::atomic<int> modeMirror{0};
     std::atomic<uint64_t> wakes{0};
     bool redrawReq = false;
+    bool taskRedraw = false;                  // Render-Thread: requestFrame() aus einer Aufgabe
     // Zustand fuer den Rueckfall-Waechter
     std::mutex hmu;
     std::condition_variable hcv;
@@ -96,6 +111,15 @@ class Renderer {
     // seine Surface zur neuesten Generation gehoert (kein Bild mehr, sobald der Abbau angefordert ist)
     std::atomic<uint32_t> winGen{0};
     std::atomic<bool> hung{false};
+    // v2.6.2 (Blocker A): Surface-Zugriff des Render-Threads. winGen wird unter amu erhoeht; beginAccess() prueft
+    // die Generation unter amu und setzt inFlight. setWindow wartet auf ackGen (Abbau erledigt) bzw. das Ende von inFlight.
+    std::mutex amu;
+    std::condition_variable acv;
+    bool inFlight = false;
+    uint32_t ackGen = 0;
+    // v2.6.2 (Blocker B): aelteste unerfuellte Bildanforderung bei sichtbarem Cockpit und Beginn des laufenden Bildes
+    // (Monotonzeit ns, 0 = keine) – vom UI-Thread lesbar, auch wenn der Render-Thread im Treiber haengt.
+    std::atomic<int64_t> reqNs{0}, frameNs{0};
     // Render-Thread-Zustand
     uint32_t curWinGen = 0;
     void* dpy = nullptr; void* ctx = nullptr; void* cfg = nullptr; void* surf = nullptr; void* pbuf = nullptr;

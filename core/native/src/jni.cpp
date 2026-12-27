@@ -70,10 +70,13 @@ static JNIEnv* renderEnv() {
 }
 
 // ------------------------------------------------------------------ Start
-/** false = Absturzschutz nicht installierbar (sigaction-Fehler): dann startet nichts, die Huelle bleibt bei Java. */
-FN(jboolean, nInit)(JNIEnv* e, jclass, jstring marker, jstring fontDir, jboolean render) {
+/**
+ * false = Absturzschutz nicht installierbar (sigaction-Fehler): dann startet nichts, die Huelle bleibt bei Java.
+ * v2.6.2: versionCode landet in jeder Absturzmarkierung (alte Markierungen sperren keine neu installierte Version).
+ */
+FN(jboolean, nInit)(JNIEnv* e, jclass, jstring marker, jstring fontDir, jboolean render, jint versionCode) {
     std::string m = str(e, marker);
-    if (m.empty() || !crashInstall(m.c_str())) return JNI_FALSE;
+    if (m.empty() || !crashInstall(m.c_str(), versionCode)) return JNI_FALSE;
     if (render) {
         Renderer& r = Renderer::get();
         r.onThreadStart = [] { renderEnv(); };
@@ -225,12 +228,13 @@ FN(jboolean, setSurface)(JNIEnv* e, jclass, jobject surface) {
 /** Wartet hoechstens timeoutMs auf das Ende der GL-Initialisierung: 1 bereit, 0 noch nicht, -1 gescheitert. */
 FN(jint, renderWait)(JNIEnv*, jclass, jint timeoutMs) { DomainScope ds(DOM_RENDER); return Renderer::get().waitInit(timeoutMs); }
 
-/** out = {Zustand (-1/0/1), Bilder auf dem aktuellen Fenster}; Rueckgabe: Grund bei Stoerung. */
+/** out = {Zustand (-1/0/1), Bilder auf dem aktuellen Fenster[, Stillstand ms (v2.6.2)]}; Rueckgabe: Grund bei Stoerung. */
 FN(jstring, renderState)(JNIEnv* e, jclass, jlongArray out) {
     DomainScope ds(DOM_RENDER);
     RenderHealth h = Renderer::get().health();
-    jlong o[2] = {h.state, h.winFrames};
-    if (out && e->GetArrayLength(out) >= 2) e->SetLongArrayRegion(out, 0, 2, o);
+    jlong o[3] = {h.state, h.winFrames, h.stallMs};
+    jsize n = out ? e->GetArrayLength(out) : 0;
+    if (n >= 2) e->SetLongArrayRegion(out, 0, n >= 3 ? 3 : 2, o);
     return jstr(e, h.why);
 }
 
@@ -245,11 +249,12 @@ FN(void, setPrefs)(JNIEnv* e, jclass, jstring spec) {
 
 FN(void, setStatus)(JNIEnv*, jclass, jboolean sysNight, jboolean wifi, jboolean vpn, jboolean paused, jint sysTop) {
     DomainScope ds(DOM_RENDER);
+    // v2.6.2: die GlDashView meldet jede Sekunde; ein Bild nur, wenn sich wirklich etwas geaendert hat
     Renderer::get().post([=](Painter& p) {
         bool redraw = p.host.sysNight != (bool)sysNight || p.host.wifi != (bool)wifi || p.host.vpn != (bool)vpn || p.host.paused != (bool)paused || p.host.sysTop != sysTop;
         p.host.sysNight = sysNight; p.host.wifi = wifi; p.host.vpn = vpn; p.host.paused = paused; p.host.sysTop = sysTop;
-        (void)redraw;
-    });
+        if (redraw) Renderer::get().requestFrame();
+    }, false);
 }
 
 FN(void, setVersion)(JNIEnv* e, jclass, jstring v) { DomainScope ds(DOM_RENDER); std::string s = str(e, v); Renderer::get().post([s](Painter& p) { p.host.version = s; }); }

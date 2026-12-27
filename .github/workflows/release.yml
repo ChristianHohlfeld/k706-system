@@ -5,6 +5,8 @@ name: release
 #  - gate prueft zusaetzlich per API, dass fuer diesen Commit ein erfolgreicher build-check-Lauf existiert
 #    (auch bei workflow_dispatch), und veroeffentlicht nur, wenn der Commit noch die Spitze von main ist
 #    (ein spaet fertig gewordener aelterer Lauf ueberschreibt nie ein neueres "latest").
+# v2.6.2 (Astra): der Git-Tag "latest" wird auf genau den veroeffentlichten Commit mitgezogen (gh release edit
+#    --target verschiebt einen bestehenden Tag nicht) und danach per API geprueft.
 on:
   workflow_run:
     workflows: [build-check]
@@ -110,3 +112,19 @@ jobs:
             gh release create latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${SHA::8})" --notes "$NOTES" --target "$SHA" --latest
           fi
           gh release view latest --repo "$GITHUB_REPOSITORY"
+      - name: Git-Tag "latest" auf den veroeffentlichten Commit ziehen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # gh release edit --target verschiebt einen bestehenden Tag nicht: Ref direkt setzen (leichtgewichtiger Tag)
+          TIP=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$TIP" != "$SHA" ]; then echo "::notice::$SHA ist nicht mehr die Spitze von main ($TIP) – Tag bleibt, der neuere Lauf zieht ihn"; exit 0; fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/latest -f sha="$SHA" >/dev/null
+          fi
+          T=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/latest" --jq .object.sha)
+          test "$T" = "$SHA" || { echo "::error::Tag latest zeigt auf $T statt $SHA"; exit 1; }
+          echo "Tag latest -> $T (= veroeffentlichter Commit)"

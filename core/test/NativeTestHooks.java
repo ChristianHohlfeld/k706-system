@@ -12,4 +12,7 @@ final class NativeTestHooks {
     static native long wakes();
     static native int scratchAllocs();
     static native int inSwap();
+    // v2.6.2
+    static native int fboProbe(int w, int h, int samples);
+    static native int maxSamples();
 }

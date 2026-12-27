@@ -15,6 +15,9 @@ import java.util.Random;
  * v2.6.1 (Astra-Blocker, Host-Fenster = pbuffer, Fehler per NativeTestHooks):
  *   gl-ok | gl-initfail | gl-inithang | gl-swapfail | gl-noframe | gl-pending-dies + gl-pending-after |
  *   gl-teardown | gl-teardown-hung | crash-unbound + after-crash-unbound
+ * v2.6.2 (Astra-Full-Review): gl-query-hang | gl-query-hung | gl-teardown-slow (Blocker A) | gl-freeze | gl-steady (Blocker B) |
+ *   gl-hidden-pending (Waechter beim Verbergen) | gate-old-markers | gate-bans-unwritable + gate-bans-after (versionierte
+ *   Markierungen, atomare Sperren) | gl-fbo (beide FBOs geprueft, Fehler weitergereicht) | gl-status-redraw (redraw)
  */
 public class NativeJniTest {
     static int fails;
@@ -35,7 +38,7 @@ public class NativeJniTest {
                 check(Native.bans().isEmpty(), "keine Sperren");
                 break;
             case "gate-render":
-                write(new File(nd, "crash"), "render 11 1\n");
+                write(new File(nd, "crash"), "render 11 1 " + BuildInfo.CODE + "\n");
                 Native.init(c);
                 check(!Native.active && Native.fft, "Absturz im Renderer -> Canvas/Java, FFT bleibt nativ (" + Native.why + ")");
                 check(!new File(nd, "crash").exists(), "Markierung verbraucht");
@@ -46,12 +49,12 @@ public class NativeJniTest {
                 check(!Native.active && Native.fft, "Sperre haelt ueber Neustart (" + Native.why + ")");
                 break;
             case "gate-fft":
-                write(new File(nd, "crash"), "fft 7 1\n");
+                write(new File(nd, "crash"), "fft 7 1 " + BuildInfo.CODE + "\n");
                 Native.init(c);
                 check(Native.active && !Native.fft, "Absturz in FFT -> nur FFT in Java (" + Native.why + ")");
                 break;
             case "gate-loading":
-                write(new File(nd, "loading"), "1");
+                write(new File(nd, "loading"), BuildInfo.CODE + " 1");
                 Native.init(c);
                 check(!Native.active && !Native.fft && !Native.loaded, "Tod beim Laden -> alles Java, Bibliothek nicht geladen (" + Native.why + ")");
                 break;
@@ -74,7 +77,7 @@ public class NativeJniTest {
                 break;
             case "after-crash": {
                 String m = read(new File(nd, "crash"));
-                check(m.startsWith("data 11 "), "Signal-Handler hat 'data 11 <zeit>' geschrieben: " + m.trim());
+                check(m.startsWith("data 11 ") && m.trim().endsWith(" " + BuildInfo.CODE), "Signal-Handler hat 'data 11 <zeit> <versionCode>' geschrieben: " + m.trim());
                 Native.init(c);
                 check(!Native.active && Native.fft, "naechster Start: Daten/Renderer in Java (" + Native.why + ")");
                 break;
@@ -108,6 +111,42 @@ public class NativeJniTest {
                 break;
             case "gl-teardown": glTeardown(c); break;
             case "gl-teardown-hung": glTeardownHung(c); break;
+            // v2.6.2
+            case "gl-teardown-slow": glTeardownSlow(c); break;
+            case "gl-query-hang": glQueryHang(c, false); break;
+            case "gl-query-hung": glQueryHang(c, true); break;
+            case "gl-freeze": glFreeze(c, nd); break;
+            case "gl-steady": glSteady(c); break;
+            case "gl-hidden-pending": glHiddenPending(c, nd); break;
+            case "gl-fbo": glFbo(c, nd); break;
+            case "gl-status-redraw": glStatusRedraw(c); break;
+            case "gate-old-markers": {
+                // Markierungen aelterer Versionen (unversioniert bis v2.6.1 bzw. anderer versionCode) sperren nichts
+                write(new File(nd, "crash"), "render 11 1\ndata 11 2 " + (BuildInfo.CODE - 1) + "\n");
+                write(new File(nd, "loading"), "1700000000000");
+                write(new File(nd, "glpending"), (BuildInfo.CODE - 1) + " 1700000000000");
+                Native.init(c);
+                check(Native.active && Native.fft && Native.bans().isEmpty(), "alte crash/loading/glpending-Markierungen: nativ aktiv, keine Sperre (" + Native.why + ")");
+                check(!new File(nd, "crash").exists() && !new File(nd, "glpending").exists() && !new File(nd, "loading").exists(), "alte Markierungen verworfen");
+                break;
+            }
+            case "gate-bans-unwritable": {
+                // Sperren nicht speicherbar ("bans" ist ein Ordner): Markierung bleibt fuer den naechsten Start
+                write(new File(nd, "crash"), "render 11 1 " + BuildInfo.CODE + "\n");
+                check(new File(nd, "bans").mkdirs(), "Sperrdatei blockiert (Ordner)");
+                Native.init(c);
+                check(!Native.active, "Absturz dieser Version -> kein nativer Renderer (" + Native.why + ")");
+                check(new File(nd, "crash").exists() && read(new File(nd, "crash")).startsWith("render 11 1 "), "Speichern gescheitert -> Absturzmarkierung NICHT geloescht");
+                check(!new File(nd, "bans.tmp").exists(), "keine halbe Temp-Datei");
+                break;
+            }
+            case "gate-bans-after": {
+                check(new File(nd, "bans").delete(), "Sperrdatei wieder beschreibbar");
+                Native.init(c);
+                check(!Native.active && Native.fft, "naechster Start: Sperre aus der stehen gebliebenen Markierung (" + Native.why + ")");
+                check(Native.bans().startsWith(Native.DOM_RENDER + " " + BuildInfo.CODE + " ") && !new File(nd, "crash").exists(), "Sperre gespeichert, erst danach Markierung entfernt: " + Native.bans());
+                break;
+            }
             case "data": data(c); break;
             case "render": render(c, a.length > 2 ? a[2] : null); break;
             default: throw new IllegalArgumentException(sc);
@@ -470,7 +509,7 @@ public class NativeJniTest {
         long t0 = now();
         while (winFrames() < 1 && now() - t0 < 1000) sleep(2);
         w.step(now(), true);
-        NativeTestHooks.fault("swapDelayOnce", 3500);       // Render-Thread haengt 3,5 s im Treiber
+        NativeTestHooks.fault("swapDelayOnce", 6000);       // Render-Thread haengt 6 s im Treiber (> Renderer::HARD_WAIT_MS)
         Native.onMcu(g2(3000, 80, 14f, 9f, 1, 38));
         t0 = now();
         while (NativeTestHooks.inSwap() == 0 && now() - t0 < 1000) sleep(1);
@@ -478,15 +517,220 @@ public class NativeJniTest {
         boolean r = Native.setSurface(null);
         long dt = now() - ts;
         NativeTestHooks.destroyWindow();
-        check(!r && dt >= 1900 && dt < 2600, "haengender Render-Thread: Abbau nach " + dt + " ms als unbestaetigt gemeldet");
+        check(!r && dt >= 3900 && dt < 4600, "haengender Render-Thread: Abbau nach " + dt + " ms als unbestaetigt gemeldet (laufender Zugriff bis zur Obergrenze abgewartet)");
         int wr = w.step(now(), false);
         check(wr == RenderWatch.FALLBACK && !Native.active && Native.why.contains("Surface-Abbau"), "Rueckfall auf Canvas: " + Native.why);
         ts = now();
         boolean r2 = Native.setSurface(null);
         check(now() - ts < 500, "weiterer Abbau blockiert den UI-Thread nicht erneut (" + (now() - ts) + " ms, " + r2 + ")");
-        sleep(2500);                                          // Treiber kehrt zurueck, Render-Thread arbeitet die Warteschlange ab
+        sleep(3000);                                          // Treiber kehrt zurueck, Render-Thread arbeitet die Warteschlange ab
         check(NativeTestHooks.violations() == 0, "nach dem Haenger kein Zugriff auf die zerstoerte Surface (" + NativeTestHooks.violations() + ")");
         check(NativeTestHooks.openRefs() == 0, "Fenster spaeter freigegeben (" + NativeTestHooks.openRefs() + " offen)");
+    }
+
+    // ------------------------------------------------------------------ v2.6.2 Blocker A: Surface-Zugriff nach Zerstoerung
+    /**
+     * Wie Astras Review-Test: Treiber blockiert NACH der echten Abfrage in eglQuerySurface (2850 ms), waehrenddessen
+     * surfaceDestroyed. hung = true: Blockade (5500 ms) laenger als Renderer::HARD_WAIT_MS -> unbestaetigt, Rueckfall.
+     */
+    static void glQueryHang(Context c, boolean hung) {
+        Native.init(c);
+        fonts();
+        RenderWatch w = new RenderWatch();
+        check(show(1280, 720), "Surface uebernommen");
+        check(watchUntil(w, 5000, null)[0] == RenderWatch.OK, "erstes Bild");
+        int hang = hung ? 5500 : 2850;
+        NativeTestHooks.fault("queryHangOnce", hang);
+        Native.touch(0, 200, 600);
+        long t0 = now();
+        while (NativeTestHooks.inSwap() != 2 && now() - t0 < 3000) sleep(1);
+        check(NativeTestHooks.inSwap() == 2, "Render-Thread blockiert in eglQuerySurface (laufendes Bild)");
+        long ts = now();
+        boolean ack = Native.setSurface(null);                 // = surfaceDestroyed
+        long dt = now() - ts, refs = NativeTestHooks.openRefs();
+        NativeTestHooks.destroyWindow();                       // Android gibt die Surface jetzt frei
+        long sw = NativeTestHooks.swaps();
+        int wr = w.step(now(), false);
+        sleep(hung ? 2500 : 1600);
+        long late = NativeTestHooks.swaps() - sw, viol = NativeTestHooks.violations(), refsEnd = NativeTestHooks.openRefs();
+        System.out.println("  info query" + (hung ? "-hung" : "") + ": ack=" + ack + ", wait=" + dt + " ms, refsAtReturn=" + refs + ", lateCalls=" + viol
+                + ", lateSwaps=" + late + ", refsEnd=" + refsEnd + ", watch=" + wr + ", native=" + Native.active);
+        check(viol == 0 && late == 0, "kein Zugriff und kein Swap auf die zerstoerte Surface (" + viol + " Zugriffe, " + late + " Swaps)");
+        check(refsEnd == 0, "Fenster freigegeben (" + refsEnd + " offen)");
+        if (!hung) {
+            check(ack && refs == 0 && dt >= hang - 300 && dt < 4000,
+                    "Abbau wartet auf das tatsaechliche Ende des laufenden Zugriffs: " + dt + " ms, bestaetigt, Fenster bei Rueckkehr frei (" + refs + ")");
+            check(Native.active && Native.bans().isEmpty() && wr != RenderWatch.FALLBACK, "kein Rueckfall noetig, keine Sperre");
+            check(show(1280, 720), "neue Surface uebernommen");
+            long f0 = now();
+            while (winFrames() < 1 && now() - f0 < 2000) sleep(5);
+            check(winFrames() >= 1 && Native.setSurface(null) && NativeTestHooks.openRefs() == 0, "neue Surface zeichnet wieder, Abbau bestaetigt");
+        } else {
+            check(!ack && dt >= 3900 && dt < 4600, "Treiber blockiert laenger als " + 4000 + " ms: Abbau nach " + dt + " ms als unbestaetigt gemeldet");
+            check(wr == RenderWatch.FALLBACK && !Native.active && Native.why.contains("Surface-Abbau"), "Rueckfall auf Canvas: " + Native.why);
+        }
+    }
+
+    /** Swap dauert 3 s (unter Renderer::HARD_WAIT_MS): Abbau wartet das Bild ab, bestaetigt, kein Rueckfall. */
+    static void glTeardownSlow(Context c) {
+        Native.init(c);
+        fonts();
+        RenderWatch w = new RenderWatch();
+        show(1280, 720);
+        check(watchUntil(w, 5000, null)[0] == RenderWatch.OK, "erstes Bild");
+        NativeTestHooks.fault("swapDelayOnce", 3000);
+        Native.onMcu(g2(3000, 80, 14f, 9f, 1, 38));
+        long t0 = now();
+        while (NativeTestHooks.inSwap() == 0 && now() - t0 < 1000) sleep(1);
+        long ts = now();
+        boolean r = Native.setSurface(null);
+        long dt = now() - ts, refs = NativeTestHooks.openRefs();
+        NativeTestHooks.destroyWindow();
+        long sw = NativeTestHooks.swaps();
+        sleep(500);
+        check(r && refs == 0 && dt >= 2700 && dt < 3600, "Abbau waehrend 3-s-Swap: wartet " + dt + " ms auf das Ende, bestaetigt, Fenster frei");
+        check(NativeTestHooks.violations() == 0 && NativeTestHooks.swaps() == sw, "danach kein Zugriff/Swap auf die zerstoerte Surface");
+        check(w.step(now(), false) != RenderWatch.FALLBACK && Native.active && Native.bans().isEmpty(), "Renderer gesund, keine Sperre");
+    }
+
+    // ------------------------------------------------------------------ v2.6.2 Blocker B: eingefrorenes Cockpit
+    /** Wie Astras Review-Test (Swap blockiert 6,8 s nach dem ersten Bild) mit GlDashView-Takt: Sekundentakt, ab Verdacht 100 ms. */
+    static void glFreeze(Context c, File nd) {
+        Native.init(c);
+        fonts();
+        RenderWatch w = new RenderWatch();
+        check(show(1280, 720), "Surface uebernommen");
+        check(watchUntil(w, 5000, null)[0] == RenderWatch.OK, "erstes Bild");
+        sleep(300);
+        NativeTestHooks.fault("swapDelayOnce", 6800);
+        Native.touch(0, 200, 600);
+        long t0 = now();
+        while (NativeTestHooks.inSwap() != 1 && now() - t0 < 3000) sleep(1);
+        check(NativeTestHooks.inSwap() == 1, "Swap blockiert");
+        long start = now(), f0 = winFrames(), next = start + 1000;
+        int r = RenderWatch.OK, k = 0;
+        while (Native.active && now() - start < 7000) {
+            if (k++ % 5 == 0) Native.onMcu(g2(2000 + k, 50 + (k % 30), 14f, 9f, 1, 38));      // Fahrt: neue Messwerte
+            if (now() >= next || w.waiting()) { r = w.step(now(), true); next = now() + 1000; }
+            sleep(w.waiting() ? 100 : 20);
+        }
+        long dt = now() - start;
+        check(r == RenderWatch.FALLBACK && !Native.active, "Stillstand nach dem ersten Bild -> Canvas nach " + dt + " ms: " + w.why);
+        check(dt >= RenderWatch.STALL_MS - 400 && dt <= RenderWatch.STALL_MS + 300, "spaetestens nach " + RenderWatch.STALL_MS + " ms (+ Pruefraster): " + dt + " ms");
+        check(winFrames() == f0 && w.why.startsWith("Cockpit steht"), "Bildzaehler stand bei " + f0);
+        check(Native.bans().startsWith(Native.DOM_RENDER + " " + BuildInfo.CODE + " ") && !new File(nd, "glpending").exists(), "Renderer gesperrt: " + Native.bans());
+    }
+
+    /** Keine Fehlsperre: Fahrt mit Messwerten, Leerlauf ohne Daten und eine lange Pause (verborgen) bleiben OK. */
+    static void glSteady(Context c) {
+        Native.init(c);
+        fonts();
+        RenderWatch w = new RenderWatch();
+        check(show(1280, 720), "Surface uebernommen");
+        check(watchUntil(w, 5000, null)[0] == RenderWatch.OK, "erstes Bild");
+        long t0 = now(), f0 = winFrames(), maxStall = 0;
+        int bad = 0, k = 0;
+        long[] st = new long[3];
+        while (now() - t0 < 6000) {                              // Fahrt: 50 Messwerte/s, Waechter alle 100 ms
+            Native.onMcu(g2(2000 + (k % 500), 40 + (k % 60), 14f, 9f, 1, 38));
+            if (k++ % 5 == 0) { if (w.step(now(), true) != RenderWatch.OK) bad++; Native.renderState(st); maxStall = Math.max(maxStall, st[2]); }
+            sleep(20);
+        }
+        long f1 = winFrames();
+        check(bad == 0 && f1 - f0 > 100, "6 s Fahrt: " + (f1 - f0) + " Bilder, Waechter immer OK, groesster Stillstand " + maxStall + " ms");
+        t0 = now();
+        while (now() - t0 < 5000) { if (w.step(now(), true) != RenderWatch.OK) bad++; Native.setStatus(false, false, false, false, 0); sleep(250); }
+        check(bad == 0, "5 s Leerlauf ohne Daten: Waechter OK (" + (winFrames() - f1) + " Bilder im Sekundentakt)");
+        w.reset(); Native.setVisible(false);                     // verborgen (GlDashView.onHidden)
+        for (int i = 0; i < 300; i++) { Native.onMcu(g2(2500, 60, 14f, 9f, 1, 38)); sleep(20); }
+        Native.setVisible(true);
+        t0 = now();
+        while (now() - t0 < 1500) { if (w.step(now(), true) != RenderWatch.OK) bad++; sleep(100); }
+        check(bad == 0 && Native.active, "nach 6 s verborgen mit Messwerten: Wiederanzeigen ohne Fehlsperre");
+    }
+
+    /** Gelber Befund GlDashView: Pause vor dem ersten Bild, dann Wiederanzeigen -> keine sofortige Fehlsperre. */
+    static void glHiddenPending(Context c, File nd) {
+        Native.init(c);
+        NativeTestHooks.fault("noVsync", 1);                   // erstes Bild kommt (noch) nicht
+        RenderWatch w = new RenderWatch();
+        show(1280, 720);
+        check(w.step(now(), true) == RenderWatch.WAIT && new File(nd, "glpending").exists(), "Warten auf erstes Bild, glpending gesetzt");
+        sleep(300);
+        w.reset(); Native.setVisible(false);                     // Pause/Verbergen vor dem ersten Bild
+        check(!new File(nd, "glpending").exists(), "verborgen: glpending zurueckgenommen (Prozessende im Hintergrund sperrt nicht)");
+        sleep(RenderWatch.FIRST_FRAME_MS + 300);
+        Native.setVisible(true);
+        long t0 = now();
+        int r = w.step(t0, true);
+        check(r == RenderWatch.WAIT && Native.active && new File(nd, "glpending").exists(), "Wiederanzeigen nach " + (RenderWatch.FIRST_FRAME_MS + 600) + " ms: keine Fehlsperre, Frist neu, glpending neu");
+        long[] rr = watchUntil(w, RenderWatch.FIRST_FRAME_MS + 2000, null);
+        check(rr[0] == RenderWatch.FALLBACK && rr[1] >= RenderWatch.FIRST_FRAME_MS - 100, "Frist laeuft ab dem Wiederanzeigen: Rueckfall erst nach " + rr[1] + " ms");
+    }
+
+    // ------------------------------------------------------------------ v2.6.2 FBO-Pruefung
+    static void glFbo(Context c, File nd) {
+        Native.init(c);
+        fonts();
+        int ms = NativeTestHooks.maxSamples();
+        int ok4 = NativeTestHooks.fboProbe(256, 144, 4), ok1 = NativeTestHooks.fboProbe(256, 144, 1);
+        boolean msaa = ms > 1;
+        check((ok4 & 1) == 1 && ((ok4 >> 1) & 127) == (msaa ? 2 : 1) && (ok4 & 256) == 0, "MSAA-Ziel vollstaendig, " + ((ok4 >> 1) & 127) + " FBO-Pruefungen (GL_MAX_SAMPLES " + ms + ")");
+        check((ok1 & 1) == 1 && ((ok1 >> 1) & 127) == 1, "Ziel ohne MSAA vollstaendig, 1 Pruefung");
+        NativeTestHooks.fault("fboFailNth", 1);
+        int f1 = NativeTestHooks.fboProbe(256, 144, 4);
+        check((f1 & 1) == 0 && (f1 & 256) != 0, (msaa ? "Aufloese-FBO" : "FBO") + " unvollstaendig -> kein Ziel, Fehler gemeldet");
+        if (msaa) {
+            NativeTestHooks.fault("fboFailNth", 2);
+            int f2 = NativeTestHooks.fboProbe(256, 144, 4);
+            check((f2 & 1) == 0 && (f2 & 256) != 0, "MSAA-FBO unvollstaendig -> kein Ziel, Fehler gemeldet");
+        }
+        NativeTestHooks.fault("fboFailNth", 1);
+        byte[] px = Native.offscreen(640, 360, 0, 0, 0);
+        check(px == null, "Offscreen mit unvollstaendigem FBO -> kein (falsches) Bild");
+        check(Native.offscreen(640, 360, 0, 0, 0) != null && Native.active, "danach Offscreen wieder normal, Renderer gesund");
+        // Fenster: Ebenen-FBO unvollstaendig -> GL-Fehler -> Canvas-Rueckfall
+        NativeTestHooks.fault("fboFailNth", 1);
+        RenderWatch w = new RenderWatch();
+        show(1280, 720);
+        long[] r = watchUntil(w, 3000, null);
+        check(r[0] == RenderWatch.FALLBACK && w.why.startsWith("FBO unvollstaendig"), "Fenster: FBO-Fehler weitergereicht -> Rueckfall nach " + r[1] + " ms: " + w.why);
+        check(!Native.active && Native.bans().startsWith(Native.DOM_RENDER + " ") && !new File(nd, "glpending").exists(), "Canvas, Renderer gesperrt");
+    }
+
+    // ------------------------------------------------------------------ v2.6.2 setStatus: Bild nur bei Aenderung
+    static void glStatusRedraw(Context c) {
+        Native.init(c);
+        fonts();
+        RenderWatch w = new RenderWatch();
+        show(1280, 720);
+        check(watchUntil(w, 5000, null)[0] == RenderWatch.OK, "erstes Bild");
+        Native.setStatus(false, false, false, false, 0);
+        sleep(300);
+        // Leerlauf misst nur den Sekundentakt der Uhr; je Lauf 600 ms direkt nach einem Uhr-Bild
+        long base = Long.MAX_VALUE, same = Long.MAX_VALUE;
+        for (int round = 0; round < 3; round++) {
+            alignAfterTick();
+            long f0 = winFrames(); sleep(600); base = Math.min(base, winFrames() - f0);
+            alignAfterTick();
+            f0 = winFrames();
+            for (int i = 0; i < 30; i++) { Native.setStatus(false, false, false, false, 0); sleep(20); }
+            same = Math.min(same, winFrames() - f0);
+        }
+        alignAfterTick();
+        long f0 = winFrames();
+        Native.setStatus(false, true, false, false, 0);
+        sleep(150);
+        long changed = winFrames() - f0;
+        check(base == 0 && same == 0, "30 unveraenderte Statusmeldungen: " + same + " Bilder (Leerlauf " + base + ")");
+        check(changed >= 1, "geaenderter Status (WLAN): " + changed + " Bild(er)");
+    }
+
+    /** Wartet bis kurz nach einem Bild des Sekundentakts (die Uhr zeichnet ~5 ms nach jeder vollen Sekunde). */
+    static void alignAfterTick() {
+        long f = winFrames(), t0 = now();
+        while (winFrames() == f && now() - t0 < 1500) sleep(2);
+        sleep(30);
     }
 
     static boolean waitMode(int m) { for (int i = 0; i < 30; i++) { if (Native.mode() == m) return true; sleep(20); } return false; }

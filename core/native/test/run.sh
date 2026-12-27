@@ -6,6 +6,9 @@
 #     FFT gleich Java, Offscreen-Rendering ueber EGL/GLES 3 (Mesa) inkl. Seitensteuerung.
 #  3. v2.6.1 (Astra-Cross-Check): Bildtakt-Planer (unit), GL-Rueckfall bei Init-/Swap-Fehler und ausbleibendem
 #     Bild, synchroner Surface-Abbau – Host-Fenster als pbuffer mit Fehlerinjektion (host_egl.cpp, NativeTestHooks).
+#  4. v2.6.2 (Astra-Full-Review): Treiberhaenger in eglQuerySurface/Swap beim Surface-Abbau, Stillstand nach dem ersten
+#     Bild, Waechter beim Verbergen, versionierte Markierungen, atomare Sperren, FBO-Pruefung, redraw bei setStatus;
+#     dazu Astras Regressionsskript astra-v2.6.1-hosttests.sh unveraendert (SHA-256-gepinnt).
 # Braucht: g++ (C++17), JDK 17 (JAVA_HOME oder PATH), libEGL/libGLESv2 (Mesa), GL-Header aus dem NDK.
 set -euo pipefail
 NDK=${1:-${ANDROID_NDK:-}}
@@ -53,4 +56,10 @@ echo "== v2.6.1 Absturz ausserhalb zugeordneter Threads, GL-Rueckfall (Blocker 1
 run crash-unbound "$W/s-cu" crash; run after-crash-unbound "$W/s-cu"
 for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/s-$sc"; done
 run gl-pending-dies "$W/s-gpd"; run gl-pending-after "$W/s-gpd"
+echo "== v2.6.2 Astra-Full-Review: Surface-Zugriff nach Zerstoerung (Blocker A), eingefrorenes Cockpit (Blocker B), gelbe Befunde"
+for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers; do run $sc "$W/s-$sc"; done
+run gate-bans-unwritable "$W/s-bu"; run gate-bans-after "$W/s-bu"
+echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
+(cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)
+(cd "$C/.." && bash "$T/astra-v2.6.1-hosttests.sh" "$NDK")
 echo "Native Tests OK"

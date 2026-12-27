@@ -5,6 +5,7 @@
 // Die Definitionen sind in der Host-libk706 versteckt (-fvisibility=hidden) und binden nur deren eigene Aufrufe;
 // die echten Mesa-Funktionen kommen per dlsym aus libEGL.so.1.
 #include <EGL/egl.h>
+#include <GLES3/gl3.h>
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
 #include <chrono>
@@ -89,6 +90,16 @@ EGLBoolean eglMakeCurrent(EGLDisplay d, EGLSurface dr, EGLSurface rd, EGLContext
 EGLBoolean eglQuerySurface(EGLDisplay d, EGLSurface s, EGLint a, EGLint* v) {
     REAL(eglQuerySurface);
     use(s);
+    if (a == EGL_HEIGHT && hosttest::faults().queryHangOnce.load() > 0) {
+        // v2.6.2 (Blocker A): Treiber blockiert NACH der echten Abfrage (wie Astras Review-Test)
+        EGLBoolean r = r_eglQuerySurface(d, s, a, v);
+        hosttest::Faults& hf = hosttest::faults();
+        int ms = hf.queryHangOnce.exchange(0);
+        hf.inSwap.store(2);
+        sleepMs(ms);
+        hf.inSwap.store(0);
+        return r;
+    }
     return r_eglQuerySurface(d, s, a, v);
 }
 EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
@@ -110,6 +121,18 @@ EGLContext eglCreateContext(EGLDisplay d, EGLConfig c, EGLContext share, const E
     sleepMs(f.ctxDelayMs.load());
     if (f.ctxFail.load()) { injected = EGL_BAD_ALLOC; return EGL_NO_CONTEXT; }
     return r_eglCreateContext(d, c, share, a);
+}
+// v2.6.2: FBO-Pruefung mit Fehlerinjektion (die echte Funktion kommt aus libGLESv2.so.2)
+GLenum glCheckFramebufferStatus(GLenum target) {
+    static auto r_check = (GLenum (*)(GLenum))[] {
+        static void* h = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL);
+        return h ? dlsym(h, "glCheckFramebufferStatus") : nullptr;
+    }();
+    hosttest::Faults& f = hosttest::faults();
+    f.fboChecks++;
+    GLenum st = r_check ? r_check(target) : (GLenum)GL_FRAMEBUFFER_UNSUPPORTED;
+    if (f.fboFailNth.load() > 0 && f.fboFailNth.fetch_sub(1) == 1) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+    return st;
 }
 EGLint eglGetError(void) {
     REAL(eglGetError);

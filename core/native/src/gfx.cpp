@@ -2,6 +2,7 @@
 #include "k706.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace k706 {
@@ -145,6 +146,7 @@ void Gfx::uploadAtlas() {
 TexRef Gfx::makeTarget(int w, int h, int samples) {
     auto t = std::make_shared<Texture>();
     t->w = w; t->h = h; t->flipY = true;
+    char err[96] = {0};
     glGenTextures(1, &t->id);
     glBindTexture(GL_TEXTURE_2D, t->id);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -157,6 +159,9 @@ TexRef Gfx::makeTarget(int w, int h, int samples) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->id, 0);
     samples = std::min(samples, maxSamples);
     if (samples > 1) {
+        // Aufloese-FBO (nur Farbtextur) zuerst pruefen: in ihn wird jedes MSAA-Bild aufgeloest
+        GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (st != GL_FRAMEBUFFER_COMPLETE) snprintf(err, sizeof err, "Aufloese-FBO 0x%x (%dx%d)", st, w, h);
         t->samples = samples;
         glGenRenderbuffers(1, &t->msColor);
         glBindRenderbuffer(GL_RENDERBUFFER, t->msColor);
@@ -168,15 +173,22 @@ TexRef Gfx::makeTarget(int w, int h, int samples) {
         glBindFramebuffer(GL_FRAMEBUFFER, t->msFbo);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t->msColor);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t->msDepth);
+        st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (st != GL_FRAMEBUFFER_COMPLETE && !err[0]) snprintf(err, sizeof err, "MSAA-FBO 0x%x (%dx%d, %dx)", st, w, h, samples);
     } else {
         glGenRenderbuffers(1, &t->msDepth);
         glBindRenderbuffer(GL_RENDERBUFFER, t->msDepth);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t->msDepth);
+        GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (st != GL_FRAMEBUFFER_COMPLETE) snprintf(err, sizeof err, "FBO 0x%x (%dx%d)", st, w, h);
     }
-    GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (st != GL_FRAMEBUFFER_COMPLETE) KLOGW("FBO unvollstaendig 0x%x (%dx%d, %d)", st, w, h, samples);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (err[0]) {
+        KLOGW("FBO unvollstaendig: %s -> Ziel verworfen", err);
+        if (fboError.empty()) fboError = err;
+        return nullptr;                     // Texture-Destruktor gibt Textur, Renderbuffer und FBOs frei
+    }
     return t;
 }
 

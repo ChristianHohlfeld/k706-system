@@ -176,13 +176,15 @@ int main(int argc, char** argv) {
     {
         std::string m = tmp + "/k706-unit-crash";
         remove(m.c_str());
-        crashInstall(m.c_str());
+        crashInstall(m.c_str(), 4242);           // v2.6.2: versionCode in jeder Zeile
         crashWriteMarker(DOM_RENDER, 11);
         crashWriteMarker(DOM_FFT, 7);
         FILE* fp = fopen(m.c_str(), "r");
         char buf[256] = {0};
         if (fp) { size_t n = fread(buf, 1, sizeof buf - 1, fp); buf[n] = 0; fclose(fp); }
         check(strncmp(buf, "render 11 ", 10) == 0 && strstr(buf, "\nfft 7 ") != nullptr, std::string("Markierung: ") + buf);
+        const char* nl = strchr(buf, '\n');
+        check(nl && nl - buf > 5 && strncmp(nl - 5, " 4242", 5) == 0 && strstr(buf, " 4242\n") != nullptr, "Markierung traegt den versionCode (v2.6.2)");
         remove(m.c_str());
     }
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);

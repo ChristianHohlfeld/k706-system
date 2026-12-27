@@ -39,11 +39,19 @@ void Renderer::wake() {
 
 void Renderer::post(std::function<void(Painter&)> fn, bool redraw) {
     { std::lock_guard<std::mutex> l(mu); q.push_back(std::move(fn)); if (redraw) redrawReq = true; }
+    if (redraw && visibleMirror.load()) stamp();
     wake();
+}
+
+/** v2.6.2 (Blocker B): ausstehende Aktualisierung bei sichtbarem Cockpit vermerken (aelteste gewinnt). */
+void Renderer::stamp() {
+    int64_t z = 0;
+    reqNs.compare_exchange_strong(z, nanoTime());
 }
 
 void Renderer::dataChanged() {
     if (!started) return;
+    if (visibleMirror.load()) stamp();
     if (dataDirty.exchange(true)) return;          // schon gemeldet
     // Unsichtbar: nur merken. setVisible(true) weckt den Thread ohnehin, drain() holt die Meldung dann nach.
     if (visibleMirror.load()) wake();
@@ -69,8 +77,13 @@ int Renderer::waitInit(int timeoutMs) {
 
 RenderHealth Renderer::health() {
     RenderHealth h;
-    std::lock_guard<std::mutex> l(hmu);
-    h.state = stateA.load(); h.why = failWhy; h.winFrames = winFrames.load();
+    {
+        std::lock_guard<std::mutex> l(hmu);
+        h.state = stateA.load(); h.why = failWhy; h.winFrames = winFrames.load();
+    }
+    // Alter der aeltesten unerfuellten Anforderung bzw. des laufenden Bildes (haengt der Treiber im Swap, waechst es)
+    int64_t r = reqNs.load(), f = frameNs.load(), oldest = r && f ? std::min(r, f) : (r ? r : f);
+    h.stallMs = oldest ? std::max<int64_t>(0, (nanoTime() - oldest) / 1000000) : 0;
     return h;
 }
 
@@ -79,21 +92,50 @@ int Renderer::scratchAllocs() const { return g ? g->scratchAllocs.load() : 0; }
 // ------------------------------------------------------------------ Fenster (Astra-Blocker 3)
 bool Renderer::setWindow(ANativeWindow* w, int timeoutMs) {
     if (!started) { if (w) ANativeWindow_release(w); return true; }
-    // Ab hier zeichnet der Render-Thread kein neues Bild mehr auf die bisherige Surface (frame() prueft winGen).
-    uint32_t gen = winGen.fetch_add(1) + 1;
-    auto done = std::make_shared<std::promise<void>>();
-    auto f = done->get_future();
-    post([this, w, gen, done](Painter&) {
+    // Ab hier beginnt der Render-Thread keinen Zugriff auf die bisherige Surface mehr: beginAccess() prueft die
+    // Generation unter amu, laufende Bilder pruefen sie nach jedem blockierenden EGL-Aufruf und vor dem Swap.
+    uint32_t gen;
+    { std::lock_guard<std::mutex> l(amu); gen = winGen.fetch_add(1) + 1; }
+    post([this, w, gen](Painter&) {
         applyWindow(w, gen);
         hung.store(false);
-        done->set_value();
+        { std::lock_guard<std::mutex> l(amu); if ((int32_t)(gen - ackGen) > 0) ackGen = gen; }
+        acv.notify_all();
     });
+    auto t0 = std::chrono::steady_clock::now();
+    auto acked = [this, gen] { return (int32_t)(ackGen - gen) >= 0; };
+    bool wasHung = hung.load();
+    std::unique_lock<std::mutex> l(amu);
     // Haengt der Render-Thread bereits nachweislich, nicht erneut lange blockieren (UI-Thread, ANR-Gefahr).
-    int wait = hung.load() ? 50 : timeoutMs;
-    if (f.wait_for(std::chrono::milliseconds(wait)) == std::future_status::ready) return true;
+    if (acv.wait_until(l, t0 + std::chrono::milliseconds(wasHung ? 50 : timeoutMs), acked)) return true;
+    if (!wasHung && inFlight) {
+        // v2.6.2 (Blocker A): ein vor dem Abbau begonnener Surface-Zugriff laeuft noch (Treiber blockiert). Ein Timeout
+        // allein garantiert nichts: auf das tatsaechliche Ende warten (hoechstens HARD_WAIT_MS ab Aufruf). Danach
+        // beginnt der Render-Thread keinen Zugriff mehr (Generation) und bestaetigt den Abbau sofort.
+        acv.wait_until(l, t0 + std::chrono::milliseconds(HARD_WAIT_MS), [&] { return acked() || !inFlight; });
+        if (!acked() && !inFlight) acv.wait_for(l, std::chrono::milliseconds(300), acked);
+        if (acked()) return true;
+    }
+    bool still = inFlight;
+    l.unlock();
     hung.store(true);
-    fail(w ? "Render-Thread bestaetigt das neue Fenster nicht (haengt)" : "Render-Thread bestaetigt den Surface-Abbau nicht (haengt)");
+    fail(w ? "Render-Thread bestaetigt das neue Fenster nicht (haengt)"
+           : still ? "Render-Thread bestaetigt den Surface-Abbau nicht (Treiber blockiert im Surface-Zugriff)"
+                   : "Render-Thread bestaetigt den Surface-Abbau nicht (haengt)");
     return false;
+}
+
+/** Render-Thread: Surface-Zugriff beginnen, nur wenn die Surface noch zur neuesten Fenster-Generation gehoert. */
+bool Renderer::beginAccess() {
+    std::lock_guard<std::mutex> l(amu);
+    if (winGen.load() != curWinGen) return false;
+    inFlight = true;
+    return true;
+}
+
+void Renderer::endAccess() {
+    { std::lock_guard<std::mutex> l(amu); inFlight = false; }
+    acv.notify_all();
 }
 
 void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
@@ -106,6 +148,7 @@ void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
     if (win) ANativeWindow_release(win);
     win = w;
     winFrames.store(0); swapFails = 0;
+    if (win && visible) { reqNs.store(nanoTime()); }   // neues Fenster: erstes Bild steht aus (RenderWatch: erstes Bild)
     if (!win || !ctx || failed()) return;
     EGLint fmt = 0;
     eglGetConfigAttrib((EGLDisplay)dpy, (EGLConfig)cfg, EGL_NATIVE_VISUAL_ID, &fmt);
@@ -126,6 +169,8 @@ void Renderer::destroySurface() {
 
 void Renderer::setVisible(bool v) {
     visibleMirror.store(v);
+    // v2.6.2: unsichtbar gibt es keine ausstehende Aktualisierung; sichtbar fordert ein Bild an (alte Vermerke verfallen)
+    reqNs.store(v ? nanoTime() : 0);
     post([this, v](Painter& p) {
         visible = v;
         if (!v) { p.release(false); p.clearFade(); }
@@ -231,6 +276,10 @@ void Renderer::drain() {
     for (auto& f : todo) f(*painter);
     modeMirror.store(painter->mode);
     int64_t now = nanoTime();
+    if (taskRedraw) {                               // Aufgabe mit tatsaechlicher Aenderung (requestFrame)
+        taskRedraw = false; redraw = true;
+        if (visible) stamp();
+    }
     if (redraw) sched.want(now);
     if (dataDirty.exchange(false)) {
         // Astra-Fix 1 (nativ): Messwerte ziehen das naechste Bild hoechstens bis zum 4. Displaytakt nach dem
@@ -268,7 +317,7 @@ bool Renderer::recoverContext() {
     EGLSurface ps = pbuf ? (EGLSurface)pbuf : EGL_NO_SURFACE;
     if (!eglMakeCurrent((EGLDisplay)dpy, ps, ps, (EGLContext)ctx)) { fail(fmtStr("Kontextverlust: eglMakeCurrent 0x%x", eglGetError())); return false; }
     if (!g->init()) { fail("Kontextverlust: GL-Initialisierung fehlgeschlagen"); return false; }
-    if (win) {
+    if (win && !stale()) {                          // Fenster im Abbau: keine neue Surface mehr darauf
         EGLSurface s = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr);
         if (s == EGL_NO_SURFACE) { fail(fmtStr("Kontextverlust: eglCreateWindowSurface 0x%x", eglGetError())); return false; }
         surf = s;
@@ -279,29 +328,53 @@ bool Renderer::recoverContext() {
 
 void Renderer::frame() {
     int64_t t0 = nanoTime();
+    // v2.6.2 (Blocker A): ganzes Bild als Surface-Zugriff klammern; ohne gueltige Generation kein Zugriff mehr
+    if (!beginAccess()) return;
     int64_t planned = sched.take();
+    // v2.6.2 (Blocker B): Anforderungen bis jetzt erfuellt dieses Bild; laufendes Bild selbst ist sichtbar (frameNs)
+    int64_t req = reqNs.load();
+    while (req && req <= t0 && !reqNs.compare_exchange_weak(req, 0)) {}
+    if (req > t0) req = 0;
+    frameNs.store(t0);
+    bool presented = false;
+    struct Done {
+        Renderer* r; int64_t req; bool& presented;
+        ~Done() {
+            r->frameNs.store(0);
+            if (!presented && req) {                   // nicht praesentiert: Anforderung bleibt ausstehend (aelteste gewinnt)
+                int64_t cur = r->reqNs.load();
+                while ((cur == 0 || cur > req) && !r->reqNs.compare_exchange_weak(cur, req)) {}
+            }
+            r->endAccess();
+        }
+    } done{this, req, presented};
     EGLint w = 0, h = 0;
-    if (!eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_WIDTH, &w) || !eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_HEIGHT, &h)) {
-        fail(fmtStr("eglQuerySurface 0x%x", eglGetError()));
-        return;
-    }
+    if (!eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_WIDTH, &w)) { fail(fmtStr("eglQuerySurface 0x%x", eglGetError())); return; }
+    if (stale()) return;                            // Abbau angefordert, waehrend der Treiber blockierte
+    if (!eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_HEIGHT, &h)) { fail(fmtStr("eglQuerySurface 0x%x", eglGetError())); return; }
+    if (stale()) return;
     if (w <= 0 || h <= 0) { sched.want(t0 + 100 * 1000000LL); return; }   // Fenster ohne Groesse: spaeter erneut
     if (!eglMakeCurrent((EGLDisplay)dpy, (EGLSurface)surf, (EGLSurface)surf, (EGLContext)ctx)) {
         fail(fmtStr("eglMakeCurrent 0x%x", eglGetError()));
         return;
     }
+    if (stale()) return;
     int64_t next;
     {
         Canvas c(*g, w, h, nullptr);
         next = painter->draw(c, w, h, true, painter->host.sysTop);
     }
+    // v2.6.2: unvollstaendige Ebenen-FBOs (Gfx::makeTarget) sind ein GL-Fehler, nicht nur ein Protokolleintrag
+    if (!g->fboError.empty()) { std::string e = g->fboError; g->fboError.clear(); fail("FBO unvollstaendig: " + e); return; }
     if (winFrames.load() == 0) {                  // erstes Bild auf diesem Fenster: GL-Fehler sind fatal
         GLenum e = glGetError();
         if (e != GL_NO_ERROR) { fail(fmtStr("GL-Fehler 0x%x im ersten Bild", e)); return; }
     }
+    if (stale()) return;                            // unmittelbar vor dem Swap: Surface noch gueltig?
     if (eglSwapBuffers((EGLDisplay)dpy, (EGLSurface)surf)) {
         swapFails = 0;
         winFrames.fetch_add(1);
+        presented = true;
     } else {
         EGLint e = eglGetError();
         KLOGW("eglSwapBuffers 0x%x", e);
@@ -370,11 +443,19 @@ std::vector<uint8_t> Renderer::offscreen(int w, int h, int theme, int mode, int 
             p.previewLimit = limit;
             p.mode = mode; p.page = 0;
             if (mode == Painter::DESIGNS) p.openDesigns();
+            g->fboError.clear();
             TexRef tex = g->makeTarget(w, h, std::min(4, g->maxSamples));
-            for (int i = 0; i < 8; i++) {
+            for (int i = 0; tex && i < 8; i++) {
                 Canvas c(*g, w, h, tex.get());
                 int64_t n = p.draw(c, w, h, false, 0);
                 if (mode != Painter::DESIGNS || n != 0) break;
+            }
+            // v2.6.2: unvollstaendiges Ziel oder Ebenen-FBO -> kein (falsches) Bild, Fehler an den Aufrufer
+            if (!tex || !g->fboError.empty()) {
+                KLOGW("Offscreen %dx%d verworfen: FBO unvollstaendig (%s)", w, h, g->fboError.c_str());
+                g->fboError.clear();
+                pr->set_value(std::move(out));
+                return;
             }
             std::vector<uint8_t> px((size_t)w * h * 4);
             glBindFramebuffer(GL_FRAMEBUFFER, tex->fbo);

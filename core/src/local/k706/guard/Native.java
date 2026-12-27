@@ -34,6 +34,14 @@ import java.nio.charset.StandardCharsets;
  *     der naechste Start anhand von glpending.
  *   - Laesst sich der Signal-Handler nicht registrieren, bleibt der native Kern aus (ohne Absturzschutz kein
  *     nativer Betrieb).
+ * v2.6.2 (Astra-Full-Review):
+ *   - Markierungen sind versioniert: crash-Zeilen "<bereich> <signal> <ms> <versionCode>", loading und glpending
+ *     "<versionCode> <ms>". Markierungen einer anderen (bzw. unversionierten, aelteren) Version sperren nichts und
+ *     werden verworfen – eine neu installierte Version startet unbelastet.
+ *   - Sperren werden atomar gespeichert (Temp-Datei + fsync + rename); die urspruenglichen Markierungen werden erst
+ *     nach erfolgreicher Speicherung geloescht. Scheitert das Speichern, gelten die Sperren fuer diesen Prozess, und
+ *     die Markierungen bleiben fuer den naechsten Start stehen. Laesst sich die Lade-Markierung nicht schreiben,
+ *     bleibt der native Kern aus (ohne Markierung kein Absturzschutz beim Laden).
  * Schalter: settings put global k706_renderer java|native (Standard native), k706_native off|on (Standard on).
  * Ein nativer Segfault legt Launcher, CAN-Leser, Firewall und SelfUpdate damit hoechstens einen Start lang lahm.
  */
@@ -76,26 +84,41 @@ final class Native {
                 String[] p = l.trim().split(" ");
                 if (p.length == 3 && p[1].equals(String.valueOf(BuildInfo.CODE)) && now < parse(p[2])) nb.append(l.trim()).append('\n');
             }
+            String code = String.valueOf(BuildInfo.CODE);
             String crash = read(marker);
             for (String l : crash.split("\n")) {
                 String[] p = l.trim().split(" ");
                 if (p.length < 1 || p[0].isEmpty()) continue;
+                if (p.length < 4 || !p[3].equals(code)) {          // v2.6.2: Absturz einer anderen Version -> keine Sperre
+                    Log.w(TAG, "Absturzmarkierung einer anderen Version verworfen: " + l.trim());
+                    continue;
+                }
                 int d = p[0].equals("render") ? DOM_RENDER : p[0].equals("data") ? DOM_DATA : p[0].equals("fft") ? DOM_FFT : DOM_ALL;
                 nb.append(d).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
                 Log.w(TAG, "nativer Absturz im Bereich " + p[0] + " (Signal " + (p.length > 1 ? p[1] : "?") + ") -> Rueckfall");
             }
             if (loading.exists()) {
-                nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
-                Log.w(TAG, "Prozess starb beim Laden/Start der nativen Bibliothek -> Rueckfall");
+                if (ownVersion(read(loading))) {
+                    nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
+                    Log.w(TAG, "Prozess starb beim Laden/Start der nativen Bibliothek -> Rueckfall");
+                } else Log.w(TAG, "Lade-Markierung einer anderen Version verworfen");
             }
             if (pending.exists()) {
-                nb.append(DOM_RENDER).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
-                Log.w(TAG, "Prozess endete vor dem ersten GL-Bild bei sichtbarer Surface -> Canvas");
+                if (ownVersion(read(pending))) {
+                    nb.append(DOM_RENDER).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
+                    Log.w(TAG, "Prozess endete vor dem ersten GL-Bild bei sichtbarer Surface -> Canvas");
+                } else Log.w(TAG, "GL-Markierung einer anderen Version verworfen");
             }
-            write(new File(dir, "bans"), nb.toString());
-            if (marker.exists() && !marker.delete()) Log.w(TAG, "Markierung nicht loeschbar");
-            if (loading.exists() && !loading.delete()) Log.w(TAG, "Lade-Markierung nicht loeschbar");
-            if (pending.exists() && !pending.delete()) Log.w(TAG, "GL-Markierung nicht loeschbar");
+            // v2.6.2: Sperren atomar speichern; Markierungen erst danach loeschen (sonst gingen sie bei einem
+            // Schreibfehler verloren). Ohne Speicherung gelten die Sperren nur fuer diesen Prozess.
+            if (write(new File(dir, "bans"), nb.toString())) {
+                if (marker.exists() && !marker.delete()) Log.w(TAG, "Markierung nicht loeschbar");
+                if (loading.exists() && !loading.delete()) Log.w(TAG, "Lade-Markierung nicht loeschbar");
+                if (pending.exists() && !pending.delete()) Log.w(TAG, "GL-Markierung nicht loeschbar");
+            } else {
+                bansUnsaved = true;
+                Log.w(TAG, "Sperren nicht speicherbar – Markierungen bleiben fuer den naechsten Start");
+            }
             String b = nb.toString();
             boolean all = banned(b, DOM_ALL), off = "off".equals(global(app, "k706_native"));
             boolean wantRender = !"java".equals(global(app, "k706_renderer"));
@@ -103,12 +126,18 @@ final class Native {
             boolean nf = !all && !off && !banned(b, DOM_FFT);
             if (!nat && !nf) {
                 why = all ? "gesperrt nach Absturz (alle Bereiche)" : off ? "per Schalter aus" : !wantRender ? "Renderer per Schalter java" : "gesperrt nach Absturz";
+                if (bansUnsaved) why += " (Sperre nicht gespeichert)";
                 return;
             }
-            write(loading, String.valueOf(now));
+            if (bansUnsaved || !write(loading, stamp(now))) {
+                // Ohne gespeicherte Sperren bzw. Lade-Markierung wuerde ein Absturz beim Laden bei jedem Start wiederkehren
+                why = "Speicher fuer den Absturzschutz nicht beschreibbar – Java";
+                Log.w(TAG, why);
+                return;
+            }
             System.loadLibrary("k706");
             loaded = true;
-            if (!nInit(new File(dir, "crash").getAbsolutePath(), "/system/fonts", nat)) {
+            if (!nInit(new File(dir, "crash").getAbsolutePath(), "/system/fonts", nat, BuildInfo.CODE)) {
                 // ohne Signal-Handler kein Absturzschutz: nichts nativ betreiben (kein Sperreintrag, naechster Start prueft neu)
                 active = false; fft = false;
                 why = "Absturzschutz nicht installierbar (sigaction) – Java";
@@ -117,6 +146,7 @@ final class Native {
                 return;
             }
             String glWhy = null;
+            boolean keepLoading = false;
             if (nat) {
                 // GL-Initialisierung laeuft asynchron im Render-Thread: erst nach Bestaetigung gilt der Start als
                 // ueberstanden (die Lade-Markierung bleibt bis hierher stehen).
@@ -124,7 +154,8 @@ final class Native {
                 if (st != RS_READY) {
                     String r = st == RS_PENDING ? "GL-Start nach " + INIT_WAIT_MS + " ms nicht fertig" : renderState(new long[2]);
                     glWhy = "GL-Start gescheitert: " + r;
-                    addBan(DOM_RENDER, now);
+                    // v2.6.2: Sperre nicht speicherbar -> Lade-Markierung bleibt (naechster Start sperrt ueber sie)
+                    if (!addBan(DOM_RENDER, now)) keepLoading = true;
                     nat = false;
                     Log.w(TAG, glWhy + " -> Canvas, Renderer gesperrt");
                 }
@@ -134,7 +165,8 @@ final class Native {
             // Laden + Start + GL-Initialisierung ueberstanden: Markierung weg. Spaetere Abstuerze markiert der
             // Signal-Handler, ein ausbleibendes erstes Bild RenderWatch (glpending); so fuehrt ein normales
             // Prozessende kurz nach dem Start (Zuendung aus, Update) nie zu einer Fehlsperre.
-            if (!loading.delete()) Log.w(TAG, "Lade-Markierung bleibt");
+            if (keepLoading) Log.w(TAG, "Sperre nicht gespeichert – Lade-Markierung bleibt fuer den naechsten Start");
+            else if (!loading.delete()) Log.w(TAG, "Lade-Markierung bleibt");
             Log.i(TAG, "libk706 geladen: " + why);
         } catch (Throwable e) {          // UnsatisfiedLinkError, SecurityException ...
             active = false; fft = false;
@@ -144,14 +176,35 @@ final class Native {
         }
     }
 
+    private static boolean bansUnsaved;
+
+    /** Inhalt von loading/glpending: "<versionCode> <ms>" (v2.6.2). */
+    static String stamp(long ms) { return BuildInfo.CODE + " " + ms; }
+
+    /** Markierung dieser Version? Unversionierte (vor v2.6.2) oder fremde Markierungen sperren nichts. */
+    static boolean ownVersion(String content) {
+        String[] p = content.trim().split(" ");
+        return p.length >= 2 && p[0].equals(String.valueOf(BuildInfo.CODE));
+    }
+
     // ------------------------------------------------------------------ GL-Rueckfall (v2.6.1)
     private static boolean pendingWritten, confirmed;
 
-    /** Startbildschirm sichtbar mit gueltiger Surface, erstes Bild steht aus: Markierung setzen (einmal je Prozess). */
+    /** Startbildschirm sichtbar mit gueltiger Surface, erstes Bild steht aus: Markierung setzen (bis bestaetigt). */
     static synchronized void renderPending() {
         if (pendingWritten || confirmed || dir == null || !active) return;
-        pendingWritten = true;
-        write(new File(dir, "glpending"), String.valueOf(System.currentTimeMillis()));
+        pendingWritten = write(new File(dir, "glpending"), stamp(System.currentTimeMillis()));
+    }
+
+    /**
+     * v2.6.2: Cockpit verborgen bzw. Surface weg, bevor das erste Bild kam – es wird nicht mehr gewartet, also auch
+     * keine glpending-Markierung (ein normales Prozessende im Hintergrund fuehrt nie zu einer Fehlsperre).
+     */
+    static synchronized void renderIdle() {
+        if (!pendingWritten || confirmed || dir == null || !active) return;   // nach Rueckfall regelt renderFallback die Markierung
+        File f = new File(dir, "glpending");
+        if (!f.exists() || f.delete()) pendingWritten = false;
+        else Log.w(TAG, "GL-Markierung bleibt");
     }
 
     /** Erstes Bild praesentiert: Markierung weg. */
@@ -171,9 +224,11 @@ final class Native {
         if (!active) return false;
         active = false;
         if (dir != null) {
-            addBan(DOM_RENDER, System.currentTimeMillis());
-            File f = new File(dir, "glpending");
-            if (f.exists() && !f.delete()) Log.w(TAG, "GL-Markierung bleibt");
+            // v2.6.2: glpending erst nach gespeicherter Sperre entfernen (sonst sperrt sie beim naechsten Start)
+            if (addBan(DOM_RENDER, System.currentTimeMillis())) {
+                File f = new File(dir, "glpending");
+                if (f.exists() && !f.delete()) Log.w(TAG, "GL-Markierung bleibt");
+            } else Log.w(TAG, "Sperre nicht speicherbar – GL-Markierung bleibt fuer den naechsten Start");
         }
         why = "Rueckfall Canvas: " + reason + (fft ? ", FFT nativ" : "");
         Log.w(TAG, "GL-Renderer gestoert (" + reason + ") -> Canvas-Rueckfall, Renderer gesperrt");
@@ -181,9 +236,9 @@ final class Native {
         return true;
     }
 
-    private static synchronized void addBan(int d, long now) {
+    private static synchronized boolean addBan(int d, long now) {
         File f = new File(dir, "bans");
-        write(f, read(f) + d + " " + BuildInfo.CODE + " " + (now + BAN_MS) + "\n");
+        return write(f, read(f) + d + " " + BuildInfo.CODE + " " + (now + BAN_MS) + "\n");
     }
 
     /** Diagnose: Sperren lesbar. */
@@ -210,9 +265,21 @@ final class Native {
         } catch (Exception e) { return ""; }
     }
 
-    private static void write(File f, String s) {
-        try (FileOutputStream o = new FileOutputStream(f)) { o.write(s.getBytes(StandardCharsets.UTF_8)); o.getFD().sync(); }
-        catch (Exception e) { Log.w(TAG, "schreiben " + f, e); }
+    /**
+     * Atomar schreiben (v2.6.2): Temp-Datei im selben Ordner, fsync, dann rename. true nur bei Erfolg; bei einem
+     * Fehler bleibt der alte Inhalt unveraendert.
+     */
+    static boolean write(File f, String s) {
+        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+        try {
+            try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(s.getBytes(StandardCharsets.UTF_8)); o.getFD().sync(); }
+            if (!tmp.renameTo(f)) throw new java.io.IOException("rename " + tmp + " -> " + f);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "schreiben " + f, e);
+            if (tmp.exists() && !tmp.delete()) Log.w(TAG, "Temp-Datei bleibt: " + tmp);
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ Befehle aus dem Render-Thread
@@ -243,9 +310,9 @@ final class Native {
     static long now() { return SystemClock.elapsedRealtime(); }
 
     // ------------------------------------------------------------------ JNI
-    static native boolean nInit(String crashMarker, String fontDir, boolean render);
+    static native boolean nInit(String crashMarker, String fontDir, boolean render, int versionCode);
     static native int renderWait(int timeoutMs);
-    /** out = {RenderState, Bilder auf dem aktuellen Fenster}; Rueckgabe: Grund bei Stoerung. */
+    /** out = {RenderState, Bilder auf dem aktuellen Fenster[, Stillstand ms (v2.6.2, ab Laenge 3)]}; Rueckgabe: Grund bei Stoerung. */
     static native String renderState(long[] out);
     static native void crashTest(int domain);
     // Daten

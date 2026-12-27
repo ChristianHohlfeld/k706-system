@@ -250,6 +250,7 @@ bool Painter::ensureThumbs() {
         if (thumbs[idx]) continue;
         int tw = std::max(1, jround(256 * k)), th = std::max(1, jround(144 * k));
         TexRef tex = g.makeTarget(tw, th, std::min(4, g.maxSamples));
+        if (!tex) return false;                  // v2.6.2: unvollstaendiges FBO (g.fboError) -> ohne Miniatur
         Canvas cv(g, tw, th, tex.get());
         cv.begin(); cv.clear(0); cv.scale(0.2f * k, 0.2f * k);
         Cockpit(g, F, st, n == 1, PAL_PRESET[st][n], host.version).preview(cv, prefs.oemLogo);

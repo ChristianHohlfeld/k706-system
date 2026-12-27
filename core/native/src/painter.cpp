@@ -328,6 +328,8 @@ void Painter::ensureLayers(int w, int h) {
     if (!staticLayer || staticLayer->w != lw || staticLayer->h != lh) {
         staticLayer = g.makeTarget(lw, lh, std::min(4, g.maxSamples));
         accentLayer = g.makeTarget(lw, ah, std::min(4, g.maxSamples));
+        // v2.6.2: unvollstaendiges FBO -> keine Ebene (nie ins Fenster zeichnen), direkt zeichnen; Fehler in g.fboError
+        if (!staticLayer || !accentLayer) { staticLayer.reset(); accentLayer.reset(); layerValid = false; return; }
     }
     {
         Canvas s(g, lw, lh, staticLayer.get());
@@ -716,6 +718,7 @@ void Painter::ensurePresetLayers(int w, int h) {
     if (!psStatic || psStatic->w != lw || psStatic->h != lh) {
         psStatic = g.makeTarget(lw, lh, std::min(4, g.maxSamples));
         psAccent = g.makeTarget(lw, ah, std::min(4, g.maxSamples));
+        if (!psStatic || !psAccent) { psStatic.reset(); psAccent.reset(); psKey = -1; return; }   // v2.6.2, s. ensureLayers
     }
     {
         Canvas s(g, lw, lh, psStatic.get());

@@ -8,6 +8,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <future>
 #include "crash.h"
@@ -15,7 +16,9 @@
 
 namespace k706 {
 
-static const int64_t VSYNC_NS = 16666667;
+static const int64_t VSYNC_NS = FrameScheduler::VSYNC_NS;
+
+static std::string fmtStr(const char* f, unsigned v) { char b[160]; snprintf(b, sizeof b, f, v); return b; }
 
 Renderer& Renderer::get() { static Renderer* r = new Renderer(); return *r; }
 
@@ -27,49 +30,102 @@ void Renderer::start(const std::string& fontDir) {
     th.detach();
 }
 
-static void wake(int fd) { uint64_t one = 1; if (fd >= 0) { ssize_t r = write(fd, &one, sizeof one); (void)r; } }
+void Renderer::wake() {
+    uint64_t one = 1;
+    if (evfd < 0) return;
+    wakes.fetch_add(1);
+    ssize_t r = write(evfd, &one, sizeof one); (void)r;
+}
 
 void Renderer::post(std::function<void(Painter&)> fn, bool redraw) {
     { std::lock_guard<std::mutex> l(mu); q.push_back(std::move(fn)); if (redraw) redrawReq = true; }
-    wake(evfd);
+    wake();
 }
 
 void Renderer::dataChanged() {
     if (!started) return;
-    if (!dataDirty.exchange(true)) wake(evfd);
+    if (dataDirty.exchange(true)) return;          // schon gemeldet
+    // Unsichtbar: nur merken. setVisible(true) weckt den Thread ohnehin, drain() holt die Meldung dann nach.
+    if (visibleMirror.load()) wake();
 }
 
-void Renderer::setWindow(ANativeWindow* w) {
-    if (!started) { if (w) ANativeWindow_release(w); return; }
+// ------------------------------------------------------------------ Zustand fuer den Rueckfall-Waechter
+void Renderer::fail(const std::string& why) {
+    {
+        std::lock_guard<std::mutex> l(hmu);
+        if (stateA.load() == RS_FAILED) return;
+        failWhy = why;
+        stateA.store(RS_FAILED);
+    }
+    hcv.notify_all();
+    KLOGW("Renderer gestoert: %s -> Rueckfall auf Canvas", why.c_str());
+}
+
+int Renderer::waitInit(int timeoutMs) {
+    std::unique_lock<std::mutex> l(hmu);
+    hcv.wait_for(l, std::chrono::milliseconds(timeoutMs), [this] { return stateA.load() != RS_PENDING; });
+    return stateA.load();
+}
+
+RenderHealth Renderer::health() {
+    RenderHealth h;
+    std::lock_guard<std::mutex> l(hmu);
+    h.state = stateA.load(); h.why = failWhy; h.winFrames = winFrames.load();
+    return h;
+}
+
+int Renderer::scratchAllocs() const { return g ? g->scratchAllocs.load() : 0; }
+
+// ------------------------------------------------------------------ Fenster (Astra-Blocker 3)
+bool Renderer::setWindow(ANativeWindow* w, int timeoutMs) {
+    if (!started) { if (w) ANativeWindow_release(w); return true; }
+    // Ab hier zeichnet der Render-Thread kein neues Bild mehr auf die bisherige Surface (frame() prueft winGen).
+    uint32_t gen = winGen.fetch_add(1) + 1;
     auto done = std::make_shared<std::promise<void>>();
     auto f = done->get_future();
-    post([this, w, done](Painter&) {
-        if (win != w) {
-            destroySurface();
-            if (win) ANativeWindow_release(win);
-            win = w;
-            if (win) {
-                EGLint fmt = 0;
-                eglGetConfigAttrib((EGLDisplay)dpy, (EGLConfig)cfg, EGL_NATIVE_VISUAL_ID, &fmt);
-                ANativeWindow_setBuffersGeometry(win, 0, 0, fmt);
-                surf = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr);
-                if (surf == EGL_NO_SURFACE) { KLOGW("eglCreateWindowSurface 0x%x", eglGetError()); surf = nullptr; }
-                else eglMakeCurrent((EGLDisplay)dpy, (EGLSurface)surf, (EGLSurface)surf, (EGLContext)ctx);
-            }
-        } else if (w) ANativeWindow_release(w);   // gleiches Fenster: zusaetzliche Referenz zurueckgeben
+    post([this, w, gen, done](Painter&) {
+        applyWindow(w, gen);
+        hung.store(false);
         done->set_value();
     });
-    f.wait_for(std::chrono::seconds(3));
+    // Haengt der Render-Thread bereits nachweislich, nicht erneut lange blockieren (UI-Thread, ANR-Gefahr).
+    int wait = hung.load() ? 50 : timeoutMs;
+    if (f.wait_for(std::chrono::milliseconds(wait)) == std::future_status::ready) return true;
+    hung.store(true);
+    fail(w ? "Render-Thread bestaetigt das neue Fenster nicht (haengt)" : "Render-Thread bestaetigt den Surface-Abbau nicht (haengt)");
+    return false;
+}
+
+void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
+    curWinGen = gen;
+    if (win == w) {                                // gleiches Fenster (surfaceChanged): zusaetzliche Referenz zurueck
+        if (w) ANativeWindow_release(w);
+        return;
+    }
+    destroySurface();
+    if (win) ANativeWindow_release(win);
+    win = w;
+    winFrames.store(0); swapFails = 0;
+    if (!win || !ctx || failed()) return;
+    EGLint fmt = 0;
+    eglGetConfigAttrib((EGLDisplay)dpy, (EGLConfig)cfg, EGL_NATIVE_VISUAL_ID, &fmt);
+    ANativeWindow_setBuffersGeometry(win, 0, 0, fmt);
+    EGLSurface s = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr);
+    if (s == EGL_NO_SURFACE) { fail(fmtStr("eglCreateWindowSurface 0x%x", eglGetError())); return; }
+    surf = s;
+    if (!eglMakeCurrent((EGLDisplay)dpy, s, s, (EGLContext)ctx)) fail(fmtStr("eglMakeCurrent (Fenster) 0x%x", eglGetError()));
 }
 
 void Renderer::destroySurface() {
     if (!surf) return;
-    eglMakeCurrent((EGLDisplay)dpy, (EGLSurface)pbuf, (EGLSurface)pbuf, (EGLContext)ctx);
+    EGLSurface ps = pbuf ? (EGLSurface)pbuf : EGL_NO_SURFACE;
+    eglMakeCurrent((EGLDisplay)dpy, ps, ps, (EGLContext)ctx);
     eglDestroySurface((EGLDisplay)dpy, (EGLSurface)surf);
     surf = nullptr;
 }
 
 void Renderer::setVisible(bool v) {
+    visibleMirror.store(v);
     post([this, v](Painter& p) {
         visible = v;
         if (!v) { p.release(false); p.clearFade(); }
@@ -100,7 +156,7 @@ void Renderer::goHome() { post([](Painter& p) { p.goHome(); }); }
 // ------------------------------------------------------------------ Thread
 bool Renderer::initEgl() {
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
+    if (d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) { initWhy = fmtStr("eglInitialize 0x%x", eglGetError()); return false; }
     dpy = d;
     EGLConfig c = nullptr; EGLint n = 0;
     // Fenster + pbuffer mit 4x MSAA, dann ohne MSAA; ohne Fenster (Offscreen/Hosttest) zuletzt nur pbuffer bzw. beliebig
@@ -112,20 +168,22 @@ bool Renderer::initEgl() {
                       EGL_SAMPLE_BUFFERS, t.samples ? 1 : 0, EGL_SAMPLES, t.samples, EGL_NONE};
         if (eglChooseConfig(d, a, &c, 1, &n) && n > 0) { msaa = t.samples; break; }
     }
-    if (n < 1) { KLOGW("keine EGL-Konfiguration"); return false; }
+    if (n < 1) { initWhy = "keine EGL-Konfiguration"; return false; }
     cfg = c;
     EGLint ca[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     EGLContext x = eglCreateContext(d, c, EGL_NO_CONTEXT, ca);
-    if (x == EGL_NO_CONTEXT) { KLOGW("eglCreateContext 0x%x", eglGetError()); return false; }
+    if (x == EGL_NO_CONTEXT) { initWhy = fmtStr("eglCreateContext 0x%x", eglGetError()); return false; }
     ctx = x;
     EGLint pa[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     pbuf = eglCreatePbufferSurface(d, c, pa);
     if (pbuf == EGL_NO_SURFACE) pbuf = nullptr;            // ohne pbuffer: oberflaechenloser Kontext (KHR_surfaceless_context)
     EGLSurface ps = pbuf ? (EGLSurface)pbuf : EGL_NO_SURFACE;
-    if (!eglMakeCurrent(d, ps, ps, x)) { KLOGW("eglMakeCurrent 0x%x", eglGetError()); return false; }
-    eglSwapInterval(d, 1);
-    glName = std::string((const char*)glGetString(GL_RENDERER)) + " · " + (const char*)glGetString(GL_VERSION);
-    KLOGI("GL %s, Fenster-MSAA %d", glName.c_str(), msaa);
+    if (!eglMakeCurrent(d, ps, ps, x)) { initWhy = fmtStr("eglMakeCurrent 0x%x", eglGetError()); return false; }
+    if (!eglSwapInterval(d, 1)) KLOGW("eglSwapInterval 0x%x (unkritisch)", eglGetError());
+    const char* rn = (const char*)glGetString(GL_RENDERER); const char* vn = (const char*)glGetString(GL_VERSION);
+    if (!rn || !vn) { initWhy = "glGetString leer (kein GL-Kontext)"; return false; }
+    glNameLocal = std::string(rn) + " · " + vn;
+    KLOGI("GL %s, Fenster-MSAA %d", glNameLocal.c_str(), msaa);
     return true;
 }
 
@@ -135,14 +193,27 @@ void Renderer::run(std::string fontDir) {
     ALooper* looper = ALooper_prepare(0);
     ALooper_addFd(looper, evfd, 1, ALOOPER_EVENT_INPUT, &Renderer::onFd, this);
     choreo = AChoreographer_getInstance();
-    if (!initEgl()) { KLOGW("EGL nicht verfuegbar – Renderer inaktiv"); }
+    sched.post = [this](long delayMs, uint32_t gen) {
+        void* tag = (void*)(uintptr_t)gen;      // Generation als Rueckruf-Kennung (Renderer ist ein Singleton)
+        if (delayMs <= 0) AChoreographer_postFrameCallback((AChoreographer*)choreo, &Renderer::onFrame, tag);
+        else AChoreographer_postFrameCallbackDelayed((AChoreographer*)choreo, &Renderer::onFrame, tag, delayMs);
+    };
+    // Astra-Blocker 1: jeder EGL-/GL-Fehler der Initialisierung fuehrt zu RS_FAILED (nicht nur ins Log)
+    bool ok = initEgl();
+    std::string why = ok ? "" : "EGL: " + initWhy;
     g = new Gfx();
-    if (ctx && !g->init()) KLOGW("Shader-Initialisierung fehlgeschlagen");
+    if (ok && !g->init()) { ok = false; why = "GL-Initialisierung (Shader/Puffer/Atlas) fehlgeschlagen"; }
+    if (!choreo && ok) { ok = false; why = "kein AChoreographer"; }
+    { std::lock_guard<std::mutex> l(smu); st.msaa = msaa; st.gl = glNameLocal; }
     fonts = new Fonts();
     fonts->loadSystem(fontDir.c_str());
     painter = new Painter(*g, *fonts);
     painter->interactive = true;
     painter->sink = [this](int c, int a, const std::string& s) { if (sink) sink(c, a, s); };
+    if (ok) {
+        { std::lock_guard<std::mutex> l(hmu); if (stateA.load() == RS_PENDING) stateA.store(RS_READY); }
+        hcv.notify_all();
+    } else fail(why);
     for (;;) ALooper_pollOnce(-1, nullptr, nullptr, nullptr);
 }
 
@@ -160,62 +231,87 @@ void Renderer::drain() {
     for (auto& f : todo) f(*painter);
     modeMirror.store(painter->mode);
     int64_t now = nanoTime();
-    if (redraw) want(now);
+    if (redraw) sched.want(now);
     if (dataDirty.exchange(false)) {
         // Astra-Fix 1 (nativ): Messwerte ziehen das naechste Bild hoechstens bis zum 4. Displaytakt nach dem
         // letzten Bild vor – nie schneller als der adaptive Takt, aber ohne lange Wartezeit im Stillstand.
-        want(std::max(now, lastFrameNs + 4 * VSYNC_NS - VSYNC_NS / 2));
+        sched.want(std::max(now, lastFrameNs + 4 * VSYNC_NS - VSYNC_NS / 2));
     }
     arm();
 }
 
-void Renderer::want(int64_t atNs) { if (atNs < dueNs) dueNs = atNs; }
-
+/** Darf gezeichnet werden? Sichtbar, Surface der neuesten Fenster-Generation, Renderer gesund. */
 void Renderer::arm() {
-    if (!visible || !surf || dueNs == INT64_MAX || !choreo) return;
-    if (pending > 0) return;                      // ein Rueckruf genuegt; er prueft dueNs selbst
-    int64_t delayMs = (dueNs - nanoTime()) / 1000000;
-    pending++;
-    if (delayMs <= 0) AChoreographer_postFrameCallback((AChoreographer*)choreo, &Renderer::onFrame, this);
-    else AChoreographer_postFrameCallbackDelayed((AChoreographer*)choreo, &Renderer::onFrame, this, (long)std::min<int64_t>(delayMs, 2000));
+    bool active = visible && surf && choreo && !failed() && winGen.load() == curWinGen;
+    sched.arm(nanoTime(), active);
 }
 
 void Renderer::onFrame(long, void* data) {
-    Renderer* r = (Renderer*)data;
-    r->pending--;
+    Renderer& r = get();
+    // Astra-Blocker 2: ueberholte (veraltete) Rueckrufe verwerfen
+    if (!r.sched.onCallback((uint32_t)(uintptr_t)data)) return;
     int64_t now = nanoTime();
-    if (r->visible && r->surf && r->dueNs != INT64_MAX && now >= r->dueNs - VSYNC_NS / 2) r->frame();
-    r->arm();
+    if (r.visible && r.surf && !r.failed() && r.winGen.load() == r.curWinGen && r.sched.ready(now)) r.frame();
+    r.arm();
+}
+
+/** EGL_CONTEXT_LOST: Kontext, GL-Objekte und Fenster-Surface neu anlegen. false = nicht wiederherstellbar. */
+bool Renderer::recoverContext() {
+    painter->dropGl(); if (offPainter) offPainter->dropGl();
+    g->destroy();
+    destroySurface();
+    eglDestroyContext((EGLDisplay)dpy, (EGLContext)ctx);
+    EGLint ca[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    EGLContext x = eglCreateContext((EGLDisplay)dpy, (EGLConfig)cfg, EGL_NO_CONTEXT, ca);
+    ctx = x == EGL_NO_CONTEXT ? nullptr : x;
+    if (!ctx) { fail(fmtStr("Kontextverlust: eglCreateContext 0x%x", eglGetError())); return false; }
+    EGLSurface ps = pbuf ? (EGLSurface)pbuf : EGL_NO_SURFACE;
+    if (!eglMakeCurrent((EGLDisplay)dpy, ps, ps, (EGLContext)ctx)) { fail(fmtStr("Kontextverlust: eglMakeCurrent 0x%x", eglGetError())); return false; }
+    if (!g->init()) { fail("Kontextverlust: GL-Initialisierung fehlgeschlagen"); return false; }
+    if (win) {
+        EGLSurface s = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr);
+        if (s == EGL_NO_SURFACE) { fail(fmtStr("Kontextverlust: eglCreateWindowSurface 0x%x", eglGetError())); return false; }
+        surf = s;
+    }
+    winFrames.store(0);
+    return true;
 }
 
 void Renderer::frame() {
     int64_t t0 = nanoTime();
-    int64_t planned = dueNs;
-    dueNs = INT64_MAX;
+    int64_t planned = sched.take();
     EGLint w = 0, h = 0;
-    eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_WIDTH, &w);
-    eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_HEIGHT, &h);
-    if (w <= 0 || h <= 0) return;
-    eglMakeCurrent((EGLDisplay)dpy, (EGLSurface)surf, (EGLSurface)surf, (EGLContext)ctx);
+    if (!eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_WIDTH, &w) || !eglQuerySurface((EGLDisplay)dpy, (EGLSurface)surf, EGL_HEIGHT, &h)) {
+        fail(fmtStr("eglQuerySurface 0x%x", eglGetError()));
+        return;
+    }
+    if (w <= 0 || h <= 0) { sched.want(t0 + 100 * 1000000LL); return; }   // Fenster ohne Groesse: spaeter erneut
+    if (!eglMakeCurrent((EGLDisplay)dpy, (EGLSurface)surf, (EGLSurface)surf, (EGLContext)ctx)) {
+        fail(fmtStr("eglMakeCurrent 0x%x", eglGetError()));
+        return;
+    }
     int64_t next;
     {
         Canvas c(*g, w, h, nullptr);
         next = painter->draw(c, w, h, true, painter->host.sysTop);
     }
-    if (!eglSwapBuffers((EGLDisplay)dpy, (EGLSurface)surf)) {
+    if (winFrames.load() == 0) {                  // erstes Bild auf diesem Fenster: GL-Fehler sind fatal
+        GLenum e = glGetError();
+        if (e != GL_NO_ERROR) { fail(fmtStr("GL-Fehler 0x%x im ersten Bild", e)); return; }
+    }
+    if (eglSwapBuffers((EGLDisplay)dpy, (EGLSurface)surf)) {
+        swapFails = 0;
+        winFrames.fetch_add(1);
+    } else {
         EGLint e = eglGetError();
         KLOGW("eglSwapBuffers 0x%x", e);
         if (e == EGL_CONTEXT_LOST) {
-            painter->dropGl(); if (offPainter) offPainter->dropGl();
-            g->destroy();
-            destroySurface();
-            eglDestroyContext((EGLDisplay)dpy, (EGLContext)ctx);
-            EGLint ca[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-            ctx = eglCreateContext((EGLDisplay)dpy, (EGLConfig)cfg, EGL_NO_CONTEXT, ca);
-            eglMakeCurrent((EGLDisplay)dpy, (EGLSurface)pbuf, (EGLSurface)pbuf, (EGLContext)ctx);
-            g->init();
-            if (win) { surf = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr); if (surf == EGL_NO_SURFACE) surf = nullptr; }
+            if (!recoverContext()) return;
             next = 0;
+        } else if (winFrames.load() == 0 || ++swapFails >= 3) {
+            // erstes Bild nicht praesentierbar oder dauerhaft gestoert: Canvas-Rueckfall statt schwarzem Bild
+            fail(fmtStr("eglSwapBuffers 0x%x", e));
+            return;
         }
     }
     int64_t t1 = nanoTime();
@@ -225,7 +321,7 @@ void Renderer::frame() {
     bool missed = planned != INT64_MAX && t0 > planned + VSYNC_NS + VSYNC_NS / 2;
     stat(t1 - t0, lastDrawStartNs ? t0 - lastDrawStartNs : -1, missed);
     lastDrawStartNs = t0; lastFrameNs = t1;
-    want(next == 0 ? t1 : t1 + next * 1000000);
+    sched.want(next == 0 ? t1 : t1 + next * 1000000);
 }
 
 void Renderer::stat(int64_t work, int64_t gap, bool missedFrame) {
@@ -257,7 +353,6 @@ FrameStats Renderer::stats() {
     r.workP50 = pct(w, .5); r.workP95 = pct(w, .95); r.workP99 = pct(w, .99); r.workMax = w.empty() ? -1 : w.back() / 1e6f;
     r.gapP50 = pct(gg, .5); r.gapP95 = pct(gg, .95);
     r.missedPct = r.timed ? 100.f * r.missed / r.timed : 0;
-    r.msaa = msaa; r.gl = glName;
     return r;
 }
 

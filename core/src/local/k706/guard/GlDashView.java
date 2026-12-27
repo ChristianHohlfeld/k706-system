@@ -31,6 +31,10 @@ import java.util.List;
  *   - Kachelziele, App-Liste mit Icons, Diagnose-/Einstellungstexte (nur wenn die Seite offen ist),
  *   - Befehle des Renderers (App starten, Ziel setzen, Prefs schreiben, Android-Einstellungen) auf dem UI-Thread.
  * Der Painter (DashView.Painter) wird hier nicht zum Zeichnen benutzt, nur fuer Zielaufloesung, App-Liste und Start.
+ *
+ * v2.6.1: Surface-Lebenszyklus synchron (setSurface kehrt erst nach bestaetigter Freigabe im Render-Thread zurueck)
+ * und RenderWatch als Waechter gegen einen schwarzen Bildschirm: GL-Fehler, Swap-Fehler, haengender Render-Thread
+ * oder kein erstes Bild bei sichtbarer Surface -> DashActivity tauscht diese Ansicht gegen den Canvas-Renderer.
  */
 final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder.Callback, Native.Sink {
     private static final String TAG = "K706Gl";
@@ -39,13 +43,24 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     private final DashView.Painter helper;
     private final SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private boolean shown, sysBarPersistent, appsSent, appsLoading;
+    private boolean shown, sysBarPersistent, appsSent, appsLoading, hasSurface, fellBack;
+    private final RenderWatch watch = new RenderWatch();
+    private Runnable onFallback;
+    private final Runnable watchTick = new Runnable() {
+        @Override public void run() {
+            ui.removeCallbacks(this);
+            if (fellBack) return;
+            checkRender();
+            if (!fellBack && shown && hasSurface && watch.waiting()) ui.postDelayed(this, 100);
+        }
+    };
     private int page = DashView.Painter.HOME, sysTop;
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> pushPrefs();
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!shown) return;
             pushStatus();
+            checkRender();
             ui.postDelayed(this, 1000);
         }
     };
@@ -65,10 +80,45 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         loadFonts();
     }
 
+    /** DashActivity: Ansicht gegen den Canvas-Renderer tauschen (UI-Thread). */
+    void setOnFallback(Runnable r) { onFallback = r; }
+
     // ------------------------------------------------------------------ Lebenszyklus
-    @Override public void surfaceCreated(SurfaceHolder h) { Native.setSurface(h.getSurface()); }
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { Native.setSurface(h.getSurface()); }
-    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.setSurface(null); }
+    @Override public void surfaceCreated(SurfaceHolder h) { attachSurface(h); }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { attachSurface(h); }
+
+    private void attachSurface(SurfaceHolder h) {
+        if (fellBack) return;
+        if (!Native.setSurface(h.getSurface())) { fallback("Render-Thread uebernimmt die Surface nicht"); return; }
+        hasSurface = true;
+        watchTick.run();
+    }
+
+    /**
+     * Astra-Blocker 3: Native.setSurface(null) kehrt erst zurueck, wenn der Render-Thread die EGL-Surface zerstoert
+     * und das Fenster freigegeben hat – danach gibt Android die Surface frei. Ohne Bestaetigung (Render-Thread haengt)
+     * zeichnet der Renderer nachweislich nicht mehr (Fenster-Generation), und die Huelle faellt auf Canvas zurueck.
+     */
+    @Override public void surfaceDestroyed(SurfaceHolder h) {
+        hasSurface = false;
+        ui.removeCallbacks(watchTick);
+        if (!Native.setSurface(null) && !fellBack) fallback("Surface-Abbau nicht bestaetigt (Render-Thread haengt)");
+    }
+
+    private void checkRender() {
+        if (fellBack) return;
+        if (watch.step(SystemClock.uptimeMillis(), shown && hasSurface) == RenderWatch.FALLBACK) fallback(watch.why);
+    }
+
+    private void fallback(String why) {
+        if (fellBack) return;
+        fellBack = true;
+        ui.removeCallbacks(watchTick);
+        Native.renderFallback(why);              // sperrt den Renderer, Daten wieder ueber Java (idempotent)
+        Log.w(TAG, "Canvas-Rueckfall: " + why);
+        Runnable r = onFallback;
+        if (r != null) ui.post(r);
+    }
 
     @Override public void onShown() {
         shown = true;
@@ -78,11 +128,13 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         ui.removeCallbacks(tick);
         tick.run();
         Native.setVisible(true);
+        watchTick.run();
     }
 
     @Override public void onHidden() {
         shown = false;
         ui.removeCallbacks(tick);
+        ui.removeCallbacks(watchTick);
         Native.touch(3, 0, 0);
         Native.setVisible(false);
     }
@@ -292,6 +344,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         super.onDetachedFromWindow();
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
         ui.removeCallbacks(tick);
+        ui.removeCallbacks(watchTick);
         if (Native.sink == this) Native.sink = null;
     }
 }

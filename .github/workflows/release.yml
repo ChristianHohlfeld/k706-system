@@ -1,19 +1,60 @@
 name: release
+# v2.6.1 (Astra): veroeffentlicht nur, wenn build-check fuer GENAU diesen Commit erfolgreich war.
+#  - Ausloeser: Abschluss von build-check (Push auf main). workflow_run liefert head_sha = gepruefter Commit;
+#    ausgecheckt, gebaut und in release.json eingetragen wird genau dieser Commit.
+#  - gate prueft zusaetzlich per API, dass fuer diesen Commit ein erfolgreicher build-check-Lauf existiert
+#    (auch bei workflow_dispatch), und veroeffentlicht nur, wenn der Commit noch die Spitze von main ist
+#    (ein spaet fertig gewordener aelterer Lauf ueberschreibt nie ein neueres "latest").
 on:
-  push:
+  workflow_run:
+    workflows: [build-check]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: release-main
   cancel-in-progress: false
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
+    outputs:
+      sha: ${{ steps.g.outputs.sha }}
+      publish: ${{ steps.g.outputs.publish }}
+    steps:
+      - name: build-check gruen fuer genau diesen Commit, Commit = Spitze von main
+        id: g
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          TIP=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then SHA=$RUN_SHA; else SHA=$TIP; fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::ungueltiger Commit '$SHA'"; exit 1; }
+          OK=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-check.yml/runs?head_sha=$SHA&event=push&status=success&per_page=1" --jq '.total_count')
+          if [ "${OK:-0}" -lt 1 ]; then echo "::error::kein erfolgreicher build-check fuer $SHA – kein Release"; exit 1; fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if [ "$SHA" = "$TIP" ]; then echo "publish=true" >> "$GITHUB_OUTPUT"; echo "build-check gruen fuer $SHA (Spitze von main)"
+          else echo "publish=false" >> "$GITHUB_OUTPUT"; echo "::notice::$SHA ist nicht mehr die Spitze von main ($TIP) – kein Release"; fi
+
   release:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      SHA: ${{ needs.gate.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - name: Ausgecheckter Commit = gepruefter Commit
+        run: test "$(git rev-parse HEAD)" = "$SHA"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -52,8 +93,8 @@ jobs:
           VC=$(printf '%s\n' "$B" | grep -m1 -oE "versionCode='[0-9]+'" | grep -oE '[0-9]+')
           VN=$(printf '%s\n' "$B" | grep -m1 -oE "versionName='[^']*'" | cut -d"'" -f2)
           (cd dist && sha256sum k706-core.apk > SHA256SUMS)
-          SHA=$(cut -d' ' -f1 dist/SHA256SUMS)
-          printf '{"versionCode":%s,"versionName":"%s","commit":"%s","sha256":"%s"}\n' "$VC" "$VN" "$GITHUB_SHA" "$SHA" > dist/release.json
+          APKSHA=$(cut -d' ' -f1 dist/SHA256SUMS); COMMIT=$SHA
+          printf '{"versionCode":%s,"versionName":"%s","commit":"%s","sha256":"%s"}\n' "$VC" "$VN" "$COMMIT" "$APKSHA" > dist/release.json
           echo "VC=$VC" >> "$GITHUB_ENV"; echo "VN=$VN" >> "$GITHUB_ENV"
           cat dist/release.json
       - name: Publish release "latest"
@@ -61,11 +102,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${GITHUB_SHA}. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst."
+          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${SHA}, build-check gruen. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst."
           if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit latest --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${GITHUB_SHA::8})" --notes "$NOTES" --target "$GITHUB_SHA" --latest
+            gh release edit latest --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${SHA::8})" --notes "$NOTES" --target "$SHA" --latest
           else
-            gh release create latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${GITHUB_SHA::8})" --notes "$NOTES" --target "$GITHUB_SHA" --latest
+            gh release create latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${SHA::8})" --notes "$NOTES" --target "$SHA" --latest
           fi
           gh release view latest --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,119 @@
+// Host-Ersatz fuer ANativeWindow und die fensterbezogenen EGL-Aufrufe (nur JNI-Test, nur Host-libk706):
+// ein "Fenster" ist ein pbuffer in Fenstergroesse auf Mesa (EGL surfaceless). Daneben Fehlerinjektion
+// (Kontext/Swap/Vsync) und Buchfuehrung: Referenzen je Fenster und jeder Zugriff auf die EGL-Surface eines
+// Fensters, das Android bereits zerstoert hat (Astra-Blocker 3: darf nie vorkommen).
+// Die Definitionen sind in der Host-libk706 versteckt (-fvisibility=hidden) und binden nur deren eigene Aufrufe;
+// die echten Mesa-Funktionen kommen per dlsym aus libEGL.so.1.
+#include <EGL/egl.h>
+#include <android/native_window_jni.h>
+#include <dlfcn.h>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include "host_hooks.h"
+
+struct ANativeWindow {
+    int w, h;
+    std::atomic<int> refs{0};
+    std::atomic<bool> destroyed{false};
+};
+
+namespace {
+std::mutex mu;
+std::vector<ANativeWindow*> wins;            // alle je erzeugten Fenster (Buchfuehrung, nie freigegeben)
+ANativeWindow* cur = nullptr;
+std::map<EGLSurface, ANativeWindow*> surfWin;
+std::atomic<int64_t> nViol{0}, nSwaps{0};
+thread_local EGLint injected = 0;
+
+void* real(const char* n) {
+    static void* h = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+    return h ? dlsym(h, n) : nullptr;
+}
+#define REAL(name) static auto r_##name = (decltype(&name))real(#name)
+
+void use(EGLSurface s) {
+    if (s == EGL_NO_SURFACE) return;
+    std::lock_guard<std::mutex> l(mu);
+    auto it = surfWin.find(s);
+    if (it != surfWin.end() && it->second->destroyed.load()) nViol++;
+}
+void sleepMs(int ms) { if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+}  // namespace
+
+namespace hosttest {
+void newWindow(int w, int h) {
+    std::lock_guard<std::mutex> l(mu);
+    cur = new ANativeWindow(); cur->w = w; cur->h = h;
+    wins.push_back(cur);
+}
+void destroyWindow() { std::lock_guard<std::mutex> l(mu); if (cur) cur->destroyed.store(true); }
+int64_t violations() { return nViol.load(); }
+int64_t openRefs() { std::lock_guard<std::mutex> l(mu); int64_t n = 0; for (auto* w : wins) n += w->refs.load(); return n; }
+int64_t swaps() { return nSwaps.load(); }
+}  // namespace hosttest
+
+extern "C" {
+ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject surface) {
+    if (!surface) return nullptr;
+    std::lock_guard<std::mutex> l(mu);
+    if (!cur) { cur = new ANativeWindow(); cur->w = 1280; cur->h = 720; wins.push_back(cur); }
+    if (cur->destroyed.load()) return nullptr;
+    cur->refs++;
+    return cur;
+}
+void ANativeWindow_release(ANativeWindow* w) { if (w) w->refs--; }
+int32_t ANativeWindow_setBuffersGeometry(ANativeWindow*, int32_t, int32_t, int32_t) { return 0; }
+
+EGLSurface eglCreateWindowSurface(EGLDisplay d, EGLConfig c, EGLNativeWindowType nw, const EGLint*) {
+    REAL(eglCreatePbufferSurface);
+    ANativeWindow* w = (ANativeWindow*)nw;
+    if (!w || w->destroyed.load()) { injected = EGL_BAD_NATIVE_WINDOW; return EGL_NO_SURFACE; }
+    EGLint a[] = {EGL_WIDTH, w->w, EGL_HEIGHT, w->h, EGL_NONE};
+    EGLSurface s = r_eglCreatePbufferSurface(d, c, a);
+    if (s != EGL_NO_SURFACE) { std::lock_guard<std::mutex> l(mu); surfWin[s] = w; }
+    return s;
+}
+EGLBoolean eglDestroySurface(EGLDisplay d, EGLSurface s) {
+    REAL(eglDestroySurface);
+    { std::lock_guard<std::mutex> l(mu); surfWin.erase(s); }
+    return r_eglDestroySurface(d, s);
+}
+EGLBoolean eglMakeCurrent(EGLDisplay d, EGLSurface dr, EGLSurface rd, EGLContext c) {
+    REAL(eglMakeCurrent);
+    use(dr); if (rd != dr) use(rd);
+    return r_eglMakeCurrent(d, dr, rd, c);
+}
+EGLBoolean eglQuerySurface(EGLDisplay d, EGLSurface s, EGLint a, EGLint* v) {
+    REAL(eglQuerySurface);
+    use(s);
+    return r_eglQuerySurface(d, s, a, v);
+}
+EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
+    REAL(eglSwapBuffers);
+    use(s);
+    hosttest::Faults& f = hosttest::faults();
+    f.inSwap.store(1);
+    sleepMs(f.swapDelayMs.load());
+    sleepMs(f.swapDelayOnce.exchange(0));
+    if (f.swapFail.load()) { f.inSwap.store(0); injected = EGL_BAD_ALLOC; return EGL_FALSE; }
+    EGLBoolean ok = r_eglSwapBuffers(d, s);
+    f.inSwap.store(0);
+    if (ok) nSwaps++;
+    return ok;
+}
+EGLContext eglCreateContext(EGLDisplay d, EGLConfig c, EGLContext share, const EGLint* a) {
+    REAL(eglCreateContext);
+    hosttest::Faults& f = hosttest::faults();
+    sleepMs(f.ctxDelayMs.load());
+    if (f.ctxFail.load()) { injected = EGL_BAD_ALLOC; return EGL_NO_CONTEXT; }
+    return r_eglCreateContext(d, c, share, a);
+}
+EGLint eglGetError(void) {
+    REAL(eglGetError);
+    if (injected) { EGLint e = injected; injected = 0; r_eglGetError(); return e; }
+    return r_eglGetError();
+}
+}

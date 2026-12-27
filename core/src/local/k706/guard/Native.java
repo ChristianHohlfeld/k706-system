@@ -22,6 +22,18 @@ import java.nio.charset.StandardCharsets;
  * (render/data/fft) signalsicher in files/native/crash. Beim naechsten Start sperrt NativeGate diesen Bereich
  * fuer diesen versionCode bzw. 24 h; ein Absturz in render oder data schaltet komplett auf JAVA. Bleibt die
  * Lade-Markierung (files/native/loading) stehen, weil der Prozess beim Laden/nInit starb, wird alles gesperrt.
+ *
+ * v2.6.1 (Astra-Blocker 1, schwarzer Startbildschirm ohne Absturz):
+ *   - Die Lade-Markierung bleibt stehen, bis die asynchrone GL-Initialisierung des Render-Threads (EGL-Kontext,
+ *     Shader, Puffer, Atlas) bestaetigt ist (hoechstens INIT_WAIT_MS). Scheitert sie oder haengt sie, wird der
+ *     Renderer fuer diesen versionCode bzw. 24 h gesperrt und der Canvas-Renderer benutzt.
+ *   - Sobald der Startbildschirm mit gueltiger Surface sichtbar ist, schreibt RenderWatch files/native/glpending;
+ *     geloescht wird sie erst, wenn das erste Bild nachweislich praesentiert wurde (eglSwapBuffers erfolgreich).
+ *     Ein GL-/EGL-Fehler, ein Swap-Fehler oder kein Bild binnen RenderWatch.FIRST_FRAME_MS schaltet sofort im
+ *     laufenden Prozess auf Canvas um (renderFallback) und sperrt den Renderer; stirbt der Prozess vorher, sperrt
+ *     der naechste Start anhand von glpending.
+ *   - Laesst sich der Signal-Handler nicht registrieren, bleibt der native Kern aus (ohne Absturzschutz kein
+ *     nativer Betrieb).
  * Schalter: settings put global k706_renderer java|native (Standard native), k706_native off|on (Standard on).
  * Ein nativer Segfault legt Launcher, CAN-Leser, Firewall und SelfUpdate damit hoechstens einen Start lang lahm.
  */
@@ -29,6 +41,10 @@ final class Native {
     static final String TAG = "K706Native";
     static final int DOM_ALL = 0, DOM_RENDER = 1, DOM_DATA = 2, DOM_FFT = 3;
     static final long BAN_MS = 24 * 3600_000L;
+    /** Laengste Wartezeit auf die GL-Initialisierung im Render-Thread (normal < 100 ms). */
+    static final int INIT_WAIT_MS = 2500;
+    /** Zustand des nativen Renderers (renderer.h RenderState). */
+    static final int RS_FAILED = -1, RS_PENDING = 0, RS_READY = 1;
     // Ergebnis-Bits von onMcu (car.h)
     static final int EV_MCU = 1, EV_CAN = 2, EV_G1 = 4, EV_G2 = 8, EV_G3 = 16, EV_DOORS = 32, EV_STEER = 64, EV_OTHER = 128, EV_GLITCH = 256;
 
@@ -51,7 +67,7 @@ final class Native {
             Context app = c.getApplicationContext();
             dir = new File(app.createDeviceProtectedStorageContext().getFilesDir(), "native");
             if (!dir.isDirectory() && !dir.mkdirs()) { why = "kein Verzeichnis"; return; }
-            File marker = new File(dir, "crash"), loading = new File(dir, "loading");
+            File marker = new File(dir, "crash"), loading = new File(dir, "loading"), pending = new File(dir, "glpending");
             String bans = read(new File(dir, "bans"));
             long now = System.currentTimeMillis();
             StringBuilder nb = new StringBuilder();
@@ -72,9 +88,14 @@ final class Native {
                 nb.append(DOM_ALL).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
                 Log.w(TAG, "Prozess starb beim Laden/Start der nativen Bibliothek -> Rueckfall");
             }
+            if (pending.exists()) {
+                nb.append(DOM_RENDER).append(' ').append(BuildInfo.CODE).append(' ').append(now + BAN_MS).append('\n');
+                Log.w(TAG, "Prozess endete vor dem ersten GL-Bild bei sichtbarer Surface -> Canvas");
+            }
             write(new File(dir, "bans"), nb.toString());
             if (marker.exists() && !marker.delete()) Log.w(TAG, "Markierung nicht loeschbar");
             if (loading.exists() && !loading.delete()) Log.w(TAG, "Lade-Markierung nicht loeschbar");
+            if (pending.exists() && !pending.delete()) Log.w(TAG, "GL-Markierung nicht loeschbar");
             String b = nb.toString();
             boolean all = banned(b, DOM_ALL), off = "off".equals(global(app, "k706_native"));
             boolean wantRender = !"java".equals(global(app, "k706_renderer"));
@@ -87,11 +108,32 @@ final class Native {
             write(loading, String.valueOf(now));
             System.loadLibrary("k706");
             loaded = true;
-            nInit(new File(dir, "crash").getAbsolutePath(), "/system/fonts", nat);
+            if (!nInit(new File(dir, "crash").getAbsolutePath(), "/system/fonts", nat)) {
+                // ohne Signal-Handler kein Absturzschutz: nichts nativ betreiben (kein Sperreintrag, naechster Start prueft neu)
+                active = false; fft = false;
+                why = "Absturzschutz nicht installierbar (sigaction) – Java";
+                if (!loading.delete()) Log.w(TAG, "Lade-Markierung bleibt");
+                Log.w(TAG, why);
+                return;
+            }
+            String glWhy = null;
+            if (nat) {
+                // GL-Initialisierung laeuft asynchron im Render-Thread: erst nach Bestaetigung gilt der Start als
+                // ueberstanden (die Lade-Markierung bleibt bis hierher stehen).
+                int st = renderWait(INIT_WAIT_MS);
+                if (st != RS_READY) {
+                    String r = st == RS_PENDING ? "GL-Start nach " + INIT_WAIT_MS + " ms nicht fertig" : renderState(new long[2]);
+                    glWhy = "GL-Start gescheitert: " + r;
+                    addBan(DOM_RENDER, now);
+                    nat = false;
+                    Log.w(TAG, glWhy + " -> Canvas, Renderer gesperrt");
+                }
+            }
             active = nat; fft = nf;
-            why = nat ? "nativ" : "Java (Renderer/Daten gesperrt), FFT nativ";
-            // Laden + Start ueberstanden: Markierung sofort weg. Spaetere Abstuerze markiert der Signal-Handler; so
-            // fuehrt ein normales Prozessende kurz nach dem Start (Zuendung aus, Update) nie zu einer Fehlsperre.
+            why = nat ? "nativ" : glWhy != null ? "Canvas/Java (" + glWhy + ")" + (nf ? ", FFT nativ" : "") : "Java (Renderer/Daten gesperrt), FFT nativ";
+            // Laden + Start + GL-Initialisierung ueberstanden: Markierung weg. Spaetere Abstuerze markiert der
+            // Signal-Handler, ein ausbleibendes erstes Bild RenderWatch (glpending); so fuehrt ein normales
+            // Prozessende kurz nach dem Start (Zuendung aus, Update) nie zu einer Fehlsperre.
             if (!loading.delete()) Log.w(TAG, "Lade-Markierung bleibt");
             Log.i(TAG, "libk706 geladen: " + why);
         } catch (Throwable e) {          // UnsatisfiedLinkError, SecurityException ...
@@ -100,6 +142,48 @@ final class Native {
             Log.w(TAG, "native Bibliothek nicht verfuegbar, Java-Pfad", e);
             try { new File(dir, "loading").delete(); } catch (Throwable ignored) {}
         }
+    }
+
+    // ------------------------------------------------------------------ GL-Rueckfall (v2.6.1)
+    private static boolean pendingWritten, confirmed;
+
+    /** Startbildschirm sichtbar mit gueltiger Surface, erstes Bild steht aus: Markierung setzen (einmal je Prozess). */
+    static synchronized void renderPending() {
+        if (pendingWritten || confirmed || dir == null || !active) return;
+        pendingWritten = true;
+        write(new File(dir, "glpending"), String.valueOf(System.currentTimeMillis()));
+    }
+
+    /** Erstes Bild praesentiert: Markierung weg. */
+    static synchronized void renderConfirmed() {
+        if (confirmed || dir == null) return;
+        confirmed = true;
+        File f = new File(dir, "glpending");
+        if (f.exists() && !f.delete()) Log.w(TAG, "GL-Markierung bleibt");
+        Log.i(TAG, "erstes GL-Bild bestaetigt");
+    }
+
+    /**
+     * Im laufenden Prozess auf Canvas/Java umschalten: Renderer fuer diesen versionCode bzw. 24 h sperren,
+     * glpending entfernen (durch die Sperre ersetzt), Daten wieder ueber den Java-Pfad. true = jetzt umgeschaltet.
+     */
+    static synchronized boolean renderFallback(String reason) {
+        if (!active) return false;
+        active = false;
+        if (dir != null) {
+            addBan(DOM_RENDER, System.currentTimeMillis());
+            File f = new File(dir, "glpending");
+            if (f.exists() && !f.delete()) Log.w(TAG, "GL-Markierung bleibt");
+        }
+        why = "Rueckfall Canvas: " + reason + (fft ? ", FFT nativ" : "");
+        Log.w(TAG, "GL-Renderer gestoert (" + reason + ") -> Canvas-Rueckfall, Renderer gesperrt");
+        try { setVisible(false); } catch (Throwable ignored) {}
+        return true;
+    }
+
+    private static synchronized void addBan(int d, long now) {
+        File f = new File(dir, "bans");
+        write(f, read(f) + d + " " + BuildInfo.CODE + " " + (now + BAN_MS) + "\n");
     }
 
     /** Diagnose: Sperren lesbar. */
@@ -160,6 +244,9 @@ final class Native {
 
     // ------------------------------------------------------------------ JNI
     static native boolean nInit(String crashMarker, String fontDir, boolean render);
+    static native int renderWait(int timeoutMs);
+    /** out = {RenderState, Bilder auf dem aktuellen Fenster}; Rueckgabe: Grund bei Stoerung. */
+    static native String renderState(long[] out);
     static native void crashTest(int domain);
     // Daten
     static native int onMcu(byte[] frame);
@@ -175,7 +262,8 @@ final class Native {
     static native String torqueOut(float[] f, long[] l);
     static native int fftPeak(short[] buf, int rate, float[] out);
     // Renderer
-    static native void setSurface(android.view.Surface s);
+    /** Synchron: true nach bestaetigter Uebernahme/Freigabe im Render-Thread, false = Render-Thread haengt. */
+    static native boolean setSurface(android.view.Surface s);
     static native void setVisible(boolean v);
     static native void touch(int action, float x, float y);
     static native void setPrefs(String spec);

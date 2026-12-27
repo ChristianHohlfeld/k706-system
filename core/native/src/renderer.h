@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 #include "painter.h"
+#include "sched.h"
 
 struct ANativeWindow;
 
@@ -22,13 +23,30 @@ struct FrameStats {
     int msaa = 0; std::string gl;
 };
 
+/** Zustand des GL-Renderers fuer den Rueckfall-Waechter der Java-Huelle (Astra-Blocker 1). */
+enum RenderState { RS_FAILED = -1, RS_PENDING = 0, RS_READY = 1 };
+struct RenderHealth {
+    int state = RS_PENDING;
+    int64_t winFrames = 0;     // erfolgreich praesentierte Bilder auf dem aktuellen Fenster
+    std::string why;
+};
+
 class Renderer {
   public:
     static Renderer& get();
     void start(const std::string& fontDir);
-    /** Fenster setzen (nullptr = weg). Kehrt erst zurueck, wenn der Render-Thread das alte Fenster losgelassen hat. */
-    void setWindow(ANativeWindow* w);
+    /**
+     * Fenster setzen (nullptr = weg), synchron (Astra-Blocker 3): sofort danach zeichnet der Render-Thread nicht
+     * mehr auf das alte Fenster; true erst, wenn er die EGL-Surface zerstoert und das Fenster freigegeben hat.
+     * false = keine Bestaetigung in timeoutMs (Render-Thread haengt) -> Zustand RS_FAILED, die Huelle faellt zurueck.
+     */
+    bool setWindow(ANativeWindow* w, int timeoutMs = 2000);
     void setVisible(bool v);
+    /** Wartet hoechstens timeoutMs auf das Ende der GL-Initialisierung; Rueckgabe RenderState. */
+    int waitInit(int timeoutMs);
+    RenderHealth health();
+    uint64_t wakeCount() const { return wakes.load(); }
+    int scratchAllocs() const;
     void touch(int action, float x, float y);
     /** Aufgabe im Render-Thread (Prefs, HostInfo, Schriften ...). */
     void post(std::function<void(Painter&)> fn, bool redraw = true);
@@ -49,7 +67,11 @@ class Renderer {
     void destroySurface();
     void drain();
     void arm();
-    void want(int64_t atNs);
+    void wake();
+    void fail(const std::string& why);
+    bool failed() const { return stateA.load() == RS_FAILED; }
+    void applyWindow(ANativeWindow* w, uint32_t gen);
+    bool recoverContext();
     static int onFd(int fd, int events, void* data);
     static void onFrame(long frameTimeNanos, void* data);
     void frame();
@@ -60,23 +82,36 @@ class Renderer {
     std::deque<std::function<void(Painter&)>> q;
     int evfd = -1;
     std::atomic<bool> started{false}, dataDirty{false};
+    std::atomic<bool> visibleMirror{false};   // Aufrufer-Thread: unsichtbar -> Messwerte wecken den Thread nicht
     std::atomic<int> modeMirror{0};
+    std::atomic<uint64_t> wakes{0};
     bool redrawReq = false;
+    // Zustand fuer den Rueckfall-Waechter
+    std::mutex hmu;
+    std::condition_variable hcv;
+    std::atomic<int> stateA{RS_PENDING};
+    std::string failWhy;
+    std::atomic<int64_t> winFrames{0};
+    // Fenster-Generation: jeder setWindow-Aufruf zaehlt sofort hoch; der Render-Thread zeichnet nur, solange
+    // seine Surface zur neuesten Generation gehoert (kein Bild mehr, sobald der Abbau angefordert ist)
+    std::atomic<uint32_t> winGen{0};
+    std::atomic<bool> hung{false};
     // Render-Thread-Zustand
+    uint32_t curWinGen = 0;
     void* dpy = nullptr; void* ctx = nullptr; void* cfg = nullptr; void* surf = nullptr; void* pbuf = nullptr;
     ANativeWindow* win = nullptr;
     bool visible = false;
-    int msaa = 0;
+    int msaa = 0, swapFails = 0;
     Gfx* g = nullptr; Fonts* fonts = nullptr; Painter* painter = nullptr; Painter* offPainter = nullptr;
     void* choreo = nullptr;
-    int pending = 0;
-    int64_t dueNs = INT64_MAX, lastFrameNs = 0, lastDrawStartNs = 0;
+    FrameScheduler sched;
+    int64_t lastFrameNs = 0, lastDrawStartNs = 0;
+    std::string initWhy, glNameLocal;
     // Statistik
     std::mutex smu;
     int64_t workNs[600] = {}, gapNs[600] = {}; int workIdx = 0, workCnt = 0, gapIdx = 0, gapCnt = 0;
     int64_t fpsT0 = 0; int fpsN = 0;
-    FrameStats st;
-    std::string glName;
+    FrameStats st;      // inkl. msaa und gl: nur unter smu (kein Datenrennen mit stats())
 };
 
 }  // namespace k706

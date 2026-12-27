@@ -41,6 +41,7 @@ public class DashActivity extends Activity {
         // v2.6: nativer OpenGL-ES-Renderer (libk706) oder Canvas-Rueckfall – je Prozessstart entschieden (NativeGate)
         Native.init(this);
         v = Native.active ? new GlDashView(this) : new DashView(this);
+        if (v instanceof GlDashView) ((GlDashView) v).setOnFallback(this::canvasFallback);
         int bg = DashView.Painter.palette(this).bg;
         w.setStatusBarColor(bg);
         w.setNavigationBarColor(bg);
@@ -56,6 +57,20 @@ public class DashActivity extends Activity {
                 ui.postDelayed(hide, 1500);
             } else if (!barShown) { reHide = 0; v.setSystemBarPersistent(false); }
         });
+        immersive();
+    }
+
+    /**
+     * v2.6.1: Rueckfall im laufenden Prozess – der native GL-Renderer zeigt kein Bild (Fehler, haengt, kein erstes
+     * Bild). Native.renderFallback hat ihn bereits gesperrt und die Daten auf Java umgestellt; hier nur die Ansicht.
+     */
+    private void canvasFallback() {
+        if (!(v instanceof GlDashView) || isFinishing()) return;
+        DashSurface old = v;
+        old.onHidden();
+        v = new DashView(this);
+        setContentView(v.view());           // GlDashView verlaesst das Fenster -> surfaceDestroyed -> Surface frei
+        if (visible) v.onShown();
         immersive();
     }
 

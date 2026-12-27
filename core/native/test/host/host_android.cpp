@@ -5,7 +5,13 @@
 #include <android/native_window_jni.h>
 #include <poll.h>
 #include <time.h>
+#include <thread>
 #include <vector>
+#include "host_hooks.h"
+
+namespace hosttest {
+Faults& faults() { static Faults f; return f; }
+}
 
 struct ALooper {
     struct Fd { int fd, ident, events; ALooper_callbackFunc cb; void* data; };
@@ -45,13 +51,12 @@ int ALooper_pollOnce(int timeoutMillis, int*, int*, void**) {
 }
 AChoreographer* AChoreographer_getInstance(void) { return &tlc; }
 void AChoreographer_postFrameCallbackDelayed(AChoreographer*, AChoreographer_frameCallback cb, void* data, long delayMillis) {
-    if (!tl) return;
+    if (!tl || hosttest::faults().noVsync.load()) return;
     long long now = nowNs(), vs = 16666667LL;
     long long due = ((now + delayMillis * 1000000LL) / vs + 1) * vs;      // naechster "Vsync"
     tl->frames.push_back({due, cb, data});
 }
 void AChoreographer_postFrameCallback(AChoreographer* c, AChoreographer_frameCallback cb, void* data) { AChoreographer_postFrameCallbackDelayed(c, cb, data, 0); }
-void ANativeWindow_release(ANativeWindow*) {}
-int32_t ANativeWindow_setBuffersGeometry(ANativeWindow*, int32_t, int32_t, int32_t) { return 0; }
-ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject) { return nullptr; }
 }
+// Fenster und EGL-Ersatz: host_egl.cpp (nur in der Host-libk706 fuer den JNI-Test)
+

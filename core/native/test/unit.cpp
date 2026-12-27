@@ -1,6 +1,7 @@
 // v2.6 native Host-Unittests (ohne Android): Paritaet mit den Java-Referenzklassen (Vektoren von NativeVectors.java
 // auf stdin) sowie Ringpuffer, FFT, Pfad-/SVG-Parser und Absturzmarkierung.
 //   NativeVectors | unit <tmpdir>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -14,11 +15,56 @@
 #include "../src/limit.h"
 #include "../src/painter.h"
 #include "../src/path.h"
+#include "../src/sched.h"
+#include <android/choreographer.h>
+#include <android/looper.h>
+#include <csignal>
+#include <thread>
 
 using namespace k706;
 static int fails = 0, checks = 0;
 static void check(bool ok, const std::string& what) { checks++; if (!ok) { fails++; printf("  FAIL %s\n", what.c_str()); } }
 static float bitsF(long long b) { int32_t i = (int32_t)b; float f; memcpy(&f, &i, 4); return f; }
+
+// ---------------------------------------------------------------- v2.6.1 Bildtakt (Astra-Blocker 2)
+// Echter Host-Looper + Host-Choreographer (60-Hz-Raster) mit genau dem Planer des Renderers (sched.h).
+struct SchedRun { FrameScheduler s; int64_t urgentAt = 0, frameAt = 0; int frames = 0; };
+static SchedRun* g_sr = nullptr;
+static void schedCb(long, void* data) {
+    SchedRun& r = *g_sr;
+    if (!r.s.onCallback((uint32_t)(uintptr_t)data)) return;      // veraltet
+    int64_t now = nanoTime();
+    if (r.s.ready(now)) { r.s.take(); r.frames++; if (!r.frameAt) r.frameAt = now; }
+    r.s.arm(now, true);
+}
+/** pendingMs < 0: kein ausstehender Termin. Ergebnis: Latenz dringende Anforderung -> Bild. */
+static void schedLatency(int pendingMs, double& latMs, int64_t& stale, int& frames) {
+    std::thread th([&] {
+        ALooper_prepare(0);
+        SchedRun r; g_sr = &r;
+        r.s.post = [](long d, uint32_t gen) {
+            AChoreographer_postFrameCallbackDelayed(AChoreographer_getInstance(), schedCb, (void*)(uintptr_t)gen, d);
+        };
+        int64_t t0 = nanoTime();
+        if (pendingMs >= 0) { r.s.want(t0 + pendingMs * 1000000LL); r.s.arm(t0, true); }
+        while (nanoTime() - t0 < 30000000LL) ALooper_pollOnce(5, nullptr, nullptr, nullptr);
+        r.urgentAt = nanoTime();
+        r.s.want(r.urgentAt);                                       // dringend (Touch, Seitenwechsel, Messwert)
+        r.s.arm(r.urgentAt, true);
+        int64_t end = t0 + (int64_t)(std::max(pendingMs, 0) + 200) * 1000000LL;
+        while (nanoTime() < end) ALooper_pollOnce(5, nullptr, nullptr, nullptr);
+        latMs = r.frameAt ? (r.frameAt - r.urgentAt) / 1e6 : -1; stale = r.s.stale; frames = r.frames;
+        g_sr = nullptr;
+    });
+    th.join();
+}
+
+static int g_saCalls = 0;
+static int failingSigaction(int sig, const struct sigaction* a, struct sigaction* o) {
+    g_saCalls++;
+    if (sig == SIGFPE && a && (a->sa_flags & SA_SIGINFO)) { errno = EINVAL; return -1; }
+    return sigaction(sig, a, o);
+}
 
 int main(int argc, char** argv) {
     std::string tmp = argc > 1 ? argv[1] : "/tmp";
@@ -79,6 +125,52 @@ int main(int argc, char** argv) {
         Path pa;
         bool ok = parseSvg("M10 10 L20 10 A5 5 0 0 1 30 10 Z", pa);
         check(ok && !pa.empty(), "SVG-Pfad mit Bogen geparst");
+    }
+    // ---------------------------------------------------------------- v2.6.1 Bildtakt-Planer (deterministisch)
+    {
+        FrameScheduler s; std::vector<std::pair<long, uint32_t>> posts;
+        s.post = [&](long d, uint32_t g) { posts.push_back({d, g}); };
+        int64_t now = 5000000000LL, MS = 1000000;
+        s.want(now + 1000 * MS); s.arm(now, true);
+        check(posts.size() == 1 && posts[0].first == 1000, "1-s-Termin gestellt");
+        s.want(now + 2 * MS); s.arm(now + MS, true);
+        check(posts.size() == 2 && posts[1].first <= 1 && posts[1].second == posts[0].second + 1, "frueherer Termin ueberholt sofort (neue Generation)");
+        s.want(now + 3 * MS); s.arm(now + MS, true);
+        check(posts.size() == 2, "spaeterer Wunsch: laufender Rueckruf bleibt (keine Rueckruf-Flut)");
+        check(!s.onCallback(posts[0].second) && s.stale == 1, "veralteter 1-s-Rueckruf wird verworfen");
+        check(s.onCallback(posts[1].second) && !s.armed, "aktueller Rueckruf gilt");
+        s.take(); s.want(now + 9000 * MS); s.arm(now, true);
+        check(posts.size() == 3 && posts[2].first == FrameScheduler::MAX_DELAY_MS, "lange Wartezeit in 2-s-Etappen");
+        size_t n = posts.size(); s.want(now); s.arm(now, false);
+        check(posts.size() == n, "unsichtbar/ohne Surface: kein Rueckruf");
+    }
+    // ---------------------------------------------------------------- v2.6.1 Bildtakt-Planer (Echtzeit, Host-Looper)
+    {
+        double l0, l100, l1000; int64_t s0, s100, s1000; int f0, f100, f1000;
+        schedLatency(-1, l0, s0, f0);
+        schedLatency(100, l100, s100, f100);
+        schedLatency(1000, l1000, s1000, f1000);
+        printf("Bildtakt: dringendes Bild ohne ausstehenden Termin %.1f ms, bei 100-ms-Termin %.1f ms, bei 1-s-Termin %.1f ms "
+               "(veraltete Rueckrufe verworfen: %lld / %lld)\n", l0, l100, l1000, (long long)s100, (long long)s1000);
+        const double LIM = 2 * 16.667 + 3;      // hoechstens zwei Displaytakte
+        check(l0 >= 0 && l0 < LIM && s0 == 0 && f0 == 1, "ohne ausstehenden Termin: " + std::to_string(l0) + " ms");
+        check(l100 >= 0 && l100 < LIM && s100 == 1 && f100 == 1, "100-ms-Termin ueberholt: " + std::to_string(l100) + " ms, veraltet " + std::to_string(s100));
+        check(l1000 >= 0 && l1000 < LIM && s1000 == 1 && f1000 == 1, "1-s-Termin ueberholt: " + std::to_string(l1000) + " ms, veraltet " + std::to_string(s1000));
+    }
+    // ---------------------------------------------------------------- v2.6.1 Signal-Registrierung wird geprueft
+    {
+        std::string m = tmp + "/k706-unit-crash";
+        struct sigaction before; sigaction(SIGSEGV, nullptr, &before);
+        crashSetSigactionForTest(failingSigaction);
+        bool r = crashInstall(m.c_str());
+        struct sigaction after; sigaction(SIGSEGV, nullptr, &after);
+        check(!r && g_saCalls >= 4, "sigaction-Fehler -> crashInstall false");
+        check(after.sa_handler == before.sa_handler && (after.sa_flags & SA_SIGINFO) == (before.sa_flags & SA_SIGINFO), "bereits gesetzte Handler zurueckgenommen (SIGSEGV wieder wie vorher)");
+        crashSetSigactionForTest(nullptr);
+        r = crashInstall(m.c_str());
+        sigaction(SIGSEGV, nullptr, &after);
+        check(r && (after.sa_flags & SA_SIGINFO) && (after.sa_flags & SA_ONSTACK), "zweiter Versuch: Handler installiert");
+        check(crashCodeRangeKnown(), "Adressbereich des eigenen Codes ermittelt (Abstuerze unzugeordneter Threads)");
     }
     // ---------------------------------------------------------------- Absturzmarkierung (ohne echten Absturz)
     {

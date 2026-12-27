@@ -84,6 +84,7 @@ void Texture::release() {
 }
 
 bool Gfx::init() {
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}   // Altlasten vorheriger Aufrufe verwerfen
     GLuint vs = compile(GL_VERTEX_SHADER, VS), fs = compile(GL_FRAGMENT_SHADER, FS);
     if (!vs || !fs) return false;
     prog = glCreateProgram();
@@ -117,7 +118,11 @@ bool Gfx::init() {
     atlasTex->w = atlasTex->h = GlyphAtlas::SIZE;
     atlas.dirtyY0 = 0; atlas.dirtyY1 = GlyphAtlas::SIZE;
     uploadAtlas();
-    return glGetError() == GL_NO_ERROR || true;
+    // v2.6.1 (Astra-Blocker 1): ein GL-Fehler bei der Initialisierung ist ein echter Fehler (vorher immer true)
+    GLenum e = glGetError();
+    if (e != GL_NO_ERROR) { KLOGW("GL-Initialisierung: Fehler 0x%x", e); return false; }
+    if (!vao || !vbo || !atlasTex->id) { KLOGW("GL-Initialisierung: Objekte fehlen"); return false; }
+    return true;
 }
 
 void Gfx::destroy() {
@@ -213,12 +218,30 @@ Shader Shader::radial(float cx, float cy, float r, uint32_t c0, uint32_t c1) {
 }
 
 // ================================================================== Canvas
-Canvas::Canvas(Gfx& gg, int w, int h, Texture* t) : g(gg), W(w), H(h), target(t) {
+CanvasScratch* Gfx::takeScratch() {
+    if (!scratchPool.empty()) {
+        CanvasScratch* s = scratchPool.back().release();
+        scratchPool.pop_back();
+        return s;
+    }
+    scratchAllocs.fetch_add(1);
+    CanvasScratch* s = new CanvasScratch();
+    s->verts.reserve(4096);
+    return s;
+}
+
+void Gfx::giveScratch(CanvasScratch* s) {
+    s->verts.clear(); s->cs.clear(); s->cl.clear(); s->tris.clear();
+    s->cps.clear(); s->fts.clear(); s->gids.clear(); s->advs.clear();
+    scratchPool.emplace_back(s);
+}
+
+Canvas::Canvas(Gfx& gg, int w, int h, Texture* t) : g(gg), W(w), H(h), target(t), sc(gg.takeScratch()),
+    verts(sc->verts), cs(sc->cs), cl(sc->cl), tris(sc->tris), cps(sc->cps), fts(sc->fts), gids(sc->gids), advs(sc->advs) {
     State s; s.cl = 0; s.ct = 0; s.cr = (float)w; s.cb = (float)h; s.clipId = 0;
     st.push_back(s);
-    verts.reserve(4096);
 }
-Canvas::~Canvas() {}
+Canvas::~Canvas() { g.giveScratch(sc); }
 
 void Canvas::begin() {
     GLuint fb = 0;

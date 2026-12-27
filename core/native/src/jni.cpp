@@ -70,9 +70,10 @@ static JNIEnv* renderEnv() {
 }
 
 // ------------------------------------------------------------------ Start
+/** false = Absturzschutz nicht installierbar (sigaction-Fehler): dann startet nichts, die Huelle bleibt bei Java. */
 FN(jboolean, nInit)(JNIEnv* e, jclass, jstring marker, jstring fontDir, jboolean render) {
     std::string m = str(e, marker);
-    if (!m.empty()) crashInstall(m.c_str());
+    if (m.empty() || !crashInstall(m.c_str())) return JNI_FALSE;
     if (render) {
         Renderer& r = Renderer::get();
         r.onThreadStart = [] { renderEnv(); };
@@ -90,9 +91,12 @@ FN(jboolean, nInit)(JNIEnv* e, jclass, jstring marker, jstring fontDir, jboolean
     return JNI_TRUE;
 }
 
+/** Echter Speicherzugriffsfehler in libk706 (domain 0 = Thread ohne Bereichszuordnung). */
 FN(void, crashTest)(JNIEnv*, jclass, jint domain) {
     DomainScope ds(domain);
     KLOGW("Absturztest Bereich %d", domain);
+    static volatile uintptr_t zero = 0;
+    *(volatile int*)zero = 1;
     raise(SIGSEGV);
 }
 
@@ -169,6 +173,7 @@ FN(jstring, limitDescribe)(JNIEnv* e, jclass, jlong now) { DomainScope ds(DOM_DA
 
 // ------------------------------------------------------------------ Drehmoment
 FN(void, torqueParams)(JNIEnv* e, jclass, jfloatArray fa) {
+    DomainScope ds(DOM_DATA);
     if (!fa || e->GetArrayLength(fa) < 11) return;
     float f[11]; e->GetFloatArrayRegion(fa, 0, 11, f);
     TorqueParams p;
@@ -209,20 +214,37 @@ FN(jint, fftPeak)(JNIEnv* e, jclass, jshortArray buf, jint rate, jfloatArray out
 }
 
 // ------------------------------------------------------------------ Renderer
-FN(void, setSurface)(JNIEnv* e, jclass, jobject surface) {
+/** Synchron (Astra-Blocker 3): true erst nach bestaetigter Freigabe; false = Render-Thread haengt -> Rueckfall. */
+FN(jboolean, setSurface)(JNIEnv* e, jclass, jobject surface) {
+    DomainScope ds(DOM_RENDER);
     ANativeWindow* w = surface ? ANativeWindow_fromSurface(e, surface) : nullptr;
-    Renderer::get().setWindow(w);
+    if (surface && !w) return JNI_FALSE;
+    return Renderer::get().setWindow(w) ? JNI_TRUE : JNI_FALSE;
 }
 
-FN(void, setVisible)(JNIEnv*, jclass, jboolean v) { Renderer::get().setVisible(v); }
-FN(void, touch)(JNIEnv*, jclass, jint a, jfloat x, jfloat y) { Renderer::get().touch(a, x, y); }
+/** Wartet hoechstens timeoutMs auf das Ende der GL-Initialisierung: 1 bereit, 0 noch nicht, -1 gescheitert. */
+FN(jint, renderWait)(JNIEnv*, jclass, jint timeoutMs) { DomainScope ds(DOM_RENDER); return Renderer::get().waitInit(timeoutMs); }
+
+/** out = {Zustand (-1/0/1), Bilder auf dem aktuellen Fenster}; Rueckgabe: Grund bei Stoerung. */
+FN(jstring, renderState)(JNIEnv* e, jclass, jlongArray out) {
+    DomainScope ds(DOM_RENDER);
+    RenderHealth h = Renderer::get().health();
+    jlong o[2] = {h.state, h.winFrames};
+    if (out && e->GetArrayLength(out) >= 2) e->SetLongArrayRegion(out, 0, 2, o);
+    return jstr(e, h.why);
+}
+
+FN(void, setVisible)(JNIEnv*, jclass, jboolean v) { DomainScope ds(DOM_RENDER); Renderer::get().setVisible(v); }
+FN(void, touch)(JNIEnv*, jclass, jint a, jfloat x, jfloat y) { DomainScope ds(DOM_RENDER); Renderer::get().touch(a, x, y); }
 
 FN(void, setPrefs)(JNIEnv* e, jclass, jstring spec) {
+    DomainScope ds(DOM_RENDER);
     std::string s = str(e, spec);
     Renderer::get().post([s](Painter& p) { p.prefs = Prefs(); /* vollstaendiger Satz */ p.edit2(s); });
 }
 
 FN(void, setStatus)(JNIEnv*, jclass, jboolean sysNight, jboolean wifi, jboolean vpn, jboolean paused, jint sysTop) {
+    DomainScope ds(DOM_RENDER);
     Renderer::get().post([=](Painter& p) {
         bool redraw = p.host.sysNight != (bool)sysNight || p.host.wifi != (bool)wifi || p.host.vpn != (bool)vpn || p.host.paused != (bool)paused || p.host.sysTop != sysTop;
         p.host.sysNight = sysNight; p.host.wifi = wifi; p.host.vpn = vpn; p.host.paused = paused; p.host.sysTop = sysTop;
@@ -230,14 +252,16 @@ FN(void, setStatus)(JNIEnv*, jclass, jboolean sysNight, jboolean wifi, jboolean 
     });
 }
 
-FN(void, setVersion)(JNIEnv* e, jclass, jstring v) { std::string s = str(e, v); Renderer::get().post([s](Painter& p) { p.host.version = s; }); }
+FN(void, setVersion)(JNIEnv* e, jclass, jstring v) { DomainScope ds(DOM_RENDER); std::string s = str(e, v); Renderer::get().post([s](Painter& p) { p.host.version = s; }); }
 
 FN(void, setToast)(JNIEnv* e, jclass, jstring text, jlong start) {
+    DomainScope ds(DOM_RENDER);
     std::string s = str(e, text);
     Renderer::get().post([s, start](Painter& p) { p.host.toastText = s; p.host.toastStart = start; });
 }
 
 FN(void, setTargets)(JNIEnv* e, jclass, jobjectArray pkgs, jobjectArray labels) {
+    DomainScope ds(DOM_RENDER);
     auto a = strs(e, pkgs), b = strs(e, labels);
     Renderer::get().post([a, b](Painter& p) {
         for (int i = 0; i < 3; i++) { p.host.target[i] = i < (int)a.size() ? a[i] : ""; p.host.targetLabel[i] = i < (int)b.size() ? b[i] : ""; }
@@ -246,6 +270,7 @@ FN(void, setTargets)(JNIEnv* e, jclass, jobjectArray pkgs, jobjectArray labels) 
 
 /** kind 0 = Diagnosezeilen, 1 = Einstellungen {Drehmoment, Modell, Stand}. */
 FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
+    DomainScope ds(DOM_RENDER);
     auto l = strs(e, lines);
     Renderer::get().post([kind, l](Painter& p) {
         if (kind == 0) p.host.diag = l;
@@ -255,6 +280,7 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
 
 /** Icons: je App size*size ARGB in icons (hat[i] = false -> kein Icon). */
 FN(void, setApps)(JNIEnv* e, jclass, jobjectArray labels, jobjectArray keys, jobjectArray pkgs, jintArray icons, jbooleanArray has, jint size) {
+    DomainScope ds(DOM_RENDER);
     auto L = strs(e, labels), K = strs(e, keys), P = strs(e, pkgs);
     auto list = std::make_shared<std::vector<AppEntry>>();
     jsize n = (jsize)std::min(L.size(), std::min(K.size(), P.size()));
@@ -274,6 +300,7 @@ FN(void, setApps)(JNIEnv* e, jclass, jobjectArray labels, jobjectArray keys, job
 }
 
 FN(void, setFont)(JNIEnv* e, jclass, jint id, jbyteArray data) {
+    DomainScope ds(DOM_RENDER);
     if (!data) return;
     jsize n = e->GetArrayLength(data);
     auto v = std::make_shared<std::vector<uint8_t>>((size_t)n);
@@ -281,14 +308,16 @@ FN(void, setFont)(JNIEnv* e, jclass, jint id, jbyteArray data) {
     Renderer::get().post([id, v](Painter& p) { p.fonts().setEmbedded(id, std::move(*v)); });
 }
 
-FN(jboolean, back)(JNIEnv*, jclass) { return Renderer::get().back(); }
-FN(void, goHome)(JNIEnv*, jclass) { Renderer::get().goHome(); }
+FN(jboolean, back)(JNIEnv*, jclass) { DomainScope ds(DOM_RENDER); return Renderer::get().back(); }
+FN(void, goHome)(JNIEnv*, jclass) { DomainScope ds(DOM_RENDER); Renderer::get().goHome(); }
 FN(jint, mode)(JNIEnv*, jclass) { return Renderer::get().mode(); }
 FN(void, openPage)(JNIEnv*, jclass, jint mode, jint slot) {
+    DomainScope ds(DOM_RENDER);
     Renderer::get().post([mode, slot](Painter& p) { p.mode = mode; p.page = 0; if (mode == Painter::PICK) p.pickSlot = slot; });
 }
 
 FN(jbyteArray, offscreen)(JNIEnv* e, jclass, jint w, jint h, jint theme, jint mode, jint limit) {
+    DomainScope ds(DOM_RENDER);
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return nullptr;
     std::vector<uint8_t> px = Renderer::get().offscreen(w, h, theme, mode, limit, 5000);
     if (px.empty()) return nullptr;
@@ -299,6 +328,7 @@ FN(jbyteArray, offscreen)(JNIEnv* e, jclass, jint w, jint h, jint theme, jint mo
 
 /** out = {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}; Rueckgabe: GL-Name. */
 FN(jstring, frameStats)(JNIEnv* e, jclass, jfloatArray out) {
+    DomainScope ds(DOM_RENDER);
     FrameStats s = Renderer::get().stats();
     jfloat o[12] = {s.workP50, s.workP95, s.workP99, s.workMax, s.gapP50, s.gapP95, s.missedPct, s.fps, (float)s.frames, (float)s.missed, (float)s.timed, (float)s.msaa};
     if (out && e->GetArrayLength(out) >= 12) e->SetFloatArrayRegion(out, 0, 12, o);

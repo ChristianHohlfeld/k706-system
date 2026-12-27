@@ -4,6 +4,7 @@
 //  - Farbverlaeufe linear/radial, Muster, weiche Schatten (analytisch), Texturen; Clip: Rechteck (Scissor) + ein Pfad (Stencil)
 #pragma once
 #include <GLES3/gl3.h>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,6 +61,19 @@ struct TextStyle {
 
 class Gfx;
 
+/** Ecke im Vertex-Puffer (20 Bytes). */
+struct GfxVertex { float x, y, u, v; uint32_t c; };
+
+/**
+ * v2.6.1: Arbeitsspeicher einer Leinwand (Vertex-Puffer ~80 KiB und Hilfslisten). Liegt in einem Vorrat im Gfx und
+ * wird von Bild zu Bild wiederverwendet statt je Canvas neu reserviert (Astra-Verbesserung 1).
+ */
+struct CanvasScratch {
+    std::vector<GfxVertex> verts;
+    std::vector<std::vector<Pt>> cs; std::vector<bool> cl; std::vector<Pt> tris;
+    std::vector<uint32_t> cps; std::vector<const Font*> fts; std::vector<int> gids; std::vector<float> advs;
+};
+
 /** Gemeinsamer GL-Zustand (Programme, Puffer, Atlas) fuer alle Leinwaende eines Kontexts. */
 class Gfx {
   public:
@@ -75,12 +89,20 @@ class Gfx {
     TexRef makeTarget(int w, int h, int samples);
     TexRef makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter);
     static bool hasStencil;
+    /** Leinwand-Arbeitsspeicher aus dem Vorrat (nur Render-Thread). */
+    CanvasScratch* takeScratch();
+    void giveScratch(CanvasScratch* s);
+    std::atomic<int> scratchAllocs{0};   // neu angelegte Arbeitsspeicher (Test: bleibt nach dem ersten Bild konstant)
+  private:
+    std::vector<std::unique_ptr<CanvasScratch>> scratchPool;
 };
 
 class Canvas {
   public:
     Canvas(Gfx& g, int w, int h, Texture* target);   // target nullptr = aktuelles Fenster (FBO 0)
     ~Canvas();
+    Canvas(const Canvas&) = delete;
+    Canvas& operator=(const Canvas&) = delete;
     void begin();                    // Ziel binden, Zustand setzen
     void end();                      // Rest zeichnen, ggf. MSAA aufloesen
     int width() const { return W; }
@@ -121,7 +143,7 @@ class Canvas {
     int drawCalls = 0;
     Gfx& g;
   private:
-    struct V { float x, y, u, v; uint32_t c; };
+    using V = GfxVertex;
     struct State { Mat m; float cl, ct, cr, cb; int clipId; std::shared_ptr<Path> clipPath; Mat clipM; };
     enum Mode { M_SOLID = 0, M_TEX = 1, M_GLYPH = 2, M_LINEAR = 3, M_RADIAL = 4, M_PATTERN = 5, M_SHADOW = 6 };
     void setBatch(int mode, GLuint tex, int stencil, Xfer xf);
@@ -135,13 +157,14 @@ class Canvas {
     float tol() const;
     int W, H;
     Texture* target;
+    CanvasScratch* sc;
     std::vector<State> st;
-    std::vector<V> verts;
+    std::vector<V>& verts;
     int curMode = -1; GLuint curTex = 0; int curStencil = -1; Xfer curXf = XF_SRC_OVER;
     int appliedClip = 0, clipCounter = 0;
     bool scissorDirty = true;
-    std::vector<std::vector<Pt>> cs; std::vector<bool> cl; std::vector<Pt> tris;
-    std::vector<uint32_t> cps; std::vector<const Font*> fts; std::vector<int> gids; std::vector<float> advs;
+    std::vector<std::vector<Pt>>& cs; std::vector<bool>& cl; std::vector<Pt>& tris;
+    std::vector<uint32_t>& cps; std::vector<const Font*>& fts; std::vector<int>& gids; std::vector<float>& advs;
 };
 
 uint32_t premul(uint32_t argb, float alphaMul = 1);

@@ -19,7 +19,9 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Radio-seitiges Selbst-Update (unabhaengig von mag).
@@ -29,11 +31,20 @@ import java.util.Arrays;
  *
  * Token (nur Lesen): <device-protected files>/github.token, chmod 600.
  * Ohne Token passiert nichts.
+ *
+ * v2.6.3: Unter Android 9/10 liest getPackageArchiveInfo die Zertifikate einer APK-Datei nur mit
+ * GET_SIGNATURES (GET_SIGNING_CERTIFICATES allein liefert signingInfo == null und signatures == null).
+ * Bis 2.6.2 lehnte der Updater deshalb jede APK als "Signaturzertifikat weicht ab" ab und lud sie
+ * alle 2 Minuten neu. Jetzt: beide Flags, Vergleich ueber alle gelieferten Zertifikate, und eine bereits
+ * geladene APK mit passender SHA-256 wird wiederverwendet; eine abgelehnte SHA-256 wird nicht erneut geladen.
  */
 final class SelfUpdate {
     static final String TAG = "K706Update";
     static final String REPO = "ChristianHohlfeld/k706-system";
     static final long INTERVAL_MS = 2 * 60_000;
+    /** GET_SIGNATURES ist unter Android 9/10 noetig, damit getPackageArchiveInfo die Zertifikate der Datei liest. */
+    @SuppressWarnings("deprecation")
+    static final int SIG_FLAGS = PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES;
     private static volatile boolean started;
     private static Context app;
 
@@ -167,26 +178,34 @@ final class SelfUpdate {
         }
         if (busy()) { writeStatus("Release " + tag + " verfuegbar, aber Telefonat aktiv, spaeter"); return; }
 
-        byte[] apk = get(apkUrl, tok, "application/octet-stream");
         String sums = new String(get(sumsUrl, tok, "application/octet-stream"), "UTF-8");
         String want = null;
         for (String line : sums.split("\n")) {
             String[] p = line.trim().split("\\s+");
             if (p.length >= 2 && p[1].replace("*", "").equals("k706-core.apk")) want = p[0].toLowerCase();
         }
-        String got = hex(MessageDigest.getInstance("SHA-256").digest(apk));
-        if (want == null || !want.equals(got)) { writeStatus("SHA-256 stimmt nicht fuer " + tag + ", nicht installiert"); return; }
+        if (want == null) { writeStatus("SHA256SUMS fuer " + tag + " ohne k706-core.apk, nicht installiert"); return; }
+        File rejected = new File(dir(), "rejected.sha256");
+        if (want.equals(readText(rejected))) {
+            writeStatus("Release " + tag + " (" + (want.length() > 12 ? want.substring(0, 12) : want) + ") bereits abgelehnt, nicht erneut geladen");
+            return;
+        }
 
         File f = new File(dir(), "k706-core.apk");
-        try (FileOutputStream o = new FileOutputStream(f)) { o.write(apk); }
+        if (!(f.isFile() && want.equals(sha256(f)))) {
+            byte[] apk = get(apkUrl, tok, "application/octet-stream");
+            String got = hex(MessageDigest.getInstance("SHA-256").digest(apk));
+            if (!want.equals(got)) { writeStatus("SHA-256 stimmt nicht fuer " + tag + ", nicht installiert"); return; }
+            try (FileOutputStream o = new FileOutputStream(f)) { o.write(apk); }
+        }
         // Root liest die Datei: fuer root lesbar machen
         //noinspection ResultOfMethodCallIgnored
         f.setReadable(true, false);
 
-        PackageInfo arc = pm.getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
-        if (arc == null || !app.getPackageName().equals(arc.packageName)) { writeStatus("APK ungueltig oder falsches Paket"); return; }
+        PackageInfo arc = pm.getPackageArchiveInfo(f.getPath(), SIG_FLAGS);
+        if (arc == null || !app.getPackageName().equals(arc.packageName)) { reject(rejected, want); writeStatus("APK ungueltig oder falsches Paket"); return; }
         if (arc.versionCode <= installed) { writeStatus("Release " + tag + " ist kein Update (" + arc.versionCode + " <= " + installed + ")"); return; }
-        if (!sameSigner(pm, arc)) { writeStatus("Signaturzertifikat weicht ab, nicht installiert"); return; }
+        if (!sameSigner(pm, arc)) { reject(rejected, want); writeStatus("Signaturzertifikat weicht ab, nicht installiert"); return; }
         if (busy()) { writeStatus("Telefonat aktiv, spaeter"); return; }
 
         // Toast nach dem Neustart des Pakets zeigen
@@ -202,19 +221,46 @@ final class SelfUpdate {
         new File(dir(), "pending_toast").delete();
     }
 
-    private static Signature[] signers(PackageInfo pi) {
+    /** Alle gelieferten Zertifikate (signingInfo und, falls vorhanden, signatures). Leer, wenn keine gelesen wurden. */
+    @SuppressWarnings("deprecation")
+    private static List<Signature> signers(PackageInfo pi) {
+        List<Signature> r = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
-            return pi.signingInfo.hasMultipleSigners() ? pi.signingInfo.getApkContentsSigners() : pi.signingInfo.getSigningCertificateHistory();
+            Signature[] s = pi.signingInfo.hasMultipleSigners() ? pi.signingInfo.getApkContentsSigners() : pi.signingInfo.getSigningCertificateHistory();
+            if (s != null) r.addAll(Arrays.asList(s));
         }
-        return pi.signatures;
+        if (pi.signatures != null) r.addAll(Arrays.asList(pi.signatures));
+        return r;
     }
 
-    private static boolean sameSigner(PackageManager pm, PackageInfo arc) throws Exception {
-        PackageInfo inst = pm.getPackageInfo(app.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
-        Signature[] a = signers(arc), b = signers(inst);
-        if (a == null || b == null) return false;
+    static boolean sameSigner(PackageManager pm, PackageInfo arc) throws Exception {
+        PackageInfo inst = pm.getPackageInfo(app.getPackageName(), SIG_FLAGS);
+        List<Signature> a = signers(arc), b = signers(inst);
+        if (a.isEmpty() || b.isEmpty()) {
+            Log.w(TAG, "keine Zertifikate gelesen (APK " + a.size() + ", installiert " + b.size() + ")");
+            return false;
+        }
         for (Signature x : a) for (Signature y : b) if (Arrays.equals(x.toByteArray(), y.toByteArray())) return true;
         return false;
+    }
+
+    private static String sha256(File f) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            return hex(MessageDigest.getInstance("SHA-256").digest(readAll(in)));
+        } catch (Exception e) { return null; }
+    }
+
+    private static String readText(File f) {
+        if (!f.isFile()) return null;
+        try (FileInputStream in = new FileInputStream(f)) { return new String(readAll(in), "UTF-8").trim(); }
+        catch (Exception e) { return null; }
+    }
+
+    /** Eine abgelehnte APK (gleiche SHA-256) nicht alle 2 Minuten neu laden; ein neues Release hat eine andere SHA-256. */
+    private static void reject(File rejected, String sha) {
+        try (FileOutputStream o = new FileOutputStream(rejected)) { o.write(sha.getBytes("UTF-8")); } catch (Exception ignored) {}
+        //noinspection ResultOfMethodCallIgnored
+        new File(dir(), "k706-core.apk").delete();
     }
 
     /** Nach erfolgreichem Selbst-Update: einheitlichen Toast zeigen. */

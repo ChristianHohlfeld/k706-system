@@ -49,6 +49,9 @@ run() {   # run <szenario> <ordner> [erwarteter Absturz]
     echo "  ok   Prozess durch nativen Absturz beendet (rc $rc)"
   elif [ $rc -ne 0 ]; then cat "$W/out.txt"; echo "FEHLER in $sc (rc $rc)"; exit 1; fi
 }
+# Aufwaermen (ohne Frist): auf frischen CI-Runnern dauert das erste Laden von Mesa/LLVM (llvmpipe) sonst gelegentlich
+# laenger als die 2,5-s-Startfrist, die die folgenden Szenarien pruefen.
+run gl-warmup "$W/s-warmup"
 for sc in fresh gate-fft gate-loading gate-switch gate-off data render; do run $sc "$W/s-$sc"; done
 run gate-render "$W/s-gr"; run gate-render-again "$W/s-gr"
 run crash-data "$W/s-crash" crash; run after-crash "$W/s-crash"

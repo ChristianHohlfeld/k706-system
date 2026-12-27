@@ -120,6 +120,18 @@ public class NativeJniTest {
             case "gl-hidden-pending": glHiddenPending(c, nd); break;
             case "gl-fbo": glFbo(c, nd); break;
             case "gl-status-redraw": glStatusRedraw(c); break;
+            case "gl-warmup": {
+                // CI (llvmpipe auf frischem Runner): Mesa/LLVM einmal laden und Shader JIT-kompilieren, bevor die Szenarien
+                // die 2,5-s-Startfrist (Native.INIT_WAIT_MS) pruefen. Prueft selbst keine Frist.
+                long t0 = now();
+                Native.init(c);
+                int st = Native.renderWait(30000);
+                long dt = now() - t0;
+                byte[] px = Native.offscreen(640, 360, 0, 0, 0);
+                System.out.println("  info GL-Aufwaermen: Zustand " + st + " nach " + dt + " ms, Offscreen " + (px != null) + " nach " + (now() - t0) + " ms (" + Native.why + ")");
+                check(st == Native.RS_READY, "GL-Initialisierung abgeschlossen (ohne Frist)");
+                break;
+            }
             case "gate-old-markers": {
                 // Markierungen aelterer Versionen (unversioniert bis v2.6.1 bzw. anderer versionCode) sperren nichts
                 write(new File(nd, "crash"), "render 11 1\ndata 11 2 " + (BuildInfo.CODE - 1) + "\n");

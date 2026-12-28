@@ -197,6 +197,7 @@ final class Http {
         kv(b, "guard", GuardService.status());
         kv(b, "version", BuildInfo.VERSION); kv(b, "versionCode", BuildInfo.CODE);
         kv(b, "rootBaseline", GuardService.rootStatus); kv(b, "adbAdmin", GuardService.adminList);
+        kv(b, "factoryDoorPopup", GuardService.doorPopup);
         kv(b, "firewallSecuredAtBootMs", GuardService.fwSecuredAt);
         kv(b, "home", GuardService.prop("persist.sys.qf.launcher"));
         b.append("\"ui\":{");

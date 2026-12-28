@@ -38,6 +38,8 @@ public class GuardService extends Service {
     static volatile String rootStatus = "noch nicht";
     /** v2.11: Zustand der Admin-Freigabeliste fuer Root-ADB (k706_adb_peer), fuer /state. */
     static volatile String adminList = "";
+    /** v2.14: Werks-Tuer-Popup (com.qf.vehicle) – siehe Root.FACTORY_DOOR_OFF. */
+    static volatile String doorPopup = "noch nicht";
     /** Zeitpunkt (ms seit Boot), zu dem die Firewall nach dem Start erstmals stand. */
     static volatile long fwSecuredAt;
     static String fwAt() { return fwSecuredAt == 0 ? "noch nicht" : (fwSecuredAt / 1000) + " s nach Boot"; }
@@ -131,6 +133,9 @@ public class GuardService extends Service {
                 }
                 if (!r.equals(rootStatus)) log("Systemschicht: " + r);
                 rootStatus = r;
+                String d = Root.factoryDoorOff();
+                if (!d.equals(doorPopup)) log("Werks-Tuer-Popup: " + d);
+                doorPopup = d;
             }, "root").start();
         }
         boolean accOff = "false".equals(prop("sys.qf.is.acc.on"));
@@ -330,6 +335,7 @@ public class GuardService extends Service {
     @Override protected void dump(FileDescriptor fd, PrintWriter w, String[] args) {
         w.println("Status: " + state);
         w.println("Systemschicht: " + rootStatus);
+        w.println("Werks-Tuer-Popup: " + doorPopup);
         w.println("Fahrzeug: " + Car.summary());
         w.println("Medien: " + MediaListener.app + " | " + MediaListener.title + " | " + MediaListener.artist);
         w.println("Bevorzugtes/sichtbares gespeichertes Netz: " + (pick() == null ? "-" : pick().SSID));

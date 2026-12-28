@@ -1936,7 +1936,7 @@ public class DashView extends View implements DashSurface {
         static List<String> diagLines(SharedPreferences prefs, String versionText, String updateStatus) {
             List<String> l = new ArrayList<>();
             l.add("Wächter: " + GuardService.status());
-            l.add("Systemschicht: " + GuardService.rootStatus + " · Firewall " + GuardService.fwAt());
+            l.add("Systemschicht: " + GuardService.rootStatus + " · Firewall " + GuardService.fwAt() + " · Werks-Tür-Popup " + GuardService.doorPopup);
             l.add(String.format(Locale.GERMANY, "CAN: %s · Alter %s · %d Frames · Box %s · Sitzung %d",
                     Car.canLive() ? "live" : "still", ms(Car.age(Car.lastCan)), Car.canFrames, Car.canVersion.isEmpty() ? "?" : Car.canVersion, Car.session));
             l.add("41/02 Drehzahl/Tempo/Werte: Alter " + ms(Car.age(Car.lastGroup2)) + " · " + rate(Car.rpmLog) + (Car.g2show() ? " · gültig" : " · ungültig"));

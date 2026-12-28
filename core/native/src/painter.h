@@ -128,6 +128,8 @@ class Painter {
     bool right(Canvas& c, bool animate);
     float tankStep(float fuel, float cap, bool animate);
     void tank(Canvas& c, float frac, bool animate);
+    void slosh(bool animate);   // v2.14: Schwapp-Physik (Eigen-Tank und Maxim-Behaelter)
+    void liquidFill(Canvas& c, float frac, float l, float tp, float rr, float b, const Path& clip, const Shader& liq, uint32_t surf, bool rectSurface);
     bool tiles(Canvas& c);
     LimitState limitState();
     int histCopy();

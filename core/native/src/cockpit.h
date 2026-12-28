@@ -32,6 +32,10 @@ class Cockpit {
     void rpm(Canvas& c, bool valid, int rpm);
     void temp(Canvas& c, bool ok, float t);
     void tank(Canvas& c, int litres, float frac);
+    /** v2.14 (Chris): Maxim zeigt den Tank als Fluessigkeit wie Eigen (Painter::liquidFill mit derselben Schwapp-Physik).
+     *  Der Painter zeichnet die Fluessigkeit VOR tank(); tank() zeichnet danach Rand und Literzahl. Sonst nullptr. */
+    struct Vessel { Path clip; float l, t, r, b; Shader liq; uint32_t surface; };
+    const Vessel* vessel() const { return style == ST_MAXIM ? &mxVessel : nullptr; }
     float histX() const { return 56; }
     float histW() const { return style == ST_PORZELLAN ? 304.f : 300.f; }
     void history(Canvas& c, int64_t nowE, const int64_t* hT, const float* hV, int n, float gapMax, bool fresh);
@@ -98,8 +102,9 @@ class Cockpit {
     void maximLoad(Canvas& c, bool ok, const std::string& n, const std::string& k, float tq, float maxTq, bool bar, uint32_t schub);
     void maximTile(Canvas& c, int i);
     const MaximTok* mx = nullptr;
-    Path mxRail, mxInner, mxSegs, mxSeg[70], mxGroup[7], mxPart, mxFuel, mxClip, mxTab;
-    Shader mxTachSh, mxLineSh, mxFuelSh, mxDockSh[4];
+    Path mxRail, mxInner, mxSegs, mxSeg[70], mxGroup[7], mxPart, mxTab, mxTicks;
+    Shader mxTachSh, mxLineSh, mxDockSh[4];
+    Vessel mxVessel;
     TexRef mxCircuit;
     float mxTip[8][4];                  // Skalenstriche P(k/7,12)->P(k/7,19)
     float mxDigit[8][2];                // Ziffermitte P(k/7,34) + (0,7)

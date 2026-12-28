@@ -449,6 +449,29 @@ static void flowTests() {
         car().reset();
     }
     {
+        // v2.14 (Chris): Maxim-Tank als Fluessigkeit wie Eigen – Pegel folgt dem Tank, nur im Behaelter, sonst nichts veraendert
+        auto shot = [&](float fuel) {
+            CarData d; d.speed = 108; d.rpm = 3420; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = fuel;
+            d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
+            car().testInject(d, nullptr, nullptr, 0);
+            Painter p(g, F);
+            p.prefs.cockpitDay = p.prefs.cockpitNight = ST_MAXIM; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.tankCap = 55;
+            p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+            Canvas c(g, 1280, 720, tex.get());
+            p.draw(c, 1280, 720, false, 0);
+            return readTarget(tex.get());
+        };
+        std::vector<uint8_t> low = shot(8), high = shot(50), none = shot(-1);
+        int top = diffRegion(low, high, 996, 432, 1212, 446), bottom = diffRegion(low, high, 995, 479, 1205, 482);
+        int vessel = diffRegion(none, high, 985, 430, 1226, 483);
+        // ausserhalb der rechten Spalte (Literzahl, Behaelter) darf sich nichts unterscheiden
+        int outside = diffRegion(low, high, 0, 0, 960, 720) + diffRegion(low, high, 960, 486, 1280, 720) + diffRegion(low, high, 960, 0, 1280, 360);
+        check(top > 1000 && bottom < 50, "Maxim-Tank: 50 L fuellt den Behaelter oben, 8 L nicht; Boden bei beiden voll (" + std::to_string(top) + "/" + std::to_string(bottom) + ")");
+        check(vessel > 4000, "Maxim-Tank: Fluessigkeit sichtbar gegenueber 'kein Wert' (" + std::to_string(vessel) + " Pixel)");
+        check(outside == 0, "Maxim-Tank: ausserhalb von Literzahl und Behaelter nichts veraendert (" + std::to_string(outside) + ")");
+        car().reset();
+    }
+    {
         // v2.11 (Gegencheck 13): geschlossen -> verborgen -> geoeffnet -> sichtbar: erstes Bild zeigt die Endlage (kein Restwinkel)
         auto doorImg = [&](Painter& p, int mask, bool animate) {
             CarData d; d.speed = 0; d.rpm = 800; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = 38; d.session = 1;

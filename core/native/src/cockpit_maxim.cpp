@@ -72,11 +72,22 @@ void Cockpit::maximInit() {
     uint32_t hv[2] = {pal.histTop, pal.histBot};
     histFill = lin(0, 383, 0, 474, hv, P2, 2);
     histStroke = lin(56, 0, 356, 0, mx->line, P2, 2); hasHistStroke = true;
-    for (int i = 0; i < 20; i++) {
-        float a = 988 + 11.7f * i;
-        mxFuel.moveTo(a + 5.25f, 440); mxFuel.lineTo(a + 14.45f, 440); mxFuel.lineTo(a + 6.45f, 462); mxFuel.lineTo(a - 2.75f, 462); mxFuel.close();
+    // v2.14 (Chris): Tank als schraeger Fluessigkeitsbehaelter (Maxim-Schraege wie Spur und Streifen) statt Segmentbalken
+    {
+        Vessel& v = mxVessel;
+        v.l = 981; v.r = 1229; v.t = 428; v.b = 484;
+        const float sk = 14;   // Schraege oben nach rechts versetzt
+        v.clip.moveTo(v.l + sk, v.t); v.clip.lineTo(v.r, v.t); v.clip.lineTo(v.r - sk, v.b); v.clip.lineTo(v.l, v.b); v.clip.close();
+        uint32_t lq[2] = {mx->line[0], (mx->line[0] & 0x00FFFFFF) | 0x8C000000};
+        v.liq = lin(0, v.t, 0, v.b, lq, P2, 2);
+        v.surface = mx->line[1];
+        // Viertelmarken an der rechten Schraegkante (wie Fuellstandsmarken eines Kanisters)
+        for (int i = 1; i <= 3; i++) {
+            float y = v.b - (v.b - v.t) * i / 4.f, x = v.r - sk * (y - v.t) / (v.b - v.t);
+            float w = i == 2 ? 16.f : 9.f;
+            mxTicks.moveTo(x - w - 3, y - 1); mxTicks.lineTo(x - 3, y - 1); mxTicks.lineTo(x - 3, y + 1); mxTicks.lineTo(x - w - 3, y + 1); mxTicks.close();
+        }
     }
-    mxFuelSh = lin(988, 0, 1222, 0, mx->line, P2, 2);
     loadShader = lin(0, 0, 1, 0, mx->line, P2, 2);
     mxTab.moveTo(-3, -14); mxTab.lineTo(3, -14); mxTab.lineTo(3, 5); mxTab.lineTo(10, 15); mxTab.lineTo(-10, 15); mxTab.lineTo(-3, 5); mxTab.close();
     for (int i = 0; i < 4; i++) {
@@ -153,10 +164,8 @@ void Cockpit::maximStatic(Canvas& c) {
     icon(c, I_TANK, 998, 399, 28, cAcc, 1.85f);
     text(c, "TANK", 1024, 407, 20, cSub, F.face[F_INTER_B], AL_LEFT, 1.4f, 1.f);
     text(c, "L", 1225, 411, 28, cSub, bc, AL_RIGHT, 0, 1.f);
-    fill(c, mxFuel, mx->track, nullptr);
-    text(c, "0", 984, 493, 19, cSub, bc, AL_LEFT, 0, 1.f);
-    text(c, "\xC2\xBD", 1105, 493, 19, cSub, bc, AL_CENTER, 0, 1.f);
-    text(c, "1", 1225, 493, 19, cSub, bc, AL_RIGHT, 0, 1.f);
+    fill(c, mxVessel.clip, mx->inner, nullptr);   // Behaelterboden; Fluessigkeit + Rand dynamisch (Painter, maximTank)
+    fill(c, mxTicks, mx->tick, nullptr);
     // Drehzahlbogen passiv
     fill(c, mxInner, mx->inner, nullptr);
     fill(c, mxSegs, mx->inactive, nullptr);
@@ -275,13 +284,8 @@ void Cockpit::maximTank(Canvas& c, int litres, float frac) {
     if (s != mxTankS) { mxTankS = s; mxTankW = measure(c, s, 58, bi, -.6f); }
     float k = mxTankW > 100 ? 100 / mxTankW : 1.f;   // dreistellige Literwerte nur horizontal einpassen
     text(c, s, 1197, 413, 58, litres >= 0 ? cText : cSub, bi, AL_RIGHT, -.6f, k);
-    if (frac > 0) {
-        float E = 988 + 234 * std::min(1.f, frac);
-        mxClip.reset(); mxClip.moveTo(981, 440); mxClip.lineTo(E + 4, 440); mxClip.lineTo(E - 4, 462); mxClip.lineTo(981, 462); mxClip.close();
-        c.save(); c.clipPath(mxClip);
-        fill(c, mxFuel, 0, &mxFuelSh);
-        c.restore();
-    }
+    // Fluessigkeit hat der Painter schon gezeichnet (vessel()); hier nur der Rand darueber
+    stroke(c, mxVessel.clip, frac >= 0 ? mx->track : mx->inactive, nullptr, 2.f, CAP_BUTT);
 }
 
 void Cockpit::maximLoad(Canvas& c, bool ok, const std::string& n, const std::string& k, float tq, float maxTq, bool bar, uint32_t schub) {

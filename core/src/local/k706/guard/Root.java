@@ -96,6 +96,26 @@ final class Root {
             // v2.8: Displayhelligkeit nach dem Kombi-Dimmer (Settings.System.SCREEN_BRIGHTNESS)
             "appops set local.k706.guard WRITE_SETTINGS allow 2>/dev/null;";
 
+    /**
+     * v2.14 (Chris): Das grosse Werks-Tuer-Popup (com.qf.vehicle, view.floatview.WindowDoor) aus – unser kleines
+     * Tuersymbol (DoorGlyph) reicht. Der Werksdienst zeigt es nur, wenn Settings.System "KeyDoorNotShow" != 1
+     * (VehicleSender.showDoorWindow; derselbe Schalter wie "Tuer nicht anzeigen" im Werks-Menue). Reine Android-
+     * Einstellung, KEIN CAN-Write. Bei jeder Baseline (10 min) idempotent geprueft, weil "Fahrzeugkonfig.
+     * zuruecksetzen" im Werks-Menue ihn wieder auf 0 setzt. Ausgabe: der Wert danach ("1" = Popup aus).
+     */
+    static final String DOOR_KEY = "KeyDoorNotShow";
+    static final String FACTORY_DOOR_OFF =
+            "[ \"$(settings get system " + DOOR_KEY + ")\" = 1 ] || settings put system " + DOOR_KEY + " 1; settings get system " + DOOR_KEY;
+
+    static String factoryDoorOff() {
+        try {
+            String r = sh(FACTORY_DOOR_OFF + " 2>&1");
+            return "1".equals(r) ? "aus (KeyDoorNotShow=1)" : "unklar: " + r;
+        } catch (IOException e) {
+            return "Fehler: " + e.getMessage();
+        }
+    }
+
     static String sh(String cmd) throws IOException {
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress("127.0.0.1", PORT), 3000);

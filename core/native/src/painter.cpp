@@ -672,7 +672,7 @@ float Painter::tankStep(float fuel, float cap, bool animate) {
     return -1;
 }
 
-void Painter::tank(Canvas& c, float frac, bool animate) {
+void Painter::slosh(bool animate) {
     float dt = slLastT == 0 || !animate ? 0 : std::min(0.07f, (nowU - slLastT) / 1000.f);
     slLastT = nowU;
     float aLong = 0;
@@ -695,32 +695,42 @@ void Painter::tank(Canvas& c, float frac, bool animate) {
         bool moving = std::fabs(slThetaV) > 0.002f || std::fabs(slTheta - target) > 0.002f || std::fabs(slWave) > 0.15f || std::fabs(slWaveV) > 0.3f;
         if (moving && animate) pace((std::fabs(slThetaV) + std::fabs(slTheta - target) * w1) * 0.111f + (std::fabs(slWaveV) + std::fabs(slWave) * w2) / 1000.f, 0);
     } else { slLastAcc = aLong; slLastLat = aLat; }
+}
+
+/** v2.14: Fluessigkeit mit schwappender Oberflaeche in einem beliebigen Behaelter (clip). Gemeinsam fuer Eigen und Maxim. */
+void Painter::liquidFill(Canvas& c, float frac, float l, float tp, float rr, float b, const Path& clip, const Shader& liq, uint32_t surf, bool rectSurface) {
+    float cx = (l + rr) / 2, wdt = rr - l;
+    float level = b - (b - tp) * frac;
+    float kk = (float)std::tan(slTheta);
+    // Wellenhoehe relativ zur Behaelterhoehe (Eigen 70 px = wie bisher; flachere Behaelter schwappen entsprechend weniger)
+    float wave = slWave * std::min(1.f, (b - tp) / 70.f);
+    liquid.reset(); surface.reset();
+    const int seg = 24;
+    for (int i = 0; i <= seg; i++) {
+        float x = l + wdt * i / seg;
+        float y = level + kk * (x - cx) + wave * (float)std::cos(M_PI * 2 * (x - l) / wdt) * (float)std::cos(slPhase);
+        y = std::max(tp, std::min(b, y));
+        if (i == 0) { liquid.moveTo(x, y); surface.moveTo(x, y); } else { liquid.lineTo(x, y); surface.lineTo(x, y); }
+    }
+    liquid.lineTo(rr, b); liquid.lineTo(l, b); liquid.close();
+    c.save();
+    c.clipPath(clip);                          // statt Path.op(INTERSECT)
+    Paint fp(0xFF000000); fp.shader = &liq;
+    c.drawPath(liquid, fp);
+    if (rectSurface) { c.restore(); c.save(); c.clipRect(l + 4, tp, rr - 4, b); }
+    c.drawPath(surface, Paint::strokeP(surf, 2.5f, CAP_ROUND, JOIN_ROUND));
+    c.restore();
+}
+
+void Painter::tank(Canvas& c, float frac, bool animate) {
+    slosh(animate);
     float r = 14;
     rrect(c, TK_L, TK_T, TK_R, TK_B, r, t.tile);
     if (frac >= 0) {
         Shader liq = Shader::linear(0, TK_T, 0, TK_B, {t.accent2, (t.accent2 & 0x00FFFFFF) | 0x8C000000});
-        float in = 3, l = TK_L + in, rr = TK_R - in, tp = TK_T + in, b = TK_B - in, cx = (l + rr) / 2, wdt = rr - l;
-        float level = b - (b - tp) * frac;
-        float kk = (float)std::tan(slTheta);
-        liquid.reset(); surface.reset();
-        const int seg = 24;
-        for (int i = 0; i <= seg; i++) {
-            float x = l + wdt * i / seg;
-            float y = level + kk * (x - cx) + slWave * (float)std::cos(M_PI * 2 * (x - l) / wdt) * (float)std::cos(slPhase);
-            y = std::max(tp, std::min(b, y));
-            if (i == 0) { liquid.moveTo(x, y); surface.moveTo(x, y); } else { liquid.lineTo(x, y); surface.lineTo(x, y); }
-        }
-        liquid.lineTo(rr, b); liquid.lineTo(l, b); liquid.close();
+        float in = 3, l = TK_L + in, rr = TK_R - in, tp = TK_T + in, b = TK_B - in;
         if (tankClip.empty()) tankClip.addRoundRect(l, tp, rr, b, r - in, r - in);
-        c.save();
-        c.clipPath(tankClip);                      // statt Path.op(INTERSECT)
-        Paint fp(0xFF000000); fp.shader = &liq;
-        c.drawPath(liquid, fp);
-        c.restore();
-        c.save();
-        c.clipRect(l + 4, tp, rr - 4, b);
-        c.drawPath(surface, Paint::strokeP(t.accent, 2.5f, CAP_ROUND, JOIN_ROUND));
-        c.restore();
+        liquidFill(c, frac, l, tp, rr, b, tankClip, liq, t.accent, true);
     }
     srrect(c, TK_L + 1, TK_T + 1, TK_R - 1, TK_B - 1, r - 1, t.track, 2);
 }
@@ -830,6 +840,10 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
     float fuel = g2 && cd.fuel >= 0 && cd.fuel < 120 ? cd.fuel : -1;
     float frac = tankStep(fuel, prefs.tankCap, animate);
     anim |= tankMoving;
+    if (const Cockpit::Vessel* v = ck->vessel()) {   // v2.14 Maxim: Fluessigkeit wie Eigen, Rand + Liter danach
+        slosh(animate);
+        if (frac >= 0) liquidFill(c, frac, v->l, v->t, v->r, v->b, v->clip, v->liq, v->surface, false);
+    }
     ck->tank(c, fuel >= 0 ? jround(fuel) : -1, frac);
     anim |= presetTiles(c);
     return anim;

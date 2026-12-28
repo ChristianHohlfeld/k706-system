@@ -1128,9 +1128,9 @@ final class Cockpit {
     }
 
     private MaximTok mxTok;
-    private Path mxRail, mxInner, mxSegs, mxPart, mxFuel, mxClip, mxTab;
+    private Path mxRail, mxInner, mxSegs, mxPart, mxVessel, mxTicks, mxTab;
     private Path[] mxSeg, mxGroup;
-    private Shader mxTachSh, mxFuelSh;
+    private Shader mxTachSh, mxLiqSh;
     private Shader[] mxDockSh;
     private final float[][] mxTip = new float[8][4], mxDigit = new float[8][2];
     private final float[] mxLabelW = new float[4];
@@ -1172,14 +1172,16 @@ final class Cockpit {
         }
         histFill = vertical(383, 91, pal.histTop, pal.histBot);
         histStroke = horizontal(56, 300, m.line[0], m.line[1]);
-        mxFuel = new Path();
-        for (int i = 0; i < 20; i++) {
-            float a = 988 + 11.7f * i;
-            mxFuel.moveTo(a + 5.25f, 440); mxFuel.lineTo(a + 14.45f, 440); mxFuel.lineTo(a + 6.45f, 462); mxFuel.lineTo(a - 2.75f, 462); mxFuel.close();
+        // v2.14: Tank als schraeger Fluessigkeitsbehaelter wie nativ (cockpit_maxim.cpp); im Canvas-Rueckfall ohne Schwappen
+        mxVessel = new Path();
+        mxVessel.moveTo(MXV_L + MXV_SK, MXV_T); mxVessel.lineTo(MXV_R, MXV_T); mxVessel.lineTo(MXV_R - MXV_SK, MXV_B); mxVessel.lineTo(MXV_L, MXV_B); mxVessel.close();
+        mxTicks = new Path();
+        for (int i = 1; i <= 3; i++) {
+            float y = MXV_B - (MXV_B - MXV_T) * i / 4f, x = MXV_R - MXV_SK * (y - MXV_T) / (MXV_B - MXV_T), w = i == 2 ? 16f : 9f;
+            mxTicks.addRect(x - w - 3, y - 1, x - 3, y + 1, Path.Direction.CW);
         }
-        mxFuelSh = horizontal(988, 234, m.line[0], m.line[1]);
+        mxLiqSh = vertical(MXV_T, MXV_B - MXV_T, m.line[0], (m.line[0] & 0x00FFFFFF) | 0x8C000000);
         loadShader = new LinearGradient(0, 0, 1, 0, m.line, null, Shader.TileMode.CLAMP);
-        mxClip = new Path();
         mxTab = new Path(); mxTab.moveTo(-3, -14); mxTab.lineTo(3, -14); mxTab.lineTo(3, 5); mxTab.lineTo(10, 15); mxTab.lineTo(-10, 15); mxTab.lineTo(-3, 5); mxTab.close();
         mxDockSh = new Shader[4];
         for (int i = 0; i < 4; i++) {
@@ -1243,10 +1245,8 @@ final class Cockpit {
         icon(c, I_TANK, 998, 399, 28, cAcc, 1.85f);
         text(c, "TANK", 1024, 407, 20, cSub, ib, LEFT, 1.4f, 1f);
         text(c, "L", 1225, 411, 28, cSub, bc, RIGHT, 0, 1f);
-        fill(c, mxFuel, m.track, null);
-        text(c, "0", 984, 493, 19, cSub, bc, LEFT, 0, 1f);
-        text(c, "½", 1105, 493, 19, cSub, bc, CENTRE, 0, 1f);
-        text(c, "1", 1225, 493, 19, cSub, bc, RIGHT, 0, 1f);
+        fill(c, mxVessel, m.inner, null);
+        fill(c, mxTicks, m.tick, null);
         fill(c, mxInner, m.inner, null);
         fill(c, mxSegs, m.inactive, null);
         for (int k = 0; k <= 7; k++) {
@@ -1355,15 +1355,21 @@ final class Cockpit {
         Typeface bi = tf[CockpitTypeData.BARLOW_BI];
         String s = litres >= 0 ? num(litres) : "—";
         if (!s.equals(mxTankS)) { mxTankS = s; mxTankW = measure(s, 58, bi, -.6f); }
+        MaximTok m = mxTok;
         text(c, s, 1197, 413, 58, litres >= 0 ? cText : cSub, bi, RIGHT, -.6f, mxTankW > 100 ? 100 / mxTankW : 1f);
-        if (frac > 0) {
-            float e = 988 + 234 * Math.min(1f, frac);
-            mxClip.rewind(); mxClip.moveTo(981, 440); mxClip.lineTo(e + 4, 440); mxClip.lineTo(e - 4, 462); mxClip.lineTo(981, 462); mxClip.close();
-            c.save(); c.clipPath(mxClip);
-            fill(c, mxFuel, 0, mxFuelSh);
+        if (frac >= 0) {
+            float level = MXV_B - (MXV_B - MXV_T) * Math.min(1f, frac);
+            c.save(); c.clipPath(mxVessel);
+            c.clipRect(MXV_L, level, MXV_R, MXV_B);
+            fill(c, mxVessel, 0, mxLiqSh);
+            c.restore();
+            c.save(); c.clipPath(mxVessel);
+            line(c, MXV_L, level, MXV_R, level, 2.5f, m.line[1]);
             c.restore();
         }
+        stroke(c, mxVessel, frac >= 0 ? m.track : m.inactive, null, 2f, Paint.Cap.BUTT);
     }
+    private static final float MXV_L = 981, MXV_R = 1229, MXV_T = 428, MXV_B = 484, MXV_SK = 14;
 
     private void maximLoad(Canvas c, boolean ok, String n, String k, float tq, float maxTq, boolean bar, int schub) {
         Typeface bi = tf[CockpitTypeData.BARLOW_BI];

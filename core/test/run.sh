@@ -60,6 +60,10 @@ echo "SelfUpdate: Metadaten verbindlich, Installation fahrzustandsunabhaengig, F
 # v2.11 (Gegencheck 03): Firewall atomar, kein "ok" bei Teilfehler (iptables-Testdoppel); Root.HTTP_PORT = Http.PORT
 javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/Root.java FirewallPrint.java
 bash ./firewall-test.sh "$O"
+# v2.14: Werks-Tuer-Popup aus (Settings.System KeyDoorNotShow, kein CAN) – idempotent gegen settings-Testdoppel
+javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/Root.java DoorPopupPrint.java
+bash ./door-popup-test.sh "$O"
+if grep -nE 'CanTx|cansend|/dev/tty' <(sed -n '/FACTORY_DOOR_OFF =/,/;$/p' $S/Root.java); then echo 'Werks-Tuer-Popup: darf nichts an den CAN senden'; exit 1; fi
 grep -q 'static final int PORT = 8706;' $S/Http.java && grep -q 'static final int HTTP_PORT = 8706;' $S/Root.java || { echo 'Root.HTTP_PORT != Http.PORT'; exit 1; }
 # v2.11 (Gegencheck 03): Zugriff von mag auf /state ueber adb forward 18706 mit Header-Schluessel (Testdoppel)
 bash ../../ops/test/k706-state-test.sh

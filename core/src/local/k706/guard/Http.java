@@ -246,6 +246,7 @@ final class Http {
         }
         end(b); b.append(",\"brightness\":{");
         kv(b, "state", Brightness.describe()); kv(b, "target", Brightness.target); kv(b, "applied", Brightness.applied);
+        kv(b, "weather", Weather.describe());                                                            // v2.13
         kv(b, "pendingRestore", Brightness.pendingRestore()); kv(b, "dimmerUsed", Brightness.dimmerValid()); kv(b, "lightsUsed", Brightness.lightsValid());
         end(b); b.append(",\"fahrdaten\":{");
         kv(b, "state", Fahrdaten.describe());

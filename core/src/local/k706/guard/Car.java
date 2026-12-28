@@ -34,6 +34,16 @@ final class Car {
     /** v2.8: 0x14 Dimmer der Kombi-Beleuchtung (-1 unbekannt), 0x24 Byte 0 (Bit 2 Licht). */
     static volatile int dimmer = -1, body24 = -1;
     static volatile long lastDim, last24;
+    /** v2.13: Beginn der laufenden CAN-Verbindung (erster Frame nach einer Luecke > LINK_GAP_MS), Gueltigkeit von 0x14/0x24. */
+    static volatile long linkSince;
+    static final long LINK_GAP_MS = 5_000;
+    private static long prevCan;
+    /** v2.13: je empfangenem CAN-Frame (Java- und nativer Pfad). */
+    private static void noteCan(long t) {
+        if (t == 0 || t == prevCan) return;
+        linkSince = Kombi.linkStart(linkSince, prevCan, t, LINK_GAP_MS);
+        prevCan = t;
+    }
     /** v2.9 Tuerstatus (Astra Rev. 2): letzter CAN-Box-0x24-Rahmen, einzige Quelle des Haubenbits 0x20. */
     static volatile long lastDoor24;
     static final int[] radar = new int[8];          // VL3 VL2 VR2 VR3 | HL2 HL3 HR3 HR2 (Hersteller-Reihenfolge)
@@ -204,6 +214,7 @@ final class Car {
                 if (++secs % 30 == 1) loadPassengerMap(app);        // v2.8: Beifahrer-Zuordnung (settings global k706_beifahrer)
                 Fahrdaten.tick();                                 // v2.8: privates Fahrtenbuch (1 Hz)
                 Brightness.tick(app);                             // v2.8: Kombi-Dimmer -> Displayhelligkeit
+                Weather.tick(app);                                // v2.13: Wetter an der GPS-Position (eigener Thread)
             } catch (Throwable t) { Log.w(TAG, "poll", t); }
             h.postDelayed(this, 1000);
         }
@@ -332,7 +343,7 @@ final class Car {
     private static void mirror() {
         Native.carState(mf, ml, mi, mv);
         speed = mf[0]; rpm = mf[1]; volt = mf[2]; outTemp = mf[3]; fuel = mf[4]; steerDeg = mf[5]; speed16 = mf[6]; mcuVolt = mf[7];
-        odo = ml[0]; lastCan = ml[1]; lastGroup1 = ml[2]; lastGroup2 = ml[3]; lastGroup3 = ml[4]; lastDoors = ml[5]; canFrames = ml[6];
+        odo = ml[0]; lastCan = ml[1]; noteCan(lastCan); lastGroup1 = ml[2]; lastGroup2 = ml[3]; lastGroup3 = ml[4]; lastDoors = ml[5]; canFrames = ml[6];
         lastSpeed16 = ml[7]; lastSteer = ml[8]; lastMcuVolt = ml[9]; lastMcu = ml[10]; glitchRejected = ml[11]; fastResp = ml[12];
         doors = mi[0]; belt = mi[1] != 0; washer = mi[2] != 0; handbrake = mi[3] != 0; oilWarn = mi[4] != 0; battWarn = mi[5] != 0;
         body1Extra = mi[6]; swcKey = mi[7]; session = mi[8]; mcuHandbrake = mi[9]; mcuReverse = mi[10]; mcuLight = mi[11]; mcuAcc = mi[12];
@@ -378,6 +389,7 @@ final class Car {
         for (int i = 1; i < 3 + len; i++) s += f[i] & 0xff;
         if ((byte) (s ^ 0xff) != f[3 + len]) return;     // Pruefsumme falsch -> verwerfen
         lastCan = SystemClock.elapsedRealtime();
+        noteCan(lastCan);
         canFrames++;
         // Passive Inventur aller empfangenen Frame-Typen (fuer die Drehmoment-/Motorlast-Pruefung).
         int key = type == 0x41 && len > 0 ? (type << 9) | 0x100 | u(f, 3) : type << 9;
@@ -592,10 +604,13 @@ final class Car {
     static long doorHoodAgeMs() { return age(lastDoor24); }
     /** v2.8: Platzhalter der CAN-Box bei ausgeschaltetem Kombi (Rohwert -500 = -50,0 °C; Sensorbereich endet bei -40 °C). */
     static boolean kombiPlaceholder(short rawTemp) { return Kombi.placeholder(rawTemp); }
-    /** v2.8: frischer Dimmerwert 0x14 (0..255) oder -1. */
-    static int dimmerNow() { return dimmer >= 0 && fresh(lastDim, STALE_3S) ? dimmer : -1; }
-    /** v2.8: Licht an laut 0x24 Byte 0 Bit 2; -1 unbekannt. */
-    static int lightsNow() { return body24 >= 0 && fresh(last24, STALE_3S) ? ((body24 & 4) != 0 ? 1 : 0) : -1; }
+    /**
+     * v2.8: gueltiger Dimmerwert 0x14 (0..255) oder -1. v2.13: gleiche Gueltigkeit wie die Helligkeitsregelung (Brightness,
+     * laufende CAN-Verbindung) – bis 2.12 galt hier stur 10 s, Fahrtenbuch und /state zeigten deshalb fast immer "kein Dimmer".
+     */
+    static int dimmerNow() { return Brightness.dimmerValid(); }
+    /** v2.8: Licht an laut 0x24 Byte 0 Bit 2; -1 unbekannt (v2.13: Gueltigkeit wie dimmerNow). */
+    static int lightsNow() { return Brightness.lightsValid(); }
     /**
      * v2.8 Beifahrer (Chris: Gurt auch fuer den Beifahrer, Sitzbelegung auslesen). Die CAN-Box liefert den Fahrergurt
      * (41/01 Byte 1 Bit 7). Fuer Beifahrergurt und Sitzbelegung ist bisher kein Bit belegt (41/01 Byte 2/3 in allen

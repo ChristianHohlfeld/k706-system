@@ -16,6 +16,7 @@
 #include "door.h"
 #include "progress.h"
 #include "ui.h"
+#include "weather.h"
 
 namespace k706 {
 
@@ -50,6 +51,9 @@ class Painter {
     int previewFlow = 0;                       // v2.7 Vorschau der Live-Effekte: 1 = Beschleunigen, 2 = Verzoegern
                                                // v2.10: 3 = Zeitverlauf mit previewAccel (m/s²) statt CAN-Schaetzung
     float previewAccel = 0;
+    int previewWeather = -1;                   // v2.13 Vorschau: WMO-Code (-1 = echtes Wetter), previewTemp = CAN-Aussentemperatur
+    float previewTemp = NAN;
+    Weather wx;                                // v2.13 Wetter-Ebene (hinter den Instrumenten)
 
     int mode = HOME, page = 0, pickSlot = 0, pressed = -1;
     float k = 1, ox = 0, oy = 0, ly0 = 0;
@@ -169,8 +173,12 @@ class Painter {
     void resetDoors() { doorLive = false; doorPrev = DoorSignal(); for (int i = 0; i < 4; i++) { doorAmp[i] = 0; doorStart[i] = 0; } }
     // ---- v2.7 Flow
     void flowFrame(bool animate);
+    /** v2.13: Wetter-Ebene nach der statischen Ebene zeichnen. @return bewegt sich (wxNext gesetzt). */
+    bool weatherBack(Canvas& c, bool animate);
+    bool wxAnim = false;
     bool flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u);
     float fxU = -1;
+    bool fxHeadless = false;             // v2.13: Flow-Kette nur mit eigener Kopfzeile
     void progressStep();
     int fxMode = -1;
     bool fxDesignsApplied = false, standOk = false;

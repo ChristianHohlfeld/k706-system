@@ -18,8 +18,9 @@ import java.util.concurrent.Executors;
  *  - Nur lesend am CAN. Geschrieben werden ausschliesslich die Android-Einstellungen screen_brightness(_mode).
  *  - Aktiv nur mit Schalter (Prefs "dim_follow", Standard an), gueltigem Dimmerwert > 0 und POSITIV bestaetigtem Licht
  *    (0x24 Byte 0 Bit 2 = 1). Licht aus, unbekannt oder kein Dimmerwert -> Wiederherstellung.
- *  - Gueltigkeit von 0x14/0x24: juenger als 10 s ODER in der laufenden, lebenden CAN-Sitzung empfangen (Kombi.heldValid) –
- *    die App fragt beide nicht ab; falls die Box sie nur bei Aenderung schickt, springt die Helligkeit nicht nach 10 s zurueck.
+ *  - Gueltigkeit von 0x14/0x24: juenger als 10 s ODER in der laufenden, lebenden CAN-Verbindung empfangen (Kombi.heldValid,
+ *    v2.13 an der Verbindung statt an der 41/02-Sitzung) – die App fragt beide nicht ab, die Box schickt sie beim
+ *    Verbindungsaufbau und bei Aenderung.
  *  - Ein einziger serialisierter Schreibweg (DimControl auf Thread "k706-dim") fuer Wert und Modus, Generationen verwerfen
  *    ueberholte Ziele, Erfolg erst nach Ruecklesen, Sicherung per commit vor der ersten Aenderung, Entfernen erst nach
  *    geprueftem Restore. Nach einem Prozessneustart (z. B. Selbst-Update) wird eine liegengebliebene Sicherung
@@ -36,8 +37,7 @@ final class Brightness {
     private static DimControl ctl;
     private static ExecutorService writer;
     private static boolean permAsked;
-    private static long startedAt, seenDimT, seenB24T;
-    private static int dimSession = -1, b24Session = -1;
+    private static long startedAt;
 
     static int map(int raw) { return Kombi.dimToBrightness(raw); }
     static boolean wanted(boolean enabled, int dim, int lights) { return Kombi.dimWanted(enabled, dim, lights); }
@@ -51,14 +51,14 @@ final class Brightness {
     /** Gueltiger Dimmerwert (0x14) oder -1. */
     static int dimmerValid() {
         long now = SystemClock.elapsedRealtime();
-        return Car.dimmer >= 0 && Kombi.heldValid(now, Car.lastDim, dimSession, Car.session, Car.lastCan, TTL_MS, LIVE_MS) ? Car.dimmer : -1;
+        return Car.dimmer >= 0 && Kombi.heldValid(now, Car.lastDim, Car.linkSince, Car.lastCan, TTL_MS, LIVE_MS) ? Car.dimmer : -1;
     }
 
     /** Licht laut 0x24 Byte 0 Bit 2: 1 an, 0 aus, -1 unbekannt. */
     static int lightsValid() {
         long now = SystemClock.elapsedRealtime();
         int b = Car.body24;
-        return b >= 0 && Kombi.heldValid(now, Car.last24, b24Session, Car.session, Car.lastCan, TTL_MS, LIVE_MS) ? ((b & 4) != 0 ? 1 : 0) : -1;
+        return b >= 0 && Kombi.heldValid(now, Car.last24, Car.linkSince, Car.lastCan, TTL_MS, LIVE_MS) ? ((b & 4) != 0 ? 1 : 0) : -1;
     }
 
     private static DimControl control(final Context c) {
@@ -94,9 +94,6 @@ final class Brightness {
         DimControl d = control(c);
         long now = SystemClock.elapsedRealtime();
         if (startedAt == 0) startedAt = now;
-        // Empfangssitzung je Wert merken (Car ruft tick bei jeder Aenderung und 1x/s)
-        if (Car.lastDim != seenDimT) { seenDimT = Car.lastDim; dimSession = Car.session; }
-        if (Car.last24 != seenB24T) { seenB24T = Car.last24; b24Session = Car.session; }
         SharedPreferences p = Prefs.get(c);
         boolean enabled = p.getBoolean(PREF, true);
         int raw = dimmerValid(), lights = lightsValid();

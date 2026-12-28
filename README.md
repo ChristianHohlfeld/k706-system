@@ -18,6 +18,7 @@ Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, C
 | `ops/k706-fahrdaten.sh` | v2.8: privates Fahrtenbuch vom K706 holen (nur über Tailscale-ADB; der Zugangsschlüssel wird per Root-ADB gelesen und liegt nur kurz in einer curl-Konfigurationsdatei in einem privaten Temp-Ordner auf mag, ab v2.11 im Header statt in der URL; Ziel außerhalb des Repos) |
 | `ops/k706-state.sh` | v2.11: `/state` bzw. `/dash.png` lesen – `adb forward tcp:18706 tcp:8706`, Zugangsschlüssel im Header `X-K706-Key` (der HTTP-Dienst ist ab v2.11 standardmäßig geschlossen) |
 | `ops/privacy-check.py` | v2.11: Datenschutzprüfung des versionierten Inhalts (lokal vor dem Push und in CI) |
+| `docs/v2.13-spiel-wetter.md` | v2.13: Spiel-Ebene (Wert-Deltas mit Partikeln, Herzschlag, Echo, Flow-Kette), Wettereffekte an der GPS-Position (Open-Meteo, Schalter in den Einstellungen), Dimmer-Fix |
 | `docs/v2.12-fahrtenbuch.md` | v2.12: Fahrtenbuch – Fahrt von Motor an bis Motor aus, Fortsetzen nach Update/Prozessende |
 | `docs/v2.11-gegencheck.md` | v2.11: Umsetzung des Astra-Gegenchecks 2.6.5–2.9.0 (Befunde 01–14) |
 | `docs/v2.6-ndk.md` | v2.6-NDK-Umbau: Aufteilung nativ/Java, Absturz-Rückfall, Schalter, Bauen und Testen; ab v2.7 „K706 Flow“ (Live-Effekte, Bewegungssprache, Meine Garage) |

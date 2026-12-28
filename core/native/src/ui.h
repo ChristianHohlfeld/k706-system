@@ -8,6 +8,7 @@
 #include <vector>
 #include "font.h"
 #include "gfx.h"
+#include "weather.h"
 
 namespace k706 {
 
@@ -21,6 +22,8 @@ struct Prefs {
     int flow = 1, flowCalm = 0, garage = 0, garageSeen = 0, flowCosOff = 0;
     // v2.8: Beifahrer-Zuordnung (Byte << 16 | invertiert 0x100 | Maske, 0 = keine), Display folgt Kombi-Dimmer
     int pbelt = 0, pseat = 0; bool dimFollow = true;
+    // v2.13: Wettereffekte (Open-Meteo an der GPS-Position + Frost aus der CAN-Aussentemperatur), Standard an
+    bool weatherFx = true;
 };
 
 /** v2.9 Meine Designs: Aktionen fuer CMD_DESIGN (Java besitzt die Liste in den Prefs "my_designs"). */
@@ -44,6 +47,7 @@ struct HostInfo {
     std::vector<std::string> diag;                      // Diagnosezeilen (Java baut sie aus Waechter-/Kartenstatus)
     std::string setTorque, setModel, setStand;          // Einstellungsseite
     std::string setDim;                                 // v2.8: Zustand Displayhelligkeit (Kombi-Dimmer)
+    WeatherInfo wx; std::string setWeather;             // v2.13: aktuelles Wetter + Statuszeile (setLines 4)
     std::vector<MyDesign> myDesigns;                    // v2.9: eigene Designs (setLines 2)
     std::string myDesignsRev;                           // v2.11: Listenrevision = empfangene Zeilen, mit '\n' verbunden (Java prueft beim Loeschen)
     std::string styleNames[5];                          // v2.9: umbenannte Vorlagen, leer = Originalname (setLines 3)

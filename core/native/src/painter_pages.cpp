@@ -124,10 +124,22 @@ void Painter::settings(Canvas& c) {
         hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:dim_follow=") + (v ? "0" : "1")); });
     }
     group(c, 648, 376, 1240, 620, "Datenquellen");
-    line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
-    line(c, 672, 512, "Stand", host.setStand);
-    text(c, "openstreetmap.org/copyright · Lizenz ODbL 1.0", 672, 560, F.regular, 20, t.text2, AL_LEFT);
-    text(c, "Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 594, F.regular, 20, t.text2, AL_LEFT);
+    line(c, 672, 456, "Karte", "© OpenStreetMap contributors");
+    line(c, 672, 496, "Stand", host.setStand);
+    // v2.13: Wettereffekte an/aus (Open-Meteo an der gerundeten GPS-Position, Frost aus der CAN-Aussentemperatur)
+    {
+        float by = 546, cy = by - 8, x1 = 1216, x0 = 1148;
+        bool v = prefs.weatherFx;
+        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, 14, t.pressed);
+        text(c, "Wetter", 672, by, F.regular, 22, t.text2, AL_LEFT);
+        std::string st = !v ? "Effekte aus" : prefs.flowCalm ? "aus (Bewegung reduziert)" : host.setWeather.empty() ? "Effekte an" : host.setWeather;
+        text(c, cut(c, st, 316, F.regular, 26), 816, by, F.regular, 26, v ? t.text : t.text2, AL_LEFT);
+        rrect(c, x0, cy - 16, x1, cy + 16, 16, v ? t.accent : t.track);
+        circle(c, v ? x1 - 16 : x0 + 16, cy, 12, v ? t.bg : t.text2);
+        hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:weather_fx=") + (v ? "0" : "1")); });
+    }
+    text(c, "OSM: ODbL 1.0 · Wetter: Open-Meteo.com (CC BY 4.0)", 672, 586, F.regular, 18, t.text2, AL_LEFT);
+    text(c, "Tempolimit = Kartenschätzung, Verkehrszeichen gelten.", 672, 610, F.regular, 18, t.text2, AL_LEFT);
     button(c, 856, 636, 1236, 712, "Diagnose", 26, [this] { mode = DIAG; });
     button(c, 40, 636, 440, 712, "Android-Einstellungen", 24, [this] { mode = HOME; if (sink) sink(CMD_ANDROID_SETTINGS, 0, ""); });
     // v2.7: Meine Garage (Flow-Stufe, Abzeichen); Markierung bei ungesehenen Freischaltungen
@@ -521,8 +533,8 @@ bool Painter::garage(Canvas& c) {
     // ---- Flow
     group(c, 40, 108, 632, 452, "Flow · Bewegung im Cockpit");
     static const char* const LV[3] = {"Aus", "Dezent", "Lebendig"};
-    static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Startsequenz, Spitzenmarke, Impuls, Übergänge",
-                                       "Zusätzlich Design-Funken an Band und Last"};
+    static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Start, Herzschlag, Echo, Wert-Deltas, Flow-Kette",
+                                       "Zusätzlich Partikel an Band, Last und Deltas"};
     int lv = clampI(prefs.flow, 0, 2);
     // v2.11 (Befund 08): beim Loslassen erneut pruefen (standEdit), nicht nur beim Zeichnen
     segmented(c, 64, 160, 608, 224, LV, 3, lv, on, [this](int i) { standEdit("i:flow=" + std::to_string(i)); });

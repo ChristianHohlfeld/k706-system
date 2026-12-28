@@ -100,13 +100,14 @@ void Flow::begin(int64_t nowU) {
     if (last == 0 || nowU - last > 250 || nowU < last) { dt = 0; clearLive(); }
     else dt = (nowU - last) / 1000.f;
     last = nowU; now = nowU;
-    if (!caps.particles) for (auto& p : pool) p.on = 0;
+    if (!caps.particles) { for (auto& p : pool) p.on = 0; for (auto& q : sparks) q.on = 0; }
 }
 
 void Flow::clearLive() {
     tN = 0; tHead = 0; uCur = -1;
     for (auto& p : pool) p.on = 0;
     bandAcc = loadAcc = 0; tqPrev = NAN; tqRate = 0; edgeVis = 0; impVis = impTarget;
+    clearGame();                          // v2.13: nach Pause/Verbergen keine Deltas oder Funken nachholen
 }
 
 float Flow::rnd() { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.f; }
@@ -284,6 +285,7 @@ void Flow::preview(float u, float accel, float rate, const FlowBar& b) {
 
 // ---------------------------------------------------------------- Bedienung
 void Flow::pageChanged(int, bool home) {
+    clearGame();                         // v2.13: keine Deltas/Funken der vorigen Seite (die Kette bleibt)
     pageStart = caps.fade && !home ? std::max<int64_t>(1, now) : 0;
     sweepStart = caps.sweep && home ? std::max<int64_t>(1, now) : 0;
 }

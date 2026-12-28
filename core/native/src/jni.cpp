@@ -2,6 +2,7 @@
 // nativer Fehler beim naechsten Start genau diesen Bereich auf den Java-Rueckfall schaltet.
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <future>
@@ -322,11 +323,23 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
                 d.accent = atoi(f[3].c_str()); d.surface = atoi(f[4].c_str()); d.custom = (uint32_t)strtoll(f[5].c_str(), nullptr, 10);
                 p.host.myDesigns.push_back(d);
             }
+        } else if (kind == 4) {   // v2.13 Wetter: code, Regen mm/h, Schnee cm/h, Wolken %, Wind km/h, Windrichtung, Tag, Temp, Alter min, Status
+            WeatherInfo w;
+            auto fv = [&l](size_t i) { return i < l.size() && !l[i].empty() ? (float)strtod(l[i].c_str(), nullptr) : NAN; };
+            if (l.size() >= 10 && !l[0].empty()) {
+                w.code = atoi(l[0].c_str()); w.valid = w.code >= 0;
+                w.rain = std::isnan(fv(1)) ? 0 : fv(1); w.snow = std::isnan(fv(2)) ? 0 : fv(2); w.cloud = std::isnan(fv(3)) ? 0 : fv(3);
+                w.wind = std::isnan(fv(4)) ? 0 : fv(4); w.windDir = std::isnan(fv(5)) ? 0 : fv(5); w.day = l[6] != "0"; w.temp = fv(7);
+                w.ageMin = atoi(l[8].c_str());
+            }
+            p.host.wx = w;
+            p.host.setWeather = l.size() >= 10 ? l[9] : "";
         } else if (kind == 3) {
             for (int i = 0; i < 5; i++) p.host.styleNames[i] = i < (int)l.size() ? l[i] : "";
         } else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : "";
                p.host.setDim = l.size() > 3 ? l[3] : ""; }
-    }, kind == 0 ? Renderer::get().mode() == Painter::DIAG
+    }, kind == 4 ? (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::SETTINGS)
+       : kind == 0 ? Renderer::get().mode() == Painter::DIAG
        : kind == 1 ? Renderer::get().mode() == Painter::SETTINGS
                    : Renderer::get().mode() == Painter::MYDESIGNS || Renderer::get().mode() == Painter::DESIGNS || Renderer::get().mode() == Painter::THEME);
 }

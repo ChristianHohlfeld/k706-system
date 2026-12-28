@@ -198,6 +198,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         boolean dim = true;
         try { dim = p.getBoolean(Brightness.PREF, true); } catch (ClassCastException ignored) {}
         b.append("b:dim_follow=").append(dim ? 1 : 0).append(';');                   // v2.8
+        b.append("b:weather_fx=").append(Weather.enabled(p) ? 1 : 0).append(';');    // v2.13
         float cap = 55f;
         try { cap = p.getFloat("tankCap", 55f); } catch (ClassCastException ignored) {}
         b.append("f:tankCap=").append(cap).append(';');

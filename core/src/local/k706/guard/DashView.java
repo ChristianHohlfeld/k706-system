@@ -1950,7 +1950,10 @@ public class DashView extends View implements DashSurface {
                     + " · 41/01 " + (Car.body1Ok ? String.format(Locale.ROOT, "%08x", Car.body1Extra) : "–"));
             // v2.8: Elektronik aus, Kombi-Dimmer -> Helligkeit, Fahrtenbuch
             l.add("Kombi: " + (Car.kombiOff ? "Elektronik aus (Platzhalter verworfen)" : "an") + " · Licht " + (Car.lightsNow() < 0 ? "–" : Car.lightsNow() == 1 ? "an" : "aus")
+                    + " · 0x14 " + (Car.lastDim == 0 ? "nie empfangen" : Integer.toHexString(Car.dimmer) + ", Alter " + ms(Car.age(Car.lastDim))
+                    + (Car.dimmerNow() >= 0 ? " (gültig)" : " (verfallen)"))                     // v2.13
                     + " · Helligkeit " + Brightness.describe() + " · Fahrtenbuch " + Fahrdaten.describe());
+            l.add("Wetter: " + Weather.describe());                                                      // v2.13
             l.add(String.format(Locale.GERMANY, "GPS: %s · Alter %s · ±%.0f m · Kurs ±%.0f° · %d/%d Sat · %s",
                     Car.fixFresh(5000) ? "Fix" : "kein Fix", ms(Car.fixTime == 0 ? -1 : SystemClock.elapsedRealtime() - Car.fixTime),
                     Car.gpsAcc, Car.gpsBearingAcc, Car.satsUsed, Car.satsSeen, rate(Car.fixLog)));

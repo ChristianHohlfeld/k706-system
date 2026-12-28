@@ -32,15 +32,24 @@ final class Kombi {
     static boolean dimWanted(boolean enabled, int raw, int lights) { return enabled && raw > 0 && lights == 1; }
 
     /**
-     * v2.11: Gueltigkeit eines spontan gesendeten Box-Werts (0x14 Dimmer, 0x24 Licht). Beide fragt die App nicht ab; ob die
-     * Box sie zyklisch oder nur bei Aenderung schickt, ist am Golf nicht gemessen. Gueltig, wenn juenger als ttlMs ODER in
-     * der laufenden CAN-Sitzung empfangen und die Sitzung lebt (letzter CAN-Frame juenger als liveMs). So springt die
-     * Helligkeit bei nur aenderungsbasiertem 0x14 nicht nach 10 s zurueck; Zuendung aus/Box weg beendet die Gueltigkeit.
+     * Gueltigkeit eines spontan gesendeten Box-Werts (0x14 Dimmer, 0x24 Licht). Beide fragt die App nicht ab; die Box schickt
+     * sie beim Start der CAN-Verbindung und bei Aenderung (Mitschnitt 27.12.: 0x4c -> 0x75 -> 0xfd nur beim Drehen).
+     * Gueltig, wenn juenger als ttlMs ODER in der laufenden CAN-Verbindung empfangen (rx >= linkSince) und die Verbindung
+     * lebt (letzter CAN-Frame juenger als liveMs). Zuendung aus/Box weg (Luecke) beendet die Gueltigkeit.
+     * v2.13 (Chris: "Hat kein Dimmer, obwohl ich den Dimmer gestern auslesen konnte"): bis 2.12 hing das an der 41/02-Sitzung.
+     * Die Box schickt 0x14/0x24 aber beim Aufwachen VOR dem ersten 41/02-Paket; der erste 41/02-Frame zaehlte dann die
+     * Sitzung hoch und der gerade empfangene Dimmerwert galt nach 10 s als "alte Sitzung" -> "kein Dimmerwert" fuer die
+     * ganze Fahrt, solange niemand am Raedchen drehte. Jetzt zaehlt die CAN-Verbindung selbst (linkSince, Car.noteCan).
      */
-    static boolean heldValid(long now, long rx, int rxSession, int session, long lastCan, long ttlMs, long liveMs) {
+    static boolean heldValid(long now, long rx, long linkSince, long lastCan, long ttlMs, long liveMs) {
         if (rx == 0) return false;
         if (now - rx < ttlMs) return true;
-        return rxSession == session && lastCan != 0 && now - lastCan < liveMs;
+        return linkSince != 0 && rx >= linkSince && lastCan != 0 && now - lastCan < liveMs;
+    }
+
+    /** v2.13: CAN-Verbindung neu, wenn bisher keine bestand oder der letzte Frame laenger als gapMs zurueckliegt. */
+    static long linkStart(long linkSince, long prevLastCan, long t, long gapMs) {
+        return linkSince == 0 || prevLastCan == 0 || t - prevLastCan > gapMs ? t : linkSince;
     }
 
     /** v2.11: Ausgabe von "settings get system X; settings get system Y" (letzte zwei Zahlen) = {x, y}? Sonst false. */

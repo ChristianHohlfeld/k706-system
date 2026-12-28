@@ -295,6 +295,98 @@ static void flowTests() {
         c.end();
     }
     {
+        // v2.13 Spiel-Ebene: Deltas, Funken, Kette – Grenzen, Zone, kein Speicher je Bild
+        Flow f; f.caps = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID); f.face = &F.bold;
+        FlowRail r; FlowAnchors an = flowAnchors(ST_CLUBSPORT);
+        int64_t t = 500000; int maxPop = 0, maxSpark = 0, zoneHits = 0, a0 = -1; bool popped = false;
+        for (int i = 0; i < 400; i++) {                 // 8 s Beschleunigen 40 -> 160 km/h, Drehzahl/Last/Tank wechseln
+            t += 20; f.begin(t);
+            float kmh = 40 + i * 0.3f;
+            f.live(kmh / 180.f, 0.8f, 60, 160, true);
+            f.metric(MET_SPEED, kmh, true); f.metric(MET_RPM, 1500 + (i % 100) * 30.f, true);
+            f.metric(MET_NM, (float)(i % 50) * 3, true); f.metric(MET_KW, (float)(i % 50), true);
+            f.metric(MET_TEMP, 8.f + i * 0.01f, true); f.metric(MET_TANK, i < 300 ? 30.f : 52.f, true);
+            f.game(2500, true, kmh, 0.8f);
+            Canvas c(g, 1280, 720, tex.get());
+            c.begin(); c.clear(0xFF000000);
+            f.drawGame(c, r, an);
+            c.end();
+            popped |= f.activePops() > 0;
+            maxPop = std::max(maxPop, f.activePops()); maxSpark = std::max(maxSpark, f.activeSparks());
+            if (i == 40) a0 = g.scratchAllocs.load();
+            if (i % 10 == 0) {
+                std::vector<uint8_t> img = readTarget(tex.get()), blank(img.size(), 0);
+                for (size_t k = 3; k < blank.size(); k += 4) blank[k] = 255;
+                zoneHits += diffRegion(img, blank, (int)FLOW_ZONE[0], (int)FLOW_ZONE[1], (int)FLOW_ZONE[2], (int)FLOW_ZONE[3]);
+            }
+        }
+        check(popped && maxPop <= FLOW_MAX_POPS, "Spiel: Deltas springen auf, hoechstens " + std::to_string(FLOW_MAX_POPS) + " (max " + std::to_string(maxPop) + ")");
+        check(maxSpark > 0 && maxSpark <= FLOW_MAX_SPARKS, "Spiel: Funken (Lebendig) fester Vorrat (max " + std::to_string(maxSpark) + ")");
+        check(zoneHits == 0, "Spiel: nichts in der Zone von Zahl und Schild (" + std::to_string(zoneHits) + " Pixel)");
+        check(g.scratchAllocs.load() == a0, "Spiel: kein neuer Leinwand-Speicher je Bild");
+        check(f.streakLevel() == 0 && f.streakProgress() > 0.4f, "Kette: 8 s gleichmaessig -> Fortschritt " + std::to_string(f.streakProgress()));
+        for (int i = 0; i < 400; i++) { t += 20; f.begin(t); f.live(0.6f, 0.5f, 60, 160, true); f.game(2500, true, 108, 0.5f); }
+        check(f.streakLevel() == 1, "Kette: nach 15 s gleichmaessig x2 (Stufe " + std::to_string(f.streakLevel()) + ")");
+        t += 20; f.begin(t); f.live(0.6f, -4.f, 60, 160, true); f.game(2500, true, 108, -4.f);
+        check(f.streakLevel() == 0 && f.streakProgress() == 0, "Kette: hartes Bremsen (> 3 m/s²) laesst sie zerspringen");
+        Flow q; q.caps = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID); int64_t tq = 900000;
+        auto run = [&](int ms, float v, bool ok) { for (int k = 0; k < ms; k += 20) { tq += 20; q.begin(tq); q.metric(MET_SPEED, v, ok); q.game(2000, true, v, 0); } };
+        run(100, 100, true); run(1000, 101.5f, true);
+        check(q.activePops() == 0, "Delta: unter dem Schritt (1,5 km/h) kein Aufspringen");
+        run(40, 104, true);
+        check(q.activePops() == 1, "Delta: +4 km/h springt auf");
+        run(1400, 104, true);
+        check(q.activePops() == 0, "Delta: Einblendung endet nach 1,15 s");
+        run(20, -1, false); run(1000, 140, true);
+        check(q.activePops() == 0, "Delta: nach ungueltigem Wert neue Basis, kein Sprung ueber die Luecke");
+        Flow d0; d0.caps = flowCaps(FLOW_OFF, false, 0, FLOW_VIVID); d0.begin(1000); d0.metric(MET_SPEED, 10, true);
+        d0.begin(3000); d0.metric(MET_SPEED, 90, true);
+        check(d0.activePops() == 0, "Delta: Flow Aus -> keine Einblendung");
+    }
+    {
+        // v2.13 Wetter: Codes, Frost aus CAN, Grenzen, Schalter/Bewegung reduzieren
+        WeatherInfo w; w.valid = true; w.code = 63; w.rain = 2;
+        check((weatherMix(w, 8).flags & WX_RAIN) && !(weatherMix(w, 8).flags & WX_FROST), "Wetter 63: Regen, kein Frost bei 8 °C");
+        w.code = 73; check(weatherMix(w, NAN).flags & WX_SNOW, "Wetter 73: Schnee");
+        w.code = 77; check(weatherMix(w, NAN).flags & WX_HAIL, "Wetter 77: Graupel");
+        w.code = 99; { int fl = weatherMix(w, NAN).flags; check((fl & WX_THUNDER) && (fl & WX_HAIL) && (fl & WX_RAIN), "Wetter 99: Gewitter mit Hagel"); }
+        w.code = 45; check(weatherMix(w, NAN).flags & WX_FOG, "Wetter 45: Nebel");
+        w.code = 0; w.day = false; check(weatherMix(w, NAN).flags & WX_STARS, "Wetter 0 nachts: Sterne");
+        WeatherInfo none; check(weatherMix(none, -4).flags == WX_FROST && weatherMix(none, 6).flags == 0, "ohne Netz: Frost nur aus CAN-Aussentemperatur <= 3 °C");
+        Weather wx; int64_t t = 2000000; int maxN = 0; bool anyDraw = false;
+        w.code = 99; w.day = true; w.rain = 9; w.wind = 30; w.windDir = 270;
+        int a0 = -1;
+        for (int i = 0; i < 200; i++) {
+            t += 25; wx.step(t, w, 1.f, i < 100 ? 30.f : 140.f, 90, -3, true);
+            Canvas c(g, 1280, 720, tex.get());
+            c.begin(); c.clear(0xFF000000); anyDraw |= wx.draw(c); c.end();
+            maxN = std::max(maxN, wx.active());
+            if (i == 30) a0 = g.scratchAllocs.load();
+        }
+        check(anyDraw && maxN > 40 && maxN <= Weather::WX_MAX, "Wetter: Teilchen im festen Vorrat (max " + std::to_string(maxN) + ")");
+        check(g.scratchAllocs.load() == a0, "Wetter: kein neuer Leinwand-Speicher je Bild");
+        check(wx.nextMs() > 0 && wx.nextMs() <= FLOW_FRAME_MS, "Wetter: Niederschlag hoechstens 30 Bilder/s");
+        t += 25; wx.step(t, w, 0.f, 50, 90, -3, true);
+        { Canvas c(g, 1280, 720, tex.get()); c.begin(); c.clear(0xFF000000); check(!wx.draw(c) && wx.active() == 0, "Wetter: Dichte 0 (Schalter aus/Bewegung reduziert) -> nichts"); c.end(); }
+        CarData cd0; cd0.speed = 50; cd0.rpm = 2000; cd0.outTemp = -5; cd0.fuel = 30; cd0.lastCan = cd0.lastGroup1 = cd0.lastGroup2 = cd0.lastGroup3 = elapsed() - 50;
+        car().testInject(cd0, nullptr, nullptr, 0);
+        for (int sw = 0; sw < 3; sw++) {
+            Painter p(g, F); p.prefs.theme = 2; p.prefs.flow = FLOW_OFF;
+            p.prefs.weatherFx = sw != 0; p.prefs.flowCalm = sw == 2;
+            p.host.wx = w;
+            int64_t nx = 0;
+            { Canvas c(g, 1280, 720, tex.get()); p.draw(c, 1280, 720, true, 0); }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));      // Tankanzeige laeuft 450 ms ein (Bestand)
+            for (int i = 0; i < 3; i++) {
+                cd0.lastCan = cd0.lastGroup1 = cd0.lastGroup2 = cd0.lastGroup3 = elapsed() - 50; car().testInject(cd0, nullptr, nullptr, 0);
+                Canvas c(g, 1280, 720, tex.get()); nx = p.draw(c, 1280, 720, true, 0);
+            }
+            if (sw == 1) check(p.wx.active() > 0 && nx <= FLOW_FRAME_MS, "Wetter an: Effekte laufen (" + std::to_string(p.wx.active()) + " Teilchen, " + std::to_string(nx) + " ms)");
+            else check(p.wx.active() == 0 && nx > FLOW_FRAME_MS, std::string(sw == 0 ? "Wetter aus" : "Bewegung reduzieren") + ": keine Wettereffekte, keine Weckrufe");
+        }
+        car().reset();
+    }
+    {
         // Limitfarben 2.6.4: Zahl, Schild und Ringe pixelgleich mit und ohne Flow (alle Designs, Tag/Nacht, ueber/unter Limit)
         int64_t now = elapsed();
         CarData d; d.speed = 108; d.rpm = 3420; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = 38;
@@ -333,7 +425,19 @@ static void flowTests() {
             else check(!p.fx.introRunning(), "Aus: keine Startsequenz");
             std::this_thread::sleep_for(std::chrono::milliseconds(flowIntroMs(0) + 60));
             for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, tex.get()); n1 = p.draw(c, 1280, 720, true, 0); }
-            check(n1 > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": HOME ohne Aenderung -> naechstes Bild nach " + std::to_string(n1) + " ms");
+            // v2.13 (Chris: Animationen sollen nicht "Standard" werden): mit Live-Daten laeuft der Herzschlag weiter,
+            // hoechstens 30 Bilder/s; Aus bleibt ruhig
+            if (lv == 0) check(n1 > FLOW_FRAME_MS, "Aus: HOME ohne Aenderung -> naechstes Bild nach " + std::to_string(n1) + " ms");
+            else check(n1 > 0 && n1 <= FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": HOME mit Live-Daten -> Herzschlag mit hoechstens 30 Bildern/s (" + std::to_string(n1) + " ms)");
+            if (lv > 0) {   // ohne Live-Daten (CAN still, kein GPS): keine Dauer-Bewegung
+                CarData st = d; st.lastCan = st.lastGroup1 = st.lastGroup2 = st.lastGroup3 = elapsed() - 60000;
+                car().testInject(st, nullptr, nullptr, 0);
+                int64_t ns = 0;
+                for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, tex.get()); ns = p.draw(c, 1280, 720, true, 0); }
+                check(ns > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": ohne Live-Daten keine Dauer-Bewegung (" + std::to_string(ns) + " ms)");
+                d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
+                car().testInject(d, nullptr, nullptr, 0);
+            }
             p.mode = Painter::SETTINGS;
             int64_t n2; { Canvas c(g, 1280, 720, tex.get()); n2 = p.draw(c, 1280, 720, true, 0); }
             if (lv == 0) check(n2 > FLOW_FRAME_MS, "Aus: Seitenwechsel ohne Animation");

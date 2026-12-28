@@ -18,6 +18,12 @@ java -cp "$O" local.k706.guard.KombiTest
 javac -encoding UTF-8 -d "$O" $S/Kombi.java $S/DimControl.java BrightnessTest.java
 java -cp "$O" local.k706.guard.BrightnessTest
 # v2.9: Meine Designs (Kodierung, Namen) und eingebettete Maxim-Strecke (Pruefsumme, 960 x 540)
+# v2.13: Wetter – Open-Meteo-Antwort, Position auf 0,05° gerundet, Abruf-Faelligkeit, Zeilen fuer den Renderer
+javac -encoding UTF-8 -d "$O" $S/WeatherData.java WeatherTest.java
+java -cp "$O" local.k706.guard.WeatherTest
+# v2.13: Wetterabruf darf nie aus dem CAN-Pfad senden und keine Position ungerundet verwenden
+grep -q 'WeatherData.round(lat)' $S/Weather.java && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Weather.java $S/WeatherData.java \
+  || { echo 'Weather: ungerundete Position oder CAN-Sendung'; exit 1; }
 javac -encoding UTF-8 -d "$O" $S/MyDesigns.java $S/GarageBits.java $S/MaximCircuit.java MyDesignsTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
 javac -encoding UTF-8 -d "$O" $S/DoorSignal.java DoorSignalTest.java

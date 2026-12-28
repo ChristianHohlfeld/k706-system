@@ -137,6 +137,7 @@ int main(int argc, char** argv) {
     CarData doorOld = door2; doorOld.doors = 0x11; doorOld.lastDoors = doorOld.lastDoor24 = now - 12000;   // > 10 s: unklar
     CarData doorHood = door2; doorHood.doors = 0x29; doorHood.lastDoor24 = 0;   // Haube nie von 0x24 gesehen -> nicht zeigen
     p.host.setDim = "Kombi-Dimmer · 46 %";
+    p.host.setWeather = "Leichter Regen · 3,4 °C · vor 4 min";
     const char* only = getenv("ONLY");
     // v2.10 Signaturen: Bildfolge je Design in Echtzeit (33 ms): Startsequenz, Beschleunigen, Seitenwechsel, Tipp, Rueckkehr
     if (const char* sv = getenv("SIGVIDEO")) {
@@ -223,6 +224,31 @@ int main(int argc, char** argv) {
             writePpm(out + "/" + s.name + "-loeschen.ppm", target.get());
         }
         printf("%-20s next=%lld  %.1f ms  calls=%d  err=0x%x\n", s.name, (long long)next, (t1 - t0) / 1e6, c.drawCalls, glGetError());
+    }
+    // v2.13 Wetter (Open-Meteo-Code, eingefroren nach 1,6 s) + Spiel-Ebene; Tempo 108 km/h (Fahrtwind), 30 km/h (stehend fast)
+    {
+        struct W { const char* name; int style; bool night; int code; float temp; float kmh; };
+        const W ws[] = {{"v213-regen-clubsport-nacht", 2, true, 63, 8.5f, 108}, {"v213-regen-eigen-tag", 0, false, 65, 8.5f, 30},
+                        {"v213-schnee-eigen-nacht", 0, true, 73, -2.f, 30}, {"v213-schnee-maxim-nacht-fahrt", 4, true, 75, -3.f, 108},
+                        {"v213-gewitter-hagel-amethyst-nacht", 1, true, 99, 12.f, 60}, {"v213-graupel-porzellan-tag", 3, false, 77, 1.f, 50},
+                        {"v213-nebel-porzellan-tag", 3, false, 45, 6.f, 50}, {"v213-sonne-clubsport-tag", 2, false, 0, 18.f, 80},
+                        {"v213-sterne-maxim-nacht", 4, true, 0, 10.f, 80}, {"v213-frost-amethyst-tag", 1, false, 3, -6.f, 60}};
+        for (const W& w : ws) {
+            if (only && !strstr(w.name, only)) continue;
+            p.prefs = Prefs(); p.prefs.cockpitDay = p.prefs.cockpitNight = w.style; p.prefs.theme = w.night ? 2 : 1; p.prefs.flow = FLOW_VIVID;
+            p.prefs.garage = p.prefs.garageSeen = MS_TARGETS | MS_COLOR | MS_DIAG;
+            p.previewLimit = 0; p.previewFlow = 1; p.previewWeather = w.code; p.previewTemp = w.temp; p.mode = Painter::HOME;
+            CarData dw = d; dw.speed = w.kmh; dw.outTemp = w.temp; dw.lastCan = dw.lastGroup1 = dw.lastGroup2 = dw.lastGroup3 = elapsed() - 50;
+            car().testInject(dw, nullptr, nullptr, 0);
+            Canvas c(g, 1280, 720, target.get());
+            int64_t t0 = nanoTime();
+            p.draw(c, 1280, 720, false, 0);
+            glFinish();
+            printf("%-36s %.1f ms calls=%d Teilchen=%d\n", w.name, (nanoTime() - t0) / 1e6, c.drawCalls, p.wx.active());
+            writePpm(out + "/" + w.name + ".ppm", target.get());
+        }
+        p.previewWeather = -1; p.previewTemp = NAN; p.previewFlow = 0;
+        car().testInject(d, nullptr, nullptr, 0);
     }
     // v2.9 Tuerstatus: Astras Raster (Tests/grid.cpp) fuer den Maskenvergleich, 64 Bitmasken x {frisch, unklar}
     if (getenv("DOORGRID")) {

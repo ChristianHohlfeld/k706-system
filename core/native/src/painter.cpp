@@ -128,6 +128,7 @@ void Painter::applyPrefs(const std::string& spec) {
         else if (key == "pbelt") prefs.pbelt = rm ? d.pbelt : (int)v;
         else if (key == "pseat") prefs.pseat = rm ? d.pseat : (int)v;
         else if (key == "dim_follow") prefs.dimFollow = rm ? d.dimFollow : v != 0;
+        else if (key == "weather_fx") prefs.weatherFx = rm ? d.weatherFx : v != 0;      // v2.13
     }
 }
 
@@ -141,6 +142,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     style = styleResolve(base.night, prefs.cockpitDay, prefs.cockpitNight);
     t = style == ST_CUSTOM ? (hasForced ? forcedPal : derivePal(base, prefs.accent, prefs.surface, prefs.accentCustom)) : PAL_PRESET[style][base.night ? 1 : 0];
     bool headless = sysTop > 0;
+    fxHeadless = headless;
     int gk = mode * 4 + (headless ? 2 : 0) + (t.night ? 1 : 0);
     if (gk != gestureKey) {
         if (gestureKey != NONE && (pressed >= 0 || dragSlider >= 0)) release(false);
@@ -175,6 +177,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     hits.clear();
     int64_t next = 1000 - wallMs() % 1000 + 5;
     bool anim = false, fxAnim = false;
+    wxAnim = false;
+    if (mode != HOME) wx.reset();
     if (mode == HOME && style != ST_CUSTOM) {
         anim |= presetHome(c, animate, headless);
         next = std::min(next, presetNext);
@@ -182,6 +186,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     } else if (mode == HOME) {
         if (animate && layerValid) c.drawTexture(staticLayer.get(), 0, 0, 1280, 720, 1, false);
         else drawStatic(c);
+        wxAnim = weatherBack(c, animate);    // v2.13: Wetter hinter den Instrumenten
         if (!headless) anim |= header(c);
         LimitState ls = limitState();
         anim |= rpmBand(c, animate, ls);
@@ -221,7 +226,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode == HOME && !headless && progressUnseen(prefs.garage, prefs.garageSeen)) unseenDot(c, 1236, 24);
     c.restore();
     c.end();
-    flowDrew = fx.caps.any() && (fxAnim || mode == HOME);
+    flowDrew = (fx.caps.any() && (fxAnim || mode == HOME)) || wxAnim;
+    if (wxAnim && animate) next = std::min(next, wx.nextMs());   // v2.13: Niederschlag 30, Himmel 20 Bilder/s
     if (thumbsPending) return 0;
     if (anim && animate) return 0;
     if (fxAnim && animate) next = std::min(next, FLOW_FRAME_MS);   // kosmetisch hoechstens 30 Bilder/s
@@ -768,6 +774,7 @@ bool Painter::presetHome(Canvas& c, bool animate, bool headless) {
     bool layered = false;
     if (animate && psStatic && psKey != -1) { c.drawTexture(psStatic.get(), 0, 0, 1280, 720, 1, false); layered = true; }
     else ck->drawStatic(c);
+    wxAnim = weatherBack(c, animate);    // v2.13: Wetter hinter den Instrumenten
     bool anim = false;
     presetNext = INT64_MAX;
     if (!headless) anim |= presetHeader(c);
@@ -888,14 +895,36 @@ void Painter::progressStep() {
 }
 
 bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) {
-    if (!fx.caps.any() && previewFlow == 0) { fx.live(-1, NAN, 0, maxTq, false); return false; }
-    fx.live(u, previewFlow == 3 ? previewAccel : flowAccel().value(nowE), tqVis, maxTq, loadOk);
+    if (!fx.caps.any() && previewFlow == 0) {
+        fx.live(-1, NAN, 0, maxTq, false);
+        for (int m = 0; m < MET_COUNT; m++) fx.metric(m, 0, false);
+        return false;
+    }
+    float acc = previewFlow == 3 ? previewAccel : flowAccel().value(nowE);
+    fx.live(u, acc, tqVis, maxTq, loadOk);
     if (previewFlow == 1 || previewFlow == 2) fx.preview(u, previewFlow == 1 ? 1.9f : -2.2f, previewFlow == 1 ? 160.f : -140.f, b);
     bool a = fx.drawBand(c, r);
     fx.drawTip(c, r);                    // v2.10: Signaturmarke an der Bandspitze
     a |= fx.drawSweep(c, r);
     a |= fx.drawImpulse(c, 640, 497, 70);
     a |= fx.drawLoad(c, b);
+    // v2.13 Spiel-Ebene: Deltas der angezeigten Werte, Herzschlag, Echo, Skalentreffer, Flow-Kette
+    fx.face = &F.bold; fx.bg = t.bg;
+    bool g2 = cd.g2show(nowE);
+    bool rpmOk = g2 && cd.rpm >= 0 && rpmVis >= 0;
+    bool tOk = g2 && !std::isnan(cd.outTemp) && cd.outTemp > -60 && cd.outTemp < 80;
+    float fuel = g2 && cd.fuel >= 0 && cd.fuel < 120 ? cd.fuel : -1;
+    fx.metric(MET_SPEED, (float)spHyst, spHyst != NONE && u >= 0);
+    fx.metric(MET_RPM, (float)rpmHyst, rpmOk && rpmHyst != NONE);
+    fx.metric(MET_NM, (float)nmHyst, loadOk && nmHyst != NONE);
+    fx.metric(MET_KW, (float)kwHyst, loadOk && kwHyst != NONE);
+    fx.metric(MET_TEMP, cd.outTemp, tOk && !cd.kombiOff);
+    fx.metric(MET_TANK, fuel, fuel >= 0 && !cd.kombiOff);
+    FlowAnchors an = flowAnchors(style);
+    an.chip = !fxHeadless;
+    fx.game(rpmVis, rpmOk, u >= 0 ? u * 180.f : -1.f, acc);
+    if (previewFlow == 1 || previewFlow == 2) fx.previewGame(an);
+    a |= fx.drawGame(c, r, an);
     return a;
 }
 
@@ -928,6 +957,30 @@ bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
     doorGlyph.draw(c, t, s.open, s.stale(), moving ? angle : nullptr);
     if (s.nextMs > 0) next = std::min<int64_t>(next, s.nextMs + 1);
     return moving;
+}
+
+bool Painter::weatherBack(Canvas& c, bool animate) {
+    bool preview = previewWeather >= 0 || !std::isnan(previewTemp);
+    float dens = 0;
+    if (prefs.weatherFx && (animate || preview)) {
+        FlowGovernor& gv = flowGovernor();
+        int th = preview ? 0 : gv.thermal;
+        if (prefs.flowCalm || th >= 3) dens = 0;                                  // Bewegung reduzieren / SEVERE: aus
+        else dens = (th == 2 || th < 0 || (!preview && gv.perfCap < FLOW_VIVID)) ? 0.5f : 1.f;
+    }
+    WeatherInfo w = host.wx;
+    if (previewWeather >= 0) {
+        w = WeatherInfo(); w.valid = true; w.code = previewWeather; w.day = !t.night; w.cloud = 80; w.wind = 18; w.windDir = 250;
+        w.rain = previewWeather >= 61 ? 4 : 0; w.snow = previewWeather >= 71 && previewWeather <= 86 ? 1.5f : 0;
+    }
+    bool g2 = cd.g2show(nowE);
+    float temp = !std::isnan(previewTemp) ? previewTemp : g2 && !cd.kombiOff && !std::isnan(cd.outTemp) && cd.outTemp > -60 && cd.outTemp < 80 ? cd.outTemp : NAN;
+    float kmh = cd.displaySpeed(nowE);
+    float heading = cd.fixFresh(3000, nowE) && cd.gpsSpeed >= 10 && cd.gpsBearing >= 0 ? cd.gpsBearing : -1.f;
+    if (preview) wx.reset();
+    wx.step(preview ? nowU : nowU, w, dens, kmh, heading, temp, t.night);
+    if (preview) wx.prewarm(1.6f, nowU);
+    return wx.draw(c);
 }
 
 void Painter::standEdit(const std::string& spec) {

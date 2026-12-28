@@ -151,12 +151,24 @@ public class BrightnessTest {
         check(!Kombi.dimWanted(true, 0x75, 0), "Licht aus -> keine Regelung");
         check(Kombi.dimWanted(true, 0x75, 1), "Licht bestaetigt an -> Regelung");
         check(!Kombi.dimWanted(true, 0, 1) && !Kombi.dimWanted(true, -1, 1) && !Kombi.dimWanted(false, 0x75, 1), "kein Wert/Schalter aus -> keine Regelung");
-        // 6. Gueltigkeit spontaner Box-Werte: aenderungsbasiertes 0x14 bleibt in der lebenden Sitzung gueltig.
-        check(Kombi.heldValid(5_000, 1_000, 3, 3, 4_900, 10_000, 5_000), "juenger als 10 s -> gueltig");
-        check(Kombi.heldValid(60_000, 1_000, 3, 3, 59_900, 10_000, 5_000), "60 s alt, gleiche lebende Sitzung -> gueltig (kein Ruecksprung)");
-        check(!Kombi.heldValid(60_000, 1_000, 2, 3, 59_900, 10_000, 5_000), "60 s alt, neue Sitzung -> ungueltig");
-        check(!Kombi.heldValid(60_000, 1_000, 3, 3, 50_000, 10_000, 5_000), "60 s alt, CAN still (Zuendung aus) -> ungueltig");
-        check(!Kombi.heldValid(60_000, 0, 3, 3, 59_900, 10_000, 5_000), "nie empfangen -> ungueltig");
+        // 6. Gueltigkeit spontaner Box-Werte: aenderungsbasiertes 0x14 bleibt in der lebenden CAN-Verbindung gueltig.
+        //    heldValid(now, rx, linkSince, lastCan, ttl, live)
+        check(Kombi.heldValid(5_000, 1_000, 900, 4_900, 10_000, 5_000), "juenger als 10 s -> gueltig");
+        check(Kombi.heldValid(60_000, 1_000, 900, 59_900, 10_000, 5_000), "60 s alt, gleiche lebende Verbindung -> gueltig (kein Ruecksprung)");
+        check(!Kombi.heldValid(60_000, 1_000, 30_000, 59_900, 10_000, 5_000), "60 s alt, vor neuer Verbindung empfangen -> ungueltig");
+        check(!Kombi.heldValid(60_000, 1_000, 900, 50_000, 10_000, 5_000), "60 s alt, CAN still (Zuendung aus) -> ungueltig");
+        check(!Kombi.heldValid(60_000, 0, 900, 59_900, 10_000, 5_000), "nie empfangen -> ungueltig");
+        // v2.13 (Chris: "Hat kein Dimmer"): 0x14 kommt beim Aufwachen der Box VOR dem ersten 41/02 (das bis 2.12 die Sitzung
+        // hochzaehlte). Simuliert: Frames im 100-ms-Takt ab t=1000, 0x14 bei t=1000, erstes 41/02 bei t=1300 -> 10 min gueltig.
+        {
+            long link = 0, prev = 0;
+            for (long t = 1_000; t <= 601_000; t += 100) { link = Kombi.linkStart(link, prev, t, 5_000); prev = t; }
+            check(link == 1_000 && Kombi.heldValid(601_000, 1_000, link, prev, 10_000, 5_000), "0x14 vor dem ersten 41/02: nach 10 min weiter gueltig");
+            long link2 = Kombi.linkStart(link, prev, prev + 8_000, 5_000);
+            check(link2 == prev + 8_000 && !Kombi.heldValid(prev + 20_000, 1_000, link2, prev + 19_900, 10_000, 5_000),
+                  "Luecke > 5 s (Zuendung aus/an) -> alter Dimmerwert ungueltig");
+            check(Kombi.linkStart(0, 0, 500, 5_000) == 500 && Kombi.linkStart(500, 500, 4_000, 5_000) == 500, "Verbindungsbeginn: erster Frame, Takt < 5 s haelt");
+        }
         // 7. Ruecklesen
         check(Kombi.readbackMatches("202\n1\n", 202, 1) && !Kombi.readbackMatches("202\n0\n", 202, 1) && !Kombi.readbackMatches("", 1, 1)
                 && !Kombi.readbackMatches("29\nError: permission\n", 29, 0), "Ruecklesen Wert+Modus");

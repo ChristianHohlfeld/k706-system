@@ -196,6 +196,7 @@ final class Http {
         kv(b, "time", System.currentTimeMillis());
         kv(b, "guard", GuardService.status());
         kv(b, "version", BuildInfo.VERSION); kv(b, "versionCode", BuildInfo.CODE);
+        kv(b, "cpuCap", CpuCap.describe());                               // v2.15.1 Cockpit-Sparprofil
         kv(b, "rootBaseline", GuardService.rootStatus); kv(b, "adbAdmin", GuardService.adminList);
         kv(b, "factoryDoorPopup", GuardService.doorPopup);
         kv(b, "firewallSecuredAtBootMs", GuardService.fwSecuredAt);

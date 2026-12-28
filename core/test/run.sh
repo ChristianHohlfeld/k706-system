@@ -29,6 +29,12 @@ java -cp "$O" local.k706.guard.WeatherTest
 # v2.13: Wetterabruf darf nie aus dem CAN-Pfad senden und keine Position ungerundet verwenden
 grep -q 'WeatherData.round(lat)' $S/Weather.java && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Weather.java $S/WeatherData.java \
   || { echo 'Weather: ungerundete Position oder CAN-Sendung'; exit 1; }
+# v2.15.1: Cockpit-Sparprofil – nur grosser Cluster, 60..80 %, nur Cockpit vorn ohne Video, sofort zurueck, Absicherung
+javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/Root.java $S/CpuCap.java CpuCapTest.java
+java -cp "$O" local.k706.guard.CpuCapTest
+! grep -n 'scaling_governor\|scaling_min_freq\|devfreq' $S/*.java && [ "$(grep -l 'scaling_max_freq' $S/*.java | xargs -n1 basename)" = CpuCap.java ] \
+  && grep -q 'CpuCap.resumed(this, false)' $S/DashActivity.java && grep -q 'CpuCap.init(this)' $S/GuardService.java && grep -q 'CpuCap.media(' $S/MediaListener.java \
+  || { echo 'CpuCap: Governor/Mindesttakt/GPU geschrieben oder Aufheben/Absicherung nicht verdrahtet'; exit 1; }
 javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Family.java $S/CockpitStyle.java $S/MyDesigns.java $S/GarageBits.java $S/MaximCircuit.java MyDesignsTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
 # v2.15 (Astra Rev. 3): drei Familien Apex/Maxim/Nitro – 25 Altpaare x drei Helligkeitsmodi, Neuinstallation, defekte Werte,

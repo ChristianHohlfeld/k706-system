@@ -31,6 +31,8 @@ public class MediaListener extends NotificationListenerService {
         } catch (SecurityException e) { Log.w("K706Media", e); }
     }
 
+    @Override public void onListenerDisconnected() { CpuCap.mediaLost(); }   // v2.15.1
+
     private void hook() {
         if (sessions == null) return;
         for (MediaController c : sessions) {
@@ -46,13 +48,14 @@ public class MediaListener extends NotificationListenerService {
             if (best == null) best = c;
         }
         current = best;
-        if (best == null) { title = ""; artist = ""; app = ""; playing = false; return; }
+        if (best == null) { title = ""; artist = ""; app = ""; playing = false; CpuCap.media(false, ""); return; }
         MediaMetadata m = best.getMetadata();
         PlaybackState s = best.getPlaybackState();
         title = m == null ? "" : nz(m.getString(MediaMetadata.METADATA_KEY_TITLE));
         artist = m == null ? "" : nz(m.getString(MediaMetadata.METADATA_KEY_ARTIST));
         app = best.getPackageName();
         playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
+        CpuCap.media(playing, app);                                     // v2.15.1: Video-Wiedergabe hebt den Deckel auf
     }
 
     private static String nz(String s) { return s == null ? "" : s; }

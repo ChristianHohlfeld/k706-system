@@ -1961,6 +1961,7 @@ public class DashView extends View implements DashSurface {
                         f[11], f[0], f[1], f[2], f[4], f[5], f[6], f[7], f[8], f[12]));
             } else l.add(String.format(Locale.GERMANY, "Render Canvas: p50 %.2f · p95 %.2f · p99 %.2f ms · Abstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %.1f B/s · %d Bilder",
                     workP50, workP95, workP99, gapP50, gapP95, missedPct, fps, framesDrawn));
+            l.add("Takt-Sparprofil (nur Cockpit vorn, ohne Video): " + CpuCap.describe());   // v2.15.1
             l.add("NDK-Kern: " + Native.why + (Native.fft ? " · FFT nativ" : " · FFT Java") + (Native.bans().isEmpty() ? "" : " · Sperren " + Native.bans()));
             l.add("Motorgeräusch (FFT): " + EngineSound.state + (EngineSound.result.isEmpty() ? "" : " · " + EngineSound.result));
             l.add("Update: " + (updateStatus.isEmpty() ? "–" : updateStatus) + " · Hinweis " + (UpdateToast.last.isEmpty() ? "–" : UpdateToast.last));

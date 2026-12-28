@@ -60,6 +60,7 @@ public class GuardService extends Service {
         NotificationChannel ch = new NotificationChannel("guard", "K706 Guard", NotificationManager.IMPORTANCE_MIN);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
         startForeground(1, note("Startet"));
+        CpuCap.init(this);                   // v2.15.1: liegengebliebenen Takt-Deckel nach Prozessende zuruecknehmen
 
         thread = new HandlerThread("guard");
         thread.start();

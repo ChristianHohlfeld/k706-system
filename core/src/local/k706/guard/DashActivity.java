@@ -83,6 +83,7 @@ public class DashActivity extends Activity {
         ui.postDelayed(hide, 300);          // nach QF-Launcherwechsel/Wake erneut
         ui.postDelayed(hide, 1200);
         v.onShown();
+        CpuCap.resumed(this, true);          // v2.15.1: Sparprofil nur mit Cockpit vorn (+ Fokus, ohne Video)
     }
 
     @Override protected void onPause() {
@@ -91,10 +92,12 @@ public class DashActivity extends Activity {
         ui.removeCallbacks(hide);
         Prefs.get(this).edit().putBoolean("dashVisible", false).apply();
         v.onHidden();
+        CpuCap.resumed(this, false);         // v2.15.1: andere App vorn / Bildschirm aus -> sofort Originaltakt
     }
 
     @Override public void onWindowFocusChanged(boolean f) {
         super.onWindowFocusChanged(f);
+        CpuCap.focus(f);
         if (f) { immersive(); ui.postDelayed(hide, 250); }
     }
 

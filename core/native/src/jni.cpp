@@ -418,11 +418,12 @@ FN(jbyteArray, offscreen)(JNIEnv* e, jclass, jint w, jint h, jint theme, jint mo
     return a;
 }
 
-/** out = {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}; Rueckgabe: GL-Name. */
+/** out = {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa[, skipped (v2.15)]}; Rueckgabe: GL-Name. */
 FN(jstring, frameStats)(JNIEnv* e, jclass, jfloatArray out) {
     DomainScope ds(DOM_RENDER);
     FrameStats s = Renderer::get().stats();
     jfloat o[12] = {s.workP50, s.workP95, s.workP99, s.workMax, s.gapP50, s.gapP95, s.missedPct, s.fps, (float)s.frames, (float)s.missed, (float)s.timed, (float)s.msaa};
     if (out && e->GetArrayLength(out) >= 12) e->SetFloatArrayRegion(out, 0, 12, o);
+    if (out && e->GetArrayLength(out) >= 13) { jfloat sk = (float)s.skipped; e->SetFloatArrayRegion(out, 12, 1, &sk); }
     return jstr(e, s.gl);
 }

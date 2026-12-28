@@ -196,15 +196,30 @@ void FluidView::draw(Canvas& c, const FluidMask& m, const FluidState& s, float f
         const uint32_t* lq = LIQ[famSanitize(fam)];
         Shader liq = Shader::linear(0, 0, 0, m.H, {lq[0], lq[1], lq[2], lq[3]});
         if (k >= 1.f) {
+            dK = -1;
             Paint fp(0xFF000000); fp.shader = &liq;
             c.drawRect(-1, -1, m.W + 1, m.H + 1, fp);
             for (int j = 0; j < FluidMask::PTS; j++) edgeNear[j] = edgeFar[j] = -m.W;
         } else if (k > 0.f) {
+            // v2.15 (Strom, Abschnitt 4b): Bereitschaftsgrenze 0,25 px – aendern sich beide Kanten gegenueber dem zuletzt
+            // gezeichneten Zustand um weniger, bleibt die Geometrie bitgleich (das Fensterbild kann dann ganz entfallen)
+            float qR = s.qR, qF = s.qF, ph = s.ph;
+            if (dK == k && dW == m.W) {
+                float dmax = 0;
+                for (int j = 0; j < FluidMask::PTS && dmax < 0.25f; j++) {
+                    float x = m.W * j / 48.f;
+                    dmax = std::max(dmax, std::fabs(m.surfaceY(x, -m.D / 2, cc, qR, qF, ampPx, ph) - edgeNear[j]));
+                    dmax = std::max(dmax, std::fabs(m.surfaceY(x, m.D / 2, cc, qR, qF, ampPx, ph) - edgeFar[j]));
+                }
+                if (dmax < 0.25f) { qR = dR; qF = dF; ampPx = dA; ph = dP; cc = dC; }
+            }
+            dK = k; dW = m.W; dR = qR; dF = qF; dA = ampPx; dP = ph; dC = cc;
+            lastC = cc;
             nearP.reset(); farP.reset(); nearL.reset(); farL.reset();
             float maxGap = 0;
             for (int j = 0; j < FluidMask::PTS; j++) {
                 float x = m.W * j / 48.f;
-                float yn = m.surfaceY(x, -m.D / 2, cc, s.qR, s.qF, ampPx, s.ph), yf = m.surfaceY(x, m.D / 2, cc, s.qR, s.qF, ampPx, s.ph);
+                float yn = m.surfaceY(x, -m.D / 2, cc, qR, qF, ampPx, ph), yf = m.surfaceY(x, m.D / 2, cc, qR, qF, ampPx, ph);
                 edgeNear[j] = yn; edgeFar[j] = yf;
                 maxGap = std::max(maxGap, std::fabs(yn - yf));
                 if (j == 0) { nearP.moveTo(x, yn); farP.moveTo(x, yf); nearL.moveTo(x, yn); farL.moveTo(x, yf); }
@@ -225,6 +240,7 @@ void FluidView::draw(Canvas& c, const FluidMask& m, const FluidState& s, float f
             if (maxGap >= 1.f) c.drawPath(farL, Paint::strokeP((line & 0x00FFFFFF) | 0xB8000000, 1.8f, CAP_ROUND, JOIN_ROUND));
             c.drawPath(nearL, Paint::strokeP(line, fam == FAM_NITRO ? 4.f : 2.5f, CAP_ROUND, JOIN_ROUND));
         } else {
+            dK = -1;
             for (int j = 0; j < FluidMask::PTS; j++) edgeNear[j] = edgeFar[j] = m.H + m.W;
         }
     }

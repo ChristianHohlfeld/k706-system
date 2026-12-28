@@ -160,6 +160,7 @@ void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
 }
 
 void Renderer::destroySurface() {
+    if (g) g->shownValid = false;                   // v2.15: neues/kein Fenster -> naechstes Bild immer zeichnen
     if (!surf) return;
     EGLSurface ps = pbuf ? (EGLSurface)pbuf : EGL_NO_SURFACE;
     eglMakeCurrent((EGLDisplay)dpy, ps, ps, (EGLContext)ctx);
@@ -175,6 +176,7 @@ void Renderer::setVisible(bool v) {
         visible = v;
         if (!v) { p.release(false); p.clearFade(); p.hidden(); }
         else lastDrawStartNs = 0;
+        if (g) g->shownValid = false;               // v2.15: nach dem Wiederanzeigen nie ein Bild auslassen
     });
 }
 
@@ -288,7 +290,7 @@ void Renderer::drain() {
         taskRedraw = false; redraw = true;
         if (visible) stamp();
     }
-    if (redraw) sched.want(now);
+    if (redraw) { sched.want(now); forcePresent = true; }   // v2.15: Bedienung/Aufgabe -> dieses Bild immer praesentieren
     if (dataDirty.exchange(false)) {
         // Astra-Fix 1 (nativ): Messwerte ziehen das naechste Bild hoechstens bis zum 4. Displaytakt nach dem
         // letzten Bild vor – nie schneller als der adaptive Takt, aber ohne lange Wartezeit im Stillstand.
@@ -369,13 +371,30 @@ void Renderer::frame() {
     if (stale()) return;
     int64_t next;
     int64_t d0 = nanoTime();
+    bool skipped = false; uint64_t fhash = 0;
+    if (w != shownW || h != shownH) { g->shownValid = false; shownW = w; shownH = h; }
     {
         Canvas c(*g, w, h, nullptr);
+        // v2.15 (Strom): bitgleiches Bild aus Daten-/Animationstakt -> keine GPU-Arbeit, kein Swap. Bilder nach Bedienung
+        // oder Aufgaben (Tipp, Seite, Einstellung) werden immer praesentiert – selten, und die Antwort bleibt sichtbar frisch.
+        c.skippable = !forcePresent;
+        forcePresent = false;
         next = painter->draw(c, w, h, true, painter->host.sysTop);
+        skipped = c.skipped; fhash = c.frameHash;
     }
     float drawMs = (nanoTime() - d0) / 1e6f;        // v2.7: Zeichenzeit ohne Swap (Flow-Waechter)
     // v2.6.2: unvollstaendige Ebenen-FBOs (Gfx::makeTarget) sind ein GL-Fehler, nicht nur ein Protokolleintrag
     if (!g->fboError.empty()) { std::string e = g->fboError; g->fboError.clear(); fail("FBO unvollstaendig: " + e); return; }
+    if (skipped) {
+        // Das Display zeigt genau dieses Bild bereits: Anforderung gilt als erfuellt, Takt wie nach einem Bild
+        presented = true;
+        int64_t t1 = nanoTime();
+        modeMirror.store(painter->mode);
+        lastFrameNs = t1; lastDrawStartNs = 0;
+        { std::lock_guard<std::mutex> l(smu); st.skipped++; }
+        sched.want(next == 0 ? t1 : t1 + next * 1000000);
+        return;
+    }
     if (winFrames.load() == 0) {                  // erstes Bild auf diesem Fenster: GL-Fehler sind fatal
         GLenum e = glGetError();
         if (e != GL_NO_ERROR) { fail(fmtStr("GL-Fehler 0x%x im ersten Bild", e)); return; }
@@ -386,11 +405,13 @@ void Renderer::frame() {
         swapFails = 0;
         winFrames.fetch_add(1);
         presented = true;
+        g->shownHash = fhash; g->shownValid = fhash != 0;   // v2.15: Vergleichsbasis fuer das naechste Bild
         painter->frameCost(drawMs);
         flowGovernor().swap((nanoTime() - s0) / 1e6f);   // v2.11: Bufferwechsel getrennt von der Zeichenzeit (nur Statistik)
     } else {
         EGLint e = eglGetError();
         KLOGW("eglSwapBuffers 0x%x", e);
+        g->shownValid = false;
         if (e == EGL_CONTEXT_LOST) {
             if (!recoverContext()) return;
             next = 0;

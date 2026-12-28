@@ -145,6 +145,7 @@ void Gfx::uploadAtlas() {
 
 TexRef Gfx::makeTarget(int w, int h, int samples) {
     auto t = std::make_shared<Texture>();
+    touch(t.get());
     t->w = w; t->h = h; t->flipY = true;
     char err[96] = {0};
     glGenTextures(1, &t->id);
@@ -194,6 +195,7 @@ TexRef Gfx::makeTarget(int w, int h, int samples) {
 
 TexRef Gfx::makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter) {
     auto t = std::make_shared<Texture>();
+    touch(t.get());
     t->w = w; t->h = h;
     std::vector<uint32_t> px((size_t)w * h);
     for (size_t i = 0; i < px.size(); i++) px[i] = premul(argb[i]);
@@ -248,14 +250,54 @@ void Gfx::giveScratch(CanvasScratch* s) {
     scratchPool.emplace_back(s);
 }
 
-Canvas::Canvas(Gfx& gg, int w, int h, Texture* t) : g(gg), W(w), H(h), target(t), sc(gg.takeScratch()),
-    verts(sc->verts), cs(sc->cs), cl(sc->cl), tris(sc->tris), cps(sc->cps), fts(sc->fts), gids(sc->gids), advs(sc->advs) {
-    State s; s.cl = 0; s.ct = 0; s.cr = (float)w; s.cb = (float)h; s.clipId = 0;
-    st.push_back(s);
-}
-Canvas::~Canvas() { g.giveScratch(sc); }
+// ------------------------------------------------------------------ v2.15 Bildaufzeichnung (Strom)
+// Jede Leinwand zeichnet zuerst auf (GL-Befehle, Uniform-Werte, alle Ecken des Bildes in EINEM Puffer) und fuehrt erst in
+// end() aus: ein glBufferData je Bild statt je Stapel. Fuer das Fenster wird das Bild gehasht; ist es bitgenau gleich dem
+// zuletzt praesentierten, entfallen Ausfuehrung und Swap (Renderer) – das Display zeigt ohnehin genau dieses Bild.
+enum : uint32_t {
+    O_SCISSOR_EN = 1, O_SCISSOR, O_BLEND, O_COLORMASK, O_STMASK, O_STFUNC, O_STOP, O_STOPSEP, O_CLR_STENCIL, O_CLR_COLOR,
+    O_U1I, O_UF, O_UFV, O_TEX, O_DRAW
+};
 
-void Canvas::begin() {
+void Canvas::opF(uint32_t o, GLint loc, const float* v, int n, int vec) {
+    int off = (int)fl.size();
+    fl.insert(fl.end(), v, v + n);
+    op(o, loc, n, off, vec);
+}
+
+void Gfx::clearAtlas() {
+    for (Canvas* c : openCanvases) c->commit();
+    atlas.clear();
+    if (atlasTex) atlasTex->gen = atlas.generation;
+}
+
+static inline uint64_t mixWords(uint64_t h, const void* p, size_t bytes) {
+    const uint8_t* b = (const uint8_t*)p;
+    size_t n = bytes / 8;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t w; memcpy(&w, b + i * 8, 8);
+        h ^= w; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    }
+    for (size_t i = n * 8; i < bytes; i++) { h ^= b[i]; h *= 0x100000001B3ull; }
+    return h ^ (uint64_t)bytes;
+}
+
+uint64_t Canvas::hashFrame() const {
+    uint64_t h = 0xCBF29CE484222325ull ^ ((uint64_t)W << 32 | (uint32_t)H);
+    h = mixWords(h, ops.data(), ops.size() * sizeof(GlOp));
+    h = mixWords(h, fl.data(), fl.size() * sizeof(float));
+    h = mixWords(h, arena.data(), arena.size() * sizeof(GfxVertex));
+    return h;
+}
+
+void Canvas::reset() {
+    ops.clear(); fl.clear(); arena.clear(); verts.clear();
+    // naechster Abschnitt setzt den Zustand neu (zwischendurch kann eine andere Leinwand GL veraendert haben)
+    curMode = -1; curStencil = -1; curTex = ~0u; curXf = (Xfer)-1; scissorDirty = true;
+}
+
+void Canvas::replay() {
+    g.uploadAtlas();                                  // Atlas waechst innerhalb einer Generation nur (Plaetze bleiben)
     GLuint fb = 0;
     if (target) fb = target->samples > 1 ? target->msFbo : target->fbo;
     glBindFramebuffer(GL_FRAMEBUFFER, fb);
@@ -267,20 +309,96 @@ void Canvas::begin() {
     glUniform1f(g.uFlip, 1.f);
     glUniform1i(g.uTex, 0);
     glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_STENCIL_TEST);
-    glStencilMask(0xFF); glClearStencil(0);
-    glDisable(GL_SCISSOR_TEST);
-    glClear(GL_STENCIL_BUFFER_BIT);
+    glColorMask(1, 1, 1, 1);
+    if (segs == 0) {
+        glStencilMask(0xFF); glClearStencil(0);
+        glDisable(GL_SCISSOR_TEST);
+        glClear(GL_STENCIL_BUFFER_BIT);
+    }
     glEnable(GL_SCISSOR_TEST);
-    scissorDirty = true; curMode = -1; curStencil = -1; appliedClip = 0;
+    segs++;
+    if (!arena.empty()) glBufferData(GL_ARRAY_BUFFER, arena.size() * sizeof(GfxVertex), arena.data(), GL_STREAM_DRAW);
+    for (const GlOp& o : ops) {
+        switch (o.op) {
+            case O_SCISSOR_EN: if (o.a) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST); break;
+            case O_SCISSOR: glScissor(o.a, o.b, o.c, o.d); break;
+            case O_BLEND: glBlendFunc((GLenum)o.a, (GLenum)o.b); break;
+            case O_COLORMASK: glColorMask(o.a, o.a, o.a, o.a); break;
+            case O_STMASK: glStencilMask((GLuint)o.a); break;
+            case O_STFUNC: glStencilFunc((GLenum)o.a, o.b, (GLuint)o.c); break;
+            case O_STOP: glStencilOp((GLenum)o.a, (GLenum)o.b, (GLenum)o.c); break;
+            case O_STOPSEP: glStencilOpSeparate((GLenum)o.a, (GLenum)o.b, (GLenum)o.c, (GLenum)o.d); break;
+            case O_CLR_STENCIL: glClearStencil(0); glClear(GL_STENCIL_BUFFER_BIT); break;
+            case O_CLR_COLOR: { const float* f = &fl[o.c]; glClearColor(f[0], f[1], f[2], f[3]); glClear(GL_COLOR_BUFFER_BIT); break; }
+            case O_U1I: glUniform1i(o.a, o.b); break;
+            case O_UF: {
+                const float* f = &fl[o.c];
+                if (o.b == 1) glUniform1f(o.a, f[0]); else if (o.b == 2) glUniform2f(o.a, f[0], f[1]);
+                else if (o.b == 3) glUniform3f(o.a, f[0], f[1], f[2]); else glUniform4f(o.a, f[0], f[1], f[2], f[3]);
+                break;
+            }
+            case O_UFV: if (o.d == 4) glUniform4fv(o.a, o.b / 4, &fl[o.c]); else glUniform1fv(o.a, o.b, &fl[o.c]); break;
+            case O_TEX: glBindTexture(GL_TEXTURE_2D, (GLuint)o.a); break;
+            case O_DRAW: glDrawArrays(GL_TRIANGLES, o.a, o.b); break;
+        }
+    }
+    reset();
+}
+
+void Canvas::commit() {
+    flush();
+    if (ops.empty()) return;
+    noSkip = true;
+    replay();
+}
+
+Canvas::Canvas(Gfx& gg, int w, int h, Texture* t) : g(gg), W(w), H(h), target(t), sc(gg.takeScratch()),
+    verts(sc->verts), cs(sc->cs), cl(sc->cl), tris(sc->tris), cps(sc->cps), fts(sc->fts), gids(sc->gids), advs(sc->advs),
+    ops(sc->ops), fl(sc->fl), arena(sc->arena) {
+    State s; s.cl = 0; s.ct = 0; s.cr = (float)w; s.cb = (float)h; s.clipId = 0;
+    st.push_back(s);
+}
+Canvas::~Canvas() {
+    flush();
+    if (open || !ops.empty()) {                       // ohne end(): Aufgezeichnetes trotzdem ausfuehren
+        replay(); open = false;
+        auto& oc = g.openCanvases; oc.erase(std::remove(oc.begin(), oc.end(), this), oc.end());
+    }
+    g.giveScratch(sc);
+}
+
+void Canvas::begin() {
+    // v2.15: nur Aufzeichnung beginnen; den Grundzustand setzt replay() je Abschnitt
+    if (!open) { open = true; g.openCanvases.push_back(this); }
+    ops.clear(); fl.clear(); arena.clear(); verts.clear();
+    segs = 0; noSkip = false; skipped = false;
+    scissorDirty = true; curMode = -1; curStencil = -1; appliedClip = 0; curTex = 0; curXf = XF_SRC_OVER;
 }
 
 void Canvas::end() {
     flush();
+    if (!open && ops.empty()) return;
+    if (skippable && !noSkip && segs == 0) {
+        frameHash = hashFrame();
+        if (g.shownValid && frameHash == g.shownHash) {
+            skipped = true; g.framesSkipped++;
+            ops.clear(); fl.clear(); arena.clear();
+            open = false;
+            auto& oc = g.openCanvases; oc.erase(std::remove(oc.begin(), oc.end(), this), oc.end());
+            return;
+        }
+    } else frameHash = 0;
+    replay();
+    open = false;
+    { auto& oc = g.openCanvases; oc.erase(std::remove(oc.begin(), oc.end(), this), oc.end()); }
+    if (skippable) g.framesDrawn++;
+    if (target) g.touch(target);
     if (target && target->samples > 1) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, target->msFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target->fbo);
@@ -340,44 +458,45 @@ void Canvas::applyScissor() {
     int l = (int)std::floor(s.cl + 0.5f), t = (int)std::floor(s.ct + 0.5f), r = (int)std::floor(s.cr + 0.5f), b = (int)std::floor(s.cb + 0.5f);
     l = clampv(l, 0, W); r = clampv(r, 0, W); t = clampv(t, 0, H); b = clampv(b, 0, H);
     if (r < l) r = l; if (b < t) b = t;
-    glScissor(l, H - b, r - l, b - t);
+    op(O_SCISSOR, l, H - b, r - l, b - t);
     scissorDirty = false;
 }
 
-void Canvas::setBatch(int mode, GLuint tex, int stencil, Xfer xf) {
+void Canvas::setBatch(int mode, const Texture* t, int stencil, Xfer xf) {
+    GLuint tex = t ? t->id : 0;
     bool needClip = st.back().clipId != appliedClip;
     if (needClip || scissorDirty || mode != curMode || tex != curTex || stencil != curStencil || xf != curXf || mode >= M_LINEAR) flush();
     if (needClip) applyClipPath();
     applyScissor();
-    if (mode != curMode) { glUniform1i(g.uMode, mode); curMode = mode; }
-    if (tex != curTex) { glBindTexture(GL_TEXTURE_2D, tex); curTex = tex; }
+    if (mode != curMode) { op(O_U1I, g.uMode, mode); curMode = mode; }
+    if (tex != curTex) { op(O_TEX, (int32_t)tex, 0, 0, t ? (int32_t)t->gen : 0); curTex = tex; }
     if (xf != curXf) {
-        if (xf == XF_CLEAR) glBlendFunc(GL_ZERO, GL_ZERO); else glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        if (xf == XF_CLEAR) op(O_BLEND, GL_ZERO, GL_ZERO); else op(O_BLEND, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         curXf = xf;
     }
     if (stencil != curStencil) {
         bool clip = st.back().clipPath != nullptr;
         switch (stencil) {
             case 0:   // normal
-                glColorMask(1, 1, 1, 1); glStencilMask(0);
-                if (clip) glStencilFunc(GL_EQUAL, 0x80, 0x80); else glStencilFunc(GL_ALWAYS, 0, 0);
-                glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+                op(O_COLORMASK, 1); op(O_STMASK, 0);
+                if (clip) op(O_STFUNC, GL_EQUAL, 0x80, 0x80); else op(O_STFUNC, GL_ALWAYS, 0, 0);
+                op(O_STOP, GL_KEEP, GL_KEEP, GL_KEEP);
                 break;
             case 1:   // Windungszahl (Nicht-Null)
-                glColorMask(0, 0, 0, 0); glStencilMask(0x7F);
-                if (clip) glStencilFunc(GL_EQUAL, 0x80, 0x80); else glStencilFunc(GL_ALWAYS, 0, 0);
-                glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
-                glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
+                op(O_COLORMASK, 0); op(O_STMASK, 0x7F);
+                if (clip) op(O_STFUNC, GL_EQUAL, 0x80, 0x80); else op(O_STFUNC, GL_ALWAYS, 0, 0);
+                op(O_STOPSEP, GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
+                op(O_STOPSEP, GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
                 break;
             case 2:   // Abdeckung (Strich-Dreiecke)
-                glColorMask(0, 0, 0, 0); glStencilMask(0x7F);
-                if (clip) glStencilFunc(GL_EQUAL, 0x80, 0x80); else glStencilFunc(GL_ALWAYS, 0, 0);
-                glStencilOp(GL_KEEP, GL_KEEP, GL_INCR_WRAP);
+                op(O_COLORMASK, 0); op(O_STMASK, 0x7F);
+                if (clip) op(O_STFUNC, GL_EQUAL, 0x80, 0x80); else op(O_STFUNC, GL_ALWAYS, 0, 0);
+                op(O_STOP, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
                 break;
             case 3:   // Deckflaeche: wo Zaehler != 0, danach Zaehler loeschen
-                glColorMask(1, 1, 1, 1); glStencilMask(0x7F);
-                glStencilFunc(GL_NOTEQUAL, 0, 0x7F);
-                glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
+                op(O_COLORMASK, 1); op(O_STMASK, 0x7F);
+                op(O_STFUNC, GL_NOTEQUAL, 0, 0x7F);
+                op(O_STOP, GL_KEEP, GL_KEEP, GL_ZERO);
                 break;
         }
         curStencil = stencil;
@@ -387,9 +506,9 @@ void Canvas::setBatch(int mode, GLuint tex, int stencil, Xfer xf) {
 void Canvas::applyClipPath() {
     const State& s = st.back();
     // Hoechstes Bit = innerhalb des Clip-Pfads. Erst ueberall loeschen, dann (falls vorhanden) neu setzen.
-    glDisable(GL_SCISSOR_TEST);
-    glStencilMask(0x80); glClearStencil(0); glClear(GL_STENCIL_BUFFER_BIT);
-    glEnable(GL_SCISSOR_TEST); scissorDirty = true;
+    op(O_SCISSOR_EN, 0);
+    op(O_STMASK, 0x80); op(O_CLR_STENCIL);
+    op(O_SCISSOR_EN, 1); scissorDirty = true;
     appliedClip = s.clipId;
     curStencil = -1;
     if (!s.clipPath) return;
@@ -398,28 +517,28 @@ void Canvas::applyClipPath() {
     if (fan.empty()) return;
     float l = 1e9f, t = 1e9f, r = -1e9f, b = -1e9f;
     for (auto& p : fan) { l = std::min(l, p.x); r = std::max(r, p.x); t = std::min(t, p.y); b = std::max(b, p.y); }
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(0, 0, 0, 0); glStencilMask(0x7F); glStencilFunc(GL_ALWAYS, 0, 0);
-    glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
-    glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
-    glUniform1i(g.uMode, M_SOLID); curMode = M_SOLID;
-    std::vector<V> vv; vv.reserve(fan.size());
-    for (auto& p : fan) vv.push_back({p.x, p.y, 0, 0, 0});
-    glBufferData(GL_ARRAY_BUFFER, vv.size() * sizeof(V), vv.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)vv.size()); drawCalls++;
-    glStencilMask(0xFF); glStencilFunc(GL_NOTEQUAL, 0x80, 0x7F); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    op(O_SCISSOR_EN, 0);
+    op(O_COLORMASK, 0); op(O_STMASK, 0x7F); op(O_STFUNC, GL_ALWAYS, 0, 0);
+    op(O_STOPSEP, GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
+    op(O_STOPSEP, GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
+    op(O_U1I, g.uMode, M_SOLID); curMode = M_SOLID;
+    int first = (int)arena.size();
+    for (auto& p : fan) arena.push_back({p.x, p.y, 0, 0, 0});
+    op(O_DRAW, first, (int)fan.size()); drawCalls++;
+    op(O_STMASK, 0xFF); op(O_STFUNC, GL_NOTEQUAL, 0x80, 0x7F); op(O_STOP, GL_KEEP, GL_KEEP, GL_REPLACE);
     V q[6] = {{l, t, 0, 0, 0}, {r, t, 0, 0, 0}, {r, b, 0, 0, 0}, {l, t, 0, 0, 0}, {r, b, 0, 0, 0}, {l, b, 0, 0, 0}};
-    glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, 6); drawCalls++;
-    glColorMask(1, 1, 1, 1);
-    glEnable(GL_SCISSOR_TEST);
+    first = (int)arena.size();
+    arena.insert(arena.end(), q, q + 6);
+    op(O_DRAW, first, 6); drawCalls++;
+    op(O_COLORMASK, 1);
+    op(O_SCISSOR_EN, 1);
 }
 
 void Canvas::flush() {
     if (verts.empty()) return;
-    if (curMode == M_GLYPH) g.uploadAtlas();
-    glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(V), verts.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)verts.size());
+    int first = (int)arena.size();
+    arena.insert(arena.end(), verts.begin(), verts.end());
+    op(O_DRAW, first, (int)verts.size());
     drawCalls++;
     verts.clear();
 }
@@ -434,18 +553,17 @@ static bool opaquePaint(const Paint& p) {
     return true;
 }
 
-void Canvas::setPaintUniforms(const Paint& p, int& mode, GLuint& tex) {
-    tex = 0;
+void Canvas::setPaintUniforms(const Paint& p, int& mode, const Texture*& tex) {
+    tex = nullptr;
     if (!p.shader) { mode = M_SOLID; return; }
     const Shader& s = *p.shader;
     Mat inv = (st.back().m * s.local).inverse();
     float alpha = ((p.color >> 24) & 255) / 255.f;
     if (s.kind == Shader::PATTERN) {
-        mode = M_PATTERN; tex = s.tex ? s.tex->id : 0;
+        mode = M_PATTERN; tex = s.tex ? s.tex.get() : nullptr;
         float tw = s.tex ? (float)s.tex->w : 1, th = s.tex ? (float)s.tex->h : 1;
-        glUniform3f(g.uM0, inv.a / tw, inv.c / tw, inv.e / tw);
-        glUniform3f(g.uM1, inv.b / th, inv.d / th, inv.f / th);
-        glUniform1f(g.uAlpha, alpha);
+        { float m0[3] = {inv.a / tw, inv.c / tw, inv.e / tw}, m1[3] = {inv.b / th, inv.d / th, inv.f / th};
+          opF(O_UF, g.uM0, m0, 3); opF(O_UF, g.uM1, m1, 3); opF(O_UF, g.uAlpha, &alpha, 1); }
         return;
     }
     float cols[32], pos[8];
@@ -454,22 +572,22 @@ void Canvas::setPaintUniforms(const Paint& p, int& mode, GLuint& tex) {
         cols[i * 4] = ((c >> 16) & 255) / 255.f; cols[i * 4 + 1] = ((c >> 8) & 255) / 255.f; cols[i * 4 + 2] = (c & 255) / 255.f; cols[i * 4 + 3] = ((c >> 24) & 255) / 255.f;
         pos[i] = s.pos[std::min(i, std::max(0, s.n - 1))];
     }
-    glUniform4fv(g.uStops, 8, cols);
-    glUniform1fv(g.uPos, 8, pos);
-    glUniform1i(g.uN, std::max(1, s.n));
-    glUniform1f(g.uAlpha, alpha);
+    opF(O_UFV, g.uStops, cols, 32, 4);
+    opF(O_UFV, g.uPos, pos, 8, 1);
+    op(O_U1I, g.uN, std::max(1, s.n));
+    opF(O_UF, g.uAlpha, &alpha, 1);
     if (s.kind == Shader::LINEAR) {
         mode = M_LINEAR;
         float dx = s.x1 - s.x0, dy = s.y1 - s.y0, l2 = dx * dx + dy * dy;
         if (l2 < 1e-12f) l2 = 1e-12f;
         float Dx = dx / l2, Dy = dy / l2;
-        glUniform3f(g.uM0, Dx * inv.a + Dy * inv.b, Dx * inv.c + Dy * inv.d, Dx * (inv.e - s.x0) + Dy * (inv.f - s.y0));
-        glUniform3f(g.uM1, 0, 0, 0);
+        float m0[3] = {Dx * inv.a + Dy * inv.b, Dx * inv.c + Dy * inv.d, Dx * (inv.e - s.x0) + Dy * (inv.f - s.y0)}, m1[3] = {0, 0, 0};
+        opF(O_UF, g.uM0, m0, 3); opF(O_UF, g.uM1, m1, 3);
     } else {
         mode = M_RADIAL;
         float r = s.r > 0 ? s.r : 1;
-        glUniform3f(g.uM0, inv.a / r, inv.c / r, (inv.e - s.x0) / r);
-        glUniform3f(g.uM1, inv.b / r, inv.d / r, (inv.f - s.y0) / r);
+        float m0[3] = {inv.a / r, inv.c / r, (inv.e - s.x0) / r}, m1[3] = {inv.b / r, inv.d / r, (inv.f - s.y0) / r};
+        opF(O_UF, g.uM0, m0, 3); opF(O_UF, g.uM1, m1, 3);
     }
 }
 
@@ -479,24 +597,24 @@ void Canvas::emitTris(const std::vector<Pt>& t, uint32_t pm) {
 
 void Canvas::paintTris(const std::vector<Pt>& t, const Paint& p, bool overlapping, bool nonzeroFan, float bl, float bt, float br, float bb) {
     if (t.empty()) return;
-    int mode; GLuint tex;
+    int mode; const Texture* tex;
     uint32_t pm = premul(p.shader ? 0xFFFFFFFF : p.color, p.shader ? ((p.color >> 24) & 255) / 255.f : 1.f);
     if (p.xfer == XF_CLEAR) pm = 0xFFFFFFFF;
     bool direct = !nonzeroFan && (!overlapping || opaquePaint(p));
     if (direct) {
         if (p.shader) { flush(); setPaintUniforms(p, mode, tex); setBatch(mode, tex, 0, p.xfer); }
-        else setBatch(M_SOLID, 0, 0, p.xfer);
+        else setBatch(M_SOLID, nullptr, 0, p.xfer);
         // setBatch kann fuer Verlauf flushen, danach Uniforms erneut setzen (Uniforms bleiben am Programm)
         if (p.shader) setPaintUniforms(p, mode, tex);
         emitTris(t, pm);
         if (p.shader) flush();
         return;
     }
-    setBatch(M_SOLID, 0, nonzeroFan ? 1 : 2, XF_SRC_OVER);
+    setBatch(M_SOLID, nullptr, nonzeroFan ? 1 : 2, XF_SRC_OVER);
     emitTris(t, 0);
     flush();
     if (p.shader) { setPaintUniforms(p, mode, tex); }
-    else mode = M_SOLID, tex = 0;
+    else mode = M_SOLID, tex = nullptr;
     setBatch(mode, tex, 3, p.xfer);
     if (p.shader) setPaintUniforms(p, mode, tex);
     bl = std::floor(bl) - 1; bt = std::floor(bt) - 1; br = std::ceil(br) + 1; bb = std::ceil(bb) + 1;
@@ -511,11 +629,11 @@ void Canvas::pushQuad(float l, float t, float r, float b, float u0, float v0, fl
 
 void Canvas::clear(uint32_t argb) {
     flush();
-    glDisable(GL_SCISSOR_TEST);
+    op(O_SCISSOR_EN, 0);
     float a = ((argb >> 24) & 255) / 255.f;
-    glClearColor(((argb >> 16) & 255) / 255.f * a, ((argb >> 8) & 255) / 255.f * a, (argb & 255) / 255.f * a, a);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glEnable(GL_SCISSOR_TEST);
+    float cc[4] = {((argb >> 16) & 255) / 255.f * a, ((argb >> 8) & 255) / 255.f * a, (argb & 255) / 255.f * a, a};
+    int off = (int)fl.size(); fl.insert(fl.end(), cc, cc + 4); op(O_CLR_COLOR, 0, 0, off);
+    op(O_SCISSOR_EN, 1);
     scissorDirty = true;
 }
 
@@ -525,7 +643,7 @@ void Canvas::drawColor(uint32_t argb) {
     (void)inv;
     std::vector<Pt> t = {{s.cl, s.ct}, {s.cr, s.ct}, {s.cr, s.cb}, {s.cl, s.ct}, {s.cr, s.cb}, {s.cl, s.cb}};
     Paint p(argb);
-    setBatch(M_SOLID, 0, 0, XF_SRC_OVER);
+    setBatch(M_SOLID, nullptr, 0, XF_SRC_OVER);
     emitTris(t, premul(argb));
 }
 
@@ -540,7 +658,10 @@ void Canvas::drawPath(const Path& path, const Paint& p, bool convex) {
         float w = p.width > 0 ? p.width * sc : 1.f;
         strokeTriangles(cs, cl, w, p.cap, p.join, p.miter, tris);
         for (auto& q : tris) { bl = std::min(bl, q.x); br = std::max(br, q.x); bt = std::min(bt, q.y); bb = std::max(bb, q.y); }
-        paintTris(tris, p, true, false, bl, bt, br, bb);
+        // v2.15 (Strom): eine einzelne offene Strecke mit flachem/eckigem Ende besteht aus zwei Dreiecken ohne Ueberlappung –
+        // direkt gezeichnet ist sie pixelgleich zur Stencil-Abdeckung, spart aber zwei Draw-Calls und landet im Stapel
+        bool single = cs.size() == 1 && !cl[0] && cs[0].size() == 2 && p.cap != CAP_ROUND;
+        paintTris(tris, p, !single, false, bl, bt, br, bb);
         return;
     }
     bool cvx = convex;
@@ -563,7 +684,7 @@ void Canvas::drawTriangles(const float* xy, const uint32_t* argb, int n) {
     n -= n % 3;
     if (n <= 0) return;
     const Mat& m = st.back().m;
-    setBatch(M_SOLID, 0, 0, XF_SRC_OVER);
+    setBatch(M_SOLID, nullptr, 0, XF_SRC_OVER);
     for (int i = 0; i < n; i++) {
         float x, y; m.map(xy[2 * i], xy[2 * i + 1], x, y);
         verts.push_back({x, y, 0, 0, premul(argb[i])});
@@ -575,7 +696,7 @@ void Canvas::drawRect(float l, float t, float r, float b, const Paint& p) {
         const Mat& m = st.back().m;
         float x0, y0, x1, y1; m.map(l, t, x0, y0); m.map(r, b, x1, y1);
         if (x1 < x0) std::swap(x0, x1); if (y1 < y0) std::swap(y0, y1);
-        setBatch(M_SOLID, 0, 0, XF_SRC_OVER);
+        setBatch(M_SOLID, nullptr, 0, XF_SRC_OVER);
         pushQuad(x0, y0, x1, y1, 0, 0, 0, 0, premul(p.color));
         return;
     }
@@ -612,7 +733,7 @@ void Canvas::drawTextureRegion(const Texture* t, float sl, float st_, float sr, 
     float x0, y0, x1, y1; m.map(l, tp, x0, y0); m.map(r, b, x1, y1);
     float u0 = sl / t->w, u1 = sr / t->w, v0 = st_ / t->h, v1 = sb / t->h;
     if (t->flipY) { v0 = 1 - v0; v1 = 1 - v1; }
-    setBatch(M_TEX, t->id, 0, XF_SRC_OVER);
+    setBatch(M_TEX, t, 0, XF_SRC_OVER);
     uint32_t a = (uint32_t)clampv((int)(alpha * 255 + 0.5f), 0, 255);
     pushQuad(x0, y0, x1, y1, u0, v0, u1, v1, a << 24 | 0xFFFFFF);
 }
@@ -623,9 +744,9 @@ void Canvas::drawShadowRRect(float l, float t, float r, float b, float rad, floa
     float sigma = blur > 0 ? (0.57735f * blur + 0.5f) * sc : 0;
     float x0, y0, x1, y1; m.map(l + dx, t + dy, x0, y0); m.map(r + dx, b + dy, x1, y1);
     flush();
-    setBatch(M_SHADOW, 0, 0, XF_SRC_OVER);
-    glUniform4f(g.uRect, x0, y0, x1, y1);
-    glUniform2f(g.uSig, sigma, std::min(rad * sc, std::min(x1 - x0, y1 - y0) / 2));
+    setBatch(M_SHADOW, nullptr, 0, XF_SRC_OVER);
+    { float rc[4] = {x0, y0, x1, y1}, sg[2] = {sigma, std::min(rad * sc, std::min(x1 - x0, y1 - y0) / 2)};
+      opF(O_UF, g.uRect, rc, 4); opF(O_UF, g.uSig, sg, 2); }
     float e = sigma * 3 + 1;
     pushQuad(x0 - e, y0 - e, x1 + e, y1 + e, 0, 0, 0, 0, premul(color));
     flush();
@@ -684,11 +805,11 @@ void Canvas::drawText(const char* s, float x, float y, const TextStyle& ts, uint
             float iy = std::floor(dy + 0.5f);
             const GlyphSlot* gsl = g.atlas.get(fts[i], gids[i], sx, sy, sub);
             if (!gsl) {   // Atlas voll: zeichnen, leeren, erneut
-                flush(); g.atlas.clear();
+                flush(); g.clearAtlas();
                 gsl = g.atlas.get(fts[i], gids[i], sx, sy, sub);
             }
             if (gsl && !gsl->empty) {
-                if (!batched) { setBatch(M_GLYPH, g.atlasTex->id, 0, XF_SRC_OVER); batched = true; }
+                if (!batched) { setBatch(M_GLYPH, g.atlasTex.get(), 0, XF_SRC_OVER); batched = true; }
                 float S = (float)GlyphAtlas::SIZE;
                 float L = fx + gsl->left, T = iy + gsl->top;
                 pushQuad(L, T, L + gsl->w, T + gsl->h, gsl->x / S, gsl->y / S, (gsl->x + gsl->w) / S, (gsl->y + gsl->h) / S, pm);

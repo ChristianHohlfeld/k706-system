@@ -340,6 +340,97 @@ static void flowTests() {
             c.end();
         }
     }
+    {   // v2.15 (Strom): Bildaufzeichnung – bitgleiche Fensterbilder entfallen, alles andere wird gezeichnet
+        Fonts TF; TF.loadSystem("/usr/share/fonts/truetype/dejavu");   // Text nur, wenn der Host eine Schrift hat
+        bool haveText = false;
+        { Canvas q(g, 1280, 720, nullptr); TextStyle ts; ts.face = &TF.bold; ts.size = 20; haveText = q.measureText("98", ts) > 1; }
+        if (!haveText) printf("  info Strom: keine Host-Schrift (DejaVu) – Textfaelle uebersprungen\n");
+        TexRef win = g.makeTarget(1280, 720, 0);        // steht fuer das Fenster (Renderer: skippable, shownHash nach dem Swap)
+        TexRef lay = g.makeTarget(64, 64, 0);          // Ebene, die das Bild als Textur zeigt
+        auto layer = [&](uint32_t col) { Canvas e(g, 64, 64, lay.get()); e.begin(); e.clear(col); e.end(); };
+        auto frame = [&](float x, bool withLayer, const char* txt) {
+            Canvas c(g, 1280, 720, win.get());
+            c.skippable = true;
+            c.begin(); c.clear(0xFF101418);
+            c.drawRect(x, 20, x + 60, 80, Paint(0xFF30D158));
+            c.drawLine(10, 150, 300, 160, Paint::strokeP(0x8038A0FF, 6));
+            if (withLayer) c.drawTexture(lay.get(), 200, 20, 264, 84);
+            if (txt) { TextStyle ts; ts.face = &TF.bold; ts.size = 28; c.drawText(txt, 20, 130, ts, 0xFFFFFFFF); }
+            c.end();
+            if (!c.skipped) { g.shownHash = c.frameHash; g.shownValid = c.frameHash != 0; }
+            return c.skipped;
+        };
+        g.shownValid = false;
+        layer(0xFFFF0000);
+        bool s1 = frame(20, true, "98"), s2 = frame(20, true, "98");
+        check(!s1 && s2, "Strom: zweites bitgleiches Fensterbild entfaellt (keine GPU-Arbeit, kein Swap)");
+        std::vector<uint8_t> shown = readTarget(win.get());
+        check(!frame(21, true, "98"), "Strom: 1 px verschoben -> wird gezeichnet");
+        if (haveText) check(!frame(21, true, "99"), "Strom: anderer Text -> wird gezeichnet"); else frame(21, true, "99");
+        layer(0xFF0000FF);
+        check(!frame(21, true, "99"), "Strom: gleiche Befehle, aber neuer Inhalt der Ebenentextur -> wird gezeichnet");
+        std::vector<uint8_t> blue = readTarget(win.get());
+        check(diffRegion(shown, blue, 200, 20, 264, 84) > 1000, "Strom: neuer Ebeneninhalt ist im Bild");
+        g.shownValid = false;
+        check(!frame(21, true, "99"), "Strom: ungueltige Vergleichsbasis (neues Fenster/Swap-Fehler) -> wird gezeichnet");
+        // Aufzeichnung = sofortige Ausfuehrung (Referenz: dasselbe Bild ohne Vergleich, eigene Leinwand)
+        Canvas r(g, 1280, 720, win.get()); r.begin(); r.clear(0xFF101418); r.drawRect(21, 20, 81, 80, Paint(0xFF30D158));
+        r.drawLine(10, 150, 300, 160, Paint::strokeP(0x8038A0FF, 6)); r.drawTexture(lay.get(), 200, 20, 264, 84);
+        { TextStyle ts; ts.face = &TF.bold; ts.size = 28; r.drawText("99", 20, 130, ts, 0xFFFFFFFF); }
+        r.end();
+        check(diffRegion(readTarget(win.get()), blue, 0, 0, 1280, 720) == 0, "Strom: Wiederholung ergibt dasselbe Bild");
+        // einzelne gerade Strecke mit flachem Ende: direkt im Stapel, pixelgleich zur gefuellten Flaeche derselben Ecken
+        {
+            Canvas a(g, 1280, 720, win.get()); a.begin(); a.clear(0xFF000000);
+            int dc = a.drawCalls;
+            for (int i = 0; i < 12; i++) a.drawLine(20 + 20 * i, 30, 40 + 20 * i, 170, Paint::strokeP(0x9930D158, 5));
+            a.flush();
+            int calls = a.drawCalls - dc;
+            a.end();
+            std::vector<uint8_t> la = readTarget(win.get());
+            Canvas b(g, 1280, 720, win.get()); b.begin(); b.clear(0xFF000000);
+            for (int i = 0; i < 12; i++) {
+                float x0 = 20 + 20.f * i, y0 = 30, x1 = 40 + 20.f * i, y1 = 170, dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
+                float nx = -dy / l * 2.5f, ny = dx / l * 2.5f;
+                Path q; q.moveTo(x0 + nx, y0 + ny); q.lineTo(x1 + nx, y1 + ny); q.lineTo(x1 - nx, y1 - ny); q.lineTo(x0 - nx, y0 - ny); q.close();
+                b.drawPath(q, Paint(0x9930D158), true);
+            }
+            b.end();
+            int dd = diffRegion(la, readTarget(win.get()), 0, 0, 1280, 720);
+            check(calls == 1 && dd == 0, "Strom: 12 durchscheinende Striche in 1 Draw-Call (" + std::to_string(calls) + "), pixelgleich (" + std::to_string(dd) + ")");
+        }
+        // Atlas voll mitten im Bild: Aufgezeichnetes wird vorher ausgefuehrt, Text bleibt richtig
+        {
+            Canvas a(g, 1280, 720, win.get()); a.begin(); a.clear(0xFF000000);
+            TextStyle ts; ts.face = &TF.bold; ts.size = 30;
+            a.drawText("Tank", 20, 60, ts, 0xFFFFFFFF);
+            g.clearAtlas();
+            a.drawText("41 L", 20, 140, ts, 0xFFFFFFFF);
+            a.end();
+            std::vector<uint8_t> x = readTarget(win.get());
+            Canvas b(g, 1280, 720, win.get()); b.begin(); b.clear(0xFF000000);
+            b.drawText("Tank", 20, 60, ts, 0xFFFFFFFF); b.drawText("41 L", 20, 140, ts, 0xFFFFFFFF); b.end();
+            int dd = diffRegion(x, readTarget(win.get()), 0, 0, 1280, 720);
+            check(dd == 0 && (!haveText || diffRegion(x, std::vector<uint8_t>(x.size(), 0), 0, 0, 1280, 720) > 0), "Strom: Atlas-Leerung mitten im Bild ohne Textfehler (" + std::to_string(dd) + " Pixel)");
+        }
+        // Tank: Kantenaenderung unter 0,25 px -> bitgleiche Geometrie (Fensterbild entfaellt), darueber neu
+        {
+            FluidMask m; m.build(FAM_APEX); FluidView v; FamPal fp = FAM_BASE[0][0];
+            auto tank = [&](float qR) {
+                FluidState st; st.qR = qR; st.qF = 0.05f;
+                Canvas c(g, 1280, 720, win.get()); c.skippable = true; c.begin(); c.clear(0xFF000000);
+                c.translate(-m.ox + 40, -m.oy + 20);
+                v.draw(c, m, st, 0.5f, true, FAM_APEX, true, fp, 2);
+                c.end();
+                if (!c.skipped) { g.shownHash = c.frameHash; g.shownValid = true; }
+                return c.skipped;
+            };
+            g.shownValid = false;
+            bool t0 = tank(0.100f), t1 = tank(0.1004f), t2 = tank(0.1008f), t3 = tank(0.130f);
+            check(!t0 && t1 && t2 && !t3, "Tank: Aenderung < 0,25 px gegenueber dem gezeichneten Stand bleibt aus, groessere wird gezeichnet");
+        }
+        g.shownValid = false;
+    }
     {   // v2.15 (Designrevision 3, Abschnitt 2): genau drei Familien, je Hell und Dunkel, eigener Akzent mit Kontrastschutz
         check(FAM_COUNT == 3 && std::string(FAM_NAME[0]) == "Apex" && std::string(FAM_NAME[1]) == "Maxim" && std::string(FAM_NAME[2]) == "Nitro",
               "Familien: genau Apex, Maxim, Nitro");

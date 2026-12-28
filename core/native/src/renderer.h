@@ -20,6 +20,7 @@ namespace k706 {
 struct FrameStats {
     float workP50 = -1, workP95 = -1, workP99 = -1, workMax = -1, gapP50 = -1, gapP95 = -1, missedPct = -1, fps = -1;
     int64_t frames = 0, missed = 0, timed = 0;
+    int64_t skipped = 0;       // v2.15: bitgleiche Bilder ohne GPU-Arbeit und Swap (Strom)
     int msaa = 0; std::string gl;
 };
 
@@ -101,6 +102,7 @@ class Renderer {
     std::atomic<uint64_t> wakes{0};
     bool redrawReq = false;
     bool taskRedraw = false;                  // Render-Thread: requestFrame() aus einer Aufgabe
+    bool forcePresent = false;                // v2.15: naechstes Bild nicht auslassen (Bedienung/Aufgabe)
     // Zustand fuer den Rueckfall-Waechter
     std::mutex hmu;
     std::condition_variable hcv;
@@ -130,6 +132,7 @@ class Renderer {
     void* choreo = nullptr;
     FrameScheduler sched;
     int64_t lastFrameNs = 0, lastDrawStartNs = 0;
+    int shownW = 0, shownH = 0;
     std::string initWhy, glNameLocal;
     // Statistik
     std::mutex smu;

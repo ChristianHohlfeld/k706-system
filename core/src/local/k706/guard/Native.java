@@ -345,9 +345,10 @@ final class Native {
             CMD_DESIGN = 8,   // v2.9 Meine Designs: arg = Aktion * 1000 + Index (MyDesigns.SAVE ...)
             CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12;   // v2.15 Fahrtenbuch (TripBridge)
 
-    /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}. */
+    /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa,
+     *  skipped} – skipped (v2.15): bitgleiche Bilder ohne GPU-Arbeit und Swap. */
     static float[] stats() {
-        float[] f = new float[12];
+        float[] f = new float[13];
         if (!active) { java.util.Arrays.fill(f, -1); return f; }
         glInfo = frameStats(f);
         return f;

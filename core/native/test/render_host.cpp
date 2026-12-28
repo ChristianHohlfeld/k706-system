@@ -186,6 +186,36 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    // v2.15 Leistungsmessung: HOME im Fahrbetrieb (animate, 30-Hz-Fluss), CPU-Zeit des Painters und mit glFinish
+    if (const char* bn = getenv("BENCH")) {
+        int frames = atoi(bn) > 0 ? atoi(bn) : 300;
+        const char* fn[3] = {"apex", "maxim", "nitro"};
+        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) for (int sc = 0; sc < 2; sc++) {
+            Painter q(g, F);
+            q.prefs = Prefs(); q.prefs.family = f; q.prefs.theme = n ? 2 : 1; q.prefs.flow = FLOW_VIVID; q.mode = Painter::HOME;
+            q.prefs.garage = q.prefs.garageSeen = MS_ALL;
+            double cpu = 0, tot = 0, mx = 0; long calls = 0; int nexts = 0, skips = 0; int64_t nsum = 0;
+            for (int i = 0; i < frames + 20; i++) {
+                CarData dd = d; dd.speed = sc ? 0.f : 80.f + 20.f * std::sin(i * 0.02f); dd.rpm = sc ? 820.f + (i % 7) : 2500.f + 600.f * std::sin(i * 0.03f);
+                dd.outTemp = 6.5f; dd.fuel = 41; dd.volt = 14.2f;
+                dd.lastCan = dd.lastGroup1 = dd.lastGroup2 = dd.lastGroup3 = elapsed() - 20;
+                car().testInject(dd, nullptr, nullptr, 0);
+                int64_t t0 = nanoTime();
+                Canvas c(g, 1280, 720, target.get());
+                c.skippable = getenv("NOSKIP") == nullptr;
+                int64_t nx = q.draw(c, 1280, 720, true, 0);
+                int64_t t1 = nanoTime();
+                glFinish();
+                int64_t t2 = nanoTime();
+                if (!c.skipped) { g.shownHash = c.frameHash; g.shownValid = c.frameHash != 0; }
+                if (i >= 20) { cpu += (t1 - t0) / 1e6; tot += (t2 - t0) / 1e6; mx = std::max(mx, (t1 - t0) / 1e6); calls += c.drawCalls; nsum += nx; nexts++; skips += c.skipped; }
+                usleep(sc ? 67000 : 33000);   // Stand: Takt der Datenmeldungen (4 Displaytakte), Fahrt: 30-Hz-Fluss
+            }
+            printf("BENCH %-6s %-6s %-6s cpu %.2f ms (max %.2f)  +gpu %.2f ms  calls %.1f  next %.1f ms  gleich %d/%d\n", fn[f], n ? "dunkel" : "hell", sc ? "stand" : "fahrt",
+                   cpu / frames, mx, tot / frames, calls / (double)frames, nsum / (double)nexts, skips, frames);
+        }
+        return 0;
+    }
     // v2.15 (Astra Rev. 3): drei Familien x Hell/Dunkel, Warnung, Fahrfluss
     if (getenv("V215")) {
         const char* fn[3] = {"apex", "maxim", "nitro"};

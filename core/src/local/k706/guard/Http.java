@@ -211,7 +211,7 @@ final class Http {
             float[] n = Native.stats();
             kv(b, "nWorkP50Ms", n[0]); kv(b, "nWorkP95Ms", n[1]); kv(b, "nWorkP99Ms", n[2]); kv(b, "nWorkMaxMs", n[3]);
             kv(b, "nGapP50Ms", n[4]); kv(b, "nGapP95Ms", n[5]); kv(b, "nMissedPct", n[6]); kv(b, "nFps", n[7]);
-            kv(b, "nFrames", (long) n[8]); kv(b, "nMissed", (long) n[9]); kv(b, "nTimed", (long) n[10]); kv(b, "msaa", (long) n[11]);
+            kv(b, "nFrames", (long) n[8]); kv(b, "nMissed", (long) n[9]); kv(b, "nTimed", (long) n[10]); kv(b, "msaa", (long) n[11]); kv(b, "nSkippedSame", (long) n[12]);
             kv(b, "gl", Native.glInfo);
             kv(b, "flow", Native.flowState());
         }

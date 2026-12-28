@@ -96,6 +96,7 @@ class FluidView {
     float changePx(const FluidMask& m, const FluidState& s, float frac) const;
   private:
     float cK = -2, cR = 9, cF = 9, cA = 9, cP = 9, cC = 0;
+    float dK = -1, dW = 0, dR = 0, dF = 0, dA = 0, dP = 0, dC = 0;   // v2.15: zuletzt gezeichneter Zustand (0,25-px-Grenze)
     Path nearP, farP, nearL, farL;
 };
 

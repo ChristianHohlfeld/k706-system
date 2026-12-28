@@ -44,6 +44,10 @@ void CarC::reset() {
     d = CarData(); rpmLog = Samples(); speedLog = Samples();
     accT = 0; accRpm = accSpeed = pendRpm = pendSpeed = -1;
     flowAccel().reset();
+    // v2.15 (CI): auch die Interpolation aus den CAN-Proben – sonst bleibt nach reset() die letzte Probe (Zeitstempel des
+    // alten Zustands) in live() stehen; liegt sie zeitlich vor "jetzt" (Testzeiten auf frisch gestarteter Maschine),
+    // lieferte Track::at() ihren Wert statt "keine Messung".
+    live().rpm.reset(); live().speed.reset();
 }
 
 int CarC::rpmHistory(int64_t after, int64_t* t, float* v, int max, uint64_t* version) {

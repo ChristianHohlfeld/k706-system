@@ -559,6 +559,8 @@ static void flowTests() {
             int64_t nx = 0;
             { Canvas c(g, 1280, 720, tex.get()); p.draw(c, 1280, 720, true, 0); }
             std::this_thread::sleep_for(std::chrono::milliseconds(500));      // Tankanzeige laeuft 450 ms ein (Bestand)
+            // v2.15 (CI): Uhrtakt (1 Hz, Sekundengrenze + 5 ms) ist kein Wetter-Weckruf – nie kurz vor einer Sekundengrenze messen
+            while (wallMs() % 1000 > 600) std::this_thread::sleep_for(std::chrono::milliseconds(5));
             for (int i = 0; i < 3; i++) {
                 cd0.lastCan = cd0.lastGroup1 = cd0.lastGroup2 = cd0.lastGroup3 = elapsed() - 50; car().testInject(cd0, nullptr, nullptr, 0);
                 Canvas c(g, 1280, 720, tex.get()); nx = p.draw(c, 1280, 720, true, 0);

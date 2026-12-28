@@ -186,6 +186,79 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    // v2.15 (Astra Rev. 3): drei Familien x Hell/Dunkel, Warnung, Fahrfluss
+    if (getenv("V215")) {
+        const char* fn[3] = {"apex", "maxim", "nitro"};
+        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) for (int v = 0; v < 3; v++) {
+            std::string name = std::string("v215-") + fn[f] + (n ? "-dunkel" : "-hell") + (v == 0 ? "" : v == 1 ? "-flow" : "-warnung");
+            if (only && !strstr(name.c_str(), only)) continue;
+            p.prefs = Prefs(); p.prefs.family = f; p.prefs.theme = n ? 2 : 1; p.prefs.flow = FLOW_VIVID; p.prefs.overStyle = v == 2 ? 1 : 0;
+            p.previewLimit = v == 2 ? 80 : 0; p.previewFlow = v == 1 ? 1 : 0; p.mode = Painter::HOME;
+            p.prefs.garage = p.prefs.garageSeen = MS_TARGETS | MS_COLOR | MS_DIAG;
+            CarData dd = d; dd.speed = 98; dd.rpm = 3090; dd.outTemp = 6.5f; dd.fuel = 41;
+            dd.lastCan = dd.lastGroup1 = dd.lastGroup2 = dd.lastGroup3 = elapsed() - 50;
+            car().testInject(dd, nullptr, nullptr, 0);
+            for (int i = 0; i < (v == 1 ? 12 : 1); i++) { Canvas c0(g, 1280, 720, target.get()); p.draw(c0, 1280, 720, false, 0); usleep(30000); }
+            int64_t t0 = nanoTime();
+            Canvas c(g, 1280, 720, target.get());
+            p.draw(c, 1280, 720, false, 0);
+            glFinish();
+            printf("%-28s %.1f ms calls=%d err=0x%x\n", name.c_str(), (nanoTime() - t0) / 1e6, c.drawCalls, glGetError());
+            writePpm(out + "/" + name + ".ppm", target.get());
+        }
+        // Seiten: Einstellungen, Design, Farben, Meine Designs, Fahrtenbuch (synthetische Testfahrten, keine echten Positionen)
+        std::string route = "1200,8000 2000,7600 2600,6800 2400,5600 3000,4800 3600,5200 3400,3600 2800,2600 3600,2000 4600,2800 5000,4200 4400,5600 5200,7000 6200,7400 6600,6000 6400,4600 7200,3200 8200,2400";
+        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) for (int pg = 0; pg < 10; pg++) {
+            static const char* pn[10] = {"einstellungen", "design", "farben", "meine", "fahrten", "eintrag", "verlauf", "ereignisse", "messwerte", "sprit"};
+            std::string name = std::string("v215p-") + fn[f] + (n ? "-dunkel-" : "-hell-") + pn[pg];
+            if (only && !strstr(name.c_str(), only)) continue;
+            p.prefs = Prefs(); p.prefs.family = f; p.prefs.theme = n ? 2 : 1; p.prefs.flow = FLOW_SUBTLE; p.prefs.fuelL100 = 6.7f;
+            p.host.myDesigns.clear();
+            MyDesign a; a.name = "Abendrunde"; a.family = 1; p.host.myDesigns.push_back(a);
+            MyDesign b2; b2.name = "Blau"; b2.family = 2; b2.colorOn = true; b2.color = 0xFF3D8BFF; p.host.myDesigns.push_back(b2);
+            p.host.tripRecording = true;
+            p.host.tripList = {"L\t0\t3\tok",
+                "T\tA1\t28.12.2026\t16:12 \xE2\x80\x93 16:49\tGPS-Spur\t32 km\t37 min\t56,8 km/h\tca. 3,84 \xE2\x82\xAC\tca. 2,14 L\tgps\t\t" + route,
+                "T\tA2\t27.12.2026\t12:06 \xE2\x80\x93 12:18\tOhne GPS\t4,2 km\t12 min\t26,5 km/h\t0,51 \xE2\x82\xAC\t0,29 L\tnogps\tOhne GPS\t",
+                "T\tA3\t26.12.2026\t09:32 \xE2\x80\x93 10:24\t1 L\xC3\xBC" "cke\t46 km\t52 min\t58,8 km/h\t\xE2\x80\x94\t\xE2\x80\x94\tgap\t1 L\xC3\xBC" "cke\t" + route};
+            p.host.tripListRev++;
+            p.mode = pg == 0 ? Painter::SETTINGS : pg == 1 ? Painter::DESIGNS : pg == 2 ? Painter::THEME : pg == 3 ? Painter::MYDESIGNS : Painter::TRIPS;
+            if (pg == 1 || pg == 2) p.openDesigns(), p.mode = pg == 1 ? Painter::DESIGNS : Painter::THEME;
+            if (pg >= 5) {
+                p.openTrip("A1");
+                std::string buckets;
+                for (int i = 0; i < 512; i++) { float v = 40 + 45 * std::sin(i / 40.f) + 15 * std::sin(i / 7.f); if (v < 0) v = 0; if (i) buckets += ","; if (i > 300 && i < 310) continue; char q[32]; snprintf(q, sizeof q, "%.0f:%.0f", v - 3, v + 3); buckets += q; }
+                p.host.tripDetail = {"D\t" + std::to_string(p.tripReq) + "\tA1\tok", "H\t28.12.2026 / 16:12 \xE2\x80\x93 16:49", "S\tGPS-Spur\t0\t",
+                    "O\tDatum\t28.12.2026", "O\tDauer\t37 min", "O\tFahrzeit\t34 min", "O\t\xC3\x98 in Bewegung\t56,8 km/h", "O\tSpitze\t103 km/h", "O\tKosten\tca. 3,84 \xE2\x82\xAC",
+                    "K\t32 km\tintegriert", "R\t" + route, "RF\t16:12:04 \xC2\xB7 50,00000, 8,00000\t16:49:10",
+                    "P\tkmh\tTempo\tkm/h\tMaximum 103 km/h\t2220000\t0.0\t120.0\t" + buckets,
+                    "P\trpm\tDrehzahl\tU/min\tMaximum 4.100 U/min\t2220000\t0.0\t5000.0\t" + buckets,
+                    "E\t0:00\t16:12:04\tMotor an\tCAN\tinfo", "E\t0:02\t16:12:30\tFahrt beginnt\tCAN\tinfo", "E\t5:10\t16:17:14\tT\xC3\xBCr offen (Fahrer)\tCAN\tcaution",
+                    "E\t12:40\t16:24:44\tTempolimit 80\tKarte\tinfo", "E\t36:50\t16:48:54\tMotor aus\tCAN\tinfo",
+                    "FB\tca. 3,84 \xE2\x82\xAC\tSch\xC3\xA4tzung", "F\tVerbrauch\tca. 2,14 L\t0", "F\tDurchschnitt\t6,7 L/100 km\t0", "F\t\xC3\x98 E5 und E10\t1,789 \xE2\x82\xAC/L\t1", "F\tStatus\tSch\xC3\xA4tzung\t0",
+                    "FS\tStartumkreis \xC2\xB7 5 km / 28.12.2026 \xC2\xB7 16:12 MEZ", "FS\t\xC3\x98 E5 1,819 \xE2\x82\xAC/L \xC3\x98 E10 1,759 \xE2\x82\xAC/L",
+                    "FQ\tProfil\t6,7 L/100 km \xC2\xB7 eigene Angabe", "FP\tStationszahl\t7", "Q\tDatei\tA1.csv.gz \xC2\xB7 412 KB", "Q\tGPS-Aufzeichnung\tAn"};
+                p.host.tripDetailRev++;
+                p.tripTab = pg - 5;
+                if (pg == 6 || pg == 8) {
+                    p.tripCursorMs = 1100000;
+                    p.host.tripWindow = {"W\t" + std::to_string(p.tripWinReq + 1) + "\tA1\t1100000\t18:20\t16:30:24", "V\tTempo\t78 km/h", "V\tDrehzahl\t2.480 U/min",
+                        "V\tAu\xC3\x9F" "entemp.\t6,5 \xC2\xB0" "C", "V\tTank\t40 L", "V\tSpannung\t14,2 V", "V\tT\xC3\xBCren\tZu"};
+                    p.tripWinReq++; p.host.tripWindowRev++;
+                }
+            }
+            for (int i = 0; i < (pg == 1 ? 5 : 1); i++) { Canvas c0(g, 1280, 720, target.get()); p.draw(c0, 1280, 720, false, 0); }
+            Canvas c(g, 1280, 720, target.get());
+            p.draw(c, 1280, 720, false, 0);
+            glFinish();
+            printf("%-34s calls=%d err=0x%x\n", name.c_str(), c.drawCalls, glGetError());
+            writePpm(out + "/" + name + ".ppm", target.get());
+        }
+        p.mode = Painter::HOME; p.host.myDesigns.clear();
+        p.previewFlow = 0; p.previewLimit = 0;
+        car().testInject(d, nullptr, nullptr, 0);
+        if (getenv("V215ONLY")) return 0;
+    }
     for (const Scene& s : sc) {
         if (only && !strstr(s.name, only)) continue;
         p.prefs = Prefs();

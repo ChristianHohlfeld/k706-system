@@ -203,6 +203,7 @@ final class Fahrdaten {
     static void tick() {
         if (app == null) return;
         readSettings(false);
+        FuelPrice.tick(app);                                      // v2.15: ein Preisabruf je Fahrt (eigener Thread, wirft nie)
         long now = SystemClock.elapsedRealtime();
         synchronized (lock) {
             if (suspendedUntil != 0) { if (now < suspendedUntil) return; unsuspend(now, "Installation nicht abgeschlossen"); }
@@ -424,7 +425,9 @@ final class Fahrdaten {
         }
         if (data.length > 0) {
             try {
-                FahrdatenStore.appendMember(new File(d, id + FahrdatenStore.CSV), data);
+                File cf = new File(d, id + FahrdatenStore.CSV);
+                FahrdatenStore.appendMember(cf, data);
+                confLen = cf.length(); confId = id;                  // v2.15: bestaetigter Stand fuer den Fahrtenbuch-Leser
             } catch (IOException e) {
                 Log.w(TAG, "write", e);
                 errTrip = id;
@@ -617,6 +620,37 @@ final class Fahrdaten {
 
     // ------------------------------------------------------------------ Lesen (Http-Thread)
     static File dir() { return dir; }
+
+    /** v2.15: Laenge des Archivs nach dem letzten bestaetigt geschriebenen Member (Schreib-Thread). */
+    private static volatile String confId;
+    private static volatile long confLen;
+
+    /**
+     * v2.15 Unveraenderlicher Stand fuer die Fahrtenbuch-Ansicht (TripBridge, FuelPrice): unter lock nur kopiert, keine
+     * Datei-I/O, keine Seiteneffekte (anders als indexJson/liveJson).
+     */
+    static final class Snap {
+        final String tripId, pendingId, confirmedId;
+        final long t0E, t0W, confirmedLen;
+        final boolean tripGps, recordOn, gpsOn;
+        Snap(String tripId, String pendingId, long t0E, long t0W, boolean tripGps, String confirmedId, long confirmedLen, boolean recordOn, boolean gpsOn) {
+            this.tripId = tripId; this.pendingId = pendingId; this.t0E = t0E; this.t0W = t0W; this.tripGps = tripGps;
+            this.confirmedId = confirmedId; this.confirmedLen = confirmedLen; this.recordOn = recordOn; this.gpsOn = gpsOn;
+        }
+    }
+
+    static Snap snap() {
+        String cid = confId; long clen = confLen;
+        synchronized (lock) {
+            return new Snap(tripId, pending == null ? null : pending.sum.id, t0E, t0W, sum != null && sum.gps, cid, clen, recordOn, gpsOn);
+        }
+    }
+
+    /** v2.15: Aufgabe auf dem Schreib-Thread (Sprit-Zusatzdatensatz in derselben Reihenfolge wie Archiv und Aufbewahrung). */
+    static boolean postIo(Runnable r) {
+        Handler h = io;
+        return h != null && h.post(r);
+    }
 
     /** Index aller Fahrten (neueste zuerst) plus Zustand; ohne Fahrdaten-Inhalte. */
     static String indexJson() {

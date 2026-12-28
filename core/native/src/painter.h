@@ -14,6 +14,9 @@
 #include "pal.h"
 #include "flow.h"
 #include "door.h"
+#include "family.h"
+#include "fluid.h"
+#include "motion.h"
 #include "progress.h"
 #include "ui.h"
 #include "weather.h"
@@ -26,12 +29,14 @@ int64_t framePacerDelay(float pxPerMs, float stepsPerMs);
 int hyst(int shown, float v, float step, float band);
 /** v2.8 Beifahrer-Zuordnung (wie Car.mapped): 1 = Bit aktiv, 0 = nicht, -1 = unbekannt/keine Zuordnung. */
 int mappedBit(int code, int byteVal);
+/** v2.15: Kachelflaeche der Familie (Studio-Geometrie). */
+void tileRect3(int fam, int i, float& l, float& tp, float& r, float& b);
 
 class Painter {
   public:
-    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8 };
+    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8, TRIPS = 9, TRIP = 10 };
     /** v2.9: Durchlaeufe fuer Offscreen-Bilder der Designauswahl (8 echte Miniaturen, je eine pro Bild, + Abschluss). */
-    static constexpr int THUMB_PASSES = 10;
+    static constexpr int THUMB_PASSES = 4;   // v2.15: drei Familien-Miniaturen + Abschluss
     static constexpr int NONE = (int)0x80000000;
     Painter(Gfx& g, Fonts& f);
     ~Painter();
@@ -148,11 +153,51 @@ class Painter {
     void settings(Canvas& c);
     void themeEditor(Canvas& c);
     void designs(Canvas& c, bool headless);
-    void designRow(Canvas& c, float y, bool night);
-    void miniature(Canvas& c, float px, float py, const Pal& e);
     void myDesigns(Canvas& c, bool headless);
-    /** v2.11: Eigen-Palette aus Akzent/Flaeche/eigener Farbe des jeweiligen Eintrags (nicht aus den aktuellen Einstellungen). */
-    void swatch(Canvas& c, float x, float y, int style, bool night, int accent, int surface, uint32_t custom);
+    /** v2.15: Familienmuster (Grund, Akzent, Spitze) eines gespeicherten Designs. */
+    void famSwatch(Canvas& c, float x, float y, int fam, bool night, bool colorOn, uint32_t color);
+    int draftFam = 0, draftTheme = 0;                 // Entwurf der Designseite (erst "Übernehmen" speichert)
+    TexRef thumbs3[3]; uint64_t thumb3Key = 0; int64_t effectStart = 0;
+    void cardButton(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool primary, bool enabled, std::function<void()> a);
+    // ---- v2.15 Fahrtenbuch (Abschnitt 5): Liste und Fahrt mit fuenf Reitern, Daten nur lesend aus Java (setLines 5/6/7)
+  public:
+    struct TripRow { std::string id, date, span, route, km, dur, avg, cost, liters, st, stText, thumb; };
+    struct TripSeries { std::string key, label, unit, maxText; int64_t dur = 0; float lo = 0, hi = 1; std::vector<float> mn, mx; };
+    struct TripEv { std::string rel, clock, text, origin, kind; };
+    struct TripKV { std::string k, v; bool accent = false; };
+    struct TripDetail {
+        int req = -1; std::string id, state, head, sText, sDetail; bool sCaution = false;
+        std::vector<TripKV> O, FQ, FP, Q, F; std::string kBig, kSub, route, rFirst, rLast, rNote, fbAmount, fbQuality;
+        std::vector<TripSeries> P; std::vector<TripEv> E; std::vector<TripEv> X; std::vector<std::string> FS;
+    };
+    int tripOffset = 0, tripTotal = 0, tripTop = 0, tripReq = 0, tripTab = 0, tripSeries = 0, tripSheet = 0;
+    std::string tripState, tripHint, tripId;
+    std::vector<TripRow> tripRows;
+    TripDetail trip;
+    int64_t tripCursorMs = -1, tripWinAsked = -1, tripWinAt = 0; int tripWinReq = 0;
+    std::string tripWinRel, tripWinClock; std::vector<TripKV> tripWin;
+    float tripScroll = 0, tripEvScroll = 0, tripMwScroll = 0;
+    bool tripRaw = false, tripBig = false;
+    uint64_t tripListSeen = 0, tripDetailSeen = 0, tripWindowSeen = 0;
+    int dragKind = 0; float dragY0 = 0, dragS0 = 0;
+    void openTrips();
+    void openTrip(const std::string& id);
+  private:
+    void tripsPage(Canvas& c);
+    void tripPage(Canvas& c);
+    void tripParse();
+    void tripBg(Canvas& c);
+    void tripHeader(Canvas& c, const std::string& title, std::function<void()> back);
+    void tripRoute(Canvas& c, const std::string& enc, float l, float tp, float w, float h, float lw, uint32_t col, uint32_t halo);
+    void tripNoGps(Canvas& c, float cx, float cy, float s, uint32_t col);
+    void tripTabs(Canvas& c);
+    void tripOverview(Canvas& c);
+    void tripPlot(Canvas& c);
+    void tripEvents(Canvas& c);
+    void tripValues(Canvas& c);
+    void tripFuel(Canvas& c);
+    void tripAskWindow(int64_t ms);
+    float tripB() const { return fam == FAM_MAXIM ? 1005.f : 1160.f; }
     std::string styleName(int i) const;
   public:
     /** v2.11 (Gegencheck 10): Loeschbestaetigung an Zeile + Listenrevision gebunden, beim Loslassen sofort verbraucht. */
@@ -173,6 +218,34 @@ class Painter {
     bool doorStatus(Canvas& c, bool animate, int64_t& next);
     int doorSession = -1, doorStyle = -1; bool doorNight = false;
     void resetDoors() { doorLive = false; doorPrev = DoorSignal(); for (int i = 0; i < 4; i++) { doorAmp[i] = 0; doorStart[i] = 0; } }
+    // ---- v2.15 Familien (Astra Rev. 3): HOME Apex/Maxim/Nitro, Fahrfluss, 2D-Tank
+  public:
+    int fam = FAM_APEX;
+    FamResolved fr3; FamPal P3{};
+    FlowMotion motion;
+    FluidState fluid; FluidMask fmask; FluidView fview;
+  private:
+    struct H3;
+    TexRef famLayer; uint64_t famKey = 0; int64_t famNext = INT64_MAX, fluidAt = -1;
+    float hcRect = -1;
+    void famStatic(Canvas& c, bool headless);
+    void ensureFamLayer(int w, int h, bool headless);
+    bool famHome(Canvas& c, bool animate, bool headless);
+    bool header3(Canvas& c, const H3& d);
+    bool tiles3(Canvas& c);
+    void chart3(Canvas& c, bool demo, float x, float y, float w, float h, float lw);
+    void fluidDraw(Canvas& c, const H3& d, bool animate, int level);
+    bool demoRender = false, demoEffect = false;   // Miniaturen der Designseite
+    FlowMotion demoMotion; FluidMask demoMask[3];
+    void sign3(Canvas& c, float cx, float cy, const H3& d);
+    void fluidStep(bool animate, int level);
+    static std::string clockNow3();
+  public:
+    void ico3(Canvas& c, float x, float y, int id, float w, uint32_t col, float sw);
+    void vw3(Canvas& c, float x, float y, uint32_t col, float alpha);
+    void textSX(Canvas& c, const std::string& s, float x, float y, const Face& f, float size, uint32_t col, Align a, float spacing, float sx);
+    void textOutline(Canvas& c, const std::string& s, float x, float y, const Face& f, float size, uint32_t fill, uint32_t line, float r, Align a, float spacing);
+  private:
     // ---- v2.7 Flow
     void flowFrame(bool animate);
     /** v2.13: Wetter-Ebene nach der statischen Ebene zeichnen. @return bewegt sich (wxNext gesetzt). */

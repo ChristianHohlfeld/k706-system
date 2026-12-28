@@ -1,5 +1,6 @@
 // Eingaben der Java-Huelle an den nativen Renderer (Einstellungen, Status, Texte, Apps) und Befehle zurueck.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -24,12 +25,18 @@ struct Prefs {
     int pbelt = 0, pseat = 0; bool dimFollow = true;
     // v2.13: Wettereffekte (Open-Meteo an der GPS-Position + Frost aus der CAN-Aussentemperatur), Standard an
     bool weatherFx = true;
+    // v2.15 (Astra Rev. 3): genau drei Familien 0 Apex, 1 Maxim, 2 Nitro; eigener Akzent je Familie; Verbrauchsprofil
+    int family = 0;
+    uint32_t famColor[3] = {0xFF83FF32, 0xFFFF5973, 0xFF52F6FF};
+    bool famOn[3] = {false, false, false};
+    float fuelL100 = NAN;          // l/100 km (Fahrtenbuch-Profil), NaN = nicht gesetzt
 };
 
 /** v2.9 Meine Designs: Aktionen fuer CMD_DESIGN (Java besitzt die Liste in den Prefs "my_designs"). */
 enum { DESIGN_SAVE = 1, DESIGN_RENAME = 2, DESIGN_DELETE = 3, DESIGN_RENAME_PRESET = 4 };
 static const int MY_DESIGNS_MAX = 6;
-struct MyDesign { std::string name; int day = 0, night = 0, accent = 0, surface = 0; uint32_t custom = 0xFF4FC3F7; };
+struct MyDesign { std::string name; int day = 0, night = 0, accent = 0, surface = 0; uint32_t custom = 0xFF4FC3F7;
+                  int family = 0; bool colorOn = false; uint32_t color = 0; };   // v2.15: Familie + eigener Akzent
 
 struct AppEntry {
     std::string label, key, pkg;
@@ -54,6 +61,10 @@ struct HostInfo {
     std::shared_ptr<std::vector<AppEntry>> apps;        // nullptr = laedt
     uint64_t appsGen = 0;
     int sysTop = 0;
+    // v2.15 Fahrtenbuch (setLines 5 Liste, 6 Detail, 7 Verlaufsfenster); Revisionen zaehlen jede Lieferung
+    std::vector<std::string> tripList, tripDetail, tripWindow;
+    uint64_t tripListRev = 0, tripDetailRev = 0, tripWindowRev = 0;
+    bool tripRecording = false;                         // Einstellungszeile "rec=1": Punkt + "Läuft" am Fahrtenbuch
 };
 
 enum Cmd {
@@ -65,6 +76,10 @@ enum Cmd {
     CMD_ANDROID_SETTINGS = 6,
     CMD_PAGE = 7,         // arg = Seite (Java liefert Diagnose-/Einstellungstexte nur bei Bedarf)
     CMD_DESIGN = 8,       // v2.9 Meine Designs: arg = Aktion * 1000 + Index (DESIGN_*), Java speichert und fragt Namen ab
+    CMD_TRIP_LIST = 9,    // v2.15 Fahrtenbuch: arg = Versatz (Zeilen ab)
+    CMD_TRIP_OPEN = 10,   // arg = Anfrage-Nr., s = Fahrt-ID
+    CMD_TRIP_WINDOW = 11, // arg = ms seit Fahrtbeginn, s = "id\treq"
+    CMD_TRIP_CANCEL = 12,
 };
 
 using CommandSink = std::function<void(int, int, const std::string&)>;

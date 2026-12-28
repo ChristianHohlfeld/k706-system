@@ -14,6 +14,11 @@ java -cp "$O" local.k706.guard.FramePacerTest
 # v2.8: Elektronik aus, Kombi-Dimmer, Beifahrer-Zuordnung, Fahrtenbuch-Zahlformat
 javac -encoding UTF-8 -d "$O" $S/Kombi.java KombiTest.java
 java -cp "$O" local.k706.guard.KombiTest
+# v2.15 (4b): Tank-Lagesensor – Ruhe-/Vorwaerts-Einmessung, drei+ gedrehte Sensorbasen, Pruefabelle, Vorzeichenpruefung, Speichern
+javac -encoding UTF-8 -d "$O" $S/TiltCalib.java TiltCalibTest.java
+java -cp "$O" local.k706.guard.TiltCalibTest
+grep -q 'Native.onTilt' $S/TiltSensor.java && ! grep -nE 'sendFrame|CanTx|TX_SEND|FileOutputStream|FileWriter|getLatitude|gpsLat|gpsLon' $S/TiltSensor.java $S/TiltCalib.java \
+  || { echo 'TiltSensor: CAN-Sendung, Datei oder Position'; exit 1; }
 # v2.11 (Gegencheck 07): Kombi-Dimmer – serialisierter Schreibweg, Sicherung, Ruecklesen, Licht-Bestaetigung
 javac -encoding UTF-8 -d "$O" $S/Kombi.java $S/DimControl.java BrightnessTest.java
 java -cp "$O" local.k706.guard.BrightnessTest
@@ -24,8 +29,12 @@ java -cp "$O" local.k706.guard.WeatherTest
 # v2.13: Wetterabruf darf nie aus dem CAN-Pfad senden und keine Position ungerundet verwenden
 grep -q 'WeatherData.round(lat)' $S/Weather.java && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Weather.java $S/WeatherData.java \
   || { echo 'Weather: ungerundete Position oder CAN-Sendung'; exit 1; }
-javac -encoding UTF-8 -d "$O" $S/MyDesigns.java $S/GarageBits.java $S/MaximCircuit.java MyDesignsTest.java
+javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Family.java $S/CockpitStyle.java $S/MyDesigns.java $S/GarageBits.java $S/MaximCircuit.java MyDesignsTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
+# v2.15 (Astra Rev. 3): drei Familien Apex/Maxim/Nitro – 25 Altpaare x drei Helligkeitsmodi, Neuinstallation, defekte Werte,
+# eigener Akzent, wiederholte Migration, unberuehrte Warn-/Logo-/Flow-/Garage-Schluessel, Paletten, Tankmasken
+javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Family.java $S/CockpitStyle.java FamilyTest.java
+java -cp "$O" local.k706.guard.FamilyTest
 javac -encoding UTF-8 -d "$O" $S/DoorSignal.java DoorSignalTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.DoorSignalTest
 # v2.11 (Gegencheck 04): CAN nur lesend – einzige Sende-Stelle CanTx (Allowlist, passiver Modus = null Sendungen)
@@ -43,6 +52,16 @@ javac -encoding UTF-8 -d "$O" $S/FahrtGrenze.java $S/FahrdatenStore.java $S/Buil
 java -cp "$O" local.k706.guard.FahrtGrenzeTest
 grep -q 'Fahrdaten.suspendForUpdate' $S/SelfUpdate.java && ! grep -q 'finishForUpdate' $S/*.java \
   || { echo 'SelfUpdate: Fahrt vor dem Update beenden statt sichern'; exit 1; }
+# v2.15: Fahrtenbuch-Ansicht – Leser (Liste, Gzip-Members, Kopfzeilen, Spur, Verlauf, Ereignisse, Cursor) und Sprit (Festkomma, Profil, Beleg, E5/E10-Mittel, eingefroren)
+javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/BuildInfo.java $S/Kombi.java $S/TripFmt.java $S/TripReader.java $S/TripText.java \
+  $S/FuelCalc.java $S/FuelFetch.java $S/FuelStore.java TripReaderTest.java FuelCalcTest.java
+java -cp "$O" local.k706.guard.TripReaderTest
+java -cp "$O" local.k706.guard.FuelCalcTest
+# v2.15: Leser ohne Netz, Sprit ohne CAN; Netz nur in FuelPrice (Position gerundet), Abruf nur aus dem Fahrdaten-Takt
+! grep -nE 'java\.net|HttpURLConnection|openConnection' $S/TripReader.java $S/TripText.java $S/TripBridge.java $S/TripFmt.java $S/FuelCalc.java $S/FuelStore.java $S/FuelFetch.java \
+  && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Trip*.java $S/Fuel*.java && grep -q 'FuelFetch.round(lat)' $S/FuelPrice.java \
+  && [ "$(grep -l 'FuelPrice.tick' $S/*.java | xargs -n1 basename)" = Fahrdaten.java ] \
+  || { echo 'Fahrtenbuch/Sprit: Netz im Leser, CAN-Sendung, ungerundete Position oder Abruf ausserhalb des Fahrdaten-Takts'; exit 1; }
 bash ../../ops/test/fahrdaten-export-test.sh
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)

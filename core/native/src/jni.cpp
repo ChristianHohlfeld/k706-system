@@ -15,6 +15,7 @@
 #include "k706.h"
 #include "limit.h"
 #include "live.h"
+#include "fluid.h"
 #include "renderer.h"
 #include "torque.h"
 
@@ -288,6 +289,12 @@ FN(jstring, flowState)(JNIEnv* e, jclass) {
     return jstr(e, fu.get());
 }
 
+/** v2.15: kalibrierte Sensorprobe (TiltSensor, eigener Thread): Fahrzeugachsen m/s², src 1 Beschl., 2 Schwerkraft, 0 Rueckfall. */
+FN(void, onTilt)(JNIEnv*, jclass, jlong tNs, jfloat r, jfloat f, jfloat u, jint src) {
+    DomainScope ds(DOM_DATA);
+    tiltInput().push((int64_t)tNs, r, f, u, src, elapsed());
+}
+
 FN(void, setVersion)(JNIEnv* e, jclass, jstring v) { DomainScope ds(DOM_RENDER); std::string s = str(e, v); Renderer::get().post([s](Painter& p) { p.host.version = s; }); }
 
 FN(void, setToast)(JNIEnv* e, jclass, jstring text, jlong start) {
@@ -310,19 +317,26 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
     auto l = strs(e, lines);
     Renderer::get().post([kind, l](Painter& p) {
         if (kind == 0) p.host.diag = l;
-        else if (kind == 2) {          // v2.9 Meine Designs: "Name\x1fTag\x1fNacht\x1fAkzent\x1fFlaeche\x1fEigene Farbe"
+        else if (kind == 2) {          // v2.15 Meine Designs: "Name\x1fFamilie(0..2)\x1fFarbe an(0/1)\x1fFarbe ARGB"
             p.host.myDesigns.clear();
             p.host.myDesignsRev.clear();          // v2.11: Revision = Zeilen unveraendert (modifiziertes UTF-8 geht 1:1 zurueck)
             for (size_t i = 0; i < l.size(); i++) { if (i) p.host.myDesignsRev += '\n'; p.host.myDesignsRev += l[i]; }
             for (const std::string& r : l) {
                 std::vector<std::string> f; size_t a = 0;
                 for (;;) { size_t b = r.find('\x1f', a); f.push_back(r.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }
-                if (f.size() < 6 || p.host.myDesigns.size() >= (size_t)MY_DESIGNS_MAX) continue;
+                if (f.size() != 4 || p.host.myDesigns.size() >= (size_t)MY_DESIGNS_MAX) continue;   // neues Format separat validiert
+                char* end = nullptr;
+                long fam = strtol(f[1].c_str(), &end, 10);
+                if (f[1].empty() || *end || fam < 0 || fam > 2) continue;
                 MyDesign d; d.name = f[0];
-                d.day = styleSanitize(atoi(f[1].c_str())); d.night = styleSanitize(atoi(f[2].c_str()));
-                d.accent = atoi(f[3].c_str()); d.surface = atoi(f[4].c_str()); d.custom = (uint32_t)strtoll(f[5].c_str(), nullptr, 10);
+                d.family = (int)fam; d.colorOn = f[2] == "1";
+                d.color = (uint32_t)strtoll(f[3].c_str(), nullptr, 10) | 0xFF000000u;
                 p.host.myDesigns.push_back(d);
             }
+        } else if (kind == 5 || kind == 6 || kind == 7) {   // v2.15 Fahrtenbuch: Liste, Detail, Verlaufsfenster
+            if (kind == 5) { p.host.tripList = l; p.host.tripListRev++; }
+            else if (kind == 6) { p.host.tripDetail = l; p.host.tripDetailRev++; }
+            else { p.host.tripWindow = l; p.host.tripWindowRev++; }
         } else if (kind == 4) {   // v2.13 Wetter: code, Regen mm/h, Schnee cm/h, Wolken %, Wind km/h, Windrichtung, Tag, Temp, Alter min, Status
             WeatherInfo w;
             auto fv = [&l](size_t i) { return i < l.size() && !l[i].empty() ? (float)strtod(l[i].c_str(), nullptr) : NAN; };
@@ -337,8 +351,11 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
         } else if (kind == 3) {
             for (int i = 0; i < 5; i++) p.host.styleNames[i] = i < (int)l.size() ? l[i] : "";
         } else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : "";
-               p.host.setDim = l.size() > 3 ? l[3] : ""; }
+               p.host.setDim = l.size() > 3 ? l[3] : "";
+               p.host.tripRecording = !l.empty() && l.back() == "rec=1"; }
     }, kind == 4 ? (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::SETTINGS)
+       : kind >= 5 && kind <= 7 ? (Renderer::get().mode() == Painter::TRIPS || Renderer::get().mode() == Painter::TRIP ||
+                                   (kind == 5 && Renderer::get().mode() == Painter::SETTINGS))
        : kind == 0 ? Renderer::get().mode() == Painter::DIAG
        : kind == 1 ? Renderer::get().mode() == Painter::SETTINGS
                    : Renderer::get().mode() == Painter::MYDESIGNS || Renderer::get().mode() == Painter::DESIGNS || Renderer::get().mode() == Painter::THEME);

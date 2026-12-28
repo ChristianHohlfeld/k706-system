@@ -1,6 +1,5 @@
 package local.k706.guard;
 
-import java.util.ArrayList;
 import java.util.List;
 import static local.k706.guard.MyDesigns.*;
 
@@ -8,14 +7,20 @@ import static local.k706.guard.MyDesigns.*;
 final class MyDesignsUi {
     private MyDesignsUi() {}
 
+    private static String str(android.content.SharedPreferences p, String k) {
+        try { return p.getString(k, null); } catch (ClassCastException e) { return null; }
+    }
+
+    /** v2.15: neues Format (my_designs_v3); fehlt es, die Alteintraege (my_designs) umgerechnet – der Altschluessel bleibt. */
     static List<Entry> load(android.content.SharedPreferences p) {
-        try { return parse(p.getString(KEY, "")); } catch (ClassCastException e) { return new ArrayList<>(); }
+        return MyDesigns.load(str(p, KEY), str(p, LEGACY_KEY));
     }
     static String[] names(android.content.SharedPreferences p) {
-        try { return parseNames(p.getString(NAMES_KEY, "")); } catch (ClassCastException e) { return parseNames(""); }
+        return parseNames(str(p, NAMES_KEY));
     }
-    private static int i(android.content.SharedPreferences p, String k, int d) {
-        try { return p.getInt(k, d); } catch (ClassCastException e) { return d; }
+
+    private static void store(android.content.SharedPreferences p, List<Entry> l) {
+        p.edit().putString(KEY, encode(l)).apply();
     }
 
     /**
@@ -28,11 +33,12 @@ final class MyDesignsUi {
         switch (op) {
             case SAVE: {   // v2.11: erst nach "Speichern" im Namensdialog anlegen; "Abbrechen" legt nichts an
                 if (l.size() >= MAX) return;
-                final Entry e = new Entry(nextName(l), DashView.Painter.slotId(p, CockpitStyle.DAY_KEY), DashView.Painter.slotId(p, CockpitStyle.NIGHT_KEY),
-                        clampAccent(i(p, "accent", 0)), clampSurface(i(p, "surface", 0)), i(p, "accent_custom", DashView.Painter.DEFAULT_CUSTOM));
-                ask(ctx, "Design speichern", "Name für das aktuelle Tag/Nacht-Paar", e.name, null, n -> {
+                // v2.15: aktuelle Familie samt ihrem Farboverride (Aktivbit und Wert); die Helligkeit gehoert nicht dazu
+                int fam = Family.get(p);
+                final Entry e = new Entry(nextName(l), fam, Family.colorOn(p, fam), Family.color(p, fam), 0, 1);
+                ask(ctx, "Design speichern", "Name für " + Family.name(fam), e.name, null, n -> {
                     List<Entry> m = load(p);
-                    if (addNamed(m, e, n)) p.edit().putString(KEY, encode(m)).apply();
+                    if (addNamed(m, e, n)) store(p, m);
                 });
                 break;
             }
@@ -41,15 +47,15 @@ final class MyDesignsUi {
                 final String old = l.get(idx).name;
                 ask(ctx, "Design umbenennen", null, old, null, n -> {
                     List<Entry> m = load(p);
-                    if (idx < m.size() && m.get(idx).name.equals(old)) { m.get(idx).name = n; p.edit().putString(KEY, encode(m)).apply(); }
+                    if (MyDesigns.rename(m, idx, old, n)) store(p, m);
                 });
                 break;
             }
             case DELETE: {   // Bestaetigung zweistufig auf der Seite selbst; doppelte/ueberholte Befehle ignorieren
-                if (MyDesigns.delete(l, idx, rev)) p.edit().putString(KEY, encode(l)).apply();
+                if (MyDesigns.delete(l, idx, rev)) store(p, l);
                 break;
             }
-            case RENAME_PRESET: {
+            case RENAME_PRESET: {   // Altpfad (fuenf Vorlagen); die drei Familien tragen feste Namen
                 if (idx < 0 || idx > 4) return;
                 final String[] cur = names(p);
                 ask(ctx, "Vorlage umbenennen", "Original: " + MyDesigns.ORIGINAL[idx], styleName(cur, idx), MyDesigns.ORIGINAL[idx], n -> {

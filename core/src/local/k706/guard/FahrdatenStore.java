@@ -206,6 +206,12 @@ final class FahrdatenStore {
     }
 
     // ------------------------------------------------------------------ Aufbewahrung
+    /** v2.15: Fahrt-ID eines zur Fahrt gehoerenden Dateinamens (csv.gz, json, Sprit-Zusatzdatensatz <id>.sprit.json). */
+    static String pairId(String name) {
+        if (name.endsWith(".sprit.json")) { String id = name.substring(0, name.length() - 11); return validId(id) ? id : null; }
+        return idOf(name);
+    }
+
     static final class Bilanz { long bytes; int trips; int deleted; int deleteFailed; int orphans; }
 
     /**
@@ -220,7 +226,7 @@ final class FahrdatenStore {
         for (File f : fs) {
             String n = f.getName();
             if (n.endsWith(".tmp")) { if (f.delete()) r.orphans++; continue; }      // abgebrochenes atomares Schreiben
-            String id = idOf(n);
+            String id = pairId(n);
             if (id == null) continue;
             byId.computeIfAbsent(id, k -> new ArrayList<>()).add(f);
         }

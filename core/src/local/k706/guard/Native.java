@@ -342,7 +342,8 @@ final class Native {
     }
 
     static final int CMD_PREFS = 1, CMD_TILE = 2, CMD_LAUNCH = 3, CMD_LOAD_APPS = 4, CMD_PICK_SET = 5, CMD_ANDROID_SETTINGS = 6, CMD_PAGE = 7,
-            CMD_DESIGN = 8;   // v2.9 Meine Designs: arg = Aktion * 1000 + Index (MyDesigns.SAVE ...)
+            CMD_DESIGN = 8,   // v2.9 Meine Designs: arg = Aktion * 1000 + Index (MyDesigns.SAVE ...)
+            CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12;   // v2.15 Fahrtenbuch (TripBridge)
 
     /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa}. */
     static float[] stats() {
@@ -385,6 +386,8 @@ final class Native {
     static native void setToast(String text, long startUptime);
     static native void setTargets(String[] pkgs, String[] labels);
     static native void setLines(int kind, String[] lines);
+    /** v2.15: kalibrierte Neigungsprobe (TiltSensor) – Fahrzeugachsen in m/s², source 1 Beschleunigung, 2 Schwerkraft, 0 Rueckfall. */
+    static native void onTilt(long tNanos, float sR, float sF, float sU, int source);
     static native void setApps(String[] labels, String[] keys, String[] pkgs, int[] icons, boolean[] has, int size);
     static native void setFont(int id, byte[] ttf);
     /** v2.9: Bildmaterial (0 = Maxim-Strecke, w*h ARGB); der Renderer kopiert sofort. */

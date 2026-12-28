@@ -186,7 +186,7 @@ static void flowTests() {
               "v2.9: Maxim-Palette Tag zuerst, Burgund-Flaeche nachts, over/hint/crit vererbt");
         // PAL_PRESET[style][night ? 1 : 0] gegen OK_RING / OVER_COLORS [night ? 0 : 1] (umgekehrte Lichtreihenfolge, Astra 07)
         check(OK_RING[0] == 0xFF30D158 && OK_RING[1] == 0xFF248A3D && OVER_COLORS[0][0] == 0xFFFF453A && OVER_COLORS[0][1] == 0xFFD70015, "v2.9: Ring/Warnung Nacht zuerst");
-        check(std::string(STYLE_NAMES[ST_MAXIM]) == "Maxim" && Painter::THUMB_PASSES >= 9, "v2.9: Name und Offscreen-Budget fuer 8 Miniaturen");
+        check(std::string(STYLE_NAMES[ST_MAXIM]) == "Maxim" && Painter::THUMB_PASSES >= 3, "v2.15: Name und Offscreen-Budget fuer 3 Familien-Miniaturen");
     }
     {   // v2.9 Tuerstatus (Astra Rev. 2, DoorSignalTest.cpp): Fristen je Gruppe, Haube nur ueber 0x24, Wiederholungsschutz
         using S = DoorSignal;
@@ -295,53 +295,144 @@ static void flowTests() {
         c.end();
     }
     {
-        // v2.13 Spiel-Ebene: Deltas, Funken, Kette – Grenzen, Zone, kein Speicher je Bild
+        // v2.15 (Designrevision 3, Abschnitt 4a): Spiel-Ebene ohne Deltas, Pop-Emitter, Combo-Plakette, Echo und Skalenschauer
         Flow f; f.caps = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID); f.face = &F.bold;
         FlowRail r; FlowAnchors an = flowAnchors(ST_CLUBSPORT);
-        int64_t t = 500000; int maxPop = 0, maxSpark = 0, zoneHits = 0, a0 = -1; bool popped = false;
-        for (int i = 0; i < 400; i++) {                 // 8 s Beschleunigen 40 -> 160 km/h, Drehzahl/Last/Tank wechseln
+        int64_t t = 500000; int maxSpark = 0, zoneHits = 0, a0 = -1, silent = 0, frames = 0;
+        const float speeds[] = {0, 3, 8, 18, 40, 80, 120, 180};
+        for (int i = 0; i < 480; i++) {                 // jede Stufe 1,2 s, dazwischen Spruenge, Gas, Schub
             t += 20; f.begin(t);
-            float kmh = 40 + i * 0.3f;
-            f.live(kmh / 180.f, 0.8f, 60, 160, true);
-            f.metric(MET_SPEED, kmh, true); f.metric(MET_RPM, 1500 + (i % 100) * 30.f, true);
-            f.metric(MET_NM, (float)(i % 50) * 3, true); f.metric(MET_KW, (float)(i % 50), true);
-            f.metric(MET_TEMP, 8.f + i * 0.01f, true); f.metric(MET_TANK, i < 300 ? 30.f : 52.f, true);
-            f.game(2500, true, kmh, 0.8f);
+            float kmh = speeds[(i / 60) % 8] + ((i % 60) < 30 ? 0.f : 7.f);
+            float acc = (i % 60) < 20 ? 2.5f : (i % 60) < 40 ? -3.5f : 0.f;
+            f.live(kmh / 180.f, acc, (float)(i % 50) * 3, 160, true);
+            f.game(1500 + (i % 100) * 30.f, true, kmh, acc);
             Canvas c(g, 1280, 720, tex.get());
             c.begin(); c.clear(0xFF000000);
             f.drawGame(c, r, an);
             c.end();
-            popped |= f.activePops() > 0;
-            maxPop = std::max(maxPop, f.activePops()); maxSpark = std::max(maxSpark, f.activeSparks());
+            maxSpark = std::max(maxSpark, f.activeSparks());
             if (i == 40) a0 = g.scratchAllocs.load();
             if (i % 10 == 0) {
                 std::vector<uint8_t> img = readTarget(tex.get()), blank(img.size(), 0);
                 for (size_t k = 3; k < blank.size(); k += 4) blank[k] = 255;
                 zoneHits += diffRegion(img, blank, (int)FLOW_ZONE[0], (int)FLOW_ZONE[1], (int)FLOW_ZONE[2], (int)FLOW_ZONE[3]);
+                // Anker der frueheren Delta-Einblendungen: dort darf nichts mehr aufspringen (Bandspitze ausgenommen)
+                for (int m = 0; m < MET_COUNT; m++) {
+                    float tx = r.x(kmh / 180.f), ty = r.y(kmh / 180.f);
+                    if (std::fabs(tx - an.x[m]) < 140 && std::fabs(ty - an.y[m]) < 140) continue;
+                    frames++;
+                    silent += diffRegion(img, blank, (int)an.x[m] - 50, (int)(an.y[m] - an.rise[m] - 30), (int)an.x[m] + 50, (int)an.y[m] + 8) == 0;
+                }
             }
         }
-        check(popped && maxPop <= FLOW_MAX_POPS, "Spiel: Deltas springen auf, hoechstens " + std::to_string(FLOW_MAX_POPS) + " (max " + std::to_string(maxPop) + ")");
-        check(maxSpark > 0 && maxSpark <= FLOW_MAX_SPARKS, "Spiel: Funken (Lebendig) fester Vorrat (max " + std::to_string(maxSpark) + ")");
+        check(maxSpark == 0, "Spiel: kein Pop-Emitter, keine Funkenschauer (max " + std::to_string(maxSpark) + ")");
+        check(frames > 0 && silent == frames, "Spiel: kein schwebendes Plus/Minus an den Messwerten (" + std::to_string(silent) + "/" + std::to_string(frames) + ")");
         check(zoneHits == 0, "Spiel: nichts in der Zone von Zahl und Schild (" + std::to_string(zoneHits) + " Pixel)");
         check(g.scratchAllocs.load() == a0, "Spiel: kein neuer Leinwand-Speicher je Bild");
-        check(f.streakLevel() == 0 && f.streakProgress() > 0.4f, "Kette: 8 s gleichmaessig -> Fortschritt " + std::to_string(f.streakProgress()));
-        for (int i = 0; i < 400; i++) { t += 20; f.begin(t); f.live(0.6f, 0.5f, 60, 160, true); f.game(2500, true, 108, 0.5f); }
-        check(f.streakLevel() == 1, "Kette: nach 15 s gleichmaessig x2 (Stufe " + std::to_string(f.streakLevel()) + ")");
-        t += 20; f.begin(t); f.live(0.6f, -4.f, 60, 160, true); f.game(2500, true, 108, -4.f);
-        check(f.streakLevel() == 0 && f.streakProgress() == 0, "Kette: hartes Bremsen (> 3 m/s²) laesst sie zerspringen");
-        Flow q; q.caps = flowCaps(FLOW_VIVID, false, 0, FLOW_VIVID); int64_t tq = 900000;
-        auto run = [&](int ms, float v, bool ok) { for (int k = 0; k < ms; k += 20) { tq += 20; q.begin(tq); q.metric(MET_SPEED, v, ok); q.game(2000, true, v, 0); } };
-        run(100, 100, true); run(1000, 101.5f, true);
-        check(q.activePops() == 0, "Delta: unter dem Schritt (1,5 km/h) kein Aufspringen");
-        run(40, 104, true);
-        check(q.activePops() == 1, "Delta: +4 km/h springt auf");
-        run(1400, 104, true);
-        check(q.activePops() == 0, "Delta: Einblendung endet nach 1,15 s");
-        run(20, -1, false); run(1000, 140, true);
-        check(q.activePops() == 0, "Delta: nach ungueltigem Wert neue Basis, kein Sprung ueber die Luecke");
-        Flow d0; d0.caps = flowCaps(FLOW_OFF, false, 0, FLOW_VIVID); d0.begin(1000); d0.metric(MET_SPEED, 10, true);
-        d0.begin(3000); d0.metric(MET_SPEED, 90, true);
-        check(d0.activePops() == 0, "Delta: Flow Aus -> keine Einblendung");
+        Flow d0; d0.caps = flowCaps(FLOW_OFF, false, 0, FLOW_VIVID); d0.begin(1000); d0.live(-1, NAN, 0, 160, false); d0.game(0, false, -1, NAN);
+        {
+            Canvas c(g, 1280, 720, tex.get());
+            c.begin(); c.clear(0xFF000000);
+            int dc0 = c.drawCalls;
+            bool an0 = d0.drawGame(c, r, an);
+            c.flush();
+            check(!an0 && c.drawCalls == dc0, "Spiel: Flow Aus -> nichts gezeichnet");
+            c.end();
+        }
+    }
+    {   // v2.15 (Designrevision 3, Abschnitt 2): genau drei Familien, je Hell und Dunkel, eigener Akzent mit Kontrastschutz
+        check(FAM_COUNT == 3 && std::string(FAM_NAME[0]) == "Apex" && std::string(FAM_NAME[1]) == "Maxim" && std::string(FAM_NAME[2]) == "Nitro",
+              "Familien: genau Apex, Maxim, Nitro");
+        check(famSanitize(-1) == FAM_APEX && famSanitize(3) == FAM_APEX && famSanitize(7) == FAM_APEX && famSanitize(2) == FAM_NITRO,
+              "Familien: Alt-IDs adressieren nie ein Dreier-Array");
+        check(famParse("apex") == 0 && famParse("maxim") == 1 && famParse("nitro") == 2 && famParse("clubsport") == -1 && famParse("") == -1,
+              "Familien: Kennungen apex/maxim/nitro");
+        check(FAM_BASE[0][0].a == 0xFF83FF32 && FAM_BASE[1][0].a == 0xFFFF5973 && FAM_BASE[2][0].a == 0xFF52F6FF &&
+              FAM_BASE[0][1].a == 0xFF136736 && FAM_BASE[1][1].a == 0xFFAF0033 && FAM_BASE[2][1].a == 0xFF0044B8,
+              "Familien: Akzente Dunkel/Hell exakt aus K706-Tokens.json");
+        bool lightDark = true, contrast = true, revs = true;
+        for (int f = 0; f < 3; f++) {
+            lightDark &= famLuma(FAM_BASE[f][0].bg) < 0.05f && famLuma(FAM_BASE[f][1].bg) > 0.6f;
+            for (int n = 0; n < 2; n++) {
+                FamResolved r = resolveFamily(f, n ? 2 : 1, false, false, 0);
+                revs &= r.fam == f && r.night == (n == 1) && r.p == FAM_BASE[f][n ? 0 : 1];
+                for (uint32_t col : {0xFFFFFF00u, 0xFF101010u, 0xFFF0F0F0u, 0xFF2040FFu}) {
+                    FamPal q = famPal(f, n == 1, true, col);
+                    contrast &= famContrast(q.a, q.bg) >= 2.99f;
+                }
+            }
+            revs &= famRev(f, true, false, 0) != famRev(f, false, false, 0) && famRev(f, true, true, 0xFF2040FF) != famRev(f, true, false, 0);
+        }
+        check(lightDark, "Familien: jede Familie mit dunklem und hellem Grund");
+        check(revs, "Familien: Hell/Dunkel ueber theme, Revision je Familie/Helligkeit/Akzent verschieden");
+        check(contrast, "Familien: eigener Akzent haelt auf dem Grund mindestens 3:1 (sonst ink)");
+        FamResolved au = resolveFamily(FAM_MAXIM, 0, true, false, 0), ad = resolveFamily(FAM_MAXIM, 0, false, false, 0);
+        check(au.night && !ad.night, "Familien: Automatisch folgt der Systemhelligkeit");
+    }
+    {   // v2.15 (Abschnitt 4a): Kontrollwerte des Geschwindigkeitsflusses
+        float c40 = motionCycles(40, 0), c80 = motionCycles(80, 0), c120 = motionCycles(120, 0);
+        check(std::fabs(c40 - 0.205f) < 0.0015f && std::fabs(c80 - 0.409f) < 0.0015f && std::fabs(c120 - 0.562f) < 0.0015f,
+              "Motion: 40/80/120 km/h -> " + std::to_string(c40) + " / " + std::to_string(c80) + " / " + std::to_string(c120) + " Umlaeufe/s");
+        check(motionCycles(0, 0) == 0 && motionCycles(2.9f, 0) == 0, "Motion: Stillstand (< 3 km/h) ohne Fluss");
+        FlowMotion m; MotionIn in; in.valid = true; in.level = FLOW_VIVID; in.accel = 0;
+        float lastPh = 0; bool mono = true, jump = false;
+        for (int i = 0; i < 300; i++) {                  // 6 s, Tempowechsel 60 -> 120 km/h nach 3 s
+            in.now = 100000 + i * 20; in.kmh = i < 150 ? 60.f : 120.f;
+            m.step(in, FAM_APEX);
+            float d = m.phase - lastPh; if (i > 0) { mono &= d >= -1e-5f; jump |= d > 0.05f; }
+            lastPh = m.phase;
+        }
+        check(mono && !jump && m.running(), "Motion: Phase als Integral, kein Sprung beim Tempowechsel");
+        int lv = m.lines;
+        for (int i = 0; i < 100; i++) { in.now += 20; in.kmh = 0; m.step(in, FAM_APEX); }
+        float ph0 = m.phase; for (int i = 0; i < 20; i++) { in.now += 20; m.step(in, FAM_APEX); }
+        check(lv > 0 && !m.running() && m.phase == ph0, "Motion: Stillstand beendet den Fluss (kein Takt)");
+        FlowMotion off; MotionIn o = in; o.level = FLOW_OFF; o.kmh = 100;
+        for (int i = 0; i < 20; i++) { o.now += 20; off.step(o, FAM_NITRO); }
+        check(!off.running(), "Motion: Aus -> keine Bewegung");
+    }
+    {   // v2.15 (Abschnitt 4b): Pruefttabelle Tank, Volumen, Achsen
+        const float CROSS[3] = {39.5f, 61.5f, 54.0f}, DEPTH[3] = {16.59f, 25.83f, 22.68f};
+        for (int f = 0; f < 3; f++) {
+            FluidMask m; m.build(f);
+            std::string nm = FAM_NAME[f];
+            float c = m.solve(0.5f, 0.25f, 0.25f, 0, 0);
+            float cross = m.surfaceY(-m.W / 2, 0, c, 0.25f, 0, 0, 0) - m.surfaceY(m.W / 2, 0, c, 0.25f, 0, 0, 0);
+            float depth = m.surfaceY(0, -m.D / 2, c, 0, 0.25f, 0, 0) - m.surfaceY(0, m.D / 2, c, 0, 0.25f, 0, 0);
+            check(std::fabs(std::fabs(cross) - CROSS[f]) < 0.06f && std::fabs(std::fabs(depth) - DEPTH[f]) < 0.06f,
+                  nm + "-Tank: 0,25 g quer " + std::to_string(std::fabs(cross)) + " px, Tiefe " + std::to_string(std::fabs(depth)) + " px");
+            float worst = 0;
+            for (float k : {0.f, 0.10f, 0.25f, 0.50f, 0.75f, 0.90f, 1.f})
+                for (float qr : {0.f, 0.25f, -0.45f}) for (float qf : {0.f, -0.25f, 0.45f}) {
+                    float cc = m.solve(k, qr, qf, 0, 0);
+                    worst = std::max(worst, std::fabs(m.volume(cc, qr, qf, 0, 0) - k));
+                }
+            check(worst < 0.001f, nm + "-Tank: Volumenfehler 0..100 % < 0,1 Prozentpunkte (" + std::to_string(worst * 100) + ")");
+        }
+        auto settle = [](float r, float fw, float u, int ms) {
+            FluidState s; FluidIn in; in.level = FLOW_VIVID; in.animate = true;
+            for (int t = 0; t <= ms; t += 16) {
+                in.now = 200000 + t;
+                in.sensor.valid = true; in.sensor.src = FLUID_SENSOR; in.sensor.recvMs = in.now; in.sensor.r = r; in.sensor.f = fw; in.sensor.u = u; in.sensor.count++;
+                s.step(in);
+            }
+            return s;
+        };
+        FluidState rt = settle(0.25f * 9.81f, 0, 9.81f, 6000), lt = settle(-0.25f * 9.81f, 0, 9.81f, 6000);
+        FluidState ac = settle(0, 0.25f * 9.81f, 9.81f, 6000), br = settle(0, -0.25f * 9.81f, 9.81f, 6000);
+        FluidMask m; m.build(FAM_APEX);
+        auto y = [&](const FluidState& s, float x, float d) { return m.surfaceY(x, d, 0, s.qR, s.qF, 0, 0); };
+        check(y(rt, -m.W / 2, 0) < y(rt, m.W / 2, 0), "Tank: Rechtskurve -> links steigt");
+        check(y(lt, m.W / 2, 0) < y(lt, -m.W / 2, 0), "Tank: Linkskurve -> rechts steigt");
+        check(y(ac, 0, -m.D / 2) < y(ac, 0, m.D / 2), "Tank: Gas/bergauf -> Heck (nah) steigt");
+        check(y(br, 0, m.D / 2) < y(br, 0, -m.D / 2), "Tank: Bremse/bergab -> Front (fern) steigt");
+        check(std::fabs(ac.qR) * m.W < 0.5f && std::fabs(br.qR) * m.W < 0.5f, "Tank: reiner Laengsreiz aendert quer < 0,5 px (" +
+              std::to_string(std::fabs(ac.qR) * m.W) + ")");
+        check(std::fabs(rt.qR - 0.25f) < 0.01f && std::fabs(ac.qF - 0.25f) < 0.01f, "Tank: eingeschwungen auf sR/sU bzw. sF/sU");
+        FluidState gone = settle(0.25f * 9.81f, 0, 9.81f, 3000);
+        FluidIn lost; lost.level = FLOW_VIVID; lost.animate = true;
+        for (int t = 0; t <= 4000; t += 16) { lost.now = 203100 + t; gone.step(lost); }
+        check(std::fabs(gone.qR) < 0.01f && gone.source == FLUID_NONE, "Tank: Quelle weg -> ruhige Ebene (Rueckfall)");
     }
     {
         // v2.13 Wetter: Codes, Frost aus CAN, Grenzen, Schalter/Bewegung reduzieren
@@ -424,51 +515,60 @@ static void flowTests() {
             if (lv > 0) check(n0 <= FLOW_FRAME_MS && p.fx.introRunning(), "Stufe " + std::to_string(lv) + ": Startsequenz beim Erscheinen");
             else check(!p.fx.introRunning(), "Aus: keine Startsequenz");
             std::this_thread::sleep_for(std::chrono::milliseconds(flowIntroMs(0) + 60));
+            // Uhrtakt (1 Hz, Sekundengrenze + 5 ms) nicht mit dem Effekttakt verwechseln: Messung nie kurz vor einer Sekundengrenze
+            auto clockSafe = [] { while (wallMs() % 1000 > 600) std::this_thread::sleep_for(std::chrono::milliseconds(5)); };
+            clockSafe();
             for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, tex.get()); n1 = p.draw(c, 1280, 720, true, 0); }
             // v2.13 (Chris: Animationen sollen nicht "Standard" werden): mit Live-Daten laeuft der Herzschlag weiter,
             // hoechstens 30 Bilder/s; Aus bleibt ruhig
             if (lv == 0) check(n1 > FLOW_FRAME_MS, "Aus: HOME ohne Aenderung -> naechstes Bild nach " + std::to_string(n1) + " ms");
-            else check(n1 > 0 && n1 <= FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": HOME mit Live-Daten -> Herzschlag mit hoechstens 30 Bildern/s (" + std::to_string(n1) + " ms)");
+            else check(n1 > 0 && n1 <= (lv == 1 ? 50 : 33), "Stufe " + std::to_string(lv) + ": HOME mit Live-Daten -> Fahrfluss mit " + (lv == 1 ? "20" : "30") + " Bildern/s (" + std::to_string(n1) + " ms)");
             if (lv > 0) {   // ohne Live-Daten (CAN still, kein GPS): keine Dauer-Bewegung
                 CarData st = d; st.lastCan = st.lastGroup1 = st.lastGroup2 = st.lastGroup3 = elapsed() - 60000;
                 car().testInject(st, nullptr, nullptr, 0);
                 int64_t ns = 0;
+                clockSafe();
                 for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, tex.get()); ns = p.draw(c, 1280, 720, true, 0); }
                 check(ns > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": ohne Live-Daten keine Dauer-Bewegung (" + std::to_string(ns) + " ms)");
                 d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
                 car().testInject(d, nullptr, nullptr, 0);
             }
             p.mode = Painter::SETTINGS;
+            clockSafe();
             int64_t n2; { Canvas c(g, 1280, 720, tex.get()); n2 = p.draw(c, 1280, 720, true, 0); }
             if (lv == 0) check(n2 > FLOW_FRAME_MS, "Aus: Seitenwechsel ohne Animation");
             else check(n2 > 0 && n2 <= FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": Seitenwechsel mit hoechstens 30 Bildern/s (" + std::to_string(n2) + " ms)");
             std::this_thread::sleep_for(std::chrono::milliseconds(FLOW_PAGE_MS + 40));
+            clockSafe();
             int64_t n3; { Canvas c(g, 1280, 720, tex.get()); n3 = p.draw(c, 1280, 720, true, 0); }
             check(n3 > FLOW_FRAME_MS, "Stufe " + std::to_string(lv) + ": nach 180 ms wieder Ruhe (" + std::to_string(n3) + " ms)");
         }
         car().reset();
     }
     {
-        // v2.14 (Chris): Maxim-Tank als Fluessigkeit wie Eigen – Pegel folgt dem Tank, nur im Behaelter, sonst nichts veraendert
-        auto shot = [&](float fuel) {
-            CarData d; d.speed = 108; d.rpm = 3420; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = fuel;
-            d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
-            car().testInject(d, nullptr, nullptr, 0);
-            Painter p(g, F);
-            p.prefs.cockpitDay = p.prefs.cockpitNight = ST_MAXIM; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.tankCap = 55;
-            p.prefs.garage = p.prefs.garageSeen = MS_ALL;
-            Canvas c(g, 1280, 720, tex.get());
-            p.draw(c, 1280, 720, false, 0);
-            return readTarget(tex.get());
-        };
-        std::vector<uint8_t> low = shot(8), high = shot(50), none = shot(-1);
-        int top = diffRegion(low, high, 996, 432, 1212, 446), bottom = diffRegion(low, high, 995, 479, 1205, 482);
-        int vessel = diffRegion(none, high, 985, 430, 1226, 483);
-        // ausserhalb der rechten Spalte (Literzahl, Behaelter) darf sich nichts unterscheiden
-        int outside = diffRegion(low, high, 0, 0, 960, 720) + diffRegion(low, high, 960, 486, 1280, 720) + diffRegion(low, high, 960, 0, 1280, 360);
-        check(top > 1000 && bottom < 50, "Maxim-Tank: 50 L fuellt den Behaelter oben, 8 L nicht; Boden bei beiden voll (" + std::to_string(top) + "/" + std::to_string(bottom) + ")");
-        check(vessel > 4000, "Maxim-Tank: Fluessigkeit sichtbar gegenueber 'kein Wert' (" + std::to_string(vessel) + " Pixel)");
-        check(outside == 0, "Maxim-Tank: ausserhalb von Literzahl und Behaelter nichts veraendert (" + std::to_string(outside) + ")");
+        // v2.15 (Designrevision 3, Abschnitt 4b): schwappender Tank in allen drei Familien – Pegel folgt dem Tank, nur im Behaelter
+        for (int f = 0; f < 3; f++) {
+            auto shot = [&](float fuel) {
+                CarData d; d.speed = 108; d.rpm = 3420; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = fuel;
+                d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
+                car().testInject(d, nullptr, nullptr, 0);
+                Painter p(g, F);
+                p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.tankCap = 55;
+                p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+                Canvas c(g, 1280, 720, tex.get());
+                p.draw(c, 1280, 720, false, 0);
+                return readTarget(tex.get());
+            };
+            FluidMask m; m.build(f);
+            int x0 = (int)m.ox - 4, y0 = (int)(m.oy - m.D) - 4, x1 = (int)(m.ox + m.W + m.D) + 4, y1 = (int)(m.oy + m.H) + 4;
+            std::vector<uint8_t> low = shot(8), high = shot(50), none = shot(-1);
+            int level = diffRegion(low, high, x0, y0, x1, y1), vessel = diffRegion(none, high, x0, y0, x1, y1);
+            int outside = diffRegion(low, high, 0, 96, 560, 720);
+            std::string nm = FAM_NAME[f];
+            check(level > 1000, nm + "-Tank: 8 L und 50 L sichtbar verschieden im Behaelter (" + std::to_string(level) + " Pixel)");
+            check(vessel > 2000, nm + "-Tank: Fluessigkeit sichtbar gegenueber 'kein Wert' (" + std::to_string(vessel) + " Pixel)");
+            check(outside == 0, nm + "-Tank: linke Bildhaelfte unveraendert (" + std::to_string(outside) + ")");
+        }
         car().reset();
     }
     {
@@ -491,7 +591,7 @@ static void flowTests() {
         std::vector<uint8_t> resumed = doorImg(b, 1, true);       // nach dem Verbergen
         Painter r(g, F); setup(r);
         std::vector<uint8_t> ref = doorImg(r, 1, false);          // Endlage (keine Bewegung)
-        int dl = diffRegion(live, ref, 368, 10, 432, 74), dr = diffRegion(resumed, ref, 368, 10, 432, 74);
+        int dl = diffRegion(live, ref, 530, 11, 590, 65), dr = diffRegion(resumed, ref, 530, 11, 590, 65);   // v2.15: 60 x 54 ab (530,11)
         check(dl > 0, "13: Kontrolle – ununterbrochen sichtbar bewegt sich die neu geoeffnete Tuer (" + std::to_string(dl) + " Pixel)");
         check(dr == 0, "13: nach Verbergen erstes Bild = Endlage (" + std::to_string(dr) + " Pixel Abweichung)");
         // Sitzungswechsel: ebenfalls Endlage
@@ -501,7 +601,7 @@ static void flowTests() {
         d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = d.lastDoors = d.lastDoor24 = elapsed() - 20;
         car().testInject(d, nullptr, nullptr, 0);
         { Canvas c(g, 1280, 720, tex.get()); s2.draw(c, 1280, 720, true, 0); }
-        int ds = diffRegion(readTarget(tex.get()), ref, 368, 10, 432, 74);
+        int ds = diffRegion(readTarget(tex.get()), ref, 530, 11, 590, 65);
         check(ds == 0, "13: neue Sitzung -> Endlage (" + std::to_string(ds) + " Pixel Abweichung)");
         car().reset();
     }
@@ -533,7 +633,8 @@ static void flowTests() {
     {   // v2.11 (Gegencheck 10): Meine Designs – Loeschen an Zeile + Listenrevision gebunden, beim Loslassen verbraucht
         std::vector<std::pair<int, std::string>> cmds;
         auto mk = [](const char* n, int day, int night, int acc, uint32_t cust) {
-            MyDesign d; d.name = n; d.day = day; d.night = night; d.accent = acc; d.surface = 0; d.custom = cust; return d; };
+            MyDesign d; d.name = n; d.day = day; d.night = night; d.accent = acc; d.surface = 0; d.custom = cust;
+            d.family = day % 3; d.colorOn = acc == ACC_CUSTOM; d.color = cust; return d; };   // v2.15: Familie + eigener Akzent
         auto setList = [](Painter& p, const std::vector<MyDesign>& l) {
             p.host.myDesigns = l; p.host.myDesignsRev.clear();
             for (size_t i = 0; i < l.size(); i++) { if (i) p.host.myDesignsRev += '\n'; p.host.myDesignsRev += l[i].name + "|" + std::to_string(l[i].day); }
@@ -547,7 +648,7 @@ static void flowTests() {
         std::string revAB = p.host.myDesignsRev;
         auto frame = [&]() { Canvas c(g, 1280, 720, tex.get()); return p.draw(c, 1280, 720, true, 0); };
         auto tap = [&](float x, float y) { p.down(x, y); p.release(p.pressed >= 0 && p.hitIndex(x, y) == p.pressed); };
-        const float DX = 762, DY0 = 190;                                // Loeschen-Schaltflaeche Zeile 0
+        const float DX = 1154, DY0 = 190;                               // v2.15: Loeschen-Schaltflaeche Zeile 0 (1104..1204, 156 + 76 i)
         frame();
         tap(DX, DY0);                                                   // 1. Tipp: scharf
         check(cmds.empty() && p.delArm == 0, "Meine Designs: erster Tipp schaltet nur scharf");
@@ -575,6 +676,7 @@ static void flowTests() {
         check(cmds.size() == 1, "Meine Designs: nach Sortieren ohne Zwischenbild kein Loeschbefehl");
         // Eigen-Farben je gespeichertem Design (nicht aus den aktuellen Einstellungen)
         p.prefs.accent = ACC_CUSTOM; p.prefs.accentCustom = 0xFF2040FF;    // aktuelle Einstellung: Blau
+        p.prefs.famOn[0] = true; p.prefs.famColor[0] = 0xFF2040FF;
         setList(p, {mk("Rot", 0, 0, ACC_CUSTOM, 0xFFFF2020), mk("Gruen", 0, 0, ACC_CUSTOM, 0xFF20C040)});
         p.delArm = -1;
         frame();

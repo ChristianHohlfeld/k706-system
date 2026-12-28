@@ -135,6 +135,9 @@ class Canvas {
     void drawLine(float x0, float y0, float x1, float y1, const Paint& p);
     void drawArc(float l, float t, float r, float b, float start, float sweep, bool useCenter, const Paint& p);
     void drawPath(const Path& path, const Paint& p, bool convex = false);
+    /** v2.15: Dreiecksliste mit Farbe je Ecke (ARGB, nicht vormultipliziert), logische Koordinaten; n = Ecken (Vielfaches von 3).
+     *  Ein Stapel ohne Stencil (Ueberlappungen mischen sich) – fuer Bewegungsspuren und Partikel (ein Draw-Call). */
+    void drawTriangles(const float* xy, const uint32_t* argb, int n);
     void drawTexture(const Texture* t, float l, float tp, float r, float b, float alpha = 1, bool filter = true);
     void drawTextureRegion(const Texture* t, float sl, float st_, float sr, float sb, float l, float tp, float r, float b, float alpha);
     /** Schatten wie Paint.setShadowLayer(radius, dx, dy, color) unter einem Rundrechteck/Kreis. */

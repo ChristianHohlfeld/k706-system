@@ -559,6 +559,17 @@ void Canvas::drawPath(const Path& path, const Paint& p, bool convex) {
     paintTris(tris, p, false, !(cvx && cs.size() == 1), bl, bt, br, bb);
 }
 
+void Canvas::drawTriangles(const float* xy, const uint32_t* argb, int n) {
+    n -= n % 3;
+    if (n <= 0) return;
+    const Mat& m = st.back().m;
+    setBatch(M_SOLID, 0, 0, XF_SRC_OVER);
+    for (int i = 0; i < n; i++) {
+        float x, y; m.map(xy[2 * i], xy[2 * i + 1], x, y);
+        verts.push_back({x, y, 0, 0, premul(argb[i])});
+    }
+}
+
 void Canvas::drawRect(float l, float t, float r, float b, const Paint& p) {
     if (!p.stroke && st.back().m.isTranslateScale() && !p.shader && p.xfer == XF_SRC_OVER) {
         const Mat& m = st.back().m;

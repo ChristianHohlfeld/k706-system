@@ -1,0 +1,385 @@
+// v2.15 (Astra Rev. 3, Abschnitt 1 und 5): Einstellungen mit vier Fussschaltflaechen, Designseite (eine Familie, eine
+// Helligkeit, Entwurf bis "Übernehmen"), Farben (HSV-Override je Familie, Warnung, Logo) und Meine Designs (Familie + Farbe).
+#include <cstdio>
+#include "emblem.h"
+#include "k706.h"
+#include "painter.h"
+#include "progress.h"
+
+namespace k706 {
+
+static int clampI(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static const float SL_X0 = 800, SL_X1 = 1212, SL_Y0 = 428, SL_DY = 62;
+static const char* const TILE_NAMES[3] = {"Browser", "Grokbot", "YouTube"};
+
+void Painter::cardButton(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool primary, bool enabled, std::function<void()> a) {
+    bool pr = pressed == (int)hits.size() && enabled;
+    uint32_t fill = primary ? (pr ? blendColor(t.accent, t.bg, 0.25f) : t.accent) : pr ? t.pressed : t.tile;
+    rrect(c, l, tp, r, b, 16, fill);
+    if (!primary) srrect(c, l + 0.75f, tp + 0.75f, r - 0.75f, b - 0.75f, 16, t.divider, 1.5f);
+    text(c, cut(c, label, r - l - 24, F.face[F_INTER_B], 24), (l + r) / 2, (tp + b) / 2 + 9, F.face[F_INTER_B], 24,
+         !enabled ? t.text2 : primary ? t.bg : t.text, AL_CENTER);
+    if (enabled) hit(l, tp, r, b, std::move(a));
+}
+
+// ------------------------------------------------------------------ Einstellungen
+void Painter::settings(Canvas& c) {
+    subHeader(c, "Einstellungen", [this] { mode = HOME; });
+    group(c, 40, 108, 632, 356, "Anzeige");
+    static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
+    for (int i = 0; i < 3; i++) {
+        float x = 64 + i * 184.f; int v = val[i]; bool on = prefs.theme == v;
+        rrect(c, x, 160, x + 168, 224, 18, on ? t.accent : t.bg);
+        text(c, opts[i], x + 84, 202, F.regular, 28, on ? t.bg : t.text, AL_CENTER);
+        hit(x, 160, x + 168, 224, [this, v] { edit("i:theme=" + std::to_string(v)); });
+    }
+    rrect(c, 64, 248, 608, 328, 18, pressed == (int)hits.size() ? t.pressed : t.bg);
+    rrect(c, 84, 266, 128, 310, 12, P3.a);
+    rrect(c, 140, 266, 184, 310, 12, fam == FAM_NITRO ? P3.tip : P3.b);
+    text(c, "Design", 204, 284, F.regular, 26, t.text, AL_LEFT);
+    text(c, std::string(FAM_NAME[fam]) + " \xC2\xB7 " + (t.night ? "Dunkel" : "Hell") + (prefs.theme == 0 ? " (automatisch)" : ""), 204, 312, F.regular, 20, t.text2, AL_LEFT);
+    text(c, "\xE2\x80\xBA", 584, 302, F.regular, 36, t.accent, AL_RIGHT);
+    hit(64, 248, 608, 328, [this] { openDesigns(); });
+    group(c, 40, 372, 632, 620, "Startziele");
+    for (int i = 0; i < 3; i++) {
+        float y = 422 + i * 66.f;
+        rrect(c, 64, y, 608, y + 60, 16, t.bg);
+        text(c, TILE_NAMES[i], 88, y + 39, F.regular, 24, t.text2, AL_LEFT);
+        const std::string& p = host.target[i];
+        std::string lab = p.empty() ? "nicht zugeordnet" : host.targetLabel[i].empty() ? p : host.targetLabel[i];
+        text(c, cut(c, lab, 300, F.regular, 26), 584, y + 40, F.regular, 26, p.empty() ? t.hint : t.text, AL_RIGHT);
+        hit(64, y, 608, y + 60, [this, i] { pickSlot = i; mode = PICK; page = 0; loadApps(); });
+    }
+    group(c, 648, 108, 1240, 360, "Fahrzeugdaten");
+    float y = 196;
+    char tank[48]; snprintf(tank, sizeof tank, "Kapazität %.0f L", (double)prefs.tankCap);
+    line(c, 672, y, "Drehmoment", host.setTorque);
+    line(c, 672, y + 48, "Modell", host.setModel);
+    line(c, 672, y + 96, "Tank", tank);
+    {
+        float by = y + 144, cy = by - 8, x1 = 1216, x0 = 1148;
+        bool v = prefs.dimFollow;
+        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, 14, t.pressed);
+        text(c, "Helligkeit", 672, by, F.regular, 22, t.text2, AL_LEFT);
+        text(c, cut(c, v ? (host.setDim.empty() ? "Kombi-Dimmer" : host.setDim) : "Android (nicht gekoppelt)", 316, F.regular, 26), 816, by,
+             F.regular, 26, v ? t.text : t.text2, AL_LEFT);
+        rrect(c, x0, cy - 16, x1, cy + 16, 16, v ? t.accent : t.track);
+        circle(c, v ? x1 - 16 : x0 + 16, cy, 12, v ? t.bg : t.text2);
+        hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:dim_follow=") + (v ? "0" : "1")); });
+    }
+    group(c, 648, 376, 1240, 620, "Datenquellen");
+    line(c, 672, 456, "Karte", "\xC2\xA9 OpenStreetMap contributors");
+    line(c, 672, 496, "Stand", host.setStand);
+    {
+        float by = 546, cy = by - 8, x1 = 1216, x0 = 1148;
+        bool v = prefs.weatherFx;
+        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, 14, t.pressed);
+        text(c, "Wetter", 672, by, F.regular, 22, t.text2, AL_LEFT);
+        std::string st = !v ? "Effekte aus" : prefs.flowCalm ? "aus (Bewegung reduziert)" : host.setWeather.empty() ? "Effekte an" : host.setWeather;
+        text(c, cut(c, st, 316, F.regular, 26), 816, by, F.regular, 26, v ? t.text : t.text2, AL_LEFT);
+        rrect(c, x0, cy - 16, x1, cy + 16, 16, v ? t.accent : t.track);
+        circle(c, v ? x1 - 16 : x0 + 16, cy, 12, v ? t.bg : t.text2);
+        hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:weather_fx=") + (v ? "0" : "1")); });
+    }
+    text(c, "OSM: ODbL 1.0 \xC2\xB7 Wetter: Open-Meteo (CC BY 4.0) \xC2\xB7 Sprit: Tankerk\xC3\xB6nig (CC BY 4.0)", 672, 586, F.regular, 15, t.text2, AL_LEFT);
+    text(c, "Tempolimit = Kartensch\xC3\xA4tzung, Verkehrszeichen gelten.", 672, 610, F.regular, 18, t.text2, AL_LEFT);
+    // v2.15 (Abschnitt 5): vier gleichwertige Schaltflaechen (40 + 304i, 636, 288, 76)
+    const float W = 288, Y0 = 636, Y1 = 712;
+    button(c, 40, Y0, 40 + W, Y1, "Android", 26, [this] { mode = HOME; if (sink) sink(CMD_ANDROID_SETTINGS, 0, ""); });
+    button(c, 344, Y0, 344 + W, Y1, "Meine Garage \xC2\xB7 " + std::to_string(progressCount((uint32_t)prefs.garage)) + "/" + std::to_string(MS_COUNT), 24,
+           [this] { mode = GARAGE; });
+    if (progressUnseen((uint32_t)prefs.garage, (uint32_t)prefs.garageSeen)) unseenDot(c, 344 + W - 16, 650);
+    button(c, 648, Y0, 648 + W, Y1, "Fahrtenbuch", 26, [this] { openTrips(); });
+    if (host.tripRecording) {
+        circle(c, 648 + W - 70, 654, 6, P3.danger);
+        text(c, "L\xC3\xA4uft", 648 + W - 58, 660, F.regular, 18, t.text2, AL_LEFT);
+    }
+    button(c, 952, Y0, 952 + W, Y1, "Diagnose", 26, [this] { mode = DIAG; });
+}
+
+// ------------------------------------------------------------------ Designseite
+void Painter::openDesigns() {
+    draftFam = fam;
+    draftTheme = clampI(prefs.theme, 0, 2);
+    effectStart = 0;
+    mode = DESIGNS;
+}
+
+/** Drei Miniaturen 352 x 198 (Faktor 0,275) in der Entwurfshelligkeit; eine je Bild. @return true = weitere ausstehend. */
+bool Painter::ensureThumbs() {
+    bool night = draftTheme == 0 ? host.sysNight : draftTheme == 2;
+    int tw = std::max(1, jround(352 * k)), th = std::max(1, jround(198 * k));
+    uint64_t key = ((uint64_t)F.gen << 40) ^ ((uint64_t)tw << 20) ^ (night ? 1u : 0u) ^ ((uint64_t)std::hash<std::string>()(host.version) << 2);
+    for (int f = 0; f < 3; f++) key = key * 1000003u + famRev(f, night, prefs.famOn[f], prefs.famColor[f]);
+    if (prefs.oemLogo) key ^= 0x5bd1e995u;
+    if (thumb3Key != key) { for (auto& tt : thumbs3) tt.reset(); thumb3Key = key; }
+    for (int f = 0; f < 3; f++) {
+        if (thumbs3[f]) continue;
+        TexRef tex = g.makeTarget(tw, th, std::min(4, g.maxSamples));
+        if (!tex) return false;
+        // Familie/Palette voruebergehend tauschen (Render-Thread, vor dem eigentlichen Bild)
+        int sf = fam; FamResolved sr = fr3; FamPal sp = P3; Pal st = t; float sk = k;
+        fam = f; fr3 = resolveFamily(f, night ? 2 : 1, night, prefs.famOn[f], prefs.famColor[f]); P3 = fr3.p; t = famToPal(P3, fr3.night);
+        {
+            Canvas cv(g, tw, th, tex.get());
+            cv.begin(); cv.clear(P3.bg); cv.scale(0.275f * sk, 0.275f * sk);
+            demoRender = true; demoEffect = false;
+            famHome(cv, false, false);
+            demoRender = false;
+            cv.end();
+        }
+        fam = sf; fr3 = sr; P3 = sp; t = st;
+        thumbs3[f] = tex;
+        for (int q = f + 1; q < 3; q++) if (!thumbs3[q]) return true;
+        return false;
+    }
+    return false;
+}
+
+void Painter::designs(Canvas& c, bool headless) {
+    if (!headless) {
+        subHeader(c, "Design", [this] { mode = SETTINGS; });          // Zurueck verwirft den Entwurf
+        text(c, "Vorschau", 1236, 56, F.face[F_INTER_B], 20, t.text2, AL_RIGHT);
+    }
+    bool sysN = host.sysNight;
+    bool effNight = draftTheme == 0 ? sysN : draftTheme == 2;
+    // Hell | Dunkel (40,112,584,68), Automatisch (644,112,596,68)
+    for (int i = 0; i < 2; i++) {
+        float l = 40 + i * 298.f, r = l + 286;
+        bool sel = (i == 1) == effNight;
+        bool manual = draftTheme != 0;
+        bool pr = pressed == (int)hits.size();
+        rrect(c, l, 112, r, 180, 16, sel && manual ? t.accent : pr ? t.pressed : t.tile);
+        if (!(sel && manual)) srrect(c, l + 0.75f, 112.75f, r - 0.75f, 179.25f, 16, sel ? t.accent : t.divider, sel ? 3.f : 1.5f);
+        text(c, i ? "Dunkel" : "Hell", (l + r) / 2, 156, F.face[F_INTER_B], 26, sel && manual ? t.bg : t.text, AL_CENTER);
+        int v = i ? 2 : 1;
+        hit(l, 112, r, 180, [this, v] { draftTheme = v; });
+    }
+    {
+        bool on = draftTheme == 0;
+        bool pr = pressed == (int)hits.size();
+        rrect(c, 644, 112, 1240, 180, 16, pr ? t.pressed : t.tile);
+        srrect(c, 644.75f, 112.75f, 1239.25f, 179.25f, 16, t.divider, 1.5f);
+        text(c, "Automatisch", 670, 156, F.face[F_INTER_B], 26, t.text, AL_LEFT);
+        text(c, on ? (sysN ? "System: Dunkel" : "System: Hell") : "Aus", 1120, 155, F.regular, 20, t.text2, AL_RIGHT);
+        rrect(c, 1132, 130, 1208, 162, 16, on ? t.accent : t.track);
+        circle(c, on ? 1192.f : 1148.f, 146, 12, on ? t.bg : t.text2);
+        hit(644, 112, 1240, 180, [this, on, sysN] { draftTheme = on ? (sysN ? 2 : 1) : 0; });
+    }
+    // drei Karten (40 + 408i, 204, 384, 324)
+    bool effect = effectStart != 0 && nowU - effectStart < 7000;
+    if (!effect) effectStart = 0;
+    for (int i = 0; i < 3; i++) {
+        float x = 40 + 408.f * i, y = 204;
+        bool sel = i == draftFam, pr = pressed == (int)hits.size();
+        rrect(c, x, y, x + 384, y + 324, 18, pr ? t.pressed : t.tile);
+        srrect(c, x + 1.5f, y + 1.5f, x + 382.5f, y + 322.5f, 17, sel ? t.accent : t.divider, sel ? 3.f : 1.5f);
+        float px = x + 16, py = y + 16;
+        Path clip; clip.addRoundRect(px, py, px + 352, py + 198, 8, 8);
+        c.save(); c.clipPath(clip);
+        if (thumbs3[i]) c.drawTexture(thumbs3[i].get(), px, py, px + 352, py + 198, 1, false);
+        else c.drawRect(px, py, px + 352, py + 198, Paint(FAM_BASE[i][effNight ? 0 : 1].bg));
+        if (effect && sel) {
+            // "Effekt testen": 7 s Studio-Fahrt (74 -> 100 -> 84 km/h), nur auf ausdruecklichen Tap, Lebendig
+            float u = (nowU - effectStart) / 1000.f;
+            auto sm = [](float x) { x = std::max(0.f, std::min(1.f, x)); return x * x * (3 - 2 * x); };
+            float v = 74 + 26 * sm((u - 0.35f) / 3.3f) - 16 * sm((u - 4.4f) / 2.15f);
+            float s1 = std::max(0.f, std::min(1.f, (u - 0.35f) / 3.3f)), q1 = std::max(0.f, std::min(1.f, (u - 4.4f) / 2.15f));
+            float a = 2.8f * (4 * s1 * (1 - s1) - 4 * q1 * (1 - q1));
+            MotionIn mi; mi.now = nowU; mi.valid = true; mi.kmh = v; mi.accel = a; mi.level = FLOW_VIVID;
+            demoMotion.step(mi, i);
+            int sf = fam; FamResolved sr = fr3; FamPal sp = P3; Pal st = t;
+            fam = i; fr3 = resolveFamily(i, effNight ? 2 : 1, effNight, prefs.famOn[i], prefs.famColor[i]); P3 = fr3.p; t = famToPal(P3, fr3.night);
+            c.save(); c.translate(px, py); c.scale(0.275f, 0.275f);
+            if (i == FAM_APEX) demoMotion.drawApex(c, P3, t.night);
+            else if (i == FAM_MAXIM) demoMotion.drawMaxim(c, P3, t.night);
+            else demoMotion.drawNitro(c, P3, t.night);
+            c.restore();
+            fam = sf; fr3 = sr; P3 = sp; t = st;
+        }
+        c.restore();
+        text(c, FAM_NAME[i], x + 20, y + 262, F.face[F_INTER_B], 34, t.text, AL_LEFT);
+        text(c, FAM_SIGNATURE[i], x + 20, y + 298, F.regular, 22, t.text2, AL_LEFT);
+        if (sel) {
+            circle(c, x + 334, y + 262, 22, t.accent);
+            ln(c, x + 323, y + 263, x + 331, y + 271, t.bg, 3.5f);
+            ln(c, x + 331, y + 271, x + 346, y + 254, t.bg, 3.5f);
+        }
+        hit(x, y, x + 384, y + 324, [this, i] { draftFam = i; });
+    }
+    if (effect) famNext = std::min<int64_t>(famNext, demoMotion.frameMs());
+    cardButton(c, 40, 544, 424, 612, "Farben", false, true, [this] { mode = THEME; });
+    cardButton(c, 448, 544, 832, 612, "Meine Designs \xC2\xB7 " + std::to_string(host.myDesigns.size()), false, true, [this] { delArm = -1; mode = MYDESIGNS; });
+    cardButton(c, 856, 544, 1240, 612, effect ? "Effekt l\xC3\xA4uft \xE2\x80\xA6" : "Effekt testen", false, true, [this] {
+        effectStart = nowU; demoMotion.reset();
+    });
+    bool dirty = draftFam != fam || draftTheme != clampI(prefs.theme, 0, 2);
+    cardButton(c, 40, 632, 424, 704, "Verwerfen", false, dirty, [this] { draftFam = fam; draftTheme = clampI(prefs.theme, 0, 2); });
+    cardButton(c, 856, 632, 1240, 704, "\xC3\x9C" "bernehmen", true, true, [this] {
+        // ein Paket: Familie + Helligkeit (keine Warn-/Logo-/Wetter-/Flow-Schluessel)
+        edit("i:family=" + std::to_string(draftFam) + ";i:theme=" + std::to_string(draftTheme));
+        fxDesignsApplied = true;
+        mode = SETTINGS;
+    });
+}
+
+// ------------------------------------------------------------------ Farben (HSV je Familie, Warnung, Logo)
+int Painter::sliderAt(float x, float y) const {
+    if (x < SL_X0 - 24 || x > SL_X1 + 24) return -1;
+    for (int i = 0; i < 3; i++) { float sy = SL_Y0 + i * SL_DY; if (y >= sy - 6 && y < sy + 46) return i; }
+    return -1;
+}
+
+void Painter::setSlider(int i, float x) {
+    float f = std::max(0.f, std::min(1.f, (x - SL_X0) / (SL_X1 - SL_X0)));
+    int df = clampI(draftFam, 0, 2);
+    uint32_t cur = prefs.famOn[df] ? prefs.famColor[df] : FAM_BASE[df][t.night ? 0 : 1].a;
+    float hsv[3]; colorToHSV(cur, hsv);
+    if (i == 0) hsv[0] = f * 359.9f; else hsv[i] = f;
+    int32_t col = (int32_t)hsvToColor(hsv);
+    edit("i:famc" + std::to_string(df) + "=" + std::to_string(col) + ";b:famon" + std::to_string(df) + "=1");
+}
+
+void Painter::themeEditor(Canvas& c) {
+    int df = clampI(draftFam, 0, 2);
+    subHeader(c, std::string("Farben \xC2\xB7 ") + FAM_NAME[df], [this] { mode = DESIGNS; });
+    FamPal fp = famPal(df, t.night, prefs.famOn[df], prefs.famColor[df]);
+    group(c, 40, 108, 632, 620, "Vorschau der Familie");
+    // Farbrollen der gewaehlten Familie in der aktuellen Helligkeit
+    struct R { const char* n; uint32_t c; } roles[] = {{"Akzent a", fp.a}, {"Kurve b", fp.b}, {"Spitze", fp.tip}, {"Nachlauf", fp.trail},
+                                                      {"Fl\xC3\xA4" "che", fp.panel}, {"Grund", fp.bg}};
+    for (int i = 0; i < 6; i++) {
+        float x = 64 + (i % 3) * 184.f, y = 164 + (i / 3) * 116.f;
+        rrect(c, x, y, x + 168, y + 100, 16, t.bg);
+        rrect(c, x + 14, y + 14, x + 154, y + 54, 12, roles[i].c);
+        srrect(c, x + 14, y + 14, x + 154, y + 54, 12, t.divider, 1);
+        text(c, roles[i].n, x + 84, y + 84, F.regular, 18, t.text2, AL_CENTER);
+    }
+    text(c, prefs.famOn[df] ? "Eigener Akzent aktiv" : "Originalfarben", 64, 434, F.face[F_INTER_B], 22, t.text, AL_LEFT);
+    text(c, "Kontrast: Schrift \xE2\x89\xA5 4,5:1, Hinweise \xE2\x89\xA5 3:1 (sonst ink).", 64, 466, F.regular, 18, t.text2, AL_LEFT);
+    // Warnung (bleibt bei jeder Designaktion erhalten)
+    text(c, "\xC3\x9C" "ber Limit", 64, 532, F.regular, 20, t.text2, AL_LEFT);
+    int oc = clampI(prefs.overColor, 0, 2);
+    for (int i = 0; i < 3; i++) {
+        float x = 176 + i * 58.f;
+        circle(c, x + 22, 526, 18, OVER_COLORS[i][t.night ? 0 : 1]);
+        if (i == oc) ring(c, x + 22, 526, 24, t.text, 3);
+        hit(x - 4, 500, x + 48, 554, [this, i] { edit("i:over_color=" + std::to_string(i)); });
+    }
+    bool onlyOver = prefs.limitSign == 1, strong = prefs.overStyle == 1;
+    rrect(c, 356, 504, 476, 550, 14, pressed == (int)hits.size() ? t.pressed : t.bg);
+    text(c, onlyOver ? "Nur dr\xC3\xBC" "ber" : "Schild ein", 416, 534, F.regular, 20, t.text, AL_CENTER);
+    hit(356, 496, 476, 560, [this] { edit(std::string("i:limit_sign=") + (prefs.limitSign == 1 ? "0" : "1")); });
+    rrect(c, 488, 504, 608, 550, 14, pressed == (int)hits.size() ? t.pressed : t.bg);
+    text(c, strong ? "Deutlich" : "Dezent", 548, 534, F.regular, 20, t.text, AL_CENTER);
+    hit(488, 496, 608, 560, [this] { edit(std::string("i:over_style=") + (prefs.overStyle == 1 ? "0" : "1")); });
+    text(c, "Warnfarben und Stil gelten f\xC3\xBCr alle Familien.", 64, 596, F.regular, 18, t.text2, AL_LEFT);
+    // Akzent (HSV)
+    uint32_t custom = prefs.famOn[df] ? prefs.famColor[df] : FAM_BASE[df][t.night ? 0 : 1].a;
+    group(c, 648, 108, 1240, 620, "Akzent \xC2\xB7 ersetzt a, b zu 25 % gemischt");
+    rrect(c, 672, 164, 1216, 360, 18, t.bg);
+    {
+        rrect(c, 696, 188, 896, 336, 14, fp.bg);
+        rrect(c, 716, 212, 876, 232, 10, fp.rail);
+        rrect(c, 716, 212, 816, 232, 10, fp.a);
+        circle(c, 816, 222, 9, fp.tip);
+        text(c, "98", 796, 310, F.face[F_INTER_B], 60, fp.ink, AL_CENTER);
+        text(c, FAM_NAME[df], 924, 222, F.face[F_INTER_B], 30, t.text, AL_LEFT);
+        text(c, FAM_SIGNATURE[df], 924, 256, F.regular, 20, t.text2, AL_LEFT);
+        char hex[16]; snprintf(hex, sizeof hex, "#%06X", (unsigned)(custom & 0xFFFFFF));
+        text(c, hex, 924, 296, F.regular, 20, t.text2, AL_LEFT);
+        rrect(c, 1080, 276, 1192, 304, 10, custom | 0xFF000000);
+    }
+    float hsv[3]; colorToHSV(custom, hsv);
+    text(c, "Eigener Akzent", 672, 410, F.regular, 20, t.text2, AL_LEFT);
+    static const char* const sl[3] = {"Farbton", "S\xC3\xA4ttigung", "Helligkeit"};
+    for (int i = 0; i < 3; i++) {
+        float y = SL_Y0 + i * SL_DY;
+        text(c, sl[i], 672, y + 27, F.regular, 20, t.text2, AL_LEFT);
+        int n = i == 0 ? 7 : 2;
+        Shader s; s.kind = Shader::LINEAR; s.x0 = SL_X0; s.y0 = 0; s.x1 = SL_X1; s.y1 = 0; s.n = n;
+        for (int j = 0; j < n; j++) {
+            float f = j / (float)(n - 1);
+            float h3[3];
+            if (i == 0) { h3[0] = f * 360.f; h3[1] = 1; h3[2] = 1; }
+            else if (i == 1) { h3[0] = hsv[0]; h3[1] = f; h3[2] = std::max(hsv[2], 0.35f); }
+            else { h3[0] = hsv[0]; h3[1] = hsv[1]; h3[2] = f; }
+            s.colors[j] = hsvToColor(h3); s.pos[j] = f;
+        }
+        Paint pp(0xFF000000); pp.shader = &s;
+        c.drawRoundRect(SL_X0, y + 6, SL_X1, y + 34, 14, 14, pp);
+        float v = i == 0 ? hsv[0] / 360.f : hsv[i];
+        float kx = SL_X0 + (SL_X1 - SL_X0) * v;
+        circle(c, kx, y + 20, 17, 0xFFFFFFFF);
+        ring(c, kx, y + 20, 17, 0xFF142025, 3);
+    }
+    // Originalfarben loescht nur den Override dieser Familie
+    cardButton(c, 40, 636, 424, 712, "Originalfarben", false, prefs.famOn[df], [this, df] { edit("b:famon" + std::to_string(df) + "=0"); });
+    bool lg = prefs.oemLogo;
+    rrect(c, 448, 636, 832, 712, 16, pressed == (int)hits.size() ? t.pressed : t.tile);
+    drawEmblem(c, 486, 674, 40, t.night ? 0xF6F8F9 : 0x142025, lg ? (t.night ? 0.80f : 0.70f) : 0.25f);
+    text(c, "Herstellerlogo", 520, 683, F.regular, 26, t.text, AL_LEFT);
+    rrect(c, 736, 656, 808, 692, 18, lg ? t.accent : t.track);
+    circle(c, lg ? 790.f : 754.f, 674, 13, lg ? t.bg : t.text2);
+    hit(448, 636, 832, 712, [this] { edit(std::string("b:oem_logo=") + (prefs.oemLogo ? "0" : "1")); });
+    cardButton(c, 856, 636, 1240, 712, "Fertig", true, true, [this] { mode = DESIGNS; });
+}
+
+// ------------------------------------------------------------------ Meine Designs (Familie + Farboverride, bis zu sechs)
+void Painter::famSwatch(Canvas& c, float x, float y, int f, bool night, bool colorOn, uint32_t color) {
+    FamPal p = famPal(famSanitize(f), night, colorOn, color);
+    rrect(c, x, y, x + 44, y + 44, 12, p.bg);
+    srrect(c, x, y, x + 44, y + 44, 12, t.night ? 0x40FFFFFF : 0x30000000, 1.5f);
+    rrect(c, x + 7, y + 27, x + 37, y + 35, 4, p.a);
+    rrect(c, x + 7, y + 9, x + 25, y + 19, 4, f == FAM_NITRO ? p.tip : p.panel);
+}
+
+void Painter::myDesigns(Canvas& c, bool headless) {
+    const std::vector<MyDesign>& L = host.myDesigns;
+    int n = (int)L.size();
+    if (delArm >= 0 && (nowU - delArmT > DEL_ARM_MS || delArm >= n || delArmRev != host.myDesignsRev)) delArm = -1;
+    if (!headless) {
+        subHeader(c, "Meine Designs", [this] { mode = DESIGNS; });
+        text(c, std::to_string(n) + " von " + std::to_string(MY_DESIGNS_MAX) + " gespeichert", 1236, 56, F.regular, 22, t.text2, AL_RIGHT);
+    }
+    group(c, 40, 108, 1240, 620, "Eigene Varianten \xC2\xB7 Familie und Farbe (die Helligkeit bleibt deine Wahl)");
+    if (n == 0) {
+        text(c, "Noch nichts gespeichert.", 64, 200, F.bold, 24, t.text, AL_LEFT);
+        text(c, "\xE2\x80\x9E" "Aktuelles speichern\xE2\x80\x9C legt Familie und eigenen Akzent unter einem Namen ab.", 64, 240, F.regular, 21, t.text2, AL_LEFT);
+    }
+    for (int i = 0; i < n && i < MY_DESIGNS_MAX; i++) {
+        const MyDesign& d = L[i];
+        float y = 156 + i * 76.f;
+        int df = famSanitize(d.family);
+        bool active = df == fam && d.colorOn == prefs.famOn[df] && (!d.colorOn || (d.color | 0xFF000000u) == (prefs.famColor[df] | 0xFF000000u));
+        rrect(c, 64, y, 1216, y + 68, 16, t.bg);
+        if (active) srrect(c, 64, y, 1216, y + 68, 16, t.accent, 2.5f);
+        famSwatch(c, 78, y + 12, df, t.night, d.colorOn, d.color);
+        text(c, cut(c, d.name, 520, F.bold, 24), 140, y + 31, F.bold, 24, t.text, AL_LEFT);
+        text(c, std::string(FAM_NAME[df]) + (d.colorOn ? " \xC2\xB7 eigener Akzent" : " \xC2\xB7 Originalfarben"), 140, y + 56, F.regular, 18, t.text2, AL_LEFT);
+        rrect(c, 830, y + 12, 980, y + 56, 14, pressed == (int)hits.size() ? t.pressed : active ? t.tile : t.accent);
+        text(c, active ? "Aktiv" : "Anwenden", 905, y + 41, F.bold, 20, active ? t.accent : t.bg, AL_CENTER);
+        hit(830, y + 4, 980, y + 64, [this, d, df] {
+            std::string s = "i:family=" + std::to_string(df) + ";b:famon" + std::to_string(df) + "=" + (d.colorOn ? "1" : "0");
+            if (d.colorOn) s += ";i:famc" + std::to_string(df) + "=" + std::to_string((int32_t)d.color);
+            edit(s);                                      // theme bleibt unberuehrt
+            draftFam = df;
+            fxDesignsApplied = true;
+            delArm = -1;
+        });
+        rrect(c, 992, y + 12, 1092, y + 56, 14, pressed == (int)hits.size() ? t.pressed : t.tile);
+        text(c, "Name", 1042, y + 41, F.regular, 20, t.text, AL_CENTER);
+        std::string rev = host.myDesignsRev;
+        hit(992, y + 4, 1092, y + 64, [this, i, rev] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_RENAME * 1000 + i, rev); });
+        bool armed = delArm == i;
+        rrect(c, 1104, y + 12, 1204, y + 56, 14, pressed == (int)hits.size() ? t.pressed : armed ? t.crit : t.tile);
+        text(c, armed ? "Sicher?" : "L\xC3\xB6schen", 1154, y + 41, F.regular, armed ? 19.f : 18.f, armed ? t.bg : t.text, AL_CENTER);
+        hit(1104, y + 4, 1204, y + 64, [this, i, rev] { deleteTap(i, rev); });
+    }
+    bool full = n >= MY_DESIGNS_MAX;
+    cardButton(c, 40, 636, 632, 712, full ? "Speicher voll \xC2\xB7 erst eines l\xC3\xB6schen" : "Aktuelles speichern", !full, !full,
+               [this] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_SAVE * 1000, ""); });
+    cardButton(c, 648, 636, 1240, 712, "Zur\xC3\xBC" "ck zur Auswahl", false, true, [this] { delArm = -1; mode = DESIGNS; });
+}
+
+}  // namespace k706

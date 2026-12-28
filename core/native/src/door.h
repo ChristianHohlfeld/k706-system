@@ -157,10 +157,11 @@ struct DoorGlyph {
     }
     // open = validierte Bits. stale = zuvor offen und inzwischen unklar.
     // angle[4] optional, positiver Restwinkel je Seitentür 0..8 Grad, sonst Endlage.
-    void draw(Canvas& c, const Pal& t, unsigned open, bool stale, const float* angle = nullptr) const {
+    // v2.15 (Designrevision 3, Abschnitt 3): freier Kopfbereich links vom Emblem, 60 x 54 ab (530,11)
+    void draw(Canvas& c, const Pal& t, unsigned open, bool stale, const float* angle = nullptr, float ox = 530, float oy = 11) const {
         open &= 63u;
         if (!open && !stale) return;
-        c.save(); c.translate(368, 10);
+        c.save(); c.translate(ox, oy);
         c.drawPath(car, Paint::fill(open ? t.text : t.text2));
         for (const auto& g : glass) c.drawPath(g, Paint::fill(t.bg));
         if (stale) for (const auto& q : mark) c.drawPath(q, Paint::fill(t.bg));

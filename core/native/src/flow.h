@@ -100,28 +100,20 @@ struct FlowBar { float x0, xz, x1, y, h; };
 struct FlowParticle { float u, v, life, max, len, off; uint8_t kind, on; };
 
 /**
- * v2.13 Spiel-Ebene (Chris: "die Animationen ... werden so Standard ... gamification-maessig, die Deltas zwischen den Changes
- * der Messdaten hervorheben, mit Partikeleffekten"). Laeuft dauerhaft, solange Live-Daten da sind – nicht nur beim Start:
- *  - Wert-Deltas: aendert sich ein Messwert um mindestens einen Schritt, springt ein "+7"/"−300" neben dem Wert auf
- *    (Schadenszahl wie im Spiel), mit Aufleuchten und (Lebendig) einem Partikelschauer in der Form des Designs.
- *  - Herzschlag: die Bandspitze pulsiert im Takt der Drehzahl (0,8 Hz im Leerlauf bis 2,6 Hz), je Design eigene Welle.
- *  - Echo: alle 6–11 s laeuft die Signatur des Designs als Lichtpuls vom Bandanfang bis zur Spitze.
- *  - Skalentreffer: beim Ueberfahren jeder 20-km/h-Marke blitzt die Marke auf.
- *  - Flow-Kette: Combo fuer GLEICHMAESSIGES Fahren (|a| <= 1,4 m/s², je 15 s eine Stufe, hoechstens ×9); hartes Bremsen
- *    oder Beschleunigen (> 3 m/s²) laesst sie zerspringen. Keine Punkte fuer Tempo, Drehmoment oder Strecke.
- * Grenzen wie Flow: fester Vorrat (8 Einblendungen, 48 Funken), nichts in der Zone von Zahl und Schild
- * (FLOW_ZONE), nie Warn-/Okfarben, hoechstens 30 Bilder/s, Waechter/Thermik/Bewegung reduzieren gelten.
+ * Spiel-Ebene (seit v2.13, ab v2.15 nach Designrevision 3 Abschnitt 4a reduziert): Herzschlag der Bandspitze im
+ * Drehzahltakt und Funken. Ein Overlay fuer numerische Deltas, aufpoppende Plus-/Minus-Zahlen, Combo-Plakette
+ * ("Flow-Kette"), wiederkehrendes Echo und der 20er-Skalenschauer entfallen komplett. Fester Vorrat (48 Funken),
+ * nichts in der Zone von Zahl und Schild (FLOW_ZONE), nie Warn-/Okfarben, Waechter/Thermik/Bewegung reduzieren gelten.
  */
 enum { MET_SPEED = 0, MET_RPM, MET_NM, MET_KW, MET_TEMP, MET_TANK, MET_COUNT };
-static const int FLOW_MAX_POPS = 8, FLOW_MAX_SPARKS = 48;
-static const int64_t FLOW_POP_MS = 1150, FLOW_BEAT_MS = 650, FLOW_STREAK_STEP_MS = 15000;
+static const int FLOW_MAX_SPARKS = 48;
+static const int64_t FLOW_BEAT_MS = 650;
 /** Zone von Zahl und Schild (logische px), in der die Spiel-Ebene nie zeichnet (gleich dem Pixeltest in unit.cpp). */
 static const float FLOW_ZONE[4] = {470, 250, 1000, 480};
 inline bool flowInZone(float x, float y, float m = 0) { return x > FLOW_ZONE[0] - m && x < FLOW_ZONE[2] + m && y > FLOW_ZONE[1] - m && y < FLOW_ZONE[3] + m; }
-/** Wo die Deltas eines Designs aufspringen (Mitte der Einblendung, Steighoehe) und wo die Kette sitzt. */
+/** Anker der Messwerte eines Designs (fuer Funken; seit v2.15 ohne Delta-Einblendung). */
 struct FlowAnchors { float x[MET_COUNT], y[MET_COUNT], rise[MET_COUNT]; float chipX = 866, chipY = 42; bool chip = true; };
 FlowAnchors flowAnchors(int style);
-struct FlowPop { float val; int64_t t0; uint8_t met, on, up, burst; char txt[20]; };
 struct FlowSpark { float x, y, vx, vy, life, max, size; uint8_t on, alt; };
 
 /** Effektzustand eines Painters (nur Render-Thread). Zeit in Uptime-ms. */
@@ -161,16 +153,12 @@ class Flow {
     // ---- v2.13 Spiel-Ebene (flow_game.cpp)
     const Face* face = nullptr;   // Schrift der Einblendungen (vom Painter je Bild gesetzt)
     uint32_t bg = 0xFF000000;
-    /** Messwert eines Bildes (angezeigter Wert); valid = false setzt die Basis zurueck (kein Delta nach Luecken). */
-    void metric(int met, float v, bool valid);
-    /** Bildschritt der Spiel-Ebene: Herzschlag (Drehzahl), Echo, Skalentreffer, Kette (CAN-Beschleunigung, Tempo). */
+    /** Bildschritt der Spiel-Ebene: Herzschlag (Drehzahl), Funken. */
     void game(float rpm, bool rpmOk, float kmh, float accel);
-    /** Zeichnet Herzschlag, Echo, Skalentreffer, Deltas, Funken (und die Kette, wenn a.chip). @return laeuft weiter. */
+    /** Zeichnet Herzschlag und Funken (v2.15: keine Deltas, kein Echo, kein Skalenschauer, keine Kette). @return laeuft weiter. */
     bool drawGame(Canvas& c, const FlowRail& r, const FlowAnchors& a);
-    int activePops() const; int activeSparks() const;
-    int streakLevel() const { return stLevel; }
-    float streakProgress() const { return stSmooth * 1000.f / FLOW_STREAK_STEP_MS; }
-    /** Nur Vorschaubilder: eingefrorene Spielszene (Deltas, Funken, Echo, Kette x3). */
+    int activeSparks() const;
+    /** Nur Vorschaubilder: eingefrorener Herzschlag. */
     void previewGame(const FlowAnchors& a);
     int activeParticles() const;
     /** Nur Vorschaubilder (Offscreen/Host): eingefrorener Zustand einer Fahrsituation statt Zeitverlauf. */
@@ -214,21 +202,12 @@ class Flow {
     float ripL = 0, ripT = 0, ripR = 0, ripB = 0, ripX = 0, ripY = 0;
     Path pth, clip, sig;
     // v2.13 Spiel-Ebene
-    float mBase[MET_COUNT] = {NAN, NAN, NAN, NAN, NAN, NAN}; int64_t mLast[MET_COUNT] = {};
-    FlowPop pops[FLOW_MAX_POPS] = {};
     FlowSpark sparks[FLOW_MAX_SPARKS] = {};
     float beatPhase = 0; int64_t beatT[3] = {}; int beatHead = 0; bool beatOn = false;
-    int64_t echoStart = 0, echoNext = 0; bool echoBurst = false;
-    int lastTick = -1; int64_t tickT = 0; float tickU = 0; bool tickBurst = false;
-    float stSmooth = 0; int stLevel = 0; int64_t stUpT = 0, stBreakT = 0; bool stUpBurst = false, stBreakBurst = false, stShow = false;
     void clearGame();
-    void pop(int met, float d);
     void burst(float x, float y, int n, float dir, float spread, bool alt);
     void sparkShape(Canvas& c, const FlowSpark& s, float a);
     void beatShape(Canvas& c, float x, float y, float e);
-    void echoShape(Canvas& c, const FlowRail& r, float e);
-    void popDraw(Canvas& c, const FlowPop& p, float x, float y, float rise);
-    bool chipDraw(Canvas& c, float x, float y);
 };
 
 /** Text fuer Diagnose/Http: eingestellte und wirksame Stufe, Thermik, Bildzeit-Absenkungen. */

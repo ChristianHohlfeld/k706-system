@@ -134,6 +134,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     @Override public void onShown() {
         shown = true;
         helper.onShown();
+        TiltSensor.start(getContext());          // v2.15: 2D-Tank (eigener Thread, kehrt sofort zurueck)
         pushTargets();
         pushPrefs();
         ui.removeCallbacks(tick);
@@ -153,6 +154,8 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         watch.reset();
         Native.touch(3, 0, 0);
         Native.setVisible(false);
+        TiltSensor.stop();                       // v2.15
+        TripBridge.cancelAll();                  // v2.15: grosse Lesauftraege beim Verbergen abbrechen
     }
 
     @Override public View view() { return this; }
@@ -202,10 +205,27 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         float cap = 55f;
         try { cap = p.getFloat("tankCap", 55f); } catch (ClassCastException ignored) {}
         b.append("f:tankCap=").append(cap).append(';');
+        // v2.15 (Astra Rev. 3): Familie als dichtes int 0..2 (Migration genau einmal in Family.get), Farboverride je Familie
+        b.append("i:family=").append(Family.get(p)).append(';');
+        for (int f = 0; f < Family.COUNT; f++) {
+            b.append("i:famc").append(f).append('=').append(Family.color(p, f)).append(';');
+            b.append("b:famon").append(f).append('=').append(Family.colorOn(p, f) ? 1 : 0).append(';');
+        }
+        try { if (p.contains(FUEL_KEY)) b.append("f:fuel_l100=").append(p.getFloat(FUEL_KEY, 0f)).append(';'); } catch (ClassCastException ignored) {}
         return b.toString();
     }
 
     private void pushPrefs() { Native.setPrefs(prefsSpec(prefs)); }
+
+    /** v2.15 Verbrauchsprofil des Fahrtenbuchs (l/100 km, nur vom Nutzer gesetzt, kein erfundener Standard). */
+    static final String FUEL_KEY = "fuel_l100";
+
+    /** v2.15: native Schluessel auf die Java-Persistenz abbilden (Familie als String, Farbe/Aktivbit je Familie). */
+    static String mapKey(String key) {
+        if (key.length() == 5 && key.startsWith("famc") && key.charAt(4) >= '0' && key.charAt(4) <= '2') return Family.colorKey(key.charAt(4) - '0');
+        if (key.length() == 6 && key.startsWith("famon") && key.charAt(5) >= '0' && key.charAt(5) <= '2') return Family.colorOnKey(key.charAt(5) - '0');
+        return key;
+    }
 
     /** v2.9 Meine Designs und umbenannte Vorlagen an den Renderer (setLines 2 und 3). */
     private void pushDesigns() {
@@ -238,7 +258,19 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
             if (UpdateToast.dashStart != 0) Native.setToast(UpdateToast.dashText, UpdateToast.dashStart);
         }
         if (page == DashView.Painter.DIAG) pushDiag();
-        else if (page == DashView.Painter.SETTINGS) Native.setLines(1, DashView.Painter.settingsLines());
+        else if (page == DashView.Painter.SETTINGS) Native.setLines(1, settingsLines());
+    }
+
+    /** v2.15: native Seiten Fahrtenliste/Fahrt (Painter::TRIPS/TRIP). */
+    static final int TRIPS = 9, TRIP = 10;
+
+    /** Einstellungszeilen + Aufnahmezustand ("1" = Fahrt laeuft) fuer den Punkt am Fahrtenbuch. */
+    private static String[] settingsLines() {
+        String[] a = DashView.Painter.settingsLines();
+        String[] b = java.util.Arrays.copyOf(a, Math.max(a.length, 4) + 1);
+        for (int i = a.length; i < b.length - 1; i++) b[i] = "";
+        b[b.length - 1] = TripBridge.recording() ? "rec=1" : "rec=0";
+        return b;
     }
 
     /**
@@ -260,7 +292,8 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     }
 
     private void pushDiag() {
-        List<String> l = DashView.Painter.diagLines(prefs, helper.versionText, DashView.Painter.updateStatus(getContext()));
+        List<String> l = new java.util.ArrayList<>(DashView.Painter.diagLines(prefs, helper.versionText, DashView.Painter.updateStatus(getContext())));
+        try { for (String t : TiltSensor.describe().split("\n")) if (!t.isEmpty()) l.add(t); } catch (RuntimeException ignored) {}   // v2.15 Tank-Sensor
         Native.setLines(0, l.toArray(new String[0]));
     }
 
@@ -345,11 +378,15 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                     getContext().startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
                 case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg, s); break;   // v2.9; v2.11 mit Listenrevision
+                case Native.CMD_TRIP_LIST: case Native.CMD_TRIP_OPEN: case Native.CMD_TRIP_WINDOW: case Native.CMD_TRIP_CANCEL:
+                    TripBridge.command(getContext(), cmd, arg, s);   // v2.15 Fahrtenbuch (eigener Lesethread, nur lesend)
+                    break;
                 case Native.CMD_PAGE:
                     page = arg;
                     if (arg == DashView.Painter.DIAG) pushDiag();
-                    else if (arg == DashView.Painter.SETTINGS) Native.setLines(1, DashView.Painter.settingsLines());
+                    else if (arg == DashView.Painter.SETTINGS) Native.setLines(1, settingsLines());
                     else if (arg == DashView.Painter.HOME) pushTargets();
+                    if (arg != TRIPS && arg != TRIP) TripBridge.command(getContext(), Native.CMD_TRIP_CANCEL, 0, null);
                     break;
                 default: break;
             }
@@ -362,11 +399,20 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         java.util.Map<String, Integer> garage = new java.util.LinkedHashMap<>();
         for (String it : spec.split(";")) {
             if (it.isEmpty()) continue;
-            if (it.charAt(0) == '-') { e.remove(it.substring(1)); continue; }
+            if (it.charAt(0) == '-') {
+                String k = it.substring(1);
+                if (!"family".equals(k)) e.remove(mapKey(k));
+                continue;
+            }
             int c = it.indexOf(':'), q = it.indexOf('=');
             if (c < 0 || q < c) continue;
-            String type = it.substring(0, c), key = it.substring(c + 1, q), val = it.substring(q + 1);
+            String type = it.substring(0, c), key = mapKey(it.substring(c + 1, q)), val = it.substring(q + 1);
             try {
+                if ("family".equals(key)) {               // v2.15: Familie als "apex|maxim|nitro" + Marker
+                    int f = (int) Long.parseLong(val);
+                    if (Family.valid(f)) Family.put(e, f);
+                    continue;
+                }
                 switch (type) {
                     case "i":
                         // v2.11: Garage-Bits nie ersetzen, nur per ODER zusammenfuehren (aelterer Renderer-Stand verliert nichts)

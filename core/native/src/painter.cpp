@@ -129,6 +129,15 @@ void Painter::applyPrefs(const std::string& spec) {
         else if (key == "pseat") prefs.pseat = rm ? d.pseat : (int)v;
         else if (key == "dim_follow") prefs.dimFollow = rm ? d.dimFollow : v != 0;
         else if (key == "weather_fx") prefs.weatherFx = rm ? d.weatherFx : v != 0;      // v2.13
+        else if (key == "family") prefs.family = rm ? d.family : famSanitize((int)v);    // v2.15
+        else if (key.size() == 5 && key.compare(0, 4, "famc") == 0 && key[4] >= '0' && key[4] <= '2') {
+            int i = key[4] - '0'; prefs.famColor[i] = rm ? d.famColor[i] : (uint32_t)v | 0xFF000000u;
+        } else if (key.size() == 6 && key.compare(0, 5, "famon") == 0 && key[5] >= '0' && key[5] <= '2') {
+            int i = key[5] - '0'; prefs.famOn[i] = rm ? d.famOn[i] : v != 0;
+        } else if (key == "fuel_l100") {
+            float f = rm ? NAN : (float)strtod(val.c_str(), nullptr);
+            prefs.fuelL100 = std::isfinite(f) && f > 0 && f < 40 ? f : NAN;
+        }
     }
 }
 
@@ -138,9 +147,13 @@ static int clampIdx(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : 
 int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     nowU = uptime(); nowE = elapsed();
     cd = car().snapshot();
-    const Pal& base = hasForced ? forcedPal : prefs.theme == 1 ? PAL_DAY : prefs.theme == 2 ? PAL_NIGHT : host.sysNight ? PAL_NIGHT : PAL_DAY;
-    style = styleResolve(base.night, prefs.cockpitDay, prefs.cockpitNight);
-    t = style == ST_CUSTOM ? (hasForced ? forcedPal : derivePal(base, prefs.accent, prefs.surface, prefs.accentCustom)) : PAL_PRESET[style][base.night ? 1 : 0];
+    // v2.15: genau drei Familien; Helligkeit nur aus theme (0 Auto, 1 Hell, 2 Dunkel) bzw. der Offscreen-Vorschau
+    fam = famSanitize(prefs.family);
+    int theme = hasForced ? (forcedPal.night ? 2 : 1) : prefs.theme;
+    fr3 = resolveFamily(fam, theme, host.sysNight, prefs.famOn[fam], prefs.famColor[fam]);
+    P3 = fr3.p;
+    t = famToPal(P3, fr3.night);
+    style = ST_CUSTOM;
     bool headless = sysTop > 0;
     fxHeadless = headless;
     int gk = mode * 4 + (headless ? 2 : 0) + (t.night ? 1 : 0);
@@ -150,20 +163,15 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         gestureKey = gk;
     }
     if (mode != reportedMode) { reportedMode = mode; if (sink) sink(CMD_PAGE, mode, ""); }
-    if (mode != DESIGNS && mode != MYDESIGNS && thumbFor != 0) { for (auto& th : thumbs) th.reset(); thumbFor = 0; }
+    if (mode != DESIGNS && mode != MYDESIGNS && mode != THEME && thumb3Key != 0) { for (auto& th : thumbs3) th.reset(); thumb3Key = 0; }
     ly0 = headless ? 80.f : 0.f;
     float availH = (float)(h - sysTop), logH = 720 - ly0;
     k = std::min(w / 1280.f, availH / logH);
     ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
     // Offscreen-Teile vor dem eigentlichen Bild (eigene Ziele)
     bool thumbsPending = false;
-    if (mode == HOME && style == ST_CUSTOM && animate) ensureLayers(w, h);
-    if (mode == HOME && style != ST_CUSTOM) {
-        if (ck && (ck->style != style || ck->night != t.night || ck->fontGen != F.gen || ck->pal != t)) ck.reset();
-        if (!ck) ck.reset(new Cockpit(g, F, style, t.night, t, host.version));
-        if (animate) ensurePresetLayers(w, h);
-    } else if (mode == HOME) { psStatic.reset(); psAccent.reset(); psKey = -1; ck.reset(); }
-    if (mode == HOME && style != ST_CUSTOM) { staticLayer.reset(); accentLayer.reset(); layerValid = false; }
+    if (mode == HOME && animate) ensureFamLayer(w, h, headless);
+    if (mode != HOME && famLayer) { famLayer.reset(); famKey = 0; }
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
     flowFrame(animate);
 
@@ -179,33 +187,18 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     bool anim = false, fxAnim = false;
     wxAnim = false;
     if (mode != HOME) wx.reset();
-    if (mode == HOME && style != ST_CUSTOM) {
-        anim |= presetHome(c, animate, headless);
-        next = std::min(next, presetNext);
-        fxAnim |= flowHome(c, ck->flowRail(), ck->flowBar(), fxU);
-    } else if (mode == HOME) {
-        if (animate && layerValid) c.drawTexture(staticLayer.get(), 0, 0, 1280, 720, 1, false);
-        else drawStatic(c);
-        wxAnim = weatherBack(c, animate);    // v2.13: Wetter hinter den Instrumenten
-        if (!headless) anim |= header(c);
-        LimitState ls = limitState();
-        anim |= rpmBand(c, animate, ls);
-        anim |= speed(c, animate, ls);
-        if (ls.until > nowE) next = std::min(next, ls.until - nowE + 5);
-        anim |= load(c, animate);
-        bool histLive = history(c);
-        if (histLive) next = std::min(next, HIST_STEP_MS - nowE % HIST_STEP_MS + 1);
-        anim |= right(c, animate);
-        anim |= tiles(c);
-        FlowRail er; er.width = 18;
-        fxAnim |= flowHome(c, er, FlowBar{LB0, LBZ, LB1, LD_Y - 9, 10}, fxU);
+    if (mode == HOME) {
+        anim |= famHome(c, animate, headless);
+        next = std::min(next, famNext);
     } else {
         fadeTile = -1;
         float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
         c.save();
         if (shift > 0) c.translate(0, shift);
-        if (!headless && mode != DESIGNS && mode != MYDESIGNS) header(c);
+        if (!headless && mode != DESIGNS && mode != MYDESIGNS && mode != THEME && mode != TRIPS && mode != TRIP && mode != SETTINGS) header(c);
         if (mode == APPS || mode == PICK) appGrid(c);
+        else if (mode == TRIPS) tripsPage(c);
+        else if (mode == TRIP) tripPage(c);
         else if (mode == SETTINGS) settings(c);
         else if (mode == THEME) themeEditor(c);
         else if (mode == DESIGNS) designs(c, headless);
@@ -218,6 +211,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         // selbst an (Renderer::touch); vorher lief hier bei jedem gedrueckten Zustand ein Bild nach dem anderen (next = 0).
         if (mode == DIAG) next = std::min<int64_t>(next, 1000);
         // v2.11 (Gegencheck 10): "Sicher?" endet sichtbar nach 4 s, auch ohne weiteres Ereignis
+        if (mode == DESIGNS && effectStart != 0) next = std::min<int64_t>(next, 33);   // v2.15 "Effekt testen" (7 s)
         if (mode == MYDESIGNS && delArm >= 0) next = std::min<int64_t>(next, std::max<int64_t>(1, delArmT + DEL_ARM_MS - nowU + 1));
     }
     fxAnim |= fx.drawRipple(c);
@@ -327,7 +321,10 @@ bool Painter::logo(Canvas& c, float target) {
     float dt = (float)std::max<int64_t>(0, std::min<int64_t>(100, nowU - logoT)); logoT = nowU;
     float step = dt / 220.f;
     if (logoVis < target) logoVis = std::min(target, logoVis + step); else if (logoVis > target) logoVis = std::max(target, logoVis - step);
-    if (logoVis > 0.001f) drawEmblemHeader(c, t.night, logoVis);
+    if (logoVis > 0.001f) {
+        uint32_t col = fam == FAM_MAXIM ? (t.night ? 0xFFFFFFFF : 0xFF54102D) : P3.ink;
+        vw3(c, 640, fam == FAM_APEX ? 39.f : fam == FAM_MAXIM ? 36.f : 41.f, col, logoVis);
+    }
     return logoVis != target;
 }
 
@@ -349,7 +346,7 @@ void Painter::toast(Canvas& c, float a) {
 
 void Painter::bonus(Canvas& c) {
     bool course = cd.fixFresh(2000, nowE) && cd.gpsBearing >= 0 && cd.gpsSpeed >= 10 && cd.gpsBearingAcc >= 0 && cd.gpsBearingAcc <= 20;
-    if (mode == HOME && style != ST_CUSTOM && ck) { if (course) ck->course(c, cd.gpsBearing); return; }
+    if (mode == HOME) return;               // v2.15: Familien zeigen den Kurs selbst
     if (course) {
         static const char* const dirs[] = {"N", "NO", "O", "SO", "S", "SW", "W", "NW"};
         int b = jround(cd.gpsBearing) % 360;
@@ -911,7 +908,6 @@ void Painter::progressStep() {
 bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) {
     if (!fx.caps.any() && previewFlow == 0) {
         fx.live(-1, NAN, 0, maxTq, false);
-        for (int m = 0; m < MET_COUNT; m++) fx.metric(m, 0, false);
         return false;
     }
     float acc = previewFlow == 3 ? previewAccel : flowAccel().value(nowE);
@@ -922,20 +918,11 @@ bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) 
     a |= fx.drawSweep(c, r);
     a |= fx.drawImpulse(c, 640, 497, 70);
     a |= fx.drawLoad(c, b);
-    // v2.13 Spiel-Ebene: Deltas der angezeigten Werte, Herzschlag, Echo, Skalentreffer, Flow-Kette
+    // Spiel-Ebene: v2.15 (Abschnitt 4a) nur noch Herzschlag im Drehzahltakt und Funken; keine Wert-Deltas, keine Kette
     fx.face = &F.bold; fx.bg = t.bg;
     bool g2 = cd.g2show(nowE);
     bool rpmOk = g2 && cd.rpm >= 0 && rpmVis >= 0;
-    bool tOk = g2 && !std::isnan(cd.outTemp) && cd.outTemp > -60 && cd.outTemp < 80;
-    float fuel = g2 && cd.fuel >= 0 && cd.fuel < 120 ? cd.fuel : -1;
-    fx.metric(MET_SPEED, (float)spHyst, spHyst != NONE && u >= 0);
-    fx.metric(MET_RPM, (float)rpmHyst, rpmOk && rpmHyst != NONE);
-    fx.metric(MET_NM, (float)nmHyst, loadOk && nmHyst != NONE);
-    fx.metric(MET_KW, (float)kwHyst, loadOk && kwHyst != NONE);
-    fx.metric(MET_TEMP, cd.outTemp, tOk && !cd.kombiOff);
-    fx.metric(MET_TANK, fuel, fuel >= 0 && !cd.kombiOff);
     FlowAnchors an = flowAnchors(style);
-    an.chip = !fxHeadless;
     fx.game(rpmVis, rpmOk, u >= 0 ? u * 180.f : -1.f, acc);
     if (previewFlow == 1 || previewFlow == 2) fx.previewGame(an);
     a |= fx.drawGame(c, r, an);
@@ -946,8 +933,8 @@ bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) 
  *  Restwinkel ab (Dezent 4 Grad / 100 ms, Lebendig 8 Grad / 140 ms), nie bei Waerme, reduzierter Bewegung oder im Hintergrund. */
 bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
     // v2.11 (Befund 13): neue Sitzung oder anderes Design/Tag-Nacht -> kein Verlauf, erstes Bild zeigt die Endlage
-    if (cd.session != doorSession || style != doorStyle || t.night != doorNight) {
-        resetDoors(); doorSession = cd.session; doorStyle = style; doorNight = t.night;
+    if (cd.session != doorSession || fam != doorStyle || t.night != doorNight) {
+        resetDoors(); doorSession = cd.session; doorStyle = fam; doorNight = t.night;
     }
     DoorSignal s = DoorSignal::read(cd.doors, cd.lastDoors, cd.lastDoor24, nowE);
     bool motion = animate && fx.caps.slide && flowGovernor().thermal < 2 && fx.caps.level > FLOW_OFF;
@@ -1007,6 +994,21 @@ void Painter::frameCost(float ms) { flowGovernor().frame(ms, flowDrew, fx.caps.l
 // ================================================================== Touch
 void Painter::down(float x, float y) {
     tapX = x; tapY = y;
+    // v2.15 Fahrtenbuch: Scrollen ab 12 px (Liste, Ereignisse, Messwerte), Cursor im Verlauf
+    dragKind = 0; dragY0 = y;
+    if (mode == TRIPS) dragS0 = tripScroll;
+    else if (mode == TRIP && tripTab == 2) dragS0 = tripEvScroll;
+    else if (mode == TRIP && tripTab == 3) dragS0 = tripMwScroll;
+    if (mode == TRIP && tripTab == 1 && !trip.P.empty() && x >= 72 && x <= 82 + tripB() - 52 + 10 && y >= 191 && y <= 444) {
+        dragKind = 2;
+        const TripSeries& s = trip.P[clampv(tripSeries, 0, (int)trip.P.size() - 1)];
+        tripCursorMs = (int64_t)(std::max(0.f, std::min(1.f, (x - 82) / (tripB() - 52))) * s.dur);
+        tripAskWindow(tripCursorMs);
+    }
+    if (mode == TRIP && tripTab == 3 && !trip.P.empty() && x >= 630 && x <= 90 + tripB() && y >= 130 && y <= 190) {
+        dragKind = 3;
+        tripCursorMs = (int64_t)(std::max(0.f, std::min(1.f, (x - 640) / (80 + tripB() - 640))) * trip.P[0].dur);
+    }
     pressed = hitIndex(x, y);
     if (pressed >= 0) { const Hit& h = hits[pressed]; fx.press(h.l, h.t, h.r, h.b, x, y, uptime()); }
     dragSlider = mode == THEME ? sliderAt(x, y) : -1;
@@ -1016,6 +1018,24 @@ void Painter::down(float x, float y) {
 }
 
 bool Painter::drag(float x, float y) {
+    if (dragKind == 2 && mode == TRIP && !trip.P.empty()) {
+        const TripSeries& s = trip.P[clampv(tripSeries, 0, (int)trip.P.size() - 1)];
+        tripCursorMs = (int64_t)(std::max(0.f, std::min(1.f, (x - 82) / (tripB() - 52))) * s.dur);
+        tripAskWindow(tripCursorMs);
+        pressed = -1;
+        return true;
+    }
+    if (dragKind == 3 && mode == TRIP && !trip.P.empty()) {
+        tripCursorMs = (int64_t)(std::max(0.f, std::min(1.f, (x - 640) / (80 + tripB() - 640))) * trip.P[0].dur);
+        pressed = -1;
+        return true;
+    }
+    if ((mode == TRIPS || (mode == TRIP && (tripTab == 2 || tripTab == 3))) && (dragKind == 1 || std::fabs(y - dragY0) > 12)) {
+        dragKind = 1; pressed = -1;                               // Tap nur nach Loslassen auf derselben ID
+        float v = dragS0 - (y - dragY0);
+        if (mode == TRIPS) tripScroll = v; else if (tripTab == 2) tripEvScroll = v; else tripMwScroll = v;
+        return true;
+    }
     if (dragSlider < 0 || mode != THEME) return false;
     tapX = x; setSlider(dragSlider, x);
     return true;
@@ -1023,19 +1043,32 @@ bool Painter::drag(float x, float y) {
 
 void Painter::release(bool fire) {
     dragSlider = -1;
+    if (dragKind == 1 && mode == TRIPS) {                          // auf ganze Zeilen einrasten
+        float rowH = fam == FAM_APEX ? 166.f : 189.f;
+        tripScroll = std::max(0.f, std::round(tripScroll / rowH) * rowH);
+    }
+    dragKind = 0;
     int i = pressed;
     pressed = -1;
     if (i < 0 || i >= (int)hits.size()) return;
     if (mode == HOME) {
-        for (int q = 0; q < 4; q++)
-            if (TILES[q][0] == hits[i].l && TILES[q][1] == hits[i].t) { fadeTile = q; fadeStart = uptime(); }
+        for (int q = 0; q < 4; q++) {
+            float l, tp, r, b; tileRect3(fam, q, l, tp, r, b);
+            if (l == hits[i].l && tp == hits[i].t) { fadeTile = q; fadeStart = uptime(); }
+        }
     }
     if (fire) { auto a = hits[i].a; if (a) a(); }
 }
 
 bool Painter::back() {
     if (mode == HOME) return false;
-    mode = mode == MYDESIGNS ? DESIGNS : mode == DESIGNS ? THEME : mode == DIAG || mode == PICK || mode == THEME || mode == GARAGE ? SETTINGS : HOME;
+    if (mode == TRIP) {                                            // Zurueck schliesst Blatt/Vergroesserung, dann die Liste
+        if (tripSheet) tripSheet = 0;
+        else if (tripBig) tripBig = false;
+        else { mode = TRIPS; if (sink) sink(CMD_TRIP_LIST, std::max(0, tripTop - 1), ""); }
+        return true;
+    }
+    mode = mode == MYDESIGNS || mode == THEME ? DESIGNS : mode == DIAG || mode == PICK || mode == DESIGNS || mode == GARAGE || mode == TRIPS ? SETTINGS : HOME;
     return true;
 }
 

@@ -19,7 +19,8 @@ Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, C
 | `ops/k706-state.sh` | v2.11: `/state` bzw. `/dash.png` lesen – `adb forward tcp:18706 tcp:8706`, Zugangsschlüssel im Header `X-K706-Key` (der HTTP-Dienst ist ab v2.11 standardmäßig geschlossen) |
 | `ops/privacy-check.py` | v2.11: Datenschutzprüfung des versionierten Inhalts (lokal vor dem Push und in CI) |
 | `docs/v2.13-spiel-wetter.md` | v2.13: Spiel-Ebene (Wert-Deltas mit Partikeln, Herzschlag, Echo, Flow-Kette), Wettereffekte an der GPS-Position (Open-Meteo, Schalter in den Einstellungen), Dimmer-Fix |
-| `docs/v2.15.1-sparprofil.md` | v2.15.1: Cockpit-Sparprofil – großer CPU-Cluster leicht gedeckelt (≤ 80 %), nur solange das Cockpit vorn ist und kein Video läuft; jede andere App (YouTube & Co.) sofort mit vollem Takt |
+| `docs/v2.16-energie-audit.md` | v2.16: Energie-Audit – je Fahrt, Stand und Standby: Bildschirm/Helligkeit, Audio/Lautstärke, CPU je Cluster und Prozess, Tiefschlafanteil, Weckquellen, SoC-Temperatur, Bordspannung; geschätzte Wh je Komponente; `/energie` |
+| `docs/v2.15.1-sparprofil.md` | v2.16 (zuerst 2.15.1): Cockpit-Sparprofil – großer CPU-Cluster leicht gedeckelt (≤ 80 %), nur solange das Cockpit vorn ist und kein Video läuft; jede andere App (YouTube & Co.) sofort mit vollem Takt |
 | `docs/v2.15-designrevision3.md` | v2.15: Designrevision 3 – drei Familien Apex/Maxim/Nitro je Hell und Dunkel, Geschwindigkeitsfluss ohne Plus/Minus-Einblendungen, schwappender 2D-Tank in allen Familien, Fahrtenbuch-Detail mit Spritkosten (Tankerkönig, CC BY 4.0), Strom: bitgleiche Bilder ohne GPU/Swap, ein Upload je Bild, weniger Draw-Calls |
 | `docs/v2.14-tuer-tank.md` | v2.14: großes Werks-Tür-Popup (`com.qf.vehicle`) aus – das kleine Türsymbol reicht; Maxim-Tank als schwappende Flüssigkeit wie Eigen |
 | `docs/v2.12-fahrtenbuch.md` | v2.12: Fahrtenbuch – Fahrt von Motor an bis Motor aus, Fortsetzen nach Update/Prozessende |

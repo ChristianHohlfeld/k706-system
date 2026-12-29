@@ -74,6 +74,13 @@ final class Http {
         if (route == null) { status(o, 404, "{\"error\":\"unbekannt\"}"); o.flush(); return; }
         if (!Fahrdaten.keyOk(app, key)) { status(o, 401, "{\"error\":\"Schluessel fehlt oder falsch\"}"); o.flush(); return; }
         if (route.equals("fahrdaten")) { fahrdaten(app, path, o); o.flush(); return; }
+        if (route.equals("energie")) {                                    // v2.16 Energie-Audit (Schluessel wie /state)
+            boolean raw = path.startsWith("/energie/segmente.jsonl");
+            send(o, raw ? "application/x-ndjson; charset=utf-8" : "application/json; charset=utf-8",
+                    (raw ? Energie.raw() : Energie.json()).getBytes(StandardCharsets.UTF_8));
+            o.flush();
+            return;
+        }
         if (route.equals("state")) {
             byte[] j = json(path.contains("diag=1")).getBytes(StandardCharsets.UTF_8);
             head(o, "application/json; charset=utf-8", j.length);
@@ -141,6 +148,7 @@ final class Http {
         if (p.equals("/dash.png")) return "dash";
         if (p.equals("/fft-bench")) return "fft-bench";
         if (p.equals("/fahrdaten") || p.startsWith("/fahrdaten/")) return "fahrdaten";
+        if (p.equals("/energie") || p.equals("/energie/segmente.jsonl")) return "energie";     // v2.16
         return null;
     }
 
@@ -197,6 +205,7 @@ final class Http {
         kv(b, "guard", GuardService.status());
         kv(b, "version", BuildInfo.VERSION); kv(b, "versionCode", BuildInfo.CODE);
         kv(b, "cpuCap", CpuCap.describe());                               // v2.15.1 Cockpit-Sparprofil
+        kv(b, "energie", Energie.diag().get(0));                          // v2.16 Energie-Audit (Details: /energie)
         kv(b, "rootBaseline", GuardService.rootStatus); kv(b, "adbAdmin", GuardService.adminList);
         kv(b, "factoryDoorPopup", GuardService.doorPopup);
         kv(b, "firewallSecuredAtBootMs", GuardService.fwSecuredAt);

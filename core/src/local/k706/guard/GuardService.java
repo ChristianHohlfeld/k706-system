@@ -93,6 +93,7 @@ public class GuardService extends Service {
         Car.start(this);
         SelfUpdate.start(this);              // Selbst-Update direkt von GitHub Releases
         Http.start(this);
+        Energie.start(this);                      // v2.16: Energie-Audit (Fahrt/Stand/Standby, nur lesen)
         EngineSound.start(this);                  // Add-on, tut nichts solange k706_fft != 1
         h.post(loop);
     }

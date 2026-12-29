@@ -199,6 +199,9 @@ final class Fahrdaten {
         }
     }
 
+    /** v2.16 Energie-Audit: laufende Fahrt (ID) oder null – nur lesen. */
+    static String currentTrip() { synchronized (lock) { return tripId; } }
+
     /** 1 Hz aus dem Car-Takt: Messzeile, Fahrtende, gesicherte Fahrt, periodisches Schreiben. */
     static void tick() {
         if (app == null) return;

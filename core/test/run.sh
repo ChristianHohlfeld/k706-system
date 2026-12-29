@@ -29,6 +29,13 @@ java -cp "$O" local.k706.guard.WeatherTest
 # v2.13: Wetterabruf darf nie aus dem CAN-Pfad senden und keine Position ungerundet verwenden
 grep -q 'WeatherData.round(lat)' $S/Weather.java && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Weather.java $S/WeatherData.java \
   || { echo 'Weather: ungerundete Position oder CAN-Sendung'; exit 1; }
+# v2.16: Energie-Audit – Root-Ausgabe, Segmente (wach/Tiefschlaf/Luecken), CPU/Prozesse/Weckquellen, Modell, Fortsetzen, Neustart
+javac -encoding UTF-8 -d "$O" $S/EnergyAudit.java EnergyAuditTest.java
+java -cp "$O" local.k706.guard.EnergyAuditTest
+! grep -nE 'sendFrame|CanTx|TX_SEND|HttpURLConnection|new URL|getLatitude|getLongitude|gpsLat|gpsLon' $S/Energie.java $S/EnergyAudit.java \
+  && [ "$(grep -o 'snapCmd() {' $S/EnergyAudit.java | wc -l)" = 1 ] && ! sed -n '/snapCmd() {/,/^    }/p' $S/EnergyAudit.java | grep -E '(^|[^2&])> */(sys|proc|dev|data)' \
+  && grep -q 'Energie.start(this)' $S/GuardService.java \
+  || { echo 'Energie-Audit: CAN/Netz/Position oder schreibende Root-Abfrage'; exit 1; }
 # v2.15.1: Cockpit-Sparprofil – nur grosser Cluster, 60..80 %, nur Cockpit vorn ohne Video, sofort zurueck, Absicherung
 javac -encoding UTF-8 -d "$O" $(find stubs -name "*.java") $S/Root.java $S/CpuCap.java CpuCapTest.java
 java -cp "$O" local.k706.guard.CpuCapTest

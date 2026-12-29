@@ -2,138 +2,218 @@ package local.k706.guard;
 
 import java.io.File;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * v2.15 Preisabruf je Fahrt – reine Logik ohne Android und ohne eigene Netzwerkzugriffe (Host-Test FuelCalcTest). Den
- * eigentlichen HTTPS-Abruf fuehrt FuelPrice ueber Transport aus (die einzige Netzstelle des Sprit-Teils).
+ * v2.15/v2.17 Preisquellen – reine Logik ohne Android und ohne eigene Netzwerkzugriffe (Host-Tests FuelCalcTest,
+ * FuelPlanTest). Die HTTPS-Abrufe fuehrt FuelPrice aus (die einzige Netzstelle des Sprit-Teils); wann, entscheidet FuelPlan.
  *
- *  - Quelle: Tankerkoenig Live-API list.php (Momentaufnahme zum Abrufzeitpunkt, kein Rueckblick), ein Abruf mit 20 km,
- *    die Radien 5/10/20 km werden lokal ausgewertet (FuelCalc.stationMean).
- *  - API-Schluessel nur aus der privaten Datei files/tankerkoenig.key (geraetegeschuetzter Speicher, wie github.token);
- *    nie im Repo, nie im Log. Ohne Schluessel kein Abruf ("Tankerkönig-Schlüssel fehlt").
- *  - Gesendet wird nur die auf 0,01° gerundete Position (~1 km), nie die Route.
- *  - Nur Deutschland: Position ausserhalb des (bewusst nach innen gezogenen) Grenzpolygons = Land unbekannt -> keine Suche.
+ *  - Tankerkoenig list.php (Momentaufnahme, regional): lat/lng auf 0,01° gerundet, rad=20, type=all, persoenlicher
+ *    Schluessel. Registrierung: https://onboarding.tankerkoenig.de/ – nie ein Demo- oder fremder Schluessel, der Schluessel
+ *    liegt nur verschluesselt auf dem Geraet (FuelKey) und erscheint nie in Logs oder URLs im Log.
+ *  - Tankorakel (https://tankorakel.de/daten/, CC BY 4.0, Rohdaten Tankerkoenig/MTS-K): /api/forecast (fuels.e5/e10.heute
+ *    mit stand = Berliner Tag, vorlaeufiges DE-Mittel) und /api/history (reihe[] mit datum/e5/e10, DE-Tagesmittel). Ohne
+ *    Position, ohne Schluessel. Prognosen aus serie[] werden nie verwendet.
+ *  - Nur Deutschland fuer Tankerkoenig: Startzelle ausserhalb des (nach innen gezogenen) Grenzpolygons -> nur Bundeswert.
  */
 final class FuelFetch {
+    /** v2.16: Klartextdatei (nur noch Uebernahme in den verschluesselten Speicher, danach geloescht). */
     static final String KEY_FILE = "tankerkoenig.key";
     static final String HOST = "https://creativecommons.tankerkoenig.de/json/list.php";
+    static final String FORECAST = "https://tankorakel.de/api/forecast", HISTORY = "https://tankorakel.de/api/history";
+    static final String ONBOARDING = "https://onboarding.tankerkoenig.de/";
     static final int RAD_KM = 20;
-    static final String PROVIDER = "Tankerkönig (CC BY 4.0)";
+    static final String PROVIDER = "Tankerkönig / MTS-K (CC BY 4.0)";
+    static final String ORAKEL = "Tankorakel (tankorakel.de), Rohdaten Tankerkönig / MTS-K (CC BY 4.0)";
+    static final String LICENSE = "https://creativecommons.org/licenses/by/4.0/deed.de";
 
     private FuelFetch() {}
 
-    interface Transport {
-        /** GET url -> Antworttext; HttpError bei Statuscode != 200, IOException bei Netzfehler. */
-        String get(String url) throws IOException;
-    }
-
-    static final class HttpError extends IOException {
-        final int code;
-        HttpError(int code) { super("HTTP " + code); this.code = code; }
-    }
-
-    /** Schluessel aus files/tankerkoenig.key (UUID-Form), sonst null. */
+    /** Schluessel aus der v2.16-Klartextdatei (UUID-Form), sonst null – nur fuer die einmalige Uebernahme. */
     static String readKey(File filesDir) {
         if (filesDir == null) return null;
         File f = new File(filesDir, KEY_FILE);
         if (!f.isFile() || f.length() > 256) return null;
-        try {
-            String k = new String(FahrdatenStore.readAll(f), StandardCharsets.US_ASCII).trim();
-            return validKey(k) ? k : null;
-        } catch (IOException e) { return null; }
+        try { return findKey(new String(FahrdatenStore.readAll(f), StandardCharsets.US_ASCII)); } catch (IOException e) { return null; }
     }
 
     static boolean validKey(String k) { return k != null && k.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"); }
 
+    /** Genau ein Schluessel in UUID-Form im Text (Importdatei, auch mit "apikey=" o. ae.), sonst null. */
+    static String findKey(String text) {
+        if (text == null || text.length() > 4096) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?<![0-9a-fA-F-])[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![0-9a-fA-F-])").matcher(text);
+        String k = null;
+        while (m.find()) { String g = m.group().toLowerCase(Locale.ROOT); if (k != null && !k.equals(g)) return null; k = g; }
+        return k;
+    }
+
     /** Auf 0,01° gerundet (nur diese Werte verlassen das Geraet). */
     static double round(double v) { return Math.round(v * 100) / 100.0; }
 
-    static String url(double lat, double lon, String key) {
-        return String.format(Locale.ROOT, "%s?lat=%.2f&lng=%.2f&rad=%d&sort=dist&type=all&apikey=%s", HOST, round(lat), round(lon), RAD_KM, key);
+    static String url(double lat, double lon, String key) { return url(HOST, lat, lon, key); }
+
+    static String url(String base, double lat, double lon, String key) {
+        return String.format(Locale.ROOT, "%s?lat=%.2f&lng=%.2f&rad=%d&type=all&apikey=%s", base, round(lat), round(lon), RAD_KM, key);
     }
 
     static boolean validPos(double lat, double lon) {
         return !Double.isNaN(lat) && !Double.isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat == 0 && lon == 0);
     }
 
-    // ------------------------------------------------------------------ Antwort
-    /** Stationen aus der list.php-Antwort; null wenn "ok" nicht true ist oder die Antwort unlesbar ist. */
+    // ------------------------------------------------------------------ Tankerkoenig-Antwort
+    /** Stationen aus der list.php-Antwort; null wenn "ok" nicht true ist oder die Antwort kein gueltiges JSON ist. */
     static List<FuelCalc.Station> parse(String body) {
-        if (body == null) return null;
-        int st = body.indexOf("\"stations\"");
-        if (st < 0) return null;
-        String head = body.substring(0, st);
-        if (!head.replace(" ", "").contains("\"ok\":true")) return null;
-        int a = body.indexOf('[', st);
-        if (a < 0) return null;
+        Object o = Json.parse(body);
+        if (!(o instanceof Map)) return null;
+        Map<?, ?> m = (Map<?, ?>) o;
+        if (!Boolean.TRUE.equals(m.get("ok")) || !(m.get("stations") instanceof List)) return null;
         List<FuelCalc.Station> out = new ArrayList<>();
-        int i = a + 1, depth = 0, start = -1;
-        boolean q = false, esc = false;
-        for (; i < body.length(); i++) {
-            char c = body.charAt(i);
-            if (q) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '"') q = false; continue; }
-            if (c == '"') { q = true; continue; }
-            if (c == '{') { if (depth++ == 0) start = i; }
-            else if (c == '}') {
-                if (--depth == 0 && start >= 0) {
-                    Map<String, String> m = FahrdatenStore.parseFlat(body.substring(start, i + 1));
-                    if (m != null) {
-                        double dist = FahrdatenStore.dbl(m, "dist", Double.NaN);
-                        out.add(new FuelCalc.Station(m.get("id"), dist, FuelCalc.micro(m.get("e5")), FuelCalc.micro(m.get("e10")),
-                                !"false".equals(m.get("isOpen"))));
-                    }
-                    start = -1;
-                }
-                if (depth < 0) break;
-            } else if (c == ']' && depth == 0) break;
+        for (Object e : (List<?>) m.get("stations")) {
+            if (!(e instanceof Map)) continue;
+            Map<?, ?> s = (Map<?, ?>) e;
+            Object id = s.get("id"), dist = s.get("dist");
+            out.add(new FuelCalc.Station(id instanceof String ? (String) id : null, dist instanceof BigDecimal ? ((BigDecimal) dist).doubleValue() : Double.NaN,
+                    micro(s.get("e5")), micro(s.get("e10")), Boolean.TRUE.equals(s.get("isOpen"))));
         }
         return out;
     }
 
-    // ------------------------------------------------------------------ Ablauf eines Abrufs
-    /**
-     * Vorbedingungen pruefen und ggf. abrufen. Liefert immer einen fertigen Datensatz (eingefroren), ausser bei einem
-     * Netzfehler (IOException, Wiederholung moeglich). Ohne Schluessel, ohne GPS-Aufzeichnung oder ausserhalb Deutschlands
-     * wird nichts gesendet.
-     */
-    static FuelStore.Rec fetch(String id, String key, boolean gpsOn, double lat, double lon, long tripStartUtc, long nowUtc, Transport t) throws IOException {
-        FuelStore.Rec r = base(id, tripStartUtc);
-        r.anchorKind = "start-live"; r.anchorUtc = nowUtc;
-        if (!gpsOn) return done(r, "GPS-Aufzeichnung aus");
-        if (!validPos(lat, lon)) return done(r, "Keine Position am Fahrtbeginn");
-        if (!inGermany(lat, lon)) return done(r, "Außerhalb Deutschlands oder Land unbekannt");
-        if (key == null) return done(r, "Tankerkönig-Schlüssel fehlt");
-        String body;
-        try { body = t.get(url(lat, lon, key)); }
-        catch (HttpError e) {
-            if (e.code == 401 || e.code == 403) return done(r, "Tankerkönig-Schlüssel abgelehnt");
-            if (e.code >= 500 || e.code == 429) throw e;          // voruebergehend: Wiederholung erlaubt
-            return done(r, "Tankerkönig: HTTP " + e.code);
+    /** ok=false mit Hinweis auf den Schluessel (gesperrt/ungueltig) = bestaetigte Schluesselsperre. */
+    static boolean keyRejected(String body) {
+        Object o = Json.parse(body);
+        if (!(o instanceof Map) || !Boolean.FALSE.equals(((Map<?, ?>) o).get("ok"))) return false;
+        Object msg = ((Map<?, ?>) o).get("message");
+        String t = msg instanceof String ? ((String) msg).toLowerCase(Locale.ROOT) : "";
+        return t.contains("apikey") || t.contains("api-key") || t.contains("api key") || t.contains("schlüssel") || t.contains("gesperrt");
+    }
+
+    /** Zahl (JSON) -> µ-Einheiten, nur positiv und endlich; sonst -1 (false, null, 0, Text). */
+    static long micro(Object v) {
+        if (!(v instanceof BigDecimal)) return -1;
+        BigDecimal b = (BigDecimal) v;
+        if (b.signum() <= 0) return -1;
+        try { long r = b.movePointRight(6).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact(); return r > 0 ? r : -1; }
+        catch (ArithmeticException e) { return -1; }
+    }
+
+    // ------------------------------------------------------------------ Tankorakel
+    /** Tageswert "heute" je Sorte mit seinem Stand (Berliner Tag), -1/"" = fehlt. */
+    static final class Daily { long e5 = -1, e10 = -1; String e5Day = "", e10Day = ""; }
+
+    /** /api/forecast: nur fuels.e5/e10.heute mit stand (YYYY-MM-DD); null = kein gueltiges JSON. */
+    static Daily forecast(String body) {
+        Object o = Json.parse(body);
+        if (!(o instanceof Map)) return null;
+        Daily d = new Daily();
+        Object f = ((Map<?, ?>) o).get("fuels");
+        if (!(f instanceof Map)) return d;
+        Object a = ((Map<?, ?>) f).get("e5"), b = ((Map<?, ?>) f).get("e10");
+        if (a instanceof Map && day(((Map<?, ?>) a).get("stand")) != null) { d.e5 = micro(((Map<?, ?>) a).get("heute")); d.e5Day = d.e5 > 0 ? (String) ((Map<?, ?>) a).get("stand") : ""; }
+        if (b instanceof Map && day(((Map<?, ?>) b).get("stand")) != null) { d.e10 = micro(((Map<?, ?>) b).get("heute")); d.e10Day = d.e10 > 0 ? (String) ((Map<?, ?>) b).get("stand") : ""; }
+        if (d.e5 <= 0) d.e5 = -1;
+        if (d.e10 <= 0) d.e10 = -1;
+        return d;
+    }
+
+    /** /api/history: datum -> {e5, e10} (µEUR/L, -1 = fehlt); first/last = Spanne der Reihe. null = unlesbar. */
+    static final class History { final Map<String, long[]> days = new HashMap<>(); String first = "", last = ""; }
+
+    static History history(String body) {
+        Object o = Json.parse(body);
+        if (!(o instanceof Map) || !(((Map<?, ?>) o).get("reihe") instanceof List)) return null;
+        History h = new History();
+        for (Object e : (List<?>) ((Map<?, ?>) o).get("reihe")) {
+            if (!(e instanceof Map)) continue;
+            String d = day(((Map<?, ?>) e).get("datum"));
+            if (d == null) continue;
+            long e5 = micro(((Map<?, ?>) e).get("e5")), e10 = micro(((Map<?, ?>) e).get("e10"));
+            if (h.first.isEmpty() || d.compareTo(h.first) < 0) h.first = d;
+            if (d.compareTo(h.last) > 0) h.last = d;
+            if (e5 > 0 || e10 > 0) h.days.put(d, new long[]{e5, e10});
         }
-        r.fetchedAt = nowUtc; r.anchorUtc = nowUtc; r.provider = PROVIDER;
-        List<FuelCalc.Station> st = parse(body);
-        if (st == null) return done(r, "Antwort unlesbar oder abgelehnt");
-        FuelCalc.Mean m = FuelCalc.stationMean(st);
-        if (m.ref <= 0) return done(r, m.reason);
-        r.priceSource = "markt-start"; r.currency = "EUR";
-        r.radiusM = m.radiusKm * 1000L; r.stationCount = m.n;
-        r.e5Mean = m.e5; r.e10Mean = m.e10; r.effectivePrice = m.ref;
-        r.quality = "Schätzung"; r.reason = "";
-        r.state = "fertig";
-        return r;
+        return h;
     }
 
-    static FuelStore.Rec base(String id, long tripStartUtc) {
-        FuelStore.Rec r = new FuelStore.Rec();
-        r.id = id; r.tripStartUtc = tripStartUtc; r.algorithmVersion = FuelCalc.ALGO;
-        return r;
-    }
+    private static String day(Object v) { return v instanceof String && ((String) v).matches("\\d{4}-\\d{2}-\\d{2}") ? (String) v : null; }
 
-    static FuelStore.Rec done(FuelStore.Rec r, String reason) {
-        r.state = "fertig"; r.reason = reason; r.priceSource = "keine";
-        return r;
+    // ------------------------------------------------------------------ kleiner JSON-Leser (Zahlen als BigDecimal)
+    /** Vollstaendiges JSON -> Map/List/String/BigDecimal/Boolean/null; Json.BAD bei Syntaxfehler, Ueberlaenge oder Resttext. */
+    static final class Json {
+        static final Object BAD = new Object();
+        private final String s; private int i;
+        private Json(String s) { this.s = s; }
+
+        static Object parse(String s) {
+            if (s == null || s.length() > 2 * 1024 * 1024) return BAD;
+            Json j = new Json(s);
+            try {
+                Object v = j.value(0);
+                j.ws();
+                return j.i == s.length() ? v : BAD;
+            } catch (RuntimeException e) { return BAD; }
+        }
+
+        private void ws() { while (i < s.length() && " \t\r\n".indexOf(s.charAt(i)) >= 0) i++; }
+
+        private Object value(int depth) {
+            if (depth > 32) throw new IllegalStateException("tief");
+            ws();
+            char c = s.charAt(i);
+            if (c == '{') {
+                i++; Map<String, Object> m = new LinkedHashMap<>(); ws();
+                if (s.charAt(i) == '}') { i++; return m; }
+                while (true) {
+                    ws(); String k = str(); ws();
+                    if (s.charAt(i++) != ':') throw new IllegalStateException(":");
+                    m.put(k, value(depth + 1)); ws();
+                    char d = s.charAt(i++);
+                    if (d == '}') return m;
+                    if (d != ',') throw new IllegalStateException(",");
+                }
+            }
+            if (c == '[') {
+                i++; List<Object> l = new ArrayList<>(); ws();
+                if (s.charAt(i) == ']') { i++; return l; }
+                while (true) {
+                    l.add(value(depth + 1)); ws();
+                    char d = s.charAt(i++);
+                    if (d == ']') return l;
+                    if (d != ',') throw new IllegalStateException(",");
+                }
+            }
+            if (c == '"') return str();
+            if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
+            if (s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
+            if (s.startsWith("null", i)) { i += 4; return null; }
+            int j = i;
+            while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
+            if (j == i) throw new IllegalStateException("Wert");
+            return new BigDecimal(s.substring(j, i));
+        }
+
+        private String str() {
+            if (s.charAt(i) != '"') throw new IllegalStateException("\"");
+            i++;
+            StringBuilder b = new StringBuilder();
+            while (true) {
+                char c = s.charAt(i++);
+                if (c == '"') return b.toString();
+                if (c != '\\') { b.append(c); continue; }
+                char e = s.charAt(i++);
+                switch (e) {
+                    case 'n': b.append('\n'); break;
+                    case 't': b.append('\t'); break;
+                    case 'r': b.append('\r'); break;
+                    case 'b': b.append('\b'); break;
+                    case 'f': b.append('\f'); break;
+                    case 'u': b.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; break;
+                    default: b.append(e);
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ Deutschland (ohne Geocoding)

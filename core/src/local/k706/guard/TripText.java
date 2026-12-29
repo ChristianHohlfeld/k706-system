@@ -120,10 +120,10 @@ final class TripText {
     static String span(View v) { return TripFmt.span(v.start, v.end, v.run); }
 
     // ------------------------------------------------------------------ Sprit
-    /** Profil aus der Nutzereinstellung (L/100 km), Vergleichspreis aus dem eingefrorenen Zusatzdatensatz. */
     /**
      * v2.16: Liter aus den Motordaten der Fahrt (Zusammenfassung ab 2.16, sonst aus dem gelesenen Archiv: d.derived bzw.
      * model aus dem Zwischenspeicher der Liste), am Tank abgeglichen (cal, null = reines Modell). Keine Nutzereingabe.
+     * v2.17: Preise je Sorte aus dem Zusatzdatensatz (FuelPlan) – Kosten fuer E5 und E10 (getankte Sorte unbekannt).
      */
     static FuelCalc.Result fuel(Map<String, String> sum, View v, FuelStore.Rec rec, FuelModel.Cal cal) { return fuel(sum, v, rec, cal, null); }
 
@@ -133,8 +133,59 @@ final class TripText {
         if (m == null) m = model;
         double k = cal == null ? Double.NaN : cal.factor();
         FuelCalc.Quantity q = m == null ? FuelCalc.byModel(dist, -1, 0, k) : FuelCalc.byModel(dist, m.ul, m.gapMs + Math.max(0, v.gapMs), k);
-        return FuelCalc.compute(q, null, FuelCalc.marketPrice(rec));
+        FuelCalc.Result r = FuelCalc.compute(q, null, null);
+        r.c5 = FuelCalc.cost(q, rec == null ? null : rec.e5, false);
+        r.c10 = FuelCalc.cost(q, rec == null ? null : rec.e10, true);
+        FuelCalc.Cost lo = r.c10.cents >= 0 && (r.c5.cents < 0 || r.c10.cents <= r.c5.cents) ? r.c10 : r.c5;
+        FuelCalc.Cost hi = lo == r.c10 ? r.c5 : r.c10;
+        boolean prov = r.c5.provisional || r.c10.provisional;
+        if (lo.cents >= 0) {
+            r.amountCents = r.c5.cents >= 0 ? r.c5.cents : r.c10.cents;
+            r.exact = r.c5.cents >= 0 ? r.c5.exact : r.c10.exact;
+            r.primary = FuelCalc.fuelPrice(r.c5.cents >= 0 ? r.c5.f : r.c10.f, r.c5.cents < 0);
+            r.quality = FuelCalc.Q_ESTIMATE;
+            r.amountText = hi.cents >= 0 && hi.cents != lo.cents ? TripFmt.eur(lo.cents).replace(" €", "") + "–" + TripFmt.eur(hi.cents) : "ca. " + TripFmt.eur(lo.cents);
+            r.qualityText = (prov ? "Vorläufig" : "Schätzung") + (r.c5.cents >= 0 ? " · E5 " + TripFmt.eur(r.c5.cents) : "") + (r.c10.cents >= 0 ? " · E10 " + TripFmt.eur(r.c10.cents) : "");
+            r.status = (prov ? "Vorläufig · " : "Schätzung · ") + "Motordaten und " + priceWord(r);
+        } else if (q.litersUL > 0 && q.complete) {
+            r.status = "Preis offen" + (rec != null && !rec.why.isEmpty() ? " · " + rec.why : "");
+            r.qualityText = r.status;
+        }
+        return r;
     }
+
+    private static String priceWord(FuelCalc.Result r) {
+        boolean reg = isRegional(r.c5.f) || isRegional(r.c10.f), de = !isRegional(r.c5.f) && r.c5.cents >= 0 || !isRegional(r.c10.f) && r.c10.cents >= 0;
+        return reg && de ? "Start- und Bundespreis" : reg ? "Preis am Start" : "Bundesdurchschnitt";
+    }
+
+    private static boolean isRegional(FuelStore.Fuel f) {
+        return f != null && f.price > 0 && (FuelStore.SRC_REGIONAL.equals(f.src) || FuelStore.SRC_CELL.equals(f.src) || FuelStore.SRC_V215.equals(f.src));
+    }
+
+    /** Herkunft einer Sorte (ohne Preis). */
+    static String source(FuelStore.Fuel f) {
+        if (f == null || f.price <= 0) return "offen";
+        switch (f.src) {
+            case FuelStore.SRC_REGIONAL: return "Tankerkönig · Ø " + f.n + " Stationen im " + f.radiusKm + "-km-Kreis am Start";
+            case FuelStore.SRC_V215: return "Tankerkönig · Ø gleicher Stationssatz (v2.15)" + (f.radiusKm > 0 ? " · " + f.radiusKm + " km" : "");
+            case FuelStore.SRC_CELL: return "Tankerkönig · Startumkreis vom " + dayText(f.day);
+            case FuelStore.SRC_DAY: return "Ø Deutschland (Tankorakel-Tageswert)";
+            case FuelStore.SRC_DAY_OLD: return "Ø Deutschland vom " + dayText(f.day) + " (Tankorakel)";
+            case FuelStore.SRC_HISTORY: return "Ø Deutschland, Tagesmittel (Tankorakel-Historie)";
+            default: return f.src;
+        }
+    }
+
+    static String state(FuelStore.Fuel f) { return f == null || f.price <= 0 ? "offen" : f.fixed() ? "fest" : "vorläufig"; }
+
+    /** "2026-12-29" -> "29.12.2026". */
+    static String dayText(String d) {
+        return d != null && d.matches("\\d{4}-\\d{2}-\\d{2}") ? d.substring(8, 10) + "." + d.substring(5, 7) + "." + d.substring(0, 4) : TripFmt.NONE;
+    }
+
+    /** v2.17 Zeile "Tankerkönig-Schlüssel" im Preisblatt (Tippen = Import von USB); vom Android-Teil gesetzt. */
+    static volatile String keyLine = "Nicht hinterlegt · Tippen: von USB importieren";
 
     /** v2.16 Modellwert einer Fahrt (µL) und Luecke bei laufendem Motor. */
     static final class Model {
@@ -180,7 +231,8 @@ final class TripText {
         if (v.clockBad) route = v.timeSource + " · " + route;
         String avg = Double.isNaN(v.avg) ? TripFmt.NONE : TripFmt.unit(v.avg, 1, "km/h");
         return "T\t" + v.id + "\t" + TripFmt.date(v.start) + "\t" + span(v) + "\t" + TripFmt.f(route) + "\t" + kmText(v) + "\t"
-                + TripFmt.dur(v.durMs) + "\t" + avg + "\t" + fr.amountText + "\t" + fr.litersText + "\t" + st[0] + "\t"
+                + TripFmt.dur(v.durMs) + "\t" + avg + "\t" + fr.amountText + "\t" + fr.litersText
+                + (fr.c5.provisional || fr.c10.provisional ? " · vorläufig" : "") + "\t" + st[0] + "\t"
                 + (st[0].equals("ok") ? "" : st[1]) + "\t" + (thumb == null ? "" : thumb);
     }
 
@@ -270,7 +322,6 @@ final class TripText {
 
     // ------------------------------------------------------------------ Sprit-Zeilen
     static void fuelLines(List<String> o, View v, FuelCalc.Result fr, FuelStore.Rec rec, FuelModel.Cal cal) {
-        FuelCalc.Price mk = fr.market;
         o.add("FB\t" + fr.amountText + "\t" + TripFmt.f(fr.qualityText));
         // v2.16: Verbrauchsquelle statt Profil-Eingabe (Tippen oeffnet die Details)
         String fm = "modell".equals(fr.q.source)
@@ -280,21 +331,21 @@ final class TripText {
         o.add("FM\t" + TripFmt.f(fm));
         String verbrauch = fr.litersText + (fr.q.litersUL > 0 && !fr.q.complete ? " · Teilwert" : "");
         o.add("F\tVerbrauch\t" + verbrauch + "\t0");
+        // v2.17: je Sorte Kosten und €/L (Tippen -> Preisquelle), Sorte des Tanks unbekannt -> beide
+        for (FuelCalc.Cost c : new FuelCalc.Cost[]{fr.c5, fr.c10}) {
+            String sorte = c.ten ? "E10" : "E5";
+            String val = c.f.price > 0 ? (c.cents >= 0 ? TripFmt.eur(c.cents) + " · " : "") + TripFmt.perLiter(c.f.price) : "Preis offen";
+            o.add("F\t" + sorte + " · " + state(c.f) + "\t" + val + "\t1");
+        }
         o.add("F\tDurchschnitt\t" + fr.l100Text + "\t0");
-        o.add("F\tØ E5 und E10\t" + TripFmt.perLiter(mk.microPerL) + "\t1");
         o.add("F\tStatus\t" + TripFmt.f(fr.status) + "\t0");
-        String prof = "modell".equals(fr.q.source) ? "Motordaten" + (Double.isNaN(fr.q.factor) ? "" : " · Tankabgleich ×" + TripFmt.num(fr.q.factor, 2))
-                : fr.q.profileUL100 > 0 ? "Profil " + TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.profileUL100, 6), 1) + " L/100 km" : fr.q.reason;
-        String herkunft = prof + " · " + (mk.microPerL > 0 ? mk.label : mk.reason);
-        o.add("F\tHerkunft\t" + TripFmt.f(herkunft) + "\t0");
-        if (mk.microPerL > 0) {
-            long at = mk.anchorUtc > 0 ? mk.anchorUtc : mk.fetchedAt;
-            o.add("FS\tStartumkreis · " + mk.radiusKm + " km / " + TripFmt.date(at) + " · " + TripFmt.clock(at) + " " + TripFmt.zone(at));
-            o.add("FS\tØ E5 " + TripFmt.perLiter(mk.e5) + " Ø E10 " + TripFmt.perLiter(mk.e10));
-            o.add("FS\t" + mk.stations + " Stationen · gleicher Stationssatz · Preis gemeldet");
-            o.add("FS\tMomentaufnahme beim Abruf · Position auf 0,01° gerundet übertragen");
+        String prof = "modell".equals(fr.q.source) ? "Motordaten" + (Double.isNaN(fr.q.factor) ? "" : " · Tankabgleich ×" + TripFmt.num(fr.q.factor, 2)) : fr.q.reason;
+        o.add("F\tHerkunft\t" + TripFmt.f(prof + " · E5 " + source(fr.c5.f) + " · E10 " + source(fr.c10.f)) + "\t0");
+        FuelStore.Fuel any = fr.c5.f.price > 0 ? fr.c5.f : fr.c10.f;
+        if (any.price > 0) {
+            o.add("FS\tStand " + dayText(any.day) + " · " + source(any) + " · " + state(any));
             o.add("FS\t" + FuelCalc.ATTRIBUTION);
-        } else o.add("FS\t" + TripFmt.f(mk.reason));
+        } else o.add("FS\t" + TripFmt.f(fr.status.isEmpty() ? "Preis offen" : fr.status));
         String way = rechenweg(fr);
         if (way != null) o.add("FS\tRechenweg: " + way);
         // Verbrauchsquelle
@@ -305,35 +356,59 @@ final class TripText {
         o.add("FQ\tTankstand Anfang/Ende\t" + TripFmt.unit(t0, 0, "L") + " / " + TripFmt.unit(t1, 0, "L")
                 + (Double.isNaN(t0) && Double.isNaN(t1) ? "" : " · gerundet, kein Verbrauchszähler"));
         o.add("FQ\tStrecke\t" + (fr.q.dist.meters >= 0 ? TripFmt.km(fr.q.dist.meters / 1000.0, "kmStand".equals(fr.q.dist.source)) + " · " + fr.q.dist.label : TripFmt.NONE));
-        // Preisquelle
-        o.add("FP\tTankbeleg\tKein Beleg erfasst");
-        o.add("FP\tStation zur Tankzeit\t" + TripFmt.NONE);
-        if (mk.microPerL > 0) {
-            long at = mk.anchorUtc > 0 ? mk.anchorUtc : mk.fetchedAt;
-            o.add("FP\tØ E5/E10 bei Fahrtstart\t" + TripFmt.perLiter(mk.microPerL) + " · " + TripFmt.date(at) + " " + TripFmt.clockS(at) + " " + TripFmt.zone(at));
-            o.add("FP\tStationszahl\t" + mk.stations);
-            o.add("FP\tRadius\t" + mk.radiusKm + " km");
-        } else {
-            o.add("FP\tØ E5/E10 bei Fahrtstart\t" + TripFmt.f(mk.reason));
-            o.add("FP\tStationszahl\t" + TripFmt.NONE);
-            o.add("FP\tRadius\t" + TripFmt.NONE);
+        // Preisquelle (hoechstens 8 Zeilen im Blatt)
+        for (FuelCalc.Cost c : new FuelCalc.Cost[]{fr.c5, fr.c10}) {
+            FuelStore.Fuel f = c.f;
+            o.add("FP\t" + (c.ten ? "E10" : "E5") + "\t" + (f.price > 0 ? TripFmt.perLiter(f.price) + " · " + state(f) + " · " + TripFmt.f(source(f)) : "offen"));
         }
-        o.add("FP\tHistorienstand\tKeine Historie · Live-Momentaufnahme beim Fahrtstart");
-        o.add("FP\tAnbieter\t" + (rec != null && !rec.provider.isEmpty() ? rec.provider : FuelFetch.PROVIDER));
-        o.add("FP\tRechenweg\t" + (way == null ? TripFmt.NONE : way));
+        String stand = TripFmt.NONE;
+        if (any.price > 0) stand = dayText(any.day) + (any.at > 0 ? " · Abruf " + TripFmt.date(any.at) + " " + TripFmt.clock(any.at) + " " + TripFmt.zone(any.at) : "");
+        o.add("FP\tStand\t" + stand);
+        o.add("FP\tKosten E5 / E10\t" + TripFmt.eur(fr.c5.cents) + " / " + TripFmt.eur(fr.c10.cents) + " · Sorte unbekannt, Liter × €/L, auf Cent gerundet");
+        String ort = rec == null ? TripFmt.NONE : FuelStore.CELL_EXACT.equals(rec.cell) ? "Fix bis Fahrtstart · auf 0,01° gerundet"
+                : FuelStore.CELL_APPROX.equals(rec.cell) ? "angenähert (erster Fix bis 60 s nach Start) · 0,01°"
+                : FuelStore.CELL_NO.equals(rec.cell) ? "keiner · nur Bundeswert" : "wird gesucht";
+        o.add("FP\tStartort\t" + ort);
+        o.add("FP\tRegional\t" + TripFmt.f(rec == null ? "Kein Preisdatensatz" : regionalText(rec)));
+        o.add("FP\tTankerkönig-Schlüssel\t" + TripFmt.f(keyLine));
+        o.add("FP\tQuellen\tTankerkönig / MTS-K · Tankorakel (Rohdaten Tankerkönig / MTS-K) · CC BY 4.0 " + FuelFetch.LICENSE + " · eigene Mittelwert- und Kostenberechnung");
     }
 
-    /** "32 km × 6,7 L/100 km × 1,789 €/L = 3,835616 € → ca. 3,84 €" (null ohne Betrag). */
+    static String regionalText(FuelStore.Rec r) {
+        if ("fertig".equals(r.regional)) return r.why.isEmpty() ? "Abgerufen (" + r.attempts + " Versuch" + (r.attempts == 1 ? ")" : "e)") : r.why;
+        if ("offen".equals(r.regional)) return r.why.isEmpty() ? "Offen · nur mit Schlüssel und Freischaltung" : r.why;
+        return r.why.isEmpty() ? "Kein Abruf" : r.why;
+    }
+
+    /**
+     * v2.17 je Sorte: "2,50 L (Motordaten) × 1,905 €/L = 4,7625 € → 4,76 € (E5); 2,50 L × 1,846 €/L = 4,615 € → 4,62 € (E10)";
+     * ohne Sortenkosten der Einzelpreis der Rechenkette (compute mit Vergleichspreis). null ohne Betrag.
+     */
     static String rechenweg(FuelCalc.Result fr) {
-        if (fr.exact != null && "modell".equals(fr.q.source))                         // v2.16: Liter aus Motordaten
-            return TripFmt.liters(fr.q.litersUL, 2) + " (Motordaten" + (Double.isNaN(fr.q.factor) ? "" : " ×" + TripFmt.num(fr.q.factor, 2)) + ") × "
-                    + TripFmt.dec(java.math.BigDecimal.valueOf(fr.primary.microPerL, 6), 3) + " €/L = "
+        StringBuilder b = new StringBuilder();
+        for (FuelCalc.Cost c : new FuelCalc.Cost[]{fr.c5, fr.c10}) {
+            if (c.exact == null) continue;
+            boolean first = b.length() == 0;
+            if (!first) b.append("; ");
+            b.append(TripFmt.liters(fr.q.litersUL, 2)).append(first ? source(fr) : "")
+             .append(" × ").append(TripFmt.dec(java.math.BigDecimal.valueOf(c.f.price, 6), 3)).append(" €/L = ")
+             .append(TripFmt.dec(c.exact, Math.max(2, Math.min(6, c.exact.stripTrailingZeros().scale())))).append(" € → ")
+             .append(TripFmt.eur(c.cents)).append(c.ten ? " (E10)" : " (E5)");
+        }
+        if (b.length() > 0) return b.toString();
+        if (fr.exact == null || fr.primary == null || fr.primary.microPerL <= 0) return null;
+        if ("modell".equals(fr.q.source))
+            return TripFmt.liters(fr.q.litersUL, 2) + source(fr) + " × " + TripFmt.dec(java.math.BigDecimal.valueOf(fr.primary.microPerL, 6), 3) + " €/L = "
                     + TripFmt.dec(fr.exact, Math.max(2, Math.min(6, fr.exact.stripTrailingZeros().scale()))) + " € → " + fr.amountText;
-        if (fr.exact == null || fr.q.dist.meters <= 0 || fr.q.profileUL100 <= 0) return null;
+        if (fr.q.dist.meters <= 0 || fr.q.profileUL100 <= 0) return null;
         return TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.dist.meters, 3), 1) + " km × "
                 + TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.profileUL100, 6), 1) + " L/100 km × "
                 + TripFmt.dec(java.math.BigDecimal.valueOf(fr.primary.microPerL, 6), 3) + " €/L = "
                 + TripFmt.dec(fr.exact, Math.max(2, Math.min(6, fr.exact.stripTrailingZeros().scale()))) + " € → " + fr.amountText;
+    }
+
+    private static String source(FuelCalc.Result fr) {
+        return "modell".equals(fr.q.source) ? " (Motordaten" + (Double.isNaN(fr.q.factor) ? "" : " ×" + TripFmt.num(fr.q.factor, 2)) + ")" : "";
     }
 
     // ------------------------------------------------------------------ Datei & Qualitaet

@@ -15,15 +15,15 @@ import java.util.*;
  *    (L/100 km). Ohne Profil keine Liter ("Verbrauchsprofil fehlt"), nie ein erfundener Standardwert.
  *    L/100 km bleibt bei 0 km leer, bei reiner Standzeit liefert nur eine Messung Liter.
  *  - Strecke: Summary km/kmQuelle respektieren (Kilometerstand nur bei Differenz >= 5 und < 2000 km, sonst integriert).
- *  - Preis: Beleg (Bestand mit gleitendem Einstandspreis) vor Marktpreis; Marktpreis = E5/E10-Mittel des kleinsten Radius
- *    5/10/20 km mit mindestens drei verschiedenen Stationen, die BEIDE Sorten gueltig melden (gleicher Stationssatz,
- *    gleichgewichtet je Station), Referenz = (Ø E5 + Ø E10) / 2.
+ *  - Preis: Beleg (Bestand mit gleitendem Einstandspreis) vor Marktpreis. v2.17: Marktpreis je Sorte einzeln (fuelMean:
+ *    kleinster Kreis 5/10/20 km mit >= 3 Stationen dieser Sorte) oder Bundeswert (FuelPlan); Kosten je Sorte (cost), kein
+ *    Mischpreis aus E5 und E10 mehr.
  *  - Qualitaet = die schwaechere beider Quellen; Schaetzungen mit "ca.", keine "0,00 €" als Ersatz, Datenluecke = keine
  *    Gesamtsumme.
  */
 final class FuelCalc {
     static final int ALGO = 1;
-    static final String ATTRIBUTION = "Preise: Tankerkönig (CC BY 4.0), eigene Mittelwertbildung";
+    static final String ATTRIBUTION = "Preise: Tankerkönig / MTS-K bzw. Tankorakel (Rohdaten Tankerkönig / MTS-K), CC BY 4.0 · eigene Mittelwert- und Kostenberechnung";
     /** Qualitaetsstufen: 3 = zugeordnet (Messmenge + vollstaendig preisbekannter Bestand), 1 = Schaetzung, 0 = fehlt. */
     static final int Q_ASSIGNED = 3, Q_ESTIMATE = 1, Q_NONE = 0;
     static final int[] RADII_KM = {5, 10, 20};
@@ -227,18 +227,31 @@ final class FuelCalc {
         return p;
     }
 
-    /** Marktpreis aus einem eingefrorenen Sprit-Datensatz (FuelStore). */
-    static Price marketPrice(FuelStore.Rec r) {
+    /** v2.17 Preis einer Sorte aus dem Zusatzdatensatz als Price (fest = Schaetzung mit Quelle, vorlaeufig = Schaetzung). */
+    static Price fuelPrice(FuelStore.Fuel f, boolean ten) {
         Price p = new Price();
-        if (r == null) { p.reason = "Preis fehlt"; return p; }
-        if (r.effectivePrice > 0 && r.e5Mean > 0 && r.e10Mean > 0) {
-            p.source = "markt-start"; p.microPerL = r.effectivePrice; p.quality = Q_ESTIMATE; p.label = "Ø am Start · Vergleich";
-            p.e5 = r.e5Mean; p.e10 = r.e10Mean; p.stations = r.stationCount; p.radiusKm = (int) (r.radiusM / 1000);
-            p.anchorUtc = r.anchorUtc; p.fetchedAt = r.fetchedAt; p.reason = "";
-        } else {
-            p.reason = "ausstehend".equals(r.state) ? "Preis ausstehend" : "Preis fehlt" + (r.reason == null || r.reason.isEmpty() ? "" : " · " + r.reason);
-        }
+        if (f == null || f.price <= 0) { p.reason = "Preis offen"; return p; }
+        p.source = f.src; p.microPerL = f.price; p.quality = Q_ESTIMATE; p.reason = "";
+        p.label = (ten ? "E10" : "E5") + " · " + (f.fixed() ? "fest" : "vorläufig");
+        if (ten) p.e10 = f.price; else p.e5 = f.price;
+        p.stations = f.n; p.radiusKm = f.radiusKm; p.fetchedAt = f.at;
         return p;
+    }
+
+    /** v2.17 Fahrtkosten einer Sorte: Liter x Preis dezimal exakt, erst der Fahrtbetrag auf Cent (HALF_UP). */
+    static final class Cost {
+        long cents = -1; BigDecimal exact; boolean provisional; final boolean ten; FuelStore.Fuel f = new FuelStore.Fuel();
+        Cost(boolean ten) { this.ten = ten; }
+    }
+
+    static Cost cost(Quantity q, FuelStore.Fuel f, boolean ten) {
+        Cost c = new Cost(ten);
+        c.f = f == null ? new FuelStore.Fuel() : f;
+        if (q == null || q.litersUL <= 0 || !q.complete || c.f.price <= 0) return c;
+        c.exact = euros(q.litersUL, c.f.price);
+        c.cents = cents(c.exact);
+        c.provisional = !c.f.fixed();
+        return c;
     }
 
     // ------------------------------------------------------------------ E5/E10-Mittel (Deutschland)
@@ -247,43 +260,34 @@ final class FuelCalc {
         Station(String id, double distKm, long e5, long e10, boolean open) { this.id = id; this.distKm = distKm; this.e5 = e5; this.e10 = e10; this.open = open; }
     }
 
-    static final class Mean {
-        int radiusKm; int n; long e5 = -1, e10 = -1, ref = -1;
-        List<String> ids = new ArrayList<>();
-        String reason = "";
-    }
-
     static boolean validPrice(long p) { return p >= PRICE_MIN && p <= PRICE_MAX; }
 
+    /** v2.17 Mittel einer Sorte: Radius (km), Stationszahl, Preis (µEUR/L, -1 = zu wenige), best = Treffer im 20-km-Kreis. */
+    static final class FuelMean { long price = -1; int radiusKm, n, best; }
+
     /**
-     * Kleinster Radius 5 -> 10 -> 20 km mit mindestens drei verschiedenen Stationen, die E5 UND E10 gueltig melden.
-     * Stationen nach ID dedupliziert (erste Meldung gilt), gleicher Stationssatz fuer beide Sorten, gleichgewichtet.
+     * v2.17 Je Sorte einzeln: offene Stationen mit gueltiger Distanz und positivem Preis, nach ID dedupliziert (erste gueltige
+     * Meldung zaehlt), im kleinsten Kreis 5/10/20 km (Grenze eingeschlossen) mit mindestens drei Treffern alle Preise
+     * arithmetisch gemittelt (µEUR/L, HALF_UP). Keine weitere Umkreissuche.
      */
-    static Mean stationMean(List<Station> all) {
-        Mean m = new Mean();
-        int best = 0;
+    static FuelMean fuelMean(List<Station> all, boolean e10) {
+        FuelMean m = new FuelMean();
+        LinkedHashMap<String, Station> set = new LinkedHashMap<>();
+        if (all != null) for (Station s : all) {
+            if (s == null || s.id == null || s.id.isEmpty() || !s.open) continue;
+            if (Double.isNaN(s.distKm) || Double.isInfinite(s.distKm) || s.distKm < 0) continue;
+            if ((e10 ? s.e10 : s.e5) <= 0) continue;
+            set.putIfAbsent(s.id, s);
+        }
         for (int r : RADII_KM) {
-            LinkedHashMap<String, Station> set = new LinkedHashMap<>();
-            HashSet<String> seen = new HashSet<>();
-            if (all != null) for (Station s : all) {
-                if (s == null || s.id == null || s.id.isEmpty() || !seen.add(s.id)) continue;      // jede Station genau einmal
-                if (Double.isNaN(s.distKm) || s.distKm < 0 || s.distKm > r) continue;
-                if (!s.open || !validPrice(s.e5) || !validPrice(s.e10)) continue;
-                set.put(s.id, s);
-            }
-            best = Math.max(best, set.size());
-            if (set.size() < MIN_STATIONS) continue;
-            BigDecimal s5 = BigDecimal.ZERO, s10 = BigDecimal.ZERO;
-            for (Station s : set.values()) { s5 = s5.add(BigDecimal.valueOf(s.e5)); s10 = s10.add(BigDecimal.valueOf(s.e10)); }
-            BigDecimal n = BigDecimal.valueOf(set.size());
-            m.radiusKm = r; m.n = set.size();
-            m.e5 = s5.divide(n, 0, RoundingMode.HALF_UP).longValueExact();
-            m.e10 = s10.divide(n, 0, RoundingMode.HALF_UP).longValueExact();
-            m.ref = s5.add(s10).divide(n.multiply(BigDecimal.valueOf(2)), 0, RoundingMode.HALF_UP).longValueExact();
-            m.ids.addAll(set.keySet());
+            BigDecimal sum = BigDecimal.ZERO; int n = 0;
+            for (Station s : set.values()) if (s.distKm <= r) { sum = sum.add(BigDecimal.valueOf(e10 ? s.e10 : s.e5)); n++; }
+            if (r == RADII_KM[RADII_KM.length - 1]) m.best = n;
+            if (n < MIN_STATIONS) continue;
+            m.radiusKm = r; m.n = n; m.best = n;
+            m.price = sum.divide(BigDecimal.valueOf(n), 0, RoundingMode.HALF_UP).longValueExact();
             return m;
         }
-        m.reason = "Zu wenige Stationen mit E5 und E10 (" + best + " im 20-km-Kreis)";
         return m;
     }
 
@@ -317,6 +321,8 @@ final class FuelCalc {
         /** Primaerbetrag (Beleg vor Markt) und Vergleichsbetrag (Markt), Cent; -1 = keiner. */
         long amountCents = -1, referenceCents = -1;
         BigDecimal exact, exactRef;
+        /** v2.17 Kosten je Sorte (Sorte des Tanks unbekannt -> beide ausweisen). */
+        Cost c5 = new Cost(false), c10 = new Cost(true);
         int quality;
         String amountText = TripFmt.NONE, qualityText = "", litersText = TripFmt.NONE, l100Text = TripFmt.NONE, status = "";
     }

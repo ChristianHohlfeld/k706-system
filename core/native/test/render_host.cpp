@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
             MyDesign b2; b2.name = "Blau"; b2.family = 2; b2.colorOn = true; b2.color = 0xFF3D8BFF; p.host.myDesigns.push_back(b2);
             p.host.tripRecording = true;
             p.host.tripList = {"L\t0\t3\tok",
-                "T\tA1\t28.12.2026\t16:12 \xE2\x80\x93 16:49\tGPS-Spur\t32 km\t37 min\t56,8 km/h\tca. 3,84 \xE2\x82\xAC\tca. 2,14 L\tgps\t\t" + route,
+                "T\tA1\t28.12.2026\t16:12 \xE2\x80\x93 16:49\tGPS-Spur\t32 km\t37 min\t56,8 km/h\t4,62\xE2\x80\x93" "4,76 \xE2\x82\xAC\tca. 2,50 L \xC2\xB7 vorl\xC3\xA4" "ufig\tgps\t\t" + route,
                 "T\tA2\t27.12.2026\t12:06 \xE2\x80\x93 12:18\tOhne GPS\t4,2 km\t12 min\t26,5 km/h\t0,51 \xE2\x82\xAC\t0,29 L\tnogps\tOhne GPS\t",
                 "T\tA3\t26.12.2026\t09:32 \xE2\x80\x93 10:24\t1 L\xC3\xBC" "cke\t46 km\t52 min\t58,8 km/h\t\xE2\x80\x94\t\xE2\x80\x94\tgap\t1 L\xC3\xBC" "cke\t" + route};
             p.host.tripListRev++;
@@ -265,11 +265,18 @@ int main(int argc, char** argv) {
                     "P\trpm\tDrehzahl\tU/min\tMaximum 4.100 U/min\t2220000\t0.0\t5000.0\t" + buckets,
                     "E\t0:00\t16:12:04\tMotor an\tCAN\tinfo", "E\t0:02\t16:12:30\tFahrt beginnt\tCAN\tinfo", "E\t5:10\t16:17:14\tT\xC3\xBCr offen (Fahrer)\tCAN\tcaution",
                     "E\t12:40\t16:24:44\tTempolimit 80\tKarte\tinfo", "E\t36:50\t16:48:54\tMotor aus\tCAN\tinfo",
-                    "FB\tca. 3,84 \xE2\x82\xAC\tSch\xC3\xA4tzung", "F\tVerbrauch\tca. 2,14 L\t0", "F\tDurchschnitt\t6,7 L/100 km\t0", "F\t\xC3\x98 E5 und E10\t1,789 \xE2\x82\xAC/L\t1", "F\tStatus\tSch\xC3\xA4tzung\t0",
-                    "FS\tStartumkreis \xC2\xB7 5 km / 28.12.2026 \xC2\xB7 16:12 MEZ", "FS\t\xC3\x98 E5 1,819 \xE2\x82\xAC/L \xC3\x98 E10 1,759 \xE2\x82\xAC/L",
-                    "FM\tMotordaten \xC2\xB7 Tankabgleich \xC3\x97" "1,04", "FQ\tQuelle\tMotordaten", "FP\tStationszahl\t7", "Q\tDatei\tA1.csv.gz \xC2\xB7 412 KB", "Q\tGPS-Aufzeichnung\tAn"};
+                    "FB\t4,62\xE2\x80\x93" "4,76 \xE2\x82\xAC\tVorl\xC3\xA4ufig \xC2\xB7 E5 4,76 \xE2\x82\xAC \xC2\xB7 E10 4,62 \xE2\x82\xAC", "F\tVerbrauch\tca. 2,50 L\t0",
+                    "F\tE5 \xC2\xB7 vorl\xC3\xA4ufig\t4,76 \xE2\x82\xAC \xC2\xB7 1,905 \xE2\x82\xAC/L\t1", "F\tE10 \xC2\xB7 vorl\xC3\xA4ufig\t4,62 \xE2\x82\xAC \xC2\xB7 1,846 \xE2\x82\xAC/L\t1",
+                    "F\tDurchschnitt\t7,8 L/100 km\t0", "F\tStatus\tVorl\xC3\xA4ufig\t0",
+                    "FS\tStand 28.12.2026 \xC2\xB7 \xC3\x98 Deutschland (Tankorakel-Tageswert) \xC2\xB7 vorl\xC3\xA4ufig",
+                    "FS\tPreise: Tankerk\xC3\xB6nig / MTS-K bzw. Tankorakel (Rohdaten Tankerk\xC3\xB6nig / MTS-K), CC BY 4.0 \xC2\xB7 eigene Mittelwert- und Kostenberechnung",
+                    "FM\tMotordaten \xC2\xB7 Tankabgleich \xC3\x97" "1,04", "FQ\tQuelle\tMotordaten", "FP\tE5\t1,905 \xE2\x82\xAC/L \xC2\xB7 vorl\xC3\xA4ufig \xC2\xB7 \xC3\x98 Deutschland (Tankorakel-Tageswert)", "FP\tE10\t1,846 \xE2\x82\xAC/L \xC2\xB7 vorl\xC3\xA4ufig \xC2\xB7 \xC3\x98 Deutschland (Tankorakel-Tageswert)",
+                    "FP\tStand\t28.12.2026 \xC2\xB7 Abruf 28.12.2026 16:12 MEZ", "FP\tKosten E5 / E10\t4,76 \xE2\x82\xAC / 4,62 \xE2\x82\xAC \xC2\xB7 Sorte unbekannt", "FP\tStartort\tFix bis Fahrtstart \xC2\xB7 auf 0,01\xC2\xB0 gerundet",
+                    "FP\tRegional\tOffen \xC2\xB7 nur mit Schl\xC3\xBCssel und Freischaltung", "FP\tTankerk\xC3\xB6nig-Schl\xC3\xBCssel\tNicht hinterlegt \xC2\xB7 Tippen: von USB importieren",
+                    "FP\tQuellen\tTankerk\xC3\xB6nig / MTS-K \xC2\xB7 Tankorakel \xC2\xB7 CC BY 4.0", "Q\tDatei\tA1.csv.gz \xC2\xB7 412 KB", "Q\tGPS-Aufzeichnung\tAn"};
                 p.host.tripDetailRev++;
                 p.tripTab = pg - 5;
+                p.tripSheet = getenv("SHEET") && pg == 9 ? atoi(getenv("SHEET")) : 0;
                 if (pg == 6 || pg == 8) {
                     p.tripCursorMs = 1100000;
                     p.host.tripWindow = {"W\t" + std::to_string(p.tripWinReq + 1) + "\tA1\t1100000\t18:20\t16:30:24", "V\tTempo\t78 km/h", "V\tDrehzahl\t2.480 U/min",

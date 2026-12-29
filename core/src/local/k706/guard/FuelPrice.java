@@ -1,204 +1,209 @@
 package local.k706.guard;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * v2.15 Ein E5/E10-Vergleichspreis je Fahrt (K706-Design §5 B "Ø am Start · Vergleich") – die einzige Netzstelle des
- * Sprit-Teils.
+ * v2.17 Android-Anbindung der Preislogik (FuelPlan) – die einzige Netzstelle des Sprit-Teils.
  *
- *  - Ausloeser: 1-Hz-Takt des Fahrtenbuchs (Fahrdaten.tick, nicht der CAN-Pfad). Sobald die laufende Fahrt einen gueltigen
- *    GPS-Fix aus den ersten 60 s nach Fahrtbeginn hat, genau EIN Abruf (bei Netzfehler hoechstens zwei Wiederholungen in den
- *    ersten 10 min). Erster Fix spaeter -> "Position später erfasst", keine Startpreisautomatik.
- *  - Gesendet wird nur die auf 0,01° gerundete Position. Nie die Route, nie je GPS-Punkt, nie aus der Ansicht/dem Leser.
- *  - Schluessel: <geraetegeschuetzte files>/tankerkoenig.key (wie github.token fuer SelfUpdate). Fehlt er: kein Abruf,
- *    der Zusatzdatensatz vermerkt "Tankerkönig-Schlüssel fehlt".
- *  - Ergebnis eingefroren in <id>.sprit.json (FuelStore, geschrieben auf dem Schreib-Thread des Fahrtenbuchs). Eine nach
- *    einem Update fortgesetzte Fahrt (gleiche ID) ruft nicht erneut ab, wenn der Datensatz existiert; ein "ausstehender"
- *    Datensatz zaehlt die Versuche mit, damit auch Abstuerze keine weiteren Abrufe ausloesen.
- *  - Kein Logging von Position, URL oder Schluessel.
+ *  - Ein eigener HandlerThread "k706-sprit" serialisiert alle Ereignisse: Fahrtstart/-ende und Fortsetzung (aus dem
+ *    1-Hz-Takt des Fahrtenbuchs, nur bei Wechsel), GPS-Fix (nur waehrend der Startortsuche), Standardnetz
+ *    (registerDefaultNetworkCallback, INTERNET + VALIDATED), Tageswechsel/Aufwachen, einmalige Termine, Antworten.
+ *  - HTTP je Endpunkt auf eigenem Thread (FuelHttp: genau ein Versand, keine Weiterleitung, 10 s Gesamtlimit; ein Waechter
+ *    beendet auch haengende Namensaufloesung). Kein Polling, kein Wecker, kein Wakelock.
+ *  - Positionen werden hier sofort auf 0,01° gerundet; die Route verlaesst das Fahrtenbuch nie. Kein Logging von URL,
+ *    Schluessel oder Position – nur Art, Fahrt-ID-Versuch und Statuscode.
+ *  - Prozessstart, Update und Aufwachen nutzen dieselbe Wiederaufnahme (FuelPlan.start + tripStart derselben ID).
  */
 final class FuelPrice {
     static final String TAG = "K706Sprit";
-    static final long FIX_WINDOW_MS = 60_000, RETRY_WINDOW_MS = 10 * 60_000L, RETRY_GAP_MS = 60_000;
-    static final int MAX_ATTEMPTS = 3;
-    private static final int IDLE = 0, CHECK = 1, WAIT_FIX = 2, FETCH = 3, BUSY = 4, RETRY = 5, DONE = 6;
+    static final long HTTP_LIMIT_MS = 10_000;
 
-    private static String trip;
-    private static int phase = IDLE, attempts;
-    private static long t0E, t0W, retryAt;
-    private static boolean tripGps;
-    private static double qLat = Double.NaN, qLon = Double.NaN;
-    private static ExecutorService net;
-    static volatile String status = "kein Abruf";
+    private static Context app;
+    private static HandlerThread thread;
+    private static Handler h;
+    private static FuelPlan plan;
+    private static final ExecutorService[] net = new ExecutorService[3];
+    private static ScheduledExecutorService watch;
+    private static String lastTrip, lastDay = "";
+    private static long lastTick, lastSlow;
+    private static boolean lastEnabled;
+    private static volatile boolean tripGps = true;
+    /** Juengster guter Fix (Messzeit elapsedRealtime, auf 0,01° gerundet, Genauigkeit m). */
+    private static volatile long fixE = Long.MIN_VALUE;
+    private static volatile double fixLat = Double.NaN, fixLon = Double.NaN;
+    private static volatile float fixAcc = -1;
+    private static String boot;
+    static volatile String status = "nicht gestartet";
 
     private FuelPrice() {}
 
-    /** 1 Hz aus Fahrdaten.tick: blockiert nie, wirft nie. */
-    static synchronized void tick(Context c) {
-        try { run(c); } catch (Throwable t) { Log.w(TAG, "tick " + t.getClass().getSimpleName()); }
+    private static final Runnable WAKE = () -> run(() -> plan.timer());
+
+    /** 1 Hz aus Fahrdaten.tick: blockiert nie, wirft nie, postet nur bei Wechsel. */
+    static void tick(Context c) {
+        try {
+            if (plan == null && !init(c)) return;
+            Fahrdaten.Snap s = Fahrdaten.snap();
+            long now = SystemClock.elapsedRealtime();
+            tripGps = s.tripGps;
+            if (!Objects.equals(s.tripId, lastTrip)) {
+                final String old = lastTrip, id = s.tripId;
+                final long t0 = s.t0E;
+                final FuelPlan.Fix pre = s.tripGps ? lastFix() : null;
+                final long u0 = utcNow() - (now - t0);
+                lastTrip = id;
+                run(() -> {
+                    if (old != null) plan.tripEnd(old);
+                    if (id != null) plan.tripStart(id, t0, u0, pre);
+                });
+            }
+            boolean woke = lastTick != 0 && now - lastTick > 30_000;
+            lastTick = now;
+            if (woke || now - lastSlow >= 60_000) {                      // Aufwachen, Tageswechsel, Freischaltung geaendert
+                lastSlow = now;
+                long u = utcNow();
+                String d = FuelPlan.plausible(u) ? FuelPlan.day(u) : "";
+                boolean en = FuelKey.confirmed(app) && FuelKey.present(app);
+                if (woke || !d.equals(lastDay) || en != lastEnabled) { lastDay = d; lastEnabled = en; run(() -> plan.poke()); }
+                TripText.keyLine = FuelKey.line(app);
+            }
+        } catch (Throwable t) { Log.w(TAG, "tick " + t.getClass().getSimpleName()); }
     }
 
-    private static void run(Context c) {
-        Fahrdaten.Snap s = Fahrdaten.snap();
+    /** Aus dem GPS-Listener (Car): guten Fix merken; waehrend der Startortsuche an die Preislogik. */
+    static void onFix(long ft, double lat, double lon, float acc) {
+        if (!(acc >= 0 && acc <= FuelPlan.FIX_ACC_M) || !FuelFetch.validPos(lat, lon)) return;
+        final double la = FuelFetch.round(lat), lo = FuelFetch.round(lon);     // ab hier nur gerundet
+        fixLat = la; fixLon = lo; fixAcc = acc; fixE = ft;
+        FuelPlan p = plan;
+        if (p == null || !p.wantFix || !tripGps) return;
+        final long dist = Fahrdaten.tripDistM();
+        run(() -> plan.fix(ft, la, lo, acc, dist));
+    }
+
+    private static FuelPlan.Fix lastFix() {
+        long e = fixE;
+        return e == Long.MIN_VALUE ? null : new FuelPlan.Fix(e, fixLat, fixLon, fixAcc);
+    }
+
+    /** Neuer Schluessel importiert: Sperrvermerk gilt nur fuer den alten (Fingerabdruck), neu entscheiden. */
+    static void keyChanged() {
+        if (app != null) TripText.keyLine = FuelKey.line(app);
+        run(() -> plan.poke());
+    }
+
+    // ------------------------------------------------------------------ Aufbau
+    private static synchronized boolean init(Context c) {
+        if (plan != null) return true;
         File dir = Fahrdaten.dir();
-        if (s.tripId == null || dir == null) { trip = null; phase = IDLE; return; }
-        long now = SystemClock.elapsedRealtime();
-        if (!s.tripId.equals(trip)) {
-            trip = s.tripId; t0E = s.t0E; t0W = s.t0W; tripGps = s.tripGps; attempts = 0; qLat = qLon = Double.NaN;
-            phase = CHECK;
-            final String id = trip;
-            exec().execute(() -> check(dir, id));
-            return;
-        }
-        long rel = now - t0E;
-        switch (phase) {
-            case WAIT_FIX: {
-                if (!tripGps) { finish(c, dir, "GPS-Aufzeichnung aus"); return; }
-                long ft = Car.fixTime;
-                double lat = Car.gpsLat, lon = Car.gpsLon;
-                if (Car.fixFresh(2_000) && ft >= t0E - 2_000 && ft - t0E <= FIX_WINDOW_MS && FuelFetch.validPos(lat, lon)) {
-                    qLat = FuelFetch.round(lat); qLon = FuelFetch.round(lon);         // ab hier nur noch gerundet
-                    phase = FETCH;
-                } else if (rel > FIX_WINDOW_MS) {
-                    finish(c, dir, Car.fixFresh(5_000) ? "Position später erfasst" : "Kein GPS-Fix in den ersten 60 s");
+        if (dir == null) return false;
+        app = c.getApplicationContext();
+        Context de = app.createDeviceProtectedStorageContext();
+        thread = new HandlerThread("k706-sprit");
+        thread.start();
+        h = new Handler(thread.getLooper());
+        boot = readBoot();
+        FuelPlan.Clock clock = new FuelPlan.Clock() {
+            @Override public long elapsed() { return SystemClock.elapsedRealtime(); }
+            @Override public long utc() { long u = utcNow(); return FuelPlan.plausible(u) ? u : -1; }
+            @Override public String boot() { return boot; }
+        };
+        FuelPlan.Keys keys = new FuelPlan.Keys() {
+            @Override public boolean present() { return FuelKey.present(app); }
+            @Override public boolean confirmed() { return FuelKey.confirmed(app); }
+            @Override public String key() { return FuelKey.read(app); }
+        };
+        plan = new FuelPlan(dir, new File(de.getFilesDir(), FuelPlan.STATE_FILE), clock, keys, FuelPrice::send,
+                FuelFetch.HOST, FuelFetch.FORECAST, FuelFetch.HISTORY);
+        final long procWall = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime());
+        run(() -> { FuelKey.migrateLegacy(app); plan.start(procWall); });
+        try {
+            ConnectivityManager cm = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities nc) {
+                    final boolean ok = nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    run(() -> plan.net(ok));
                 }
-                break;
-            }
-            case RETRY:
-                if (now >= retryAt) phase = FETCH;
-                break;
-            default:
-                break;
-        }
-        if (phase == FETCH) start(c, dir);
+                @Override public void onLost(Network n) { run(() -> plan.net(false)); }
+            }, h);
+        } catch (RuntimeException e) { Log.w(TAG, "Netzbeobachtung: " + e.getClass().getSimpleName()); }
+        TripText.keyLine = FuelKey.line(app);
+        lastEnabled = FuelKey.confirmed(app) && FuelKey.present(app);
+        return true;
     }
 
-    /** Neuer Fahrtstand: vorhandener Zusatzdatensatz (fortgesetzte Fahrt) -> nicht erneut abrufen. */
-    private static void check(File dir, String id) {
-        FuelStore.Rec r = FuelStore.read(dir, id);
-        boolean retry;
-        long start;
-        synchronized (FuelPrice.class) {
-            if (!id.equals(trip) || phase != CHECK) return;
-            if (r == null) { phase = WAIT_FIX; status = "wartet auf GPS-Fix"; return; }
-            if (r.frozen()) { phase = DONE; status = r.reason.isEmpty() ? "Preis eingefroren" : r.reason; return; }
-            attempts = r.attempts;
-            phase = BUSY;
-            start = t0W;
-            retry = attempts < MAX_ATTEMPTS && SystemClock.elapsedRealtime() - t0E <= RETRY_WINDOW_MS;
-        }
-        // Ausstehender Abruf einer fortgesetzten Fahrt: Position aus dem eigenen Archiv (erste 60 s), nicht vom jetzigen Fix
-        double[] p = retry ? TripReader.firstFix(dir, id, FIX_WINDOW_MS) : null;
-        if (p != null) {
-            synchronized (FuelPrice.class) {
-                if (!id.equals(trip)) return;
-                qLat = FuelFetch.round(p[0]); qLon = FuelFetch.round(p[1]);
-                phase = RETRY; retryAt = 0;
-            }
-            return;
-        }
-        FuelStore.Rec f = FuelFetch.done(FuelFetch.base(id, start), retry ? "Position später erfasst" : "Abruf fehlgeschlagen");
-        f.attempts = r.attempts;
-        writeFinal(dir, f, id);
-    }
-
-    private static void start(Context c, File dir) {
-        if (attempts >= MAX_ATTEMPTS) { finish(c, dir, "Abruf fehlgeschlagen"); return; }
-        attempts++;
-        phase = BUSY;
-        status = "Preisabruf";
-        final String id = trip;
-        final int n = attempts;
-        final double la = qLat, lo = qLon;
-        final long start = t0W, at = t0E;
-        final boolean gps = tripGps;
-        final Context app = c.getApplicationContext();
-        FuelStore.Rec pend = FuelFetch.base(id, start);
-        pend.attempts = n; pend.reason = "Abruf ausstehend";
-        writeRec(dir, pend);                                        // Versuch zaehlen, bevor gesendet wird
-        exec().execute(() -> {
-            FuelStore.Rec r;
-            try {
-                String key = FuelFetch.readKey(app.createDeviceProtectedStorageContext().getFilesDir());   // files/tankerkoenig.key
-                r = FuelFetch.fetch(id, key, gps, la, lo, start, utcNow(), FuelPrice::get);
-                r.attempts = n;
-            } catch (IOException e) {
-                Log.w(TAG, "Abruf " + n + ": " + (e instanceof FuelFetch.HttpError ? e.getMessage() : e.getClass().getSimpleName()));
-                synchronized (FuelPrice.class) {
-                    long rel = SystemClock.elapsedRealtime() - at;
-                    if (id.equals(trip) && n < MAX_ATTEMPTS && rel < RETRY_WINDOW_MS) { phase = RETRY; retryAt = SystemClock.elapsedRealtime() + RETRY_GAP_MS * n; status = "Wiederholung"; return; }
-                }
-                r = FuelFetch.done(FuelFetch.base(id, start), "Abruf fehlgeschlagen (Netz)");
-                r.attempts = n;
-            }
-            writeFinal(dir, r, id);
+    /** Ereignis auf dem Preis-Thread ausfuehren, danach den einzigen Termin neu setzen. */
+    private static void run(Runnable r) {
+        Handler x = h;
+        if (x == null) return;
+        x.post(() -> {
+            try { r.run(); } catch (Throwable t) { Log.w(TAG, "Preislogik " + t.getClass().getSimpleName()); }
+            x.removeCallbacks(WAKE);
+            long w = plan.wake;
+            if (w != Long.MAX_VALUE) x.postDelayed(WAKE, Math.max(0, w - SystemClock.elapsedRealtime()) + 20);
+            status = plan.describe();
         });
     }
 
-    private static void finish(Context c, File dir, String why) {
-        phase = DONE;
-        status = why;
-        writeRec(dir, FuelFetch.done(FuelFetch.base(trip, t0W), why));
-    }
-
-    private static void writeFinal(File dir, FuelStore.Rec r, String id) {
-        synchronized (FuelPrice.class) {
-            if (id.equals(trip)) { phase = DONE; status = r.reason.isEmpty() ? "Preis eingefroren" : r.reason; }
+    /** Transport: je Endpunkt ein Thread (nie parallel fuer denselben Endpunkt), Waechter fuer das Gesamtlimit. */
+    private static void send(FuelPlan.Req q) {
+        ExecutorService ex;
+        synchronized (net) {
+            if (net[q.kind] == null) net[q.kind] = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "k706-sprit-" + FuelPlan.KIND[q.kind]); t.setDaemon(true); return t; });
+            if (watch == null) watch = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "k706-sprit-zeit"); t.setDaemon(true); return t; });
+            ex = net[q.kind];
         }
-        writeRec(dir, r);
-    }
-
-    private static void writeRec(File dir, FuelStore.Rec r) {
-        Runnable w = () -> {
-            try { FuelStore.write(dir, r); } catch (IOException e) { Log.w(TAG, "Zusatzdatensatz: " + e.getMessage()); }
-        };
-        if (!Fahrdaten.postIo(w)) exec().execute(w);
+        ex.execute(() -> {
+            FuelHttp call = new FuelHttp(q.url, HTTP_LIMIT_MS, false);
+            AtomicBoolean done = new AtomicBoolean();
+            ScheduledFuture<?> w = watch.schedule(() -> {
+                if (!done.compareAndSet(false, true)) return;
+                call.cancel();
+                Log.i(TAG, q + " -> Zeitlimit");
+                run(() -> plan.response(q, new FuelPlan.Resp(-1, null, -1)));
+            }, HTTP_LIMIT_MS + 500, TimeUnit.MILLISECONDS);
+            FuelPlan.Resp r = call.run();
+            w.cancel(false);
+            if (!done.compareAndSet(false, true)) return;
+            Log.i(TAG, q + " -> " + (r.code < 0 ? "keine Antwort" : "HTTP " + r.code));
+            run(() -> plan.response(q, r));
+        });
     }
 
     /** UTC aus dem GPS, wenn ein frischer Fix vorliegt (Geraeteuhr kann falsch gehen), sonst Geraeteuhr. */
-    private static long utcNow() {
+    static long utcNow() {
         long ft = Car.fixTime, u = Car.gpsUtc;
         if (u > 0 && Car.fixFresh(5_000)) return u + (SystemClock.elapsedRealtime() - ft);
         return System.currentTimeMillis();
     }
 
-    private static synchronized ExecutorService exec() {
-        if (net == null) net = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "k706-sprit"); t.setDaemon(true); return t; });
-        return net;
-    }
-
-    /** HTTPS-GET mit kurzen Zeitgrenzen und Groessengrenze. Nur Statuscode wird protokolliert. */
-    private static String get(String url) throws IOException {
-        if (!url.startsWith("https://")) throw new IOException("nur https");
-        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+    private static String readBoot() {
         try {
-            h.setConnectTimeout(8000); h.setReadTimeout(8000);
-            h.setUseCaches(false);
-            h.setRequestProperty("User-Agent", "k706-radio");
-            h.setRequestProperty("Accept", "application/json");
-            int rc = h.getResponseCode();
-            if (rc != 200) throw new FuelFetch.HttpError(rc);
-            try (InputStream in = h.getInputStream()) {
-                ByteArrayOutputStream o = new ByteArrayOutputStream();
-                byte[] b = new byte[8192];
-                int n;
-                while ((n = in.read(b)) > 0) { o.write(b, 0, n); if (o.size() > 512 * 1024) throw new IOException("Antwort zu gross"); }
-                return new String(o.toByteArray(), StandardCharsets.UTF_8);
-            }
-        } finally { h.disconnect(); }
+            String b = new String(FahrdatenStore.readAll(new File("/proc/sys/kernel/random/boot_id")), StandardCharsets.US_ASCII).trim();
+            if (!b.isEmpty()) return b;
+        } catch (Exception ignored) {}
+        return "w" + ((System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 60_000);   // Rueckfall: Startminute
     }
 
-    static String describe() { return status; }
+    /** Diagnose (keine Position, kein Schluessel). */
+    static String describe() {
+        return "Sprit: " + status + (app == null ? "" : " · Schlüssel: " + FuelKey.line(app));
+    }
 }

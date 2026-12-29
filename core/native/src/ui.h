@@ -80,6 +80,7 @@ enum Cmd {
     CMD_TRIP_WINDOW = 11, // arg = ms seit Fahrtbeginn, s = "id\treq"
     CMD_TRIP_CANCEL = 12,
     CMD_TRIP_DELETE = 13, // v2.16: s = Fahrt-ID (zweistufig bestaetigt; Java schuetzt die laufende Fahrt)
+    CMD_SPRIT_KEY = 14,   // v2.17: Tankerkoenig-Schluessel von USB importieren (Android-Dateiauswahl)
 };
 
 using CommandSink = std::function<void(int, int, const std::string&)>;

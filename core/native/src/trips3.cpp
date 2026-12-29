@@ -680,12 +680,15 @@ void Painter::tripFuel(Canvas& c) {
         const std::vector<TripKV>& L = tripSheet == 1 ? trip.FQ : trip.FP;
         rrect(c, 60, 110, 80 + B - 20, 590, 18, A(p.panel, 0.96f));
         text(c, tripSheet == 1 ? "Verbrauchsquelle" : "Preisquelle", 90, 160, FB, 28, p.ink, AL_LEFT);
+        hit(60, 110, 80 + B - 20, 590, [this] { tripSheet = 0; });
         for (size_t i = 0; i < L.size() && i < 8; i++) {
             float y = 214 + 46.f * i;
+            bool key = tripSheet == 2 && L[i].k == "Tankerk\xC3\xB6nig-Schl\xC3\xBCssel";   // v2.17: Tippen = Import von USB
+            if (key && pressed == (int)hits.size()) rrect(c, 80, y - 30, 80 + B - 40, y + 14, 8, t.pressed);
             text(c, cut(c, L[i].k, 330, FI, 20), 90, y, FI, 20, p.sub, AL_LEFT);
-            text(c, cut(c, L[i].v, B - 420, FB, 21), 430, y, FB, 21, p.ink, AL_LEFT);
+            text(c, cut(c, L[i].v, B - 420, FB, 21), 430, y, FB, 21, key ? acc : p.ink, AL_LEFT);
+            if (key) hit(80, y - 30, 80 + B - 40, y + 14, [this] { if (sink) sink(CMD_SPRIT_KEY, 0, ""); });
         }
-        hit(60, 110, 80 + B - 20, 590, [this] { tripSheet = 0; });
         return;
     }
     std::string amount = trip.fbAmount.empty() ? DASH : trip.fbAmount;

@@ -199,6 +199,17 @@ final class Fahrdaten {
         }
     }
 
+    /**
+     * v2.17 Unabhaengig gemessene Strecke der laufenden Fahrt (CAN-Tempo integriert, m) fuer den angenaeherten Startort;
+     * -1 ohne Fahrt oder ohne frische CAN-Messung (fehlende Messung ist nicht 0 m).
+     */
+    static long tripDistM() {
+        synchronized (lock) {
+            if (tripId == null || sum == null || sum.samples == 0 || lastS == 0 || SystemClock.elapsedRealtime() - lastS > 3_000) return -1;
+            return Math.round(sum.kmInt * 1000);
+        }
+    }
+
     /** v2.16 Energie-Audit: laufende Fahrt (ID) oder null – nur lesen. */
     static String currentTrip() { synchronized (lock) { return tripId; } }
 
@@ -206,7 +217,7 @@ final class Fahrdaten {
     static void tick() {
         if (app == null) return;
         readSettings(false);
-        FuelPrice.tick(app);                                      // v2.15: ein Preisabruf je Fahrt (eigener Thread, wirft nie)
+        FuelPrice.tick(app);                                      // v2.17: Preislogik (eigener Thread, postet nur bei Wechsel, wirft nie)
         long now = SystemClock.elapsedRealtime();
         synchronized (lock) {
             if (suspendedUntil != 0) { if (now < suspendedUntil) return; unsuspend(now, "Installation nicht abgeschlossen"); }

@@ -67,9 +67,11 @@ grep -q 'Fahrdaten.suspendForUpdate' $S/SelfUpdate.java && ! grep -q 'finishForU
   || { echo 'SelfUpdate: Fahrt vor dem Update beenden statt sichern'; exit 1; }
 # v2.15: Fahrtenbuch-Ansicht – Leser (Liste, Gzip-Members, Kopfzeilen, Spur, Verlauf, Ereignisse, Cursor) und Sprit (Festkomma, Profil, Beleg, E5/E10-Mittel, eingefroren)
 javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/BuildInfo.java $S/Kombi.java $S/TripFmt.java $S/TripReader.java $S/TripText.java \
-  $S/FuelCalc.java $S/FuelFetch.java $S/FuelStore.java $S/FuelModel.java TripReaderTest.java FuelCalcTest.java FuelModelTest.java
+  $S/FuelCalc.java $S/FuelFetch.java $S/FuelStore.java $S/FuelModel.java $S/FuelPlan.java $S/FuelHttp.java TripReaderTest.java FuelCalcTest.java FuelModelTest.java FuelPlanTest.java
 java -cp "$O" local.k706.guard.TripReaderTest
 java -cp "$O" local.k706.guard.FuelCalcTest
+# v2.17: Spritkosten (Astra-Spezifikation §7) – kontrollierte Uhr, Netz-/Standortereignisse, lokaler HTTP-Server, gezaehlte Anfragen
+java -cp "$O" local.k706.guard.FuelPlanTest
 # v2.16: Verbrauch aus Motordaten (kein Profil), Tankabgleich, Fahrt loeschen (nur eigene ID, nie die laufende)
 java -cp "$O" local.k706.guard.FuelModelTest
 ! grep -n 'fuel_l100' $S/*.java ../native/src/*.cpp ../native/src/*.h && grep -q 'FuelModel.configure' $S/Torque.java \
@@ -77,10 +79,19 @@ java -cp "$O" local.k706.guard.FuelModelTest
   && [ "$(grep -l 'deletePair(' $S/*.java | xargs -n1 basename | sort | tr '\n' ' ')" = "Fahrdaten.java FahrdatenStore.java " ] \
   || { echo 'Sprit/Loeschen: Profil noch verdrahtet, Modell nicht angeschlossen oder Loeschen ausserhalb des Schreib-Threads'; exit 1; }
 # v2.15: Leser ohne Netz, Sprit ohne CAN; Netz nur in FuelPrice (Position gerundet), Abruf nur aus dem Fahrdaten-Takt
-! grep -nE 'java\.net|HttpURLConnection|openConnection' $S/TripReader.java $S/TripText.java $S/TripBridge.java $S/TripFmt.java $S/FuelCalc.java $S/FuelStore.java $S/FuelFetch.java \
+! grep -nE 'java\.net|HttpURLConnection|openConnection' $S/TripReader.java $S/TripText.java $S/TripBridge.java $S/TripFmt.java $S/FuelCalc.java $S/FuelStore.java $S/FuelFetch.java $S/FuelPlan.java $S/FuelKey.java \
   && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Trip*.java $S/Fuel*.java && grep -q 'FuelFetch.round(lat)' $S/FuelPrice.java \
   && [ "$(grep -l 'FuelPrice.tick' $S/*.java | xargs -n1 basename)" = Fahrdaten.java ] \
   || { echo 'Fahrtenbuch/Sprit: Netz im Leser, CAN-Sendung, ungerundete Position oder Abruf ausserhalb des Fahrdaten-Takts'; exit 1; }
+# v2.17: Netz nur ueber FuelHttp (ein Versand, keine Weiterleitung/stille Wiederholung), Netzstatus validiert, Schluessel nur
+# AES-GCM/Keystore in noBackupFilesDir, nie im Log, kein Schluessel im Quelltext, Startort nur gerundet aus dem GPS-Listener
+[ "$(grep -l 'java\.net\.' $S/Fuel*.java | xargs -n1 basename)" = FuelHttp.java ] && ! grep -n 'HttpURLConnection\|openConnection' $S/Fuel*.java \
+  && grep -q 'registerDefaultNetworkCallback' $S/FuelPrice.java && grep -q 'NET_CAPABILITY_VALIDATED' $S/FuelPrice.java \
+  && grep -q 'AES/GCM/NoPadding' $S/FuelKey.java && grep -q '"AndroidKeyStore"' $S/FuelKey.java && grep -q 'getNoBackupFilesDir' $S/FuelKey.java \
+  && ! grep -nE 'Log\.[a-z]\([^;]*(\.url|apikey|key\)|read\(app\))' $S/Fuel*.java \
+  && ! grep -rnE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' $S/ \
+  && grep -q 'FuelPrice.onFix(ft, gpsLat, gpsLon, gpsAcc)' $S/Car.java && grep -q 'FuelKey.onResult' $S/DashActivity.java \
+  || { echo 'Sprit: Netz ausserhalb FuelHttp, Netz nicht validiert, Schluessel unverschluesselt/im Log/im Quelltext oder Startort nicht angebunden'; exit 1; }
 bash ../../ops/test/fahrdaten-export-test.sh
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)

@@ -530,6 +530,7 @@ final class Car {
                     gpsVAcc = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : -1;
                     gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
                     gpsLat = l.getLatitude(); gpsLon = l.getLongitude(); gpsUtc = l.getTime();
+                    try { FuelPrice.onFix(ft, gpsLat, gpsLon, gpsAcc); } catch (Throwable e) { Log.w(TAG, "sprit fix", e); }   // v2.17 Startort (gerundet)
                     // Gierrate aus Kursaenderung -> Querbeschleunigung (fuer die Tank-Physik; kein Sensor im K706)
                     if (l.hasBearing() && gpsSpeed >= 10 && prevBearing >= 0 && ft - prevBearingT < 2_500) {
                         float db = ((l.getBearing() - prevBearing + 540f) % 360f) - 180f;

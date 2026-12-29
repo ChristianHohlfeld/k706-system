@@ -86,6 +86,12 @@ public class DashActivity extends Activity {
         CpuCap.resumed(this, true);          // v2.15.1: Sparprofil nur mit Cockpit vorn (+ Fokus, ohne Video)
     }
 
+    /** v2.17 Ergebnis der Dateiauswahl (Tankerkoenig-Schluessel vom USB-Stick). */
+    @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        FuelKey.onResult(this, req, res, data);
+    }
+
     @Override protected void onPause() {
         super.onPause();
         visible = false;

@@ -290,6 +290,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     private void pushDiag() {
         List<String> l = new java.util.ArrayList<>(DashView.Painter.diagLines(prefs, helper.versionText, DashView.Painter.updateStatus(getContext())));
         try { for (String t : TiltSensor.describe().split("\n")) if (!t.isEmpty()) l.add(t); } catch (RuntimeException ignored) {}   // v2.15 Tank-Sensor
+        l.add(FuelPrice.describe());                                                                                                  // v2.17 Sprit
         Native.setLines(0, l.toArray(new String[0]));
     }
 
@@ -376,6 +377,9 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                 case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg, s); break;   // v2.9; v2.11 mit Listenrevision
                 case Native.CMD_TRIP_LIST: case Native.CMD_TRIP_OPEN: case Native.CMD_TRIP_WINDOW: case Native.CMD_TRIP_CANCEL: case Native.CMD_TRIP_DELETE:
                     TripBridge.command(getContext(), cmd, arg, s);   // v2.15 Fahrtenbuch (eigener Lesethread, nur lesend)
+                    break;
+                case Native.CMD_SPRIT_KEY:                           // v2.17 Schluessel-Import per Android-Dateiauswahl
+                    if (getContext() instanceof android.app.Activity) FuelKey.pick((android.app.Activity) getContext());
                     break;
                 case Native.CMD_PAGE:
                     page = arg;

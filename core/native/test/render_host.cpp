@@ -216,6 +216,32 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    // v2.18 Was ist neu: Einstellungen (Einstieg) und Protokollseite oben/gescrollt, drei Familien x Hell/Dunkel.
+    // VLOG = Datei mit den Zeilen, die die App schickt (python3 -I ops/changelog-check.py --lines)
+    if (getenv("V218") && getenv("VLOG")) {
+        std::vector<std::string> vl; { FILE* fp = fopen(getenv("VLOG"), "r"); char buf[1024];
+            while (fp && fgets(buf, sizeof buf, fp)) { std::string s = buf; while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back(); vl.push_back(s); }
+            if (fp) fclose(fp); }
+        const char* fn[3] = {"apex", "maxim", "nitro"};
+        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) for (int pg = 0; pg < 3; pg++) {
+            static const char* pn[3] = {"einstellungen", "versionen", "versionen-unten"};
+            std::string name = std::string("v218-") + fn[f] + (n ? "-dunkel-" : "-hell-") + pn[pg];
+            if (only && !strstr(name.c_str(), only)) continue;
+            p.prefs = Prefs(); p.prefs.family = f; p.prefs.theme = n ? 2 : 1; p.prefs.flow = FLOW_SUBTLE;
+            p.host.version = vl.empty() || vl[0].size() < 3 ? "v?" : "v" + vl[0].substr(2, vl[0].find(" | ") - 2);
+            p.host.changelog = vl; p.host.changelogRev++;
+            p.mode = pg == 0 ? Painter::SETTINGS : Painter::VERSIONS;
+            p.verScroll = pg == 2 ? 1e9f : 0;
+            for (int i = 0; i < 2; i++) { Canvas c0(g, 1280, 720, target.get()); p.draw(c0, 1280, 720, false, 0); }
+            Canvas c(g, 1280, 720, target.get());
+            p.draw(c, 1280, 720, false, 0);
+            glFinish();
+            printf("%-34s calls=%d err=0x%x\n", name.c_str(), c.drawCalls, glGetError());
+            writePpm(out + "/" + name + ".ppm", target.get());
+        }
+        p.mode = Painter::HOME;
+        if (getenv("V218ONLY")) return 0;
+    }
     // v2.15 (Astra Rev. 3): drei Familien x Hell/Dunkel, Warnung, Fahrfluss
     if (getenv("V215")) {
         const char* fn[3] = {"apex", "maxim", "nitro"};

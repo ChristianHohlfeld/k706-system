@@ -25,6 +25,14 @@ void Painter::cardButton(Canvas& c, float l, float tp, float r, float b, const s
 // ------------------------------------------------------------------ Einstellungen
 void Painter::settings(Canvas& c) {
     subHeader(c, "Einstellungen", [this] { mode = HOME; });
+    {   // v2.18: "Was ist neu" mit installierter Version, rechts in der Kopfzeile
+        const float l = 872, tp = 18, r = 1240, b = 78;
+        rrect(c, l, tp, r, b, 18, pressed == (int)hits.size() ? t.pressed : t.tile);
+        text(c, "Was ist neu", l + 24, 57, F.regular, 24, t.text, AL_LEFT);
+        text(c, cut(c, host.version, 150, F.regular, 22), r - 46, 57, F.regular, 22, t.text2, AL_RIGHT);
+        ln(c, r - 32, 38, r - 22, 48, t.accent, 3); ln(c, r - 22, 48, r - 32, 58, t.accent, 3);   // Pfeil als Linien (ohne Glyphe)
+        hit(l, tp, r, b, [this] { mode = VERSIONS; verScroll = 0; dragKind = 0; });
+    }
     group(c, 40, 108, 632, 356, "Anzeige");
     static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
     for (int i = 0; i < 3; i++) {
@@ -380,6 +388,134 @@ void Painter::myDesigns(Canvas& c, bool headless) {
     cardButton(c, 40, 636, 632, 712, full ? "Speicher voll \xC2\xB7 erst eines l\xC3\xB6schen" : "Aktuelles speichern", !full, !full,
                [this] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_SAVE * 1000, ""); });
     cardButton(c, 648, 636, 1240, 712, "Zur\xC3\xBC" "ck zur Auswahl", false, true, [this] { delArm = -1; mode = DESIGNS; });
+}
+
+// ------------------------------------------------------------------ v2.18 Was ist neu (Aenderungsprotokoll)
+std::vector<Painter::VerCard> Painter::verParse(const std::vector<std::string>& l, std::string& installed, std::string& code) {
+    std::vector<VerCard> out;
+    auto fields = [](const std::string& s) {
+        std::vector<std::string> f; size_t a = 0;
+        for (;;) { size_t b = s.find(" | ", a); f.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 3; }
+        return f;
+    };
+    installed.clear(); code.clear();
+    for (const std::string& s : l) {
+        if (s.size() > 2 && s[0] == '#' && s[1] == ' ') {
+            auto f = fields(s.substr(2));
+            installed = f[0]; code = f.size() > 1 ? f[1] : "";
+        } else if (s.size() > 2 && s[0] == '@' && s[1] == ' ') {
+            auto f = fields(s.substr(2));
+            if (f.size() != 4) continue;
+            VerCard v; v.name = f[0]; v.code = f[1]; v.title = f[3];
+            const std::string& d = f[2];                                      // JJJJ-MM-TT -> TT.MM.JJJJ
+            v.date = d.size() == 10 && d[4] == '-' && d[7] == '-' ? d.substr(8, 2) + "." + d.substr(5, 2) + "." + d.substr(0, 4) : d;
+            out.push_back(std::move(v));
+        } else if (s.size() > 2 && s[0] == '-' && s[1] == ' ' && !out.empty()) {
+            out.back().raw.push_back(s.substr(2));
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> Painter::wrap(Canvas& c, const std::string& s, float maxW, const Face& f, float size) {
+    std::vector<std::string> lines; std::string cur;
+    size_t a = 0;
+    while (a <= s.size()) {
+        size_t b = s.find(' ', a); if (b == std::string::npos) b = s.size();
+        std::string w = s.substr(a, b - a);
+        if (!w.empty()) {
+            std::string cand = cur.empty() ? w : cur + " " + w;
+            if (!cur.empty() && measure(c, cand, f, size) > maxW) { lines.push_back(cur); cur = w; }
+            else cur = cand;
+            if (measure(c, cur, f, size) > maxW) { lines.push_back(cut(c, cur, maxW, f, size)); cur.clear(); }
+        }
+        a = b + 1;
+    }
+    if (!cur.empty()) lines.push_back(cur);
+    return lines;
+}
+
+void Painter::versionsPage(Canvas& c) {
+    // Raster: links Installiert (40..392), rechts scrollbare Liste (412..1240) mit einer Karte je Version, neueste oben
+    static const float LX0 = 412, LX1 = 1240, LY0 = 108, LY1 = 712, PAD = 28, GAP = 14, LH = 31, SZ = 23;
+    const Face& FB = F.face[F_INTER_B];
+    uint64_t key = host.changelogRev * 1000003ull + (uint64_t)F.gen;
+    if (key != verKey) {                                               // Umbruch nur bei neuen Zeilen/Schriften, nicht je Bild
+        verKey = key;
+        verCards = verParse(host.changelog, verInstalled, verInstalledCode);
+        verContentH = 0;
+        for (VerCard& v : verCards) {
+            v.items.clear();
+            float h = 44 + 38 - LH;
+            for (const std::string& r : v.raw) { v.items.push_back(wrap(c, r, LX1 - LX0 - 2 * PAD - 28, F.regular, SZ)); h += v.items.back().size() * LH + 8; }
+            v.h = h + 24;
+            verContentH += v.h + GAP;
+        }
+        if (verContentH > 0) verContentH -= GAP;
+    }
+    subHeader(c, "Was ist neu", [this] { mode = SETTINGS; });
+    std::string inst = !verInstalled.empty() ? verInstalled : host.version.size() > 1 && host.version[0] == 'v' ? host.version.substr(1) : host.version;
+    const VerCard* cur = nullptr;
+    for (const VerCard& v : verCards) if (v.name == inst) { cur = &v; break; }
+    // links: installierte Version
+    group(c, 40, LY0, 392, LY1, "Installiert");
+    text(c, cut(c, inst, 304, FB, 60), 64, 214, FB, 60, t.text, AL_LEFT);
+    std::string sub = verInstalledCode.empty() ? "" : "Build " + verInstalledCode;
+    if (cur) sub += (sub.empty() ? "" : " \xC2\xB7 ") + cur->date;
+    text(c, sub, 64, 254, F.regular, 22, t.text2, AL_LEFT);
+    ln(c, 64, 286, 368, 286, t.divider, 1.5f, CAP_BUTT);
+    {
+        float y = 330;
+        for (const std::string& s : wrap(c, "Updates kommen automatisch. Hier steht in einfachen Worten, was sich mit jeder Version ge\xC3\xA4ndert hat \xE2\x80\x93 die neueste oben.",
+                                         304, F.regular, 22)) { text(c, s, 64, y, F.regular, 22, t.text, AL_LEFT); y += 31; }
+    }
+    if (!verCards.empty()) {
+        text(c, std::to_string(verCards.size()) + " Versionen seit " + verCards.back().name, 64, 646, F.regular, 20, t.text2, AL_LEFT);
+        text(c, "Liste wischen zum Bl\xC3\xA4ttern", 64, 680, F.regular, 20, t.text2, AL_LEFT);
+    }
+    // rechts: Liste
+    const float viewH = LY1 - LY0, maxS = std::max(0.f, verContentH - viewH);
+    verScroll = std::max(0.f, std::min(maxS, verScroll));
+    if (verCards.empty()) {
+        text(c, host.changelog.empty() ? "Wird geladen \xE2\x80\xA6" : "Keine Eintr\xC3\xA4ge", (LX0 + LX1) / 2, 410, F.regular, 26, t.text2, AL_CENTER);
+        return;
+    }
+    c.save();
+    c.clipRect(LX0, LY0, LX1 + 16, LY1);
+    float y = LY0 - verScroll;
+    for (const VerCard& v : verCards) {
+        float tp = y, b = y + v.h;
+        y = b + GAP;
+        if (b < LY0 || tp > LY1) continue;                                 // nur sichtbare Karten zeichnen
+        bool mine = cur == &v;
+        rrect(c, LX0, tp, LX1, b, 21, t.tile);
+        if (mine) srrect(c, LX0 + 1, tp + 1, LX1 - 1, b - 1, 20, t.accent, 2);
+        float x = LX0 + PAD;
+        text(c, v.name, x, tp + 44, FB, 28, mine ? t.accent : t.text, AL_LEFT);
+        float xr = LX1 - PAD;
+        text(c, v.date, xr, tp + 42, F.regular, 20, t.text2, AL_RIGHT);
+        xr -= measure(c, v.date, F.regular, 20) + 14;
+        if (mine) {
+            float w = measure(c, "installiert", FB, 17) + 24;
+            rrect(c, xr - w, tp + 22, xr, tp + 50, 14, t.accent);
+            text(c, "installiert", xr - w / 2, tp + 42, FB, 17, t.bg, AL_CENTER);
+            xr -= w + 14;
+        }
+        float tx = x + measure(c, v.name, FB, 28) + 16;
+        text(c, cut(c, v.title, xr - tx, F.regular, 24), tx, tp + 43, F.regular, 24, t.text2, AL_LEFT);
+        float by = tp + 44 + 38;
+        for (const auto& item : v.items) {
+            circle(c, x + 8, by - 8, 4, t.accent);
+            for (const std::string& s : item) { text(c, s, x + 28, by, F.regular, SZ, t.text, AL_LEFT); by += LH; }
+            by += 8;
+        }
+    }
+    c.restore();
+    if (maxS > 0) {                                                        // Bildlaufleiste
+        float th = std::max(48.f, viewH * viewH / verContentH), ty = LY0 + (viewH - th) * (verScroll / maxS);
+        rrect(c, 1248, LY0, 1254, LY1, 3, t.track);
+        rrect(c, 1248, ty, 1254, ty + th, 3, t.accent);
+    }
 }
 
 }  // namespace k706

@@ -64,6 +64,7 @@ struct HostInfo {
     std::vector<std::string> tripList, tripDetail, tripWindow;
     uint64_t tripListRev = 0, tripDetailRev = 0, tripWindowRev = 0;
     bool tripRecording = false;                         // Einstellungszeile "rec=1": Punkt + "Läuft" am Fahrtenbuch
+    std::vector<std::string> changelog; uint64_t changelogRev = 0;   // v2.18 Was ist neu (setLines 8, Java Changelog)
 };
 
 enum Cmd {

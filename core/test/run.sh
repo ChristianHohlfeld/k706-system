@@ -121,5 +121,13 @@ mv=$(grep -oE 'android:versionCode="[0-9]+" android:versionName="[^"]+"' ../Andr
 bv=$(grep -oE 'CODE = [0-9]+' $S/BuildInfo.java | grep -oE '[0-9]+'); bn=$(grep -oE 'VERSION = "[^"]+"' $S/BuildInfo.java | cut -d'"' -f2)
 [ "$mv" = "android:versionCode=\"$bv\" android:versionName=\"$bn\"" ] || { echo "BuildInfo ($bn/$bv) passt nicht zum Manifest ($mv)"; exit 1; }
 echo "BuildInfo = Manifest ($bn/$bv)"
+# v2.18: Versionsprotokoll – ohne nicht leeren Eintrag fuer genau Manifest-versionName/-versionCode kein Build (auch release.yml);
+# Negativfaelle (fehlender/leerer/falscher Eintrag) auf Kopien; App liefert dasselbe Protokoll an die Seite "Was ist neu"
+python3 -I ../../ops/changelog-check.py ../..
+bash ../../ops/test/changelog-check-test.sh
+javac -encoding UTF-8 -d "$O" $S/BuildInfo.java $S/Changelog.java ChangelogTest.java
+java -cp "$O" local.k706.guard.ChangelogTest
+grep -q 'Native.setLines(8, Changelog.lines())' $S/GlDashView.java && grep -q 'kind == 8' ../native/src/jni.cpp && grep -q 'mode = VERSIONS' ../native/src/pages3.cpp \
+  || { echo 'Was ist neu: Protokoll nicht an den Renderer bzw. nicht aus den Einstellungen erreichbar'; exit 1; }
 # v2.6: nativer Kern (Host-Build, Paritaet mit Java, JNI auf der Host-JVM) – braucht das NDK (GL-Header)
 if [ -n "${ANDROID_NDK:-}" ]; then bash ../native/test/run.sh "$ANDROID_NDK"; else echo "ANDROID_NDK nicht gesetzt: native Tests uebersprungen (bash core/native/test/run.sh <ndk>)"; fi

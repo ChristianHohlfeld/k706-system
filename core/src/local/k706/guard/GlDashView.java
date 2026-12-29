@@ -85,6 +85,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         pushPrefs();
         pushDesigns();
         Native.setVersion(helper.versionText);
+        Native.setLines(8, Changelog.lines());                 // v2.18 Was ist neu (im APK, offline)
         pushTargets();
         pushStatus();
         loadFonts();
@@ -259,6 +260,8 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
 
     /** v2.15: native Seiten Fahrtenliste/Fahrt (Painter::TRIPS/TRIP). */
     static final int TRIPS = 9, TRIP = 10;
+    /** v2.18: native Seite "Was ist neu" (Painter::VERSIONS), Zeilen aus Changelog (setLines 8). */
+    static final int VERSIONS = 11;
 
     /** Einstellungszeilen + Aufnahmezustand ("1" = Fahrt laeuft) fuer den Punkt am Fahrtenbuch. */
     private static String[] settingsLines() {
@@ -386,6 +389,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                     if (arg == DashView.Painter.DIAG) pushDiag();
                     else if (arg == DashView.Painter.SETTINGS) Native.setLines(1, settingsLines());
                     else if (arg == DashView.Painter.HOME) pushTargets();
+                    else if (arg == VERSIONS) Native.setLines(8, Changelog.lines());
                     if (arg != TRIPS && arg != TRIP) TripBridge.command(getContext(), Native.CMD_TRIP_CANCEL, 0, null);
                     break;
                 default: break;

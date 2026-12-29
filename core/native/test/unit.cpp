@@ -913,6 +913,45 @@ static void flowTests() {
             check(p.tripSheet == 1, "Sprit (" + nm + "): Verbrauchsquelle oeffnet die Details");
         }
     }
+    {   // v2.18 Was ist neu: Einstieg aus den Einstellungen, Zeilen aus Java (setLines 8), Scrollen begrenzt, Zurueck -> Einstellungen
+        std::vector<std::string> l = {"# 9.1.0 | 91", "@ 9.1.0 | 91 | 2026-12-29 | Neu", "- Erster Punkt mit ausreichend Text, damit er in der Karte umbricht und zwei Zeilen braucht, "
+                                      "noch etwas mehr Text fuer den Umbruch.", "- Zweiter Punkt."};
+        for (int i = 0; i < 30; i++) { l.push_back("@ 8." + std::to_string(30 - i) + " | " + std::to_string(90 - i) + " | 2026-12-01 | Alt"); l.push_back("- Ein alter Punkt."); }
+        std::string inst, code;
+        auto cards = Painter::verParse(l, inst, code);
+        check(inst == "9.1.0" && code == "91" && cards.size() == 31 && cards[0].date == "29.12.2026" && cards[0].raw.size() == 2 && cards[0].title == "Neu",
+              "Was ist neu: Zeilen gelesen (installiert, Datum TT.MM.JJJJ, Punkte)");
+        for (int fam = 0; fam < 3; fam++) for (int th = 1; th <= 2; th++) {
+            std::string nm = std::string(FAM_NAME[fam]) + (th == 2 ? " dunkel" : " hell");
+            Painter p(g, F);
+            p.interactive = true;
+            p.prefs.theme = th; p.prefs.flow = FLOW_OFF; p.prefs.family = fam; p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+            p.host.version = "v9.1.0"; p.host.changelog = l; p.host.changelogRev++;
+            p.mode = Painter::SETTINGS;
+            auto frame = [&]() { Canvas c(g, 1280, 720, tex.get()); return p.draw(c, 1280, 720, true, 0); };
+            auto tap = [&](float x, float y) { p.down(x, y); p.release(p.pressed >= 0 && p.hitIndex(x, y) == p.pressed); };
+            frame();
+            tap(1000, 48);
+            check(p.mode == Painter::VERSIONS && p.verScroll == 0, "Was ist neu (" + nm + "): Kopfzeile der Einstellungen oeffnet die Seite");
+            while (wallMs() % 1000 > 600) std::this_thread::sleep_for(std::chrono::milliseconds(5));   // nicht kurz vor dem Uhrtakt messen
+            frame();
+            int64_t n = frame();
+            check(p.verCards.size() == 31 && p.verCards[0].items.size() == 2 && !p.verCards[0].items[0].empty() && p.verCards[0].h > 100,
+                  "Was ist neu (" + nm + "): Karten aufgebaut (Umbruch mit echter Schrift: render_host)");
+            check(n > FLOW_FRAME_MS, "Was ist neu (" + nm + "): ruhige Seite ohne Dauerbilder (" + std::to_string(n) + " ms)");
+            check(p.verContentH > 604, "Was ist neu (" + nm + "): Liste laenger als die Ansicht (" + std::to_string((int)p.verContentH) + ")");
+            p.down(800, 600); p.drag(800, 300); p.release(false); frame();
+            check(p.verScroll > 250 && p.verScroll < 350, "Was ist neu (" + nm + "): Wischen blaettert (" + std::to_string((int)p.verScroll) + ")");
+            p.down(800, 200); p.drag(800, -5000); p.release(false); frame();
+            check(std::fabs(p.verScroll - (p.verContentH - 604)) < 0.5f, "Was ist neu (" + nm + "): Ende begrenzt");
+            p.down(800, 200); p.drag(800, 9000); p.release(false); frame();
+            check(p.verScroll == 0, "Was ist neu (" + nm + "): Anfang begrenzt");
+            tap(60, 48);
+            check(p.mode == Painter::SETTINGS, "Was ist neu (" + nm + "): Zurueck fuehrt in die Einstellungen");
+            frame(); tap(1000, 48); frame();
+            check(p.back() && p.mode == Painter::SETTINGS, "Was ist neu (" + nm + "): Zurueck-Taste fuehrt in die Einstellungen");
+        }
+    }
     {   // v2.11 (Gegencheck 12): gehaltene Taste in der Garage bei Flow "Aus" fordert keinen fruehesten Folgetakt an
         CarData d; d.speed = 0; d.lastCan = d.lastGroup2 = elapsed() - 50;
         car().testInject(d, nullptr, nullptr, 0);

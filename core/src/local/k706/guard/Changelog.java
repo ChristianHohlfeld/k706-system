@@ -1,0 +1,166 @@
+package local.k706.guard;
+
+/**
+ * v2.18 Änderungsprotokoll ("Was ist neu", Einstellungen): je Version ein Eintrag in einfachen Worten für den Fahrer,
+ * neueste zuerst. Im APK eingebaut, also offline lesbar.
+ *
+ * Format (streng, von ops/changelog-check.py in build-check und release geprüft – ohne passenden Eintrag kein Release):
+ *   "@ versionName | versionCode | JJJJ-MM-TT | Titel"   Kopf einer Version
+ *   "- Text"                                              ein Punkt (mindestens einer je Version)
+ * Der oberste Eintrag muss genau versionName/versionCode aus AndroidManifest.xml tragen. Keine Backslashes, keine
+ * Namen, Schlüssel, Orte oder Koordinaten, kein Entwickler-Jargon (Commits, Dateinamen).
+ * Quelle der älteren Einträge: Git-Historie und docs/ (versionCode aus dem Manifest der jeweiligen Version). Vor 2.5
+ * (versionCode 25) gibt es keine belastbare Historie; 2.15.1 wurde nie einzeln veröffentlicht (steckt in 2.16.0).
+ */
+final class Changelog {
+    private Changelog() {}
+
+    // BEGIN-CHANGELOG
+    static final String[] TEXT = {
+        "@ 2.18.0 | 59 | 2026-12-29 | Was ist neu",
+        "- Neue Seite Was ist neu (Einstellungen, oben rechts): die installierte Version und was sich mit jedem Update geändert hat.",
+        "- Jede neue Version bringt ab jetzt ihren eigenen Eintrag mit – ohne Eintrag wird kein Update gebaut.",
+
+        "@ 2.17.0 | 58 | 2026-12-29 | Spritkosten automatisch",
+        "- Das Fahrtenbuch rechnet die Spritkosten jeder Fahrt selbst aus, ohne dass etwas eingegeben werden muss.",
+        "- Ohne Zugangsschlüssel gilt der bundesweite Tagespreis; regionale Preise lassen sich später freischalten.",
+        "- Die Kosten stehen getrennt für Super E5 und E10, vorläufige Preise sind gekennzeichnet.",
+
+        "@ 2.16.0 | 57 | 2026-12-29 | Verbrauch, Fahrgefühl und Energie",
+        "- Der Verbrauch jeder Fahrt wird aus den Motordaten berechnet und am Tankstand nachjustiert – kein Profil mehr nötig.",
+        "- Fahrten lassen sich im Fahrtenbuch löschen (zweimal tippen); die laufende Fahrt ist geschützt.",
+        "- Die Fahrbahn läuft mit dem echten Tempo, und Gas geben sieht man als Schub im Bild.",
+        "- Energie-Messung je Fahrt, im Stand und im Standby.",
+        "- Sparprofil: Solange das Cockpit vorne ist und kein Video läuft, taktet der Prozessor leicht herunter.",
+
+        "@ 2.15.0 | 56 | 2026-12-28 | Neue Designs Apex, Maxim und Nitro",
+        "- Drei Design-Familien Apex, Maxim und Nitro, jede in Hell und Dunkel, mit wählbarer Akzentfarbe.",
+        "- Der Tank schwappt als Flüssigkeit mit den Bewegungen des Autos.",
+        "- Fahrtenbuch in den Einstellungen: Liste und Details jeder Fahrt mit Verlauf, Ereignissen, Messwerten und Spritkosten.",
+        "- Weniger Stromverbrauch: Unveränderte Bilder werden nicht neu gezeichnet.",
+
+        "@ 2.14.0 | 55 | 2026-12-28 | Türanzeige und Maxim-Tank",
+        "- Das große Tür-Fenster des Radios bleibt aus; das kleine Türsymbol im Cockpit bleibt.",
+        "- Im Design Maxim schwappt der Tank als Flüssigkeit.",
+
+        "@ 2.13.0 | 54 | 2026-12-28 | Wetter im Cockpit",
+        "- Wettereffekte am aktuellen Ort: Regen, Schnee, Nebel, Sonne, Sterne und Gewitter hinter den Instrumenten.",
+        "- Frost- und Glättehinweis auch ohne Internet aus der Außentemperatur.",
+        "- Wetter lässt sich in den Einstellungen unter Datenquellen abschalten.",
+        "- Die Helligkeit nach dem Kombi-Dimmer geht beim Aufwachen nicht mehr verloren.",
+
+        "@ 2.12.0 | 53 | 2026-12-27 | Fahrten überstehen Updates",
+        "- Eine Fahrt geht von Motor an bis Motor aus; Start-Stopp teilt sie nicht mehr.",
+        "- Kommt während der Fahrt ein Update, wird dieselbe Fahrt danach fortgesetzt.",
+
+        "@ 2.11.0 | 52 | 2026-12-27 | Sicherheit und Datenschutz",
+        "- Updates bleiben automatisch, auch während der Fahrt; das Fahrtenbuch wird vorher sauber gesichert.",
+        "- Der Zugriff von außen ist standardmäßig geschlossen.",
+        "- Viele kleine Korrekturen an Türen, Gurtwarnung, Dimmer und Meine Designs.",
+
+        "@ 2.10.0 | 51 | 2026-12-27 | Eigene Animationen je Design",
+        "- Jedes Cockpit-Design hat seine eigene Startanimation und eigene Bewegungen beim Fahren.",
+
+        "@ 2.9.0 | 50 | 2026-12-27 | Design Maxim und Meine Designs",
+        "- Neues Design Maxim im Stil eines Rennspiels.",
+        "- Meine Designs: bis zu sechs eigene Designs speichern, umbenennen und löschen.",
+        "- Der Türstatus erscheint als kleines Symbol links vom VW-Zeichen.",
+
+        "@ 2.8.0 | 49 | 2026-12-27 | Fahrtenbuch und Kombi-Dimmer",
+        "- Privates Fahrtenbuch: Jede Fahrt wird nur auf dem Radio gespeichert.",
+        "- Gurthinweis für Fahrer und Beifahrer.",
+        "- Bei ausgeschalteter Elektronik steht ein Strich statt falscher Zahlen.",
+        "- Die Displayhelligkeit folgt bei Licht dem Dimmer im Kombi-Instrument (abschaltbar).",
+
+        "@ 2.7.0 | 48 | 2026-12-27 | K706 Flow und Meine Garage",
+        "- Mehr Bewegung im Cockpit: Lichtspur am Tempoband, Impuls beim Beschleunigen, weiche Seitenwechsel.",
+        "- Meine Garage: Flow Aus, Dezent oder Lebendig, Bewegung reduzieren und Abzeichen für die Einrichtung.",
+
+        "@ 2.6.5 | 47 | 2026-12-27 | Korrektur nach Updates",
+        "- Nach einem Update bleibt das schnelle Cockpit aktiv und fällt nicht mehr grundlos in den Ersatzmodus.",
+
+        "@ 2.6.4 | 46 | 2026-12-27 | Dezente Tempowarnung",
+        "- Bei Überschreitung bleibt die Zahl weiß, nur ein roter Ring liegt ums Schild; ein grüner Ring zeigt: Limit eingehalten.",
+        "- Die angezeigte Version stimmt wieder.",
+
+        "@ 2.6.3 | 45 | 2026-12-27 | Updates funktionieren wieder",
+        "- Das Radio erkennt neue Versionen jetzt richtig als echt und installiert sie.",
+
+        "@ 2.6.2 | 44 | 2026-12-27 | Stabilität",
+        "- Stabilerer Bildaufbau; hängt die Grafik, wechselt das Cockpit sicher in den Ersatzmodus.",
+
+        "@ 2.6.1 | 43 | 2026-12-27 | Stabilität",
+        "- Kein schwarzer Startbildschirm mehr bei Grafikfehlern; das Cockpit wechselt dann in den Ersatzmodus.",
+
+        "@ 2.6.0 | 42 | 2026-12-27 | Schnelleres Cockpit",
+        "- Das Cockpit läuft mit einem eigenen, schnellen Grafikkern; bei Problemen springt der bisherige Modus ein.",
+
+        "@ 2.5.16 | 41 | 2026-12-27 | Korrektur",
+        "- Kein kurzes Flackern am Rand mehr beim Einblenden der Systemleiste.",
+
+        "@ 2.5.15 | 40 | 2026-12-26 | Weniger Wärme",
+        "- Das Cockpit zeichnet nur so oft neu, wie sich wirklich etwas bewegt – weniger Last und Wärme.",
+        "- Porzellan: Die Tankanzeige wird bei ungültigem Wert abgedimmt.",
+
+        "@ 2.5.14 | 39 | 2026-12-26 | Feinschliff der Designs",
+        "- Die Tankanzeige wird bei ungültigem Wert abgedimmt (Amethyst, Clubsport), die Tempo-Zeiger sind schärfer.",
+
+        "@ 2.5.13 | 38 | 2026-12-26 | Neue Cockpit-Designs",
+        "- Drei neue Designs Amethyst, Clubsport und Porzellan, getrennt für Tag und Nacht wählbar.",
+
+        "@ 2.5.12 | 37 | 2026-12-26 | Verlässliche Tempowarnung",
+        "- Neues VW-Emblem.",
+        "- Die Tempowarnung kommt nur noch bei bestätigter Überschreitung, das Tempolimit wechselt stabiler.",
+
+        "@ 2.5.11 | 36 | 2026-12-26 | Dezente Warnung",
+        "- Überschreitungen werden standardmäßig dezent gezeigt, die Zahl bleibt neutral; die deutliche Warnung ist wählbar.",
+
+        "@ 2.5.10 | 35 | 2026-12-26 | Tempolimit-Schild",
+        "- Das Tempolimit-Schild bleibt stehen, bis ein Wechsel bestätigt ist.",
+        "- Eine deutliche Warnung mit Warnfarbe ist wählbar.",
+
+        "@ 2.5.9 | 34 | 2026-12-26 | Rückfahrkamera",
+        "- Die Umschaltung der Rückfahrkamera ist in der Diagnose zu sehen.",
+
+        "@ 2.5.8 | 33 | 2026-12-26 | VW-Emblem",
+        "- VW-Emblem mittig in der Statusleiste, das Herstellerlogo ist abschaltbar.",
+
+        "@ 2.5.7 | 32 | 2026-12-26 | Tempoanzeige und Farben",
+        "- Tempoanzeige 0 bis 160 mit Überlaufbereich und ein Farbwähler für eigene Farben.",
+
+        "@ 2.5.6 | 31 | 2026-12-26 | Tempolimit und Farbseite",
+        "- Das Tempolimit reagiert schneller.",
+        "- Eigene Seite für Farben sowie Hell und Dunkel.",
+
+        "@ 2.5.5 | 30 | 2026-12-26 | Ruhige Anzeige",
+        "- Tempo und Drehzahl springen nicht mehr zwischen Nachbarwerten hin und her, Messfehler werden ausgefiltert.",
+        "- Akzentfarben für Tag und Nacht wählbar.",
+
+        "@ 2.5.4 | 29 | 2026-12-26 | Neue Aufteilung",
+        "- Drehzahl links, Tempo in der Mitte, darunter eine Lastanzeige mit Nm und kW.",
+
+        "@ 2.5.3 | 28 | 2026-12-26 | Tempoband",
+        "- Oben läuft ein Tempoband von 0 bis 180 km/h mit Marke für das Tempolimit.",
+        "- Beim Bremsen wird kein unsinniges Motormoment mehr angezeigt.",
+
+        "@ 2.5.2 | 27 | 2026-12-26 | Flüssige Werte",
+        "- Tempo und Drehzahl laufen flüssig, die Messwerte kommen etwa zehnmal pro Sekunde.",
+        "- Tank als schwappende Flüssigkeit, kompaktere Kacheln; die Home-Taste führt zurück zum Cockpit.",
+
+        "@ 2.5.1 | 26 | 2026-12-26 | Neues Cockpit",
+        "- Neues Cockpit mit Drehzahl, Tempo, Tempolimit aus Offline-Karten und berechnetem Motormoment.",
+        "- Startkacheln, App-Übersicht, Einstellungen und Diagnose.",
+
+        "@ 2.5 | 25 | 2026-12-26 | Automatische Updates",
+        "- Das Radio holt neue Versionen selbst und installiert sie automatisch.",
+    };
+    // END-CHANGELOG
+
+    /** Zeilen für den Renderer (setLines 8): erste Zeile "# versionName | versionCode" (installiert), danach TEXT. */
+    static String[] lines() {
+        String[] l = new String[TEXT.length + 1];
+        l[0] = "# " + BuildInfo.VERSION + " | " + BuildInfo.CODE;
+        System.arraycopy(TEXT, 0, l, 1, TEXT.length);
+        return l;
+    }
+}

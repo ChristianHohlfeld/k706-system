@@ -311,7 +311,7 @@ FN(void, setTargets)(JNIEnv* e, jclass, jobjectArray pkgs, jobjectArray labels) 
     });
 }
 
-/** kind 0 = Diagnosezeilen, 1 = Einstellungen {Drehmoment, Modell, Stand}. */
+/** kind 0 = Diagnosezeilen, 1 = Einstellungen {Drehmoment, Modell, Stand}, ..., 8 = Was ist neu (v2.18). */
 FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
     DomainScope ds(DOM_RENDER);
     auto l = strs(e, lines);
@@ -348,12 +348,15 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
             }
             p.host.wx = w;
             p.host.setWeather = l.size() >= 10 ? l[9] : "";
+        } else if (kind == 8) {   // v2.18 Was ist neu: "# name | code", dann "@ name | code | JJJJ-MM-TT | Titel" / "- Punkt"
+            p.host.changelog = l; p.host.changelogRev++;
         } else if (kind == 3) {
             for (int i = 0; i < 5; i++) p.host.styleNames[i] = i < (int)l.size() ? l[i] : "";
         } else { p.host.setTorque = l.size() > 0 ? l[0] : ""; p.host.setModel = l.size() > 1 ? l[1] : ""; p.host.setStand = l.size() > 2 ? l[2] : "";
                p.host.setDim = l.size() > 3 ? l[3] : "";
                p.host.tripRecording = !l.empty() && l.back() == "rec=1"; }
-    }, kind == 4 ? (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::SETTINGS)
+    }, kind == 8 ? Renderer::get().mode() == Painter::VERSIONS
+       : kind == 4 ? (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::SETTINGS)
        : kind >= 5 && kind <= 7 ? (Renderer::get().mode() == Painter::TRIPS || Renderer::get().mode() == Painter::TRIP ||
                                    (kind == 5 && Renderer::get().mode() == Painter::SETTINGS))
        : kind == 0 ? Renderer::get().mode() == Painter::DIAG

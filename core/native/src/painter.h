@@ -34,7 +34,7 @@ void tileRect3(int fam, int i, float& l, float& tp, float& r, float& b);
 
 class Painter {
   public:
-    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8, TRIPS = 9, TRIP = 10 };
+    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8, TRIPS = 9, TRIP = 10, VERSIONS = 11 };
     /** v2.9: Durchlaeufe fuer Offscreen-Bilder der Designauswahl (8 echte Miniaturen, je eine pro Bild, + Abschluss). */
     static constexpr int THUMB_PASSES = 4;   // v2.15: drei Familien-Miniaturen + Abschluss
     static constexpr int NONE = (int)0x80000000;
@@ -211,6 +211,16 @@ class Painter {
   private:
     void diag(Canvas& c);
     bool garage(Canvas& c);
+    // ---- v2.18 Was ist neu: Aenderungsprotokoll je Version (Java Changelog, setLines 8), nur lesend, scrollbar
+  public:
+    struct VerCard { std::string name, code, date, title; std::vector<std::string> raw; std::vector<std::vector<std::string>> items; float h = 0; };
+    std::vector<VerCard> verCards; std::string verInstalled, verInstalledCode;
+    float verScroll = 0, verContentH = 0;
+    uint64_t verKey = ~0ull;
+    static std::vector<VerCard> verParse(const std::vector<std::string>& l, std::string& installed, std::string& code);
+  private:
+    void versionsPage(Canvas& c);
+    std::vector<std::string> wrap(Canvas& c, const std::string& s, float maxW, const Face& f, float size);
     void badge(Canvas& c, float cx, float cy, float r, int i, bool have, float reveal);
     void segmented(Canvas& c, float l, float tp, float r, float b, const char* const* labels, int n, int sel, bool on, std::function<void(int)> a);
     void toggle(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool v, bool on, std::function<void()> a);

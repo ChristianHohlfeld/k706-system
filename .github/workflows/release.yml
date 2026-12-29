@@ -57,6 +57,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
       - name: Ausgecheckter Commit = gepruefter Commit
         run: test "$(git rev-parse HEAD)" = "$SHA"
+      - name: Versionsprotokoll (v2.18) – ohne Eintrag fuer genau diese Version kein Release
+        run: |
+          python3 -I ops/changelog-check.py
+          { echo "WHATSNEW<<K706EOF"; python3 -I ops/changelog-check.py --top; echo "K706EOF"; } >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -109,7 +113,7 @@ jobs:
           # SHA256SUMS und APK zusammenpassen (UpdateMeta); ein Zwischenstand waehrend des Uploads wird dort nie installiert.
           TIP=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           if [ "$TIP" != "$SHA" ]; then echo "::notice::$SHA ist nicht mehr die Spitze von main ($TIP) – kein Upload"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
-          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${SHA}, build-check gruen. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst (auch waehrend der Fahrt). Canvas-Rueckfall: Flow, Garage und Meine Designs sind dort nur eingeschraenkt bedienbar."
+          NOTES="K706 ${VN} (versionCode ${VC}), Commit ${SHA}, build-check gruen. Signiert mit dem festen Schluessel. Das K706 holt dieses Release selbst (auch waehrend der Fahrt). Canvas-Rueckfall: Flow, Garage und Meine Designs sind dort nur eingeschraenkt bedienbar."$'\n\n'"Was ist neu (auf dem Radio: Einstellungen > Was ist neu):"$'\n'"${WHATSNEW}"
           if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload latest dist/k706-core.apk dist/SHA256SUMS dist/release.json --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit latest --repo "$GITHUB_REPOSITORY" --title "K706 ${VN} (${SHA::8})" --notes "$NOTES" --target "$SHA" --latest

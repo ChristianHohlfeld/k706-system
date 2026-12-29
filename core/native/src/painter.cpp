@@ -192,11 +192,12 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
         c.save();
         if (shift > 0) c.translate(0, shift);
-        if (!headless && mode != DESIGNS && mode != MYDESIGNS && mode != THEME && mode != TRIPS && mode != TRIP && mode != SETTINGS) header(c);
+        if (!headless && mode != DESIGNS && mode != MYDESIGNS && mode != THEME && mode != TRIPS && mode != TRIP && mode != SETTINGS && mode != VERSIONS) header(c);
         if (mode == APPS || mode == PICK) appGrid(c);
         else if (mode == TRIPS) tripsPage(c);
         else if (mode == TRIP) tripPage(c);
         else if (mode == SETTINGS) settings(c);
+        else if (mode == VERSIONS) versionsPage(c);
         else if (mode == THEME) themeEditor(c);
         else if (mode == DESIGNS) designs(c, headless);
         else if (mode == MYDESIGNS) myDesigns(c, headless);
@@ -995,6 +996,7 @@ void Painter::down(float x, float y) {
     // v2.15 Fahrtenbuch: Scrollen ab 12 px (Liste, Ereignisse, Messwerte), Cursor im Verlauf
     dragKind = 0; dragY0 = y;
     if (mode == TRIPS) dragS0 = tripScroll;
+    else if (mode == VERSIONS) dragS0 = verScroll;
     else if (mode == TRIP && tripTab == 2) dragS0 = tripEvScroll;
     else if (mode == TRIP && tripTab == 3) dragS0 = tripMwScroll;
     if (mode == TRIP && tripTab == 1 && !trip.P.empty() && x >= 72 && x <= 82 + tripB() - 52 + 10 && y >= 191 && y <= 444) {
@@ -1028,10 +1030,11 @@ bool Painter::drag(float x, float y) {
         pressed = -1;
         return true;
     }
-    if ((mode == TRIPS || (mode == TRIP && (tripTab == 2 || tripTab == 3))) && (dragKind == 1 || std::fabs(y - dragY0) > 12)) {
+    if ((mode == TRIPS || mode == VERSIONS || (mode == TRIP && (tripTab == 2 || tripTab == 3))) && (dragKind == 1 || std::fabs(y - dragY0) > 12)) {
         dragKind = 1; pressed = -1;                               // Tap nur nach Loslassen auf derselben ID
         float v = dragS0 - (y - dragY0);
-        if (mode == TRIPS) tripScroll = v; else if (tripTab == 2) tripEvScroll = v; else tripMwScroll = v;
+        if (mode == VERSIONS) verScroll = v;
+        else if (mode == TRIPS) tripScroll = v; else if (tripTab == 2) tripEvScroll = v; else tripMwScroll = v;
         return true;
     }
     if (dragSlider < 0 || mode != THEME) return false;
@@ -1066,7 +1069,7 @@ bool Painter::back() {
         else { mode = TRIPS; if (sink) sink(CMD_TRIP_LIST, std::max(0, tripTop - 1), ""); }
         return true;
     }
-    mode = mode == MYDESIGNS || mode == THEME ? DESIGNS : mode == DIAG || mode == PICK || mode == DESIGNS || mode == GARAGE || mode == TRIPS ? SETTINGS : HOME;
+    mode = mode == MYDESIGNS || mode == THEME ? DESIGNS : mode == DIAG || mode == PICK || mode == DESIGNS || mode == GARAGE || mode == TRIPS || mode == VERSIONS ? SETTINGS : HOME;
     return true;
 }
 

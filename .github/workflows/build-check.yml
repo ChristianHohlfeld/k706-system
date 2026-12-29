@@ -28,6 +28,10 @@ jobs:
           # GPS-Koordinaten, Token/Schluessel, Tailscale-Adressen, Binaer-/Aufnahmedateien. Gleiches Skript laeuft lokal vor dem Push.
           python3 -I ops/privacy-check.py
           bash ops/test/privacy-check-test.sh
+      - name: Versionsprotokoll (v2.18) – Eintrag fuer genau die gebaute Version (Manifest), sonst kein Build/Release
+        run: |
+          python3 -I ops/changelog-check.py
+          bash ops/test/changelog-check-test.sh
       - name: No files over 300 kB
         run: |
           big=$(git ls-files -z | xargs -0 stat -c '%s %n' | awk '$1 > 300000 {print $2}' | sed -E 's/[0-9]{4,}/#/g')

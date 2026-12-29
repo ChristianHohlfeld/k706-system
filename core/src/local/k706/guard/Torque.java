@@ -170,6 +170,11 @@ final class Torque {
         dragBase = f(c, "k706_tq_drag0", 12f); dragPerRpm = f(c, "k706_tq_drag_rpm", 0.008f);
         eta = f(c, "k706_tq_eta", 0.90f); jEng = f(c, "k706_tq_jeng", 0.16f); jWheels = f(c, "k706_tq_jwheels", 3.6f);
         if (Native.active) Native.torqueParams(new float[]{mass, load, cw, area, crr, rdyn, eta, jEng, jWheels, dragBase, dragPerRpm});
+        FuelModel.configure(s(c, "k706_sprit_hubraum"), s(c, "k706_sprit_eta"), s(c, "k706_sprit_heizwert"), s(c, "k706_sprit_neben"));   // v2.16
+    }
+
+    private static String s(Context c, String k) {
+        try { return Settings.Global.getString(c.getContentResolver(), k); } catch (RuntimeException e) { return null; }
     }
 
     private static float f(Context c, String k, float d) {

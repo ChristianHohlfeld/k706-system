@@ -58,18 +58,24 @@ java -cp "$O" local.k706.guard.CanTxTest
   && ! grep -l 'TX_SEND_CAN\|transact(25' $S/*.java | grep -v '/Car.java$' | grep -q . || { echo 'CAN: TX_SEND_CAN ausserhalb der CanTx-Sende-Stelle'; exit 1; }
 echo "CAN: einzige Sende-Stelle Car.sendFrame <- CanTx (Allowlist)"
 # v2.11 (Gegencheck 05/09): Fahrtenbuch – kollisionsfreie IDs, Gzip-Members/Reparatur, Schreibfehler, Paar-Loeschung, km/-1 °C, Ereignisse
-javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/FahrdatenEvents.java $S/BuildInfo.java FahrdatenTest.java
+javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/FuelModel.java $S/FahrdatenEvents.java $S/BuildInfo.java FahrdatenTest.java
 java -cp "$O" local.k706.guard.FahrdatenTest
 # v2.12: Fahrt = Motor an bis Motor aus; Update/Prozessende setzt dieselbe Fahrt fort (offen.json, 2.11-Uebernahme)
-javac -encoding UTF-8 -d "$O" $S/FahrtGrenze.java $S/FahrdatenStore.java $S/BuildInfo.java FahrtGrenzeTest.java
+javac -encoding UTF-8 -d "$O" $S/FahrtGrenze.java $S/FahrdatenStore.java $S/FuelModel.java $S/BuildInfo.java FahrtGrenzeTest.java
 java -cp "$O" local.k706.guard.FahrtGrenzeTest
 grep -q 'Fahrdaten.suspendForUpdate' $S/SelfUpdate.java && ! grep -q 'finishForUpdate' $S/*.java \
   || { echo 'SelfUpdate: Fahrt vor dem Update beenden statt sichern'; exit 1; }
 # v2.15: Fahrtenbuch-Ansicht – Leser (Liste, Gzip-Members, Kopfzeilen, Spur, Verlauf, Ereignisse, Cursor) und Sprit (Festkomma, Profil, Beleg, E5/E10-Mittel, eingefroren)
 javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/BuildInfo.java $S/Kombi.java $S/TripFmt.java $S/TripReader.java $S/TripText.java \
-  $S/FuelCalc.java $S/FuelFetch.java $S/FuelStore.java TripReaderTest.java FuelCalcTest.java
+  $S/FuelCalc.java $S/FuelFetch.java $S/FuelStore.java $S/FuelModel.java TripReaderTest.java FuelCalcTest.java FuelModelTest.java
 java -cp "$O" local.k706.guard.TripReaderTest
 java -cp "$O" local.k706.guard.FuelCalcTest
+# v2.16: Verbrauch aus Motordaten (kein Profil), Tankabgleich, Fahrt loeschen (nur eigene ID, nie die laufende)
+java -cp "$O" local.k706.guard.FuelModelTest
+! grep -n 'fuel_l100' $S/*.java ../native/src/*.cpp ../native/src/*.h && grep -q 'FuelModel.configure' $S/Torque.java \
+  && grep -q 'sum.power(now' $S/Fahrdaten.java && grep -q 'CMD_TRIP_DELETE' $S/GlDashView.java && grep -q 'Fahrdaten.deleteTrip' $S/TripBridge.java \
+  && [ "$(grep -l 'deletePair(' $S/*.java | xargs -n1 basename | sort | tr '\n' ' ')" = "Fahrdaten.java FahrdatenStore.java " ] \
+  || { echo 'Sprit/Loeschen: Profil noch verdrahtet, Modell nicht angeschlossen oder Loeschen ausserhalb des Schreib-Threads'; exit 1; }
 # v2.15: Leser ohne Netz, Sprit ohne CAN; Netz nur in FuelPrice (Position gerundet), Abruf nur aus dem Fahrdaten-Takt
 ! grep -nE 'java\.net|HttpURLConnection|openConnection' $S/TripReader.java $S/TripText.java $S/TripBridge.java $S/TripFmt.java $S/FuelCalc.java $S/FuelStore.java $S/FuelFetch.java \
   && ! grep -nE 'sendFrame|CanTx|TX_SEND' $S/Trip*.java $S/Fuel*.java && grep -q 'FuelFetch.round(lat)' $S/FuelPrice.java \

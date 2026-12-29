@@ -861,6 +861,58 @@ static void flowTests() {
         check(r0[0] > r0[1] + 60 && r1[1] > r1[0] + 60, "Meine Designs: Farbfeld rot bzw. gruen (" + std::to_string(r0[0]) + "/" + std::to_string(r0[1]) +
               ", " + std::to_string(r1[0]) + "/" + std::to_string(r1[1]) + ")");
     }
+    {   // v2.16: Fahrt loeschen – zwei Schritte an die Fahrt-ID gebunden, laufende Fahrt ohne Knopf; Sprit ohne Profil-Eingabe
+        std::vector<std::pair<int, std::string>> cmds;
+        for (int fam = 0; fam < 3; fam++) {
+            cmds.clear();
+            Painter p(g, F);
+            p.interactive = true;
+            p.sink = [&cmds](int cmd, int arg, const std::string& s) { cmds.push_back({cmd, s}); };
+            p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.family = fam; p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+            const std::string id = "20261228-161200-ab12";
+            p.openTrip(id);
+            auto feed = [&](const char* st) {
+                p.host.tripDetail = {"D\t" + std::to_string(p.tripReq) + "\t" + id + "\tok", "H\t28.12.2026 / 16:12 \xE2\x80\x93 16:13",
+                                     std::string("S\t") + st + "\t0\t", "FB\t\xE2\x80\x94\tPreis fehlt", "FM\tMotordaten \xC2\xB7 Tankabgleich sammelt",
+                                     "F\tVerbrauch\tca. 0,21 L\t0"};
+                p.host.tripDetailRev++;
+            };
+            feed("GPS-Spur");
+            auto frame = [&]() { Canvas c(g, 1280, 720, tex.get()); return p.draw(c, 1280, 720, true, 0); };
+            auto tap = [&](float x, float y) { p.down(x, y); p.release(p.pressed >= 0 && p.hitIndex(x, y) == p.pressed); };
+            auto deletes = [&]() { int n = 0; for (auto& c : cmds) if (c.first == CMD_TRIP_DELETE) n++; return n; };
+            const float DX = fam == FAM_APEX ? 1000.f : fam == FAM_MAXIM ? 800.f : 1010.f, DY = 42;
+            frame(); cmds.clear();
+            std::string nm = FAM_NAME[fam];
+            tap(DX, DY);
+            check(deletes() == 0 && p.tripDelId == id && p.mode == Painter::TRIP, "Fahrt loeschen (" + nm + "): erster Tipp schaltet nur scharf");
+            int64_t nx = frame();
+            check(nx > 0 && nx <= Painter::DEL_ARM_MS + 1, "Fahrt loeschen (" + nm + "): Ablauf der 4-s-Frist geplant (" + std::to_string(nx) + " ms)");
+            tap(DX, DY); tap(DX, DY);                                       // zweimal schnell, kein Bild dazwischen
+            check(deletes() == 1 && cmds[0].second == id && p.mode == Painter::TRIPS,
+                  "Fahrt loeschen (" + nm + "): zweiter Tipp -> genau ein Loeschbefehl mit ID, zurueck zur Liste (" + std::to_string(deletes()) + ")");
+            bool relist = false; for (auto& c : cmds) if (c.first == CMD_TRIP_LIST) relist = true;
+            check(relist, "Fahrt loeschen (" + nm + "): Liste neu angefordert");
+            // Ablauf: nach 4 s verfaellt die Bestaetigung
+            cmds.clear(); p.openTrip(id); feed("GPS-Spur"); frame();
+            tap(DX, DY);
+            p.tripDelT -= Painter::DEL_ARM_MS + 100;
+            tap(DX, DY);
+            check(deletes() == 0 && p.tripDelId == id, "Fahrt loeschen (" + nm + "): nach Ablauf nur erneut scharf");
+            // laufende Fahrt: kein Knopf, kein Befehl
+            cmds.clear(); p.openTrip(id); feed("L\xC3\xA4uft"); frame();
+            tap(DX, DY); frame(); tap(DX, DY);
+            check(deletes() == 0 && p.mode == Painter::TRIP && p.tripDelId.empty(), "Fahrt loeschen (" + nm + "): laufende Fahrt ohne Loeschen");
+            // Sprit-Reiter: keine Profil-Eingabe mehr (kein CMD_PREFS), Verbrauchsquelle oeffnet die Details
+            cmds.clear(); p.openTrip(id); feed("GPS-Spur"); p.tripTab = 4; frame();
+            float lx = fam == FAM_MAXIM ? 40.f : 60.f, qx = lx + (fam == FAM_NITRO ? 60.f : 0.f) + 100, qy = (fam == FAM_NITRO ? 470.f : 420.f) + 20;
+            for (float bx : {qx + 250 - 100 + 32, qx + 250 - 100 + 108}) { tap(bx, qy - 2); frame(); p.tripSheet = 0; }
+            bool prefs = false; for (auto& c : cmds) if (c.first == CMD_PREFS) prefs = true;
+            check(!prefs, "Sprit (" + nm + "): kein Verbrauchsprofil mehr einstellbar");
+            tap(qx, qy);
+            check(p.tripSheet == 1, "Sprit (" + nm + "): Verbrauchsquelle oeffnet die Details");
+        }
+    }
     {   // v2.11 (Gegencheck 12): gehaltene Taste in der Garage bei Flow "Aus" fordert keinen fruehesten Folgetakt an
         CarData d; d.speed = 0; d.lastCan = d.lastGroup2 = elapsed() - 50;
         car().testInject(d, nullptr, nullptr, 0);

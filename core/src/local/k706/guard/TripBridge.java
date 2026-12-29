@@ -14,22 +14,32 @@ import java.util.*;
  *
  *  - command() kehrt sofort zurueck; alle Datei-I/O auf genau einem Worker-Thread. Neueste Anfrage gewinnt: jede Art hat
  *    eine Generation, verspaetete Ergebnisse (andere Generation) werden verworfen, laufende Lesevorgaene brechen ab.
- *  - Kein Netz, keine Schreibzugriffe auf Fahrtdateien, kein Start/Ende einer Fahrt. Preise kommen nur aus dem
- *    eingefrorenen Zusatzdatensatz (FuelStore); das Verbrauchsprofil (Prefs "fuel_l100") wird bei jedem Oeffnen neu gelesen.
+ *  - Kein Netz, kein Start/Ende einer Fahrt. Preise kommen nur aus dem eingefrorenen Zusatzdatensatz (FuelStore).
+ *  - v2.16: Liter aus den Motordaten (FuelModel; alte Fahrten beim Lesen nachgerechnet, nur im Speicher), Tankabgleich ueber
+ *    alle Zusammenfassungen (zwischengespeichert, neu bei geaendertem Ordner). Kein Verbrauchsprofil mehr.
+ *  - v2.16: Loeschen einer Fahrt (Chris: "Eintraege aus dem Fahrtenbuch loeschen") – einziger Schreibzugriff, auf dem
+ *    Schreib-Thread des Fahrtenbuchs (Fahrdaten.deleteTrip); laufende/fortsetzbare Fahrt nie.
  *  - Keine Koordinaten im Log.
  */
 final class TripBridge {
-    static final int CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12;
+    static final int CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12, CMD_TRIP_DELETE = 13;
     static final int KIND_LIST = 5, KIND_TRIP = 6, KIND_WINDOW = 7;
     static final String TAG = "K706Trip";
     static final long THUMB_MAX_BYTES = 2L << 20, THUMB_MAX_PLAIN = 4L << 20, LOADING_MS = 250, READY_WAIT_MS = 15_000;
-    static final int THUMB_ROWS = 4;
+    static final int THUMB_ROWS = 4, MODEL_ROWS = 8;
 
     private static final Object lk = new Object();
     private static volatile Context app;
     private static Thread worker;
-    private static Job nList, nOpen, nWin;
-    private static int gList, gOpen, gWin;
+    private static Job nList, nOpen, nWin, nDel;
+    private static int gList, gOpen, gWin, gDel;
+    /** v2.16: Hinweis nach dem Loeschen fuer die naechste Liste (einmalig). */
+    private static String notice;
+    /** v2.16: Tankabgleich (Schluessel = Anzahl/letzte Aenderung der Zusammenfassungen) und Modellwerte alter Fahrten. */
+    private static FuelModel.Cal cal; private static String calKey = "";
+    private static final LinkedHashMap<String, TripText.Model> models = new LinkedHashMap<String, TripText.Model>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, TripText.Model> e) { return size() > 512; }
+    };
     /** Cache (unter lk): zuletzt gelesene Fahrt und Miniaturen (LRU 24). */
     private static TripReader.Detail cur;
     private static final LinkedHashMap<String, String> thumbs = new LinkedHashMap<String, String>(32, 0.75f, true) {
@@ -62,6 +72,11 @@ final class TripBridge {
                 case CMD_TRIP_CANCEL:
                     cancelLocked();
                     return;
+                case CMD_TRIP_DELETE:
+                    if (!FahrdatenStore.validId(s == null ? null : s.trim())) return;
+                    nDel = new Job(cmd, arg, s.trim(), ++gDel);
+                    ++gOpen; ++gWin; nOpen = null; nWin = null;              // die Fahrt ist danach weg
+                    break;
                 default:
                     return;
             }
@@ -100,6 +115,7 @@ final class TripBridge {
             }
             try {
                 if (j.cmd == CMD_TRIP_LIST) list(j);
+                else if (j.cmd == CMD_TRIP_DELETE) delete(j);
                 else if (j.cmd == CMD_TRIP_OPEN) open(j);
                 else window(j);
             } catch (Throwable t) {
@@ -112,6 +128,7 @@ final class TripBridge {
 
     private static Job take() {
         Job j;
+        if (nDel != null) { j = nDel; nDel = null; return j; }           // vor der Liste, die der Renderer gleich danach anfordert
         if (nOpen != null) { j = nOpen; nOpen = null; return j; }
         if (nWin != null) { j = nWin; nWin = null; return j; }
         if (nList != null) { j = nList; nList = null; return j; }
@@ -123,6 +140,7 @@ final class TripBridge {
             switch (j.cmd) {
                 case CMD_TRIP_LIST: return j.gen == gList;
                 case CMD_TRIP_OPEN: return j.gen == gOpen;
+                case CMD_TRIP_DELETE: return true;                              // nie verwerfen
                 default: return j.gen == gWin;
             }
         }
@@ -159,16 +177,20 @@ final class TripBridge {
         return d;
     }
 
-    /** Verbrauchsprofil L/100 km aus Prefs "fuel_l100" (float; tolerant gegen String/Zahl), NaN = nicht gesetzt. */
-    static float l100() {
-        Context c = app;
-        if (c == null) return Float.NaN;
-        try {
-            Object o = Prefs.get(c).getAll().get("fuel_l100");
-            if (o instanceof Number) return ((Number) o).floatValue();
-            if (o instanceof String) return Float.parseFloat(((String) o).trim().replace(',', '.'));
-        } catch (RuntimeException ignored) {}
-        return Float.NaN;
+    /** v2.16 Tankabgleich ueber alle Zusammenfassungen; neu berechnet, wenn sich Anzahl oder Aenderungszeit aendern. */
+    static FuelModel.Cal cal(File d) {
+        File[] fs = d.listFiles();
+        int n = 0; long mod = 0;
+        if (fs != null) for (File f : fs) {
+            String nm = f.getName();
+            if (!nm.endsWith(FahrdatenStore.JSON) || nm.endsWith(FuelStore.SUFFIX)) continue;
+            n++; mod = Math.max(mod, f.lastModified());
+        }
+        String key = n + ":" + mod;
+        synchronized (lk) { if (cal != null && key.equals(calKey)) return cal; }
+        FuelModel.Cal c = FuelModel.calibrate(d, Fahrdaten.MAX_TRIPS + 16);
+        synchronized (lk) { cal = c; calKey = key; }
+        return c;
     }
 
     // ------------------------------------------------------------------ Liste
@@ -182,13 +204,16 @@ final class TripBridge {
         TripReader.Live live = live();
         TripReader.Page p = TripReader.list(d, live, offset, TripText.LIST_PAGE);
         if (p.error) { publish(KIND_LIST, Collections.singletonList(TripText.listHead(offset, 0, "error", "Fahrtenbuch konnte nicht gelesen werden")), j); return; }
-        float l100 = l100();
+        FuelModel.Cal fc = cal(d);
         List<TripReader.Item> items = p.items;
         String[] thumb = new String[items.size()];
+        TripText.Model[] mdl = new TripText.Model[items.size()];
+        String note;
         synchronized (lk) {
-            for (int i = 0; i < items.size(); i++) thumb[i] = thumbs.get(key(items.get(i)));
+            for (int i = 0; i < items.size(); i++) { thumb[i] = thumbs.get(key(items.get(i))); mdl[i] = models.get(key(items.get(i))); }
+            note = notice; notice = null;
         }
-        publish(KIND_LIST, listLines(d, p, live, l100, thumb), j);
+        publish(KIND_LIST, listLines(d, p, live, fc, thumb, mdl, note), j);
         // Miniaturen der ersten sichtbaren Zeilen (grosse Archive ueberspringen, nie unvollstaendig als ganze Spur)
         boolean changed = false;
         for (int i = 0; i < Math.min(THUMB_ROWS, items.size()); i++) {
@@ -207,22 +232,42 @@ final class TripBridge {
             synchronized (lk) { thumbs.put(key(it), enc); }
             if (!enc.isEmpty()) changed = true;
         }
-        if (changed) publish(KIND_LIST, listLines(d, p, live, l100, thumb), j);
+        // v2.16: Liter alter Fahrten (vor 2.16 ohne Modellwert in der Zusammenfassung) aus dem Archiv nachrechnen, nur im Speicher
+        for (int i = 0; i < Math.min(MODEL_ROWS, items.size()); i++) {
+            if (!current(j)) return;
+            TripReader.Item it = items.get(i);
+            boolean known;
+            synchronized (lk) { known = models.containsKey(key(it)); }
+            if (known || FuelModel.summaryUL(it.sum) >= 0 || !it.csvExists || it.csvBytes > THUMB_MAX_BYTES || it.run) continue;
+            TripReader.Opt o = new TripReader.Opt();
+            o.maxPlain = THUMB_MAX_PLAIN;
+            TripText.Model m = null;
+            try {
+                TripReader.Detail td = TripReader.read(d, it.id, live, () -> !current(j), o);
+                if (td == null) { if (!current(j)) return; }
+                else m = TripText.Model.of(td);
+            } catch (IOException e) { m = null; }
+            mdl[i] = m;
+            synchronized (lk) { models.put(key(it), m); }
+            if (m != null) changed = true;
+        }
+        if (changed) publish(KIND_LIST, listLines(d, p, live, fc, thumb, mdl, null), j);
     }
 
     private static String key(TripReader.Item it) { return it.id + ":" + it.csvBytes + ":" + (it.sum == null ? "" : it.sum.get("gps")); }
 
-    private static List<String> listLines(File d, TripReader.Page p, TripReader.Live live, float l100, String[] thumb) {
+    private static List<String> listLines(File d, TripReader.Page p, TripReader.Live live, FuelModel.Cal fc, String[] thumb, TripText.Model[] mdl, String note) {
         List<String> o = new ArrayList<>(p.items.size() + 1);
         String state, hint = null;
         if (p.total == 0) { state = live.recordOn ? "empty" : "off"; hint = live.recordOn ? "Noch keine Fahrten · Die Aufzeichnung beginnt mit dem Motorstart" : "Noch keine Fahrten · Aufzeichnung aus"; }
         else { state = live.recordOn ? "ok" : "off"; if (!live.recordOn) hint = "Aufzeichnung aus · gespeicherte Fahrten bleiben sichtbar"; }
+        if (note != null) hint = note;
         o.add(TripText.listHead(p.offset, p.total, state, hint));
         for (int i = 0; i < p.items.size(); i++) {
             TripReader.Item it = p.items.get(i);
             TripText.View v = TripText.view(it, live, null);
             String[] st = TripText.status(v, null);
-            FuelCalc.Result fr = TripText.fuel(it.sum, v, FuelStore.read(d, it.id), l100);
+            FuelCalc.Result fr = TripText.fuel(it.sum, v, FuelStore.read(d, it.id), fc, mdl[i]);
             o.add(TripText.listRow(v, st, fr, thumb[i]));
         }
         return o;
@@ -254,10 +299,26 @@ final class TripBridge {
         if (!current(j)) return;
         if (det == null) { publish(KIND_TRIP, Collections.singletonList("D\t" + req + "\t" + id + "\tgone"), j); return; }
         TripText.View v = TripText.view(det.item, live, det);
-        float l100 = l100();
+        FuelModel.Cal fc = cal(d);
         FuelStore.Rec rec = FuelStore.read(d, id);
-        FuelCalc.Result fr = TripText.fuel(det.item.sum, v, rec, l100);
-        publish(KIND_TRIP, TripText.detail(req, det, v, fr, rec, l100), j);
+        TripText.Model m = TripText.Model.of(det);
+        if (m != null && !det.item.run && FuelModel.summaryUL(det.item.sum) < 0) synchronized (lk) { models.put(key(det.item), m); }
+        FuelCalc.Result fr = TripText.fuel(det.item.sum, v, rec, fc, m);
+        publish(KIND_TRIP, TripText.detail(req, det, v, fr, rec, fc), j);
+    }
+
+    // ------------------------------------------------------------------ v2.16 Loeschen
+    private static void delete(Job j) {
+        String id = j.s;
+        String r = Fahrdaten.deleteTrip(id, 5_000);
+        synchronized (lk) {
+            if (cur != null && id.equals(cur.id)) cur = null;
+            thumbs.keySet().removeIf(k -> k.startsWith(id + ":"));
+            models.keySet().removeIf(k -> k.startsWith(id + ":"));
+            cal = null; calKey = "";
+            notice = TripText.deleteNotice(r);
+        }
+        Log.i(TAG, "Fahrt loeschen: " + r);
     }
 
     /** Gelesene Fahrt aus dem Cache, solange das Archiv unveraendert ist (Zusammenfassung immer frisch). */

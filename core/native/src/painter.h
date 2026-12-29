@@ -167,7 +167,7 @@ class Painter {
     struct TripKV { std::string k, v; bool accent = false; };
     struct TripDetail {
         int req = -1; std::string id, state, head, sText, sDetail; bool sCaution = false;
-        std::vector<TripKV> O, FQ, FP, Q, F; std::string kBig, kSub, route, rFirst, rLast, rNote, fbAmount, fbQuality;
+        std::vector<TripKV> O, FQ, FP, Q, F; std::string kBig, kSub, route, rFirst, rLast, rNote, fbAmount, fbQuality, fm;
         std::vector<TripSeries> P; std::vector<TripEv> E; std::vector<TripEv> X; std::vector<std::string> FS;
     };
     int tripOffset = 0, tripTotal = 0, tripTop = 0, tripReq = 0, tripTab = 0, tripSeries = 0, tripSheet = 0;
@@ -178,6 +178,10 @@ class Painter {
     std::string tripWinRel, tripWinClock; std::vector<TripKV> tripWin;
     float tripScroll = 0, tripEvScroll = 0, tripMwScroll = 0;
     bool tripRaw = false, tripBig = false;
+    /** v2.16 Fahrt loeschen in zwei Schritten (an die Fahrt-ID gebunden, beim Loslassen verbraucht, 4 s). */
+    std::string tripDelId; int64_t tripDelT = 0;
+    void tripDeleteTap();
+    bool tripDeletable() const;
     uint64_t tripListSeen = 0, tripDetailSeen = 0, tripWindowSeen = 0;
     int dragKind = 0; float dragY0 = 0, dragS0 = 0;
     void openTrips();
@@ -187,7 +191,7 @@ class Painter {
     void tripPage(Canvas& c);
     void tripParse();
     void tripBg(Canvas& c);
-    void tripHeader(Canvas& c, const std::string& title, std::function<void()> back);
+    void tripHeader(Canvas& c, const std::string& title, std::function<void()> back, float right = -1);
     void tripRoute(Canvas& c, const std::string& enc, float l, float tp, float w, float h, float lw, uint32_t col, uint32_t halo);
     void tripNoGps(Canvas& c, float cx, float cy, float s, uint32_t col);
     void tripTabs(Canvas& c);

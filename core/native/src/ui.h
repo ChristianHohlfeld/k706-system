@@ -25,11 +25,10 @@ struct Prefs {
     int pbelt = 0, pseat = 0; bool dimFollow = true;
     // v2.13: Wettereffekte (Open-Meteo an der GPS-Position + Frost aus der CAN-Aussentemperatur), Standard an
     bool weatherFx = true;
-    // v2.15 (Astra Rev. 3): genau drei Familien 0 Apex, 1 Maxim, 2 Nitro; eigener Akzent je Familie; Verbrauchsprofil
+    // v2.15 (Astra Rev. 3): genau drei Familien 0 Apex, 1 Maxim, 2 Nitro; eigener Akzent je Familie; (v2.16: kein Verbrauchsprofil mehr – Liter aus Motordaten)
     int family = 0;
     uint32_t famColor[3] = {0xFF83FF32, 0xFFFF5973, 0xFF52F6FF};
     bool famOn[3] = {false, false, false};
-    float fuelL100 = NAN;          // l/100 km (Fahrtenbuch-Profil), NaN = nicht gesetzt
 };
 
 /** v2.9 Meine Designs: Aktionen fuer CMD_DESIGN (Java besitzt die Liste in den Prefs "my_designs"). */
@@ -80,6 +79,7 @@ enum Cmd {
     CMD_TRIP_OPEN = 10,   // arg = Anfrage-Nr., s = Fahrt-ID
     CMD_TRIP_WINDOW = 11, // arg = ms seit Fahrtbeginn, s = "id\treq"
     CMD_TRIP_CANCEL = 12,
+    CMD_TRIP_DELETE = 13, // v2.16: s = Fahrt-ID (zweistufig bestaetigt; Java schuetzt die laufende Fahrt)
 };
 
 using CommandSink = std::function<void(int, int, const std::string&)>;

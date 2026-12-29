@@ -134,9 +134,6 @@ void Painter::applyPrefs(const std::string& spec) {
             int i = key[4] - '0'; prefs.famColor[i] = rm ? d.famColor[i] : (uint32_t)v | 0xFF000000u;
         } else if (key.size() == 6 && key.compare(0, 5, "famon") == 0 && key[5] >= '0' && key[5] <= '2') {
             int i = key[5] - '0'; prefs.famOn[i] = rm ? d.famOn[i] : v != 0;
-        } else if (key == "fuel_l100") {
-            float f = rm ? NAN : (float)strtod(val.c_str(), nullptr);
-            prefs.fuelL100 = std::isfinite(f) && f > 0 && f < 40 ? f : NAN;
         }
     }
 }
@@ -213,6 +210,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         // v2.11 (Gegencheck 10): "Sicher?" endet sichtbar nach 4 s, auch ohne weiteres Ereignis
         if (mode == DESIGNS && effectStart != 0) next = std::min<int64_t>(next, 33);   // v2.15 "Effekt testen" (7 s)
         if (mode == MYDESIGNS && delArm >= 0) next = std::min<int64_t>(next, std::max<int64_t>(1, delArmT + DEL_ARM_MS - nowU + 1));
+        if (mode == TRIP && !tripDelId.empty()) next = std::min<int64_t>(next, std::max<int64_t>(1, tripDelT + DEL_ARM_MS - nowU + 1));   // v2.16
     }
     fxAnim |= fx.drawRipple(c);
     if (mode == HOME && !headless) fxAnim |= doorStatus(c, animate, next);

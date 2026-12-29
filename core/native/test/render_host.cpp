@@ -242,7 +242,7 @@ int main(int argc, char** argv) {
             static const char* pn[10] = {"einstellungen", "design", "farben", "meine", "fahrten", "eintrag", "verlauf", "ereignisse", "messwerte", "sprit"};
             std::string name = std::string("v215p-") + fn[f] + (n ? "-dunkel-" : "-hell-") + pn[pg];
             if (only && !strstr(name.c_str(), only)) continue;
-            p.prefs = Prefs(); p.prefs.family = f; p.prefs.theme = n ? 2 : 1; p.prefs.flow = FLOW_SUBTLE; p.prefs.fuelL100 = 6.7f;
+            p.prefs = Prefs(); p.prefs.family = f; p.prefs.theme = n ? 2 : 1; p.prefs.flow = FLOW_SUBTLE;
             p.host.myDesigns.clear();
             MyDesign a; a.name = "Abendrunde"; a.family = 1; p.host.myDesigns.push_back(a);
             MyDesign b2; b2.name = "Blau"; b2.family = 2; b2.colorOn = true; b2.color = 0xFF3D8BFF; p.host.myDesigns.push_back(b2);
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
                     "E\t12:40\t16:24:44\tTempolimit 80\tKarte\tinfo", "E\t36:50\t16:48:54\tMotor aus\tCAN\tinfo",
                     "FB\tca. 3,84 \xE2\x82\xAC\tSch\xC3\xA4tzung", "F\tVerbrauch\tca. 2,14 L\t0", "F\tDurchschnitt\t6,7 L/100 km\t0", "F\t\xC3\x98 E5 und E10\t1,789 \xE2\x82\xAC/L\t1", "F\tStatus\tSch\xC3\xA4tzung\t0",
                     "FS\tStartumkreis \xC2\xB7 5 km / 28.12.2026 \xC2\xB7 16:12 MEZ", "FS\t\xC3\x98 E5 1,819 \xE2\x82\xAC/L \xC3\x98 E10 1,759 \xE2\x82\xAC/L",
-                    "FQ\tProfil\t6,7 L/100 km \xC2\xB7 eigene Angabe", "FP\tStationszahl\t7", "Q\tDatei\tA1.csv.gz \xC2\xB7 412 KB", "Q\tGPS-Aufzeichnung\tAn"};
+                    "FM\tMotordaten \xC2\xB7 Tankabgleich \xC3\x97" "1,04", "FQ\tQuelle\tMotordaten", "FP\tStationszahl\t7", "Q\tDatei\tA1.csv.gz \xC2\xB7 412 KB", "Q\tGPS-Aufzeichnung\tAn"};
                 p.host.tripDetailRev++;
                 p.tripTab = pg - 5;
                 if (pg == 6 || pg == 8) {

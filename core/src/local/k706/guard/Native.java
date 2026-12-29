@@ -343,7 +343,7 @@ final class Native {
 
     static final int CMD_PREFS = 1, CMD_TILE = 2, CMD_LAUNCH = 3, CMD_LOAD_APPS = 4, CMD_PICK_SET = 5, CMD_ANDROID_SETTINGS = 6, CMD_PAGE = 7,
             CMD_DESIGN = 8,   // v2.9 Meine Designs: arg = Aktion * 1000 + Index (MyDesigns.SAVE ...)
-            CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12;   // v2.15 Fahrtenbuch (TripBridge)
+            CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12, CMD_TRIP_DELETE = 13;   // v2.15 Fahrtenbuch (TripBridge)
 
     /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa,
      *  skipped} – skipped (v2.15): bitgleiche Bilder ohne GPU-Arbeit und Swap. */

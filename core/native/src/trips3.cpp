@@ -28,6 +28,7 @@ void Painter::openTrips() {
 void Painter::openTrip(const std::string& id) {
     tripId = id; tripReq++; tripTab = 0; tripSheet = 0; tripSeries = 0; tripCursorMs = -1; tripEvScroll = tripMwScroll = 0;
     tripRaw = tripBig = false; trip = TripDetail(); tripWin.clear(); tripWinRel.clear(); tripWinClock.clear(); tripWinAsked = -1;
+    tripDelId.clear();
     mode = TRIP;
     if (sink) sink(CMD_TRIP_OPEN, tripReq, id);
 }
@@ -91,6 +92,7 @@ void Painter::tripParse() {
             else if (k == "E") d.E.push_back({at(1), at(2), at(3), at(4), at(5)});
             else if (k == "X") d.X.push_back({at(1), "", at(2), at(3), ""});
             else if (k == "FB") { d.fbAmount = at(1); d.fbQuality = at(2); }
+            else if (k == "FM") d.fm = at(1);
             else if (k == "F") d.F.push_back({at(1), at(2), at(3) == "1"});
             else if (k == "FS") d.FS.push_back(at(1));
             else if (k == "FQ") d.FQ.push_back({at(1), at(2)});
@@ -140,7 +142,28 @@ void Painter::tripBg(Canvas& c) {
     }
 }
 
-void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void()> back) {
+/** v2.16: geladene, abgeschlossene Fahrt (laufende/pausierte Fahrt nie; Java prueft zusaetzlich). */
+bool Painter::tripDeletable() const {
+    return trip.id == tripId && !tripId.empty() && trip.state == "ok" && trip.sText != "L\xC3\xA4uft" && trip.sText != "Pausiert";
+}
+
+/** v2.16 (wie Meine Designs, Gegencheck 10): erster Tipp schaltet scharf, zweiter innerhalb 4 s loescht – genau ein Befehl. */
+void Painter::tripDeleteTap() {
+    int64_t now = uptime();
+    if (!tripDeletable()) { tripDelId.clear(); return; }
+    if (tripDelId == tripId && now - tripDelT <= DEL_ARM_MS) {
+        std::string id = tripId;
+        tripDelId.clear();
+        if (sink) sink(CMD_TRIP_DELETE, 0, id);
+        for (size_t i = 0; i < tripRows.size(); i++) if (tripRows[i].id == id) { tripRows.erase(tripRows.begin() + (long)i); break; }
+        if (tripTotal > 0) tripTotal--;
+        trip = TripDetail(); tripId.clear();
+        mode = TRIPS; tripScroll = tripTop * (fam == FAM_APEX ? 166.f : 189.f);
+        if (sink) sink(CMD_TRIP_LIST, std::max(0, tripTop - 1), "");
+    } else { tripDelId = tripId; tripDelT = now; }
+}
+
+void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void()> back, float right) {
     const FamPal& p = P3; bool light = !t.night;
     const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI];
     uint32_t ink = p.ink;
@@ -148,12 +171,12 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
     ln(c, 70, 42, 44, 42, ink, 3.2f); ln(c, 56, 29, 44, 42, ink, 3.2f); ln(c, 44, 42, 56, 55, ink, 3.2f);
     hit(20, 8, 98, 76, std::move(back));
     if (fam == FAM_APEX) {
-        text(c, cut(c, title, 900, FB, 32), 118, 54, FB, 32, ink, AL_LEFT);
+        text(c, cut(c, title, right > 0 ? right - 118 : 900, FB, 32), 118, 54, FB, 32, ink, AL_LEFT);
         for (int i = 0; i < 3; i++) { Path s; float x = 1082 + 10.f * i; s.moveTo(x, 50); s.lineTo(x + 7, 36); s.lineTo(x + 13, 36); s.lineTo(x + 6, 50); s.close(); c.drawPath(s, Paint(light ? 0xFF23813F : p.a)); }
         text(c, "APEX", 1124, 50, FB, 19, ink, AL_LEFT, 2.4f);
         ln(c, 40, 84, 1240, 84, t.divider, 1.4f, CAP_BUTT);
     } else if (fam == FAM_MAXIM) {
-        text(c, cut(c, title, 720, BI, 34), 112, 54, BI, 34, ink, AL_LEFT);
+        text(c, cut(c, title, right > 0 ? right - 112 : 720, BI, 34), 112, 54, BI, 34, ink, AL_LEFT);
         for (int i = 0; i < 3; i++) { Path s; float x = 872 + 14.f * i; s.moveTo(x, 52); s.lineTo(x + 11, 25); s.lineTo(x + 20, 25); s.lineTo(x + 9, 52); s.close(); c.drawPath(s, Paint(i == 2 ? ink : 0xFFFF3B5D)); }
         text(c, "MAXIM", 929, 52, BI, 34, ink, AL_LEFT, 4);
         c.save(); c.clipRect(1110, 0, 1280, 50);
@@ -164,7 +187,7 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
         }
         c.restore();
     } else {
-        text(c, cut(c, title, 900, BI, 36), 112, 56, BI, 36, light ? ink : 0xFFFFFFFF, AL_LEFT);
+        text(c, cut(c, title, right > 0 ? right - 112 : 900, BI, 36), 112, 56, BI, 36, light ? ink : 0xFFFFFFFF, AL_LEFT);
         ico3(c, 1088, 43, 11 /* IC_BOLT */, 28, light ? p.a : p.tip, 1);
         text(c, "NITRO", 1116, 51, BI, 22, ink, AL_LEFT, 2.4f);
     }
@@ -369,9 +392,23 @@ void Painter::tripPage(Canvas& c) {
     else if (tripTab == 3) tripValues(c);
     else tripFuel(c);
     tripTabs(c);
+    // v2.16: Loeschen rechts im Kopf, links neben dem Familienzeichen; scharf = rot "Wirklich loeschen?" (4 s)
+    bool del = tripDeletable();
+    if (!tripDelId.empty() && (tripDelId != tripId || nowU - tripDelT > DEL_ARM_MS || !del)) tripDelId.clear();
+    float dr = fam == FAM_APEX ? 1060.f : fam == FAM_MAXIM ? 860.f : 1070.f, dl = dr - 260;
     tripHeader(c, loaded && !trip.head.empty() ? trip.head : "Fahrt", [this] {
+        tripDelId.clear();
         if (tripSheet) tripSheet = 0; else if (tripBig) tripBig = false; else { mode = TRIPS; tripScroll = tripTop * (fam == FAM_APEX ? 166.f : 189.f); if (sink) sink(CMD_TRIP_LIST, std::max(0, tripTop - 1), ""); }
-    });
+    }, del ? dl - 16 : -1);
+    if (del) {
+        bool armed = tripDelId == tripId;
+        const Face& FB = F.face[F_INTER_B];
+        float l = armed ? dl : dr - 150, tp = 16, r = dr, b = 70;
+        bool pr = pressed == (int)hits.size();
+        rrect(c, l, tp, r, b, 14, armed ? (pr ? 0xFFA81C30 : 0xFFD7263D) : pr ? t.pressed : t.tile);
+        text(c, armed ? "Wirklich l\xC3\xB6schen?" : "L\xC3\xB6schen", (l + r) / 2, 52, FB, 22, armed ? 0xFFFFFFFF : p.ink, AL_CENTER);
+        hit(l, tp, r, b, [this] { tripDeleteTap(); });
+    }
 }
 
 /** Wert einer Uebersichtszeile (O) nach Label; fehlend -> Gedankenstrich. */
@@ -682,36 +719,20 @@ void Painter::tripFuel(Canvas& c) {
         text(c, cut(c, trip.fbQuality, 500, FI, 22), lx, 292, FI, 22, p.sub, AL_LEFT);
         ln(c, 600, 126, 600, 562, t.divider, 1.4f, CAP_BUTT);
     }
-    // Profil (l/100 km) – eigene Angabe, Schrittweite 0,1
+    // v2.16 Verbrauchsquelle (automatisch aus den Motordaten, am Tank abgeglichen) – keine Eingabe; Tippen -> Details
     {
         float y = fam == FAM_NITRO ? 470.f : 420.f, x = lx + (fam == FAM_NITRO ? 60.f : 0.f);
-        float v = prefs.fuelL100;
-        char b[48];
-        if (std::isfinite(v)) snprintf(b, sizeof b, "%.1f L/100 km", (double)v); else snprintf(b, sizeof b, "nicht gesetzt");
-        std::string s = b; for (auto& ch : s) if (ch == '.') ch = ',';
+        std::string v = trip.fm.empty() ? std::string(DASH) : trip.fm;
         if (fam == FAM_NITRO) {   // eigene Platte, damit die Schrift nicht halb auf dem Stern steht
-            Path pl; float x0 = x - 18, y0 = y - 34, x1 = x + 410, y1 = y + 62;
+            Path pl; float x0 = x - 18, y0 = y - 34, x1 = x + 450, y1 = y + 62;
             pl.moveTo(x0 + 12, y0); pl.lineTo(x1, y0); pl.lineTo(x1 - 12, y1); pl.lineTo(x0, y1); pl.close();
             c.drawPath(pl, Paint(0xFF231A6E)); c.drawPath(pl, Paint::strokeP(p.key, 4, CAP_ROUND, JOIN_ROUND));
         }
-        text(c, "Verbrauchsprofil", x, y, FI, 20, fam == FAM_NITRO ? 0xFFFFFFFF : p.sub, AL_LEFT);
-        text(c, s, x, y + 34, FB, 26, fam == FAM_NITRO ? 0xFFFFFFFF : p.ink, AL_LEFT);
-        auto step = [this](float d) {
-            float cur = std::isfinite(prefs.fuelL100) ? prefs.fuelL100 : 7.0f - d;   // erster Tipp setzt 7,0 (Nutzerwahl)
-            float nv = std::max(2.f, std::min(25.f, std::round((cur + d) * 10) / 10.f));
-            char q[48]; snprintf(q, sizeof q, "f:fuel_l100=%.1f", (double)nv);
-            edit(q);
-            tripReq++; if (sink) sink(CMD_TRIP_OPEN, tripReq, tripId);     // neu rechnen (gleiche Fahrt)
-        };
-        float bx = x + 250;
         bool pr = pressed == (int)hits.size();
-        rrect(c, bx, y - 10, bx + 64, y + 46, 14, pr ? t.pressed : t.tile);
-        ln(c, bx + 20, y + 18, bx + 44, y + 18, p.ink, 3);
-        hit(bx, y - 18, bx + 64, y + 54, [step] { step(-0.1f); });
-        pr = pressed == (int)hits.size();
-        rrect(c, bx + 76, y - 10, bx + 140, y + 46, 14, pr ? t.pressed : t.tile);
-        ln(c, bx + 96, y + 18, bx + 120, y + 18, p.ink, 3); ln(c, bx + 108, y + 6, bx + 108, y + 30, p.ink, 3);
-        hit(bx + 76, y - 18, bx + 140, y + 54, [step] { step(0.1f); });
+        if (pr) rrect(c, x - 12, y - 30, x + 440, y + 52, 10, t.pressed);
+        text(c, "Verbrauchsquelle", x, y, FI, 20, fam == FAM_NITRO ? 0xFFFFFFFF : p.sub, AL_LEFT);
+        text(c, cut(c, v, 430, FB, 22), x, y + 34, FB, 22, fam == FAM_NITRO ? 0xFFFFFFFF : p.ink, AL_LEFT);
+        hit(x - 12, y - 30, x + 440, y + 52, [this] { tripSheet = 1; });
     }
     // rechte Seite: F-Zeilen (Tippen auf Verbrauch -> Verbrauchsquelle, auf Preis -> Preisquelle)
     float ry = 190;

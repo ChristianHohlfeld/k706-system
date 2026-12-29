@@ -9,8 +9,10 @@ import java.util.*;
  *
  *  - Festkomma: Menge in µL (long), Preis in µEUR/L (long), Produkte mit BigDecimal; Euro = µL × µEUR/L / 10^12,
  *    kaufmaennisch auf Cent erst ganz am Ende. Mehrere Abschnitte erst addieren, dann runden.
+ *  - v2.16: Verbrauch aus den Motordaten der Fahrt (FuelModel: Drehzahl x Motorleistung, Reibung, Wirkungsgrad), am
+ *    Tankstand abgeglichen – keine Nutzereingabe mehr. byProfile bleibt als reine Rechenfunktion (Tests, Vergleich).
  *  - Verbrauch nur aus einer echten Messung (heute keine validierte Quelle) oder aus dem vom Nutzer gesetzten Profil
- *    (Prefs "fuel_l100", L/100 km). Ohne Profil keine Liter ("Verbrauchsprofil fehlt"), nie ein erfundener Standardwert.
+ *    (L/100 km). Ohne Profil keine Liter ("Verbrauchsprofil fehlt"), nie ein erfundener Standardwert.
  *    L/100 km bleibt bei 0 km leer, bei reiner Standzeit liefert nur eine Messung Liter.
  *  - Strecke: Summary km/kmQuelle respektieren (Kilometerstand nur bei Differenz >= 5 und < 2000 km, sonst integriert).
  *  - Preis: Beleg (Bestand mit gleitendem Einstandspreis) vor Marktpreis; Marktpreis = E5/E10-Mittel des kleinsten Radius
@@ -96,6 +98,8 @@ final class FuelCalc {
         boolean complete;
         int quality = Q_NONE;
         long profileUL100 = -1;
+        /** v2.16: Modellwert vor dem Tankabgleich (µL) und angewandter Faktor (NaN = reines Modell). */
+        long modelUL = -1; double factor = Double.NaN;
         Distance dist = new Distance();
         String reason = "Nicht erfasst";
     }
@@ -116,6 +120,23 @@ final class FuelCalc {
         q.complete = q.missingMs == 0;
         q.quality = Q_ESTIMATE;
         q.reason = q.complete ? "Profil" : "Teilwert · " + TripFmt.dur(q.missingMs) + " fehlen";
+        return q;
+    }
+
+    /**
+     * v2.16 Verbrauch aus den Motordaten (FuelModel), optional mit Tankabgleich (factor, NaN = reines Modell). gapMs =
+     * Zeit ohne Daten bei laufendem Motor (Modell-Luecken + Unterbrechungen der Aufzeichnung) -> Teilwert ohne Betrag.
+     */
+    static Quantity byModel(Distance d, long modelUL, long gapMs, double factor) {
+        Quantity q = new Quantity();
+        q.dist = d == null ? new Distance() : d; q.source = "modell";
+        if (modelUL < 0) { q.source = "keine"; q.reason = "Keine Motordaten"; return q; }
+        q.modelUL = modelUL; q.factor = factor;
+        q.litersUL = Double.isNaN(factor) ? modelUL : Math.round(modelUL * factor);
+        q.missingMs = Math.max(0, gapMs);
+        q.complete = q.missingMs == 0;
+        q.quality = Q_ESTIMATE;
+        q.reason = q.complete ? "Motordaten" : "Teilwert · " + TripFmt.dur(q.missingMs) + " fehlen";
         return q;
     }
 
@@ -311,7 +332,7 @@ final class FuelCalc {
         if (liters) r.litersText = (r.q.quality < Q_ASSIGNED ? "ca. " : "") + TripFmt.liters(r.q.litersUL, "messwert".equals(r.q.source) ? 3 : 2);
         if ("profil".equals(r.q.source) && r.q.profileUL100 > 0 && r.q.dist.meters > 0)
             r.l100Text = TripFmt.dec(BigDecimal.valueOf(r.q.profileUL100, 6), 1) + " L/100 km";
-        else if ("messwert".equals(r.q.source) && liters && r.q.complete && r.q.dist.meters > 0)
+        else if (("messwert".equals(r.q.source) || "modell".equals(r.q.source)) && liters && r.q.complete && r.q.dist.meters > 0)
             r.l100Text = TripFmt.dec(BigDecimal.valueOf(r.q.litersUL).multiply(BigDecimal.valueOf(100))
                     .divide(BigDecimal.valueOf(r.q.dist.meters), 3, RoundingMode.HALF_UP).divide(BigDecimal.valueOf(1000), 3, RoundingMode.HALF_UP), 1) + " L/100 km";
         boolean total = liters && r.q.complete;
@@ -325,7 +346,8 @@ final class FuelCalc {
             r.amountText = (r.quality < Q_ASSIGNED ? "ca. " : "") + TripFmt.eur(r.amountCents);
             r.qualityText = r.quality >= Q_ASSIGNED ? "Zugeordnet" : "Schätzung";
             r.status = r.quality >= Q_ASSIGNED ? r.primary.label
-                    : "Schätzung · " + ("profil".equals(r.q.source) ? "Profil" : "Messwert") + " und " + (r.primary == r.market ? "Markt" : "Beleg");
+                    : "Schätzung · " + ("profil".equals(r.q.source) ? "Profil" : "modell".equals(r.q.source) ? "Motordaten" : "Messwert")
+                    + " und " + (r.primary == r.market ? "Markt" : "Beleg");
         } else {
             r.amountText = TripFmt.NONE;
             if (!r.q.complete && r.q.missingMs > 0) r.status = r.q.reason;                    // Teilwert · 48 s fehlen

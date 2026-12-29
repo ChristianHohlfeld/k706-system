@@ -107,7 +107,7 @@ public class FuelCalcTest {
         TripText.View v = new TripText.View();
         v.m = s;
         List<String> fl = new ArrayList<>();
-        TripText.fuelLines(fl, v, r, rec, 6.7f);
+        TripText.fuelLines(fl, v, r, rec, null);
         ok(fl.contains("F\tØ E5 und E10\t1,789 €/L\t1"), "Sortenmittel mit Akzent");
         ok(fl.contains("FS\tØ E5 1,819 €/L Ø E10 1,759 €/L"), "beide Sortenmittel");
         ok(fl.contains("FS\t" + FuelCalc.ATTRIBUTION), "Tankerkoenig-Hinweis");

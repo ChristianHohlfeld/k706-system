@@ -211,14 +211,10 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
             b.append("i:famc").append(f).append('=').append(Family.color(p, f)).append(';');
             b.append("b:famon").append(f).append('=').append(Family.colorOn(p, f) ? 1 : 0).append(';');
         }
-        try { if (p.contains(FUEL_KEY)) b.append("f:fuel_l100=").append(p.getFloat(FUEL_KEY, 0f)).append(';'); } catch (ClassCastException ignored) {}
         return b.toString();
     }
 
     private void pushPrefs() { Native.setPrefs(prefsSpec(prefs)); }
-
-    /** v2.15 Verbrauchsprofil des Fahrtenbuchs (l/100 km, nur vom Nutzer gesetzt, kein erfundener Standard). */
-    static final String FUEL_KEY = "fuel_l100";
 
     /** v2.15: native Schluessel auf die Java-Persistenz abbilden (Familie als String, Farbe/Aktivbit je Familie). */
     static String mapKey(String key) {
@@ -378,7 +374,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                     getContext().startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
                 case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg, s); break;   // v2.9; v2.11 mit Listenrevision
-                case Native.CMD_TRIP_LIST: case Native.CMD_TRIP_OPEN: case Native.CMD_TRIP_WINDOW: case Native.CMD_TRIP_CANCEL:
+                case Native.CMD_TRIP_LIST: case Native.CMD_TRIP_OPEN: case Native.CMD_TRIP_WINDOW: case Native.CMD_TRIP_CANCEL: case Native.CMD_TRIP_DELETE:
                     TripBridge.command(getContext(), cmd, arg, s);   // v2.15 Fahrtenbuch (eigener Lesethread, nur lesend)
                     break;
                 case Native.CMD_PAGE:

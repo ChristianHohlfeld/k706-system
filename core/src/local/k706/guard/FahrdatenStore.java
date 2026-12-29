@@ -214,6 +214,31 @@ final class FahrdatenStore {
 
     static final class Bilanz { long bytes; int trips; int deleted; int deleteFailed; int orphans; }
 
+    static final String DEL_OK = "geloescht", DEL_RUNNING = "laeuft", DEL_MISSING = "fehlt", DEL_FAILED = "fehler", DEL_INVALID = "ungueltig";
+
+    /**
+     * v2.16 Eine Fahrt auf Wunsch loeschen: alle Dateien derselben ID (csv.gz, json, sprit.json), nichts sonst. Laufende
+     * oder fortsetzbare Fahrt (protect) nie. Archiv zuletzt, damit ein Abbruch keine Zusammenfassung ohne Archiv hinterlaesst,
+     * die wie eine Fahrt aussieht (verwaiste Reste raeumt retention).
+     */
+    static String deletePair(File d, String id, Collection<String> protect) {
+        if (d == null || !validId(id)) return DEL_INVALID;
+        if (protect != null && protect.contains(id)) return DEL_RUNNING;
+        File[] fs = d.listFiles();
+        if (fs == null) return DEL_FAILED;
+        List<File> mine = new ArrayList<>();
+        File csv = null;
+        for (File f : fs) {
+            if (!id.equals(pairId(f.getName()))) continue;
+            if (f.getName().endsWith(CSV)) csv = f; else mine.add(f);
+        }
+        if (csv == null && mine.isEmpty()) return DEL_MISSING;
+        boolean ok = true;
+        for (File f : mine) ok &= !f.exists() || f.delete();
+        if (csv != null) ok &= !csv.exists() || csv.delete();
+        return ok ? DEL_OK : DEL_FAILED;
+    }
+
     /**
      * Haelt hoechstens maxBytes/maxTrips (und, falls maxAgeMs > 0, keine Fahrt aelter als maxAgeMs nach Dateizeit).
      * Aelteste Fahrten zuerst, immer als Paar. protect = laufende Fahrt(en), werden nie geloescht.
@@ -278,6 +303,8 @@ final class FahrdatenStore {
         int resumes; long gapMs;
         /** v2.12: einmalig darf die naechste Probe eine Unterbrechung bis zu dieser Laenge ueberbruecken (Trapez). */
         long bridgeMs;
+        /** v2.16: Verbrauch aus Drehzahl und Motorleistung (FuelModel), ohne Nutzerangabe. */
+        final FuelModel.Acc fuel = new FuelModel.Acc();
 
         void sample(long t, float kmh, float rpm) {
             samples++;
@@ -292,7 +319,11 @@ final class FahrdatenStore {
                 pT = t; pV = kmh; bridgeMs = 0;
             }
             if (rpm >= 0) rpmMax = Math.max(rpmMax, rpm);
+            fuel.sample(t, rpm);
         }
+
+        /** v2.16: Motorleistung der 1-Hz-Zeile (kW, NaN = ungueltig), gleiche Zeitbasis wie sample. */
+        void power(long t, float kw) { fuel.power(t, kw); }
 
         void position(double lat, double lon) {
             if (Double.isNaN(lat) || Double.isNaN(lon)) return;
@@ -320,6 +351,7 @@ final class FahrdatenStore {
             s.resumes = (int) lng(m, "unterbrechungen", 0); s.gapMs = lng(m, "lueckeMs", 0);
             String e = m.get("endeGrund"); s.endReason = e == null ? "" : e;
             s.complete = !"false".equals(m.get("vollstaendig"));
+            s.fuel.from(m);
             return s;
         }
 
@@ -349,6 +381,7 @@ final class FahrdatenStore {
             q(b, "startLat", pos ? (Object) round(startLat, 5) : null); q(b, "startLon", pos ? (Object) round(startLon, 5) : null);
             q(b, "zielLat", pos ? (Object) round(endLat, 5) : null); q(b, "zielLon", pos ? (Object) round(endLon, 5) : null);
             q(b, "unterbrechungen", resumes); q(b, "lueckeS", gapMs / 1000); q(b, "lueckeMs", gapMs);
+            fuel.put(b);                                                                   // v2.16
             q(b, "vollstaendig", complete); q(b, "endeGrund", endReason);
             if (error != null) q(b, "fehler", error);
             if (cutBytes >= 0) { q(b, "archivGeprueft", true); q(b, "abgeschnittenBytes", cutBytes); q(b, "gerettetBytes", salvagedBytes); }

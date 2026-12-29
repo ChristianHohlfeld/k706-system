@@ -121,10 +121,45 @@ final class TripText {
 
     // ------------------------------------------------------------------ Sprit
     /** Profil aus der Nutzereinstellung (L/100 km), Vergleichspreis aus dem eingefrorenen Zusatzdatensatz. */
-    static FuelCalc.Result fuel(Map<String, String> sum, View v, FuelStore.Rec rec, float l100) {
+    /**
+     * v2.16: Liter aus den Motordaten der Fahrt (Zusammenfassung ab 2.16, sonst aus dem gelesenen Archiv: d.derived bzw.
+     * model aus dem Zwischenspeicher der Liste), am Tank abgeglichen (cal, null = reines Modell). Keine Nutzereingabe.
+     */
+    static FuelCalc.Result fuel(Map<String, String> sum, View v, FuelStore.Rec rec, FuelModel.Cal cal) { return fuel(sum, v, rec, cal, null); }
+
+    static FuelCalc.Result fuel(Map<String, String> sum, View v, FuelStore.Rec rec, FuelModel.Cal cal, Model model) {
         FuelCalc.Distance dist = FuelCalc.distance(v.samples == 0 ? null : sum);
-        FuelCalc.Quantity q = FuelCalc.byProfile(dist, FuelCalc.profile(l100), v.gapMs);
+        Model m = Model.of(sum);
+        if (m == null) m = model;
+        double k = cal == null ? Double.NaN : cal.factor();
+        FuelCalc.Quantity q = m == null ? FuelCalc.byModel(dist, -1, 0, k) : FuelCalc.byModel(dist, m.ul, m.gapMs + Math.max(0, v.gapMs), k);
         return FuelCalc.compute(q, null, FuelCalc.marketPrice(rec));
+    }
+
+    /** v2.16 Modellwert einer Fahrt (µL) und Luecke bei laufendem Motor. */
+    static final class Model {
+        final long ul, gapMs;
+        Model(long ul, long gapMs) { this.ul = ul; this.gapMs = gapMs; }
+
+        static Model of(Map<String, String> sum) {
+            long ul = FuelModel.summaryUL(sum);
+            return ul < 0 ? null : new Model(ul, FuelModel.summaryGapMs(sum));
+        }
+
+        /** Aus dem gelesenen Archiv (alte Fahrten ohne Modellwert); null bei Abbruch durch Groessengrenze oder ohne Drehzahl. */
+        static Model of(TripReader.Detail d) {
+            if (d == null || d.truncatedByLimit || d.derived.fuel.coveredMs <= 0) return null;
+            long miss = d.derived.fuel.gapMs;
+            if (d.tailBad) miss += Math.max(1, d.durMs() - d.lastMs);                 // unlesbarer Rest: Teilwert
+            return new Model(Math.round(d.derived.fuel.ml * 1000), miss);
+        }
+    }
+
+    /** v2.16 Hinweis in der Liste nach einem Loeschauftrag. */
+    static String deleteNotice(String r) {
+        if (FahrdatenStore.DEL_OK.equals(r) || FahrdatenStore.DEL_MISSING.equals(r)) return "Fahrt gelöscht";
+        if (FahrdatenStore.DEL_RUNNING.equals(r)) return "Laufende Fahrt wird nicht gelöscht";
+        return "Fahrt konnte nicht gelöscht werden";
     }
 
     // ------------------------------------------------------------------ Liste (setLines 5)
@@ -150,7 +185,7 @@ final class TripText {
     }
 
     // ------------------------------------------------------------------ Detail (setLines 6)
-    static List<String> detail(int req, TripReader.Detail d, View v, FuelCalc.Result fr, FuelStore.Rec rec, float l100) {
+    static List<String> detail(int req, TripReader.Detail d, View v, FuelCalc.Result fr, FuelStore.Rec rec, FuelModel.Cal cal) {
         List<String> o = new ArrayList<>(600);
         String[] st = status(v, d);
         o.add("D\t" + req + "\t" + v.id + "\tok");
@@ -171,7 +206,7 @@ final class TripText {
         for (TripReader.Row r : TripReader.events(d, EVENTS_MAX))
             o.add("E\t" + TripFmt.rel(r.ms) + "\t" + TripFmt.clockS(v.start + r.ms) + "\t" + TripFmt.f(r.text) + "\t" + r.origin + "\t" + r.kind);
         for (TripReader.Ev e : d.raw) o.add("X\t" + e.ms + "\t" + TripFmt.f(e.name) + "\t" + TripFmt.f(e.value));
-        fuelLines(o, v, fr, rec, l100);
+        fuelLines(o, v, fr, rec, cal);
         quality(o, d, v);
         return o;
     }
@@ -234,15 +269,22 @@ final class TripText {
     }
 
     // ------------------------------------------------------------------ Sprit-Zeilen
-    static void fuelLines(List<String> o, View v, FuelCalc.Result fr, FuelStore.Rec rec, float l100) {
+    static void fuelLines(List<String> o, View v, FuelCalc.Result fr, FuelStore.Rec rec, FuelModel.Cal cal) {
         FuelCalc.Price mk = fr.market;
         o.add("FB\t" + fr.amountText + "\t" + TripFmt.f(fr.qualityText));
+        // v2.16: Verbrauchsquelle statt Profil-Eingabe (Tippen oeffnet die Details)
+        String fm = "modell".equals(fr.q.source)
+                ? "Motordaten · " + (Double.isNaN(fr.q.factor) ? (cal != null && cal.implausible() ? "Tankabgleich unplausibel" : "Tankabgleich sammelt")
+                                                               : "Tankabgleich ×" + TripFmt.num(fr.q.factor, 2))
+                : fr.q.reason;
+        o.add("FM\t" + TripFmt.f(fm));
         String verbrauch = fr.litersText + (fr.q.litersUL > 0 && !fr.q.complete ? " · Teilwert" : "");
         o.add("F\tVerbrauch\t" + verbrauch + "\t0");
         o.add("F\tDurchschnitt\t" + fr.l100Text + "\t0");
         o.add("F\tØ E5 und E10\t" + TripFmt.perLiter(mk.microPerL) + "\t1");
         o.add("F\tStatus\t" + TripFmt.f(fr.status) + "\t0");
-        String prof = fr.q.profileUL100 > 0 ? "Profil " + TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.profileUL100, 6), 1) + " L/100 km" : "Verbrauchsprofil fehlt";
+        String prof = "modell".equals(fr.q.source) ? "Motordaten" + (Double.isNaN(fr.q.factor) ? "" : " · Tankabgleich ×" + TripFmt.num(fr.q.factor, 2))
+                : fr.q.profileUL100 > 0 ? "Profil " + TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.profileUL100, 6), 1) + " L/100 km" : fr.q.reason;
         String herkunft = prof + " · " + (mk.microPerL > 0 ? mk.label : mk.reason);
         o.add("F\tHerkunft\t" + TripFmt.f(herkunft) + "\t0");
         if (mk.microPerL > 0) {
@@ -256,9 +298,9 @@ final class TripText {
         String way = rechenweg(fr);
         if (way != null) o.add("FS\tRechenweg: " + way);
         // Verbrauchsquelle
-        o.add("FQ\tMesswert\tNicht erfasst · keine validierte Verbrauchsquelle");
-        o.add("FQ\tTankintervall\tNicht erfasst");
-        o.add("FQ\tProfil\t" + (fr.q.profileUL100 > 0 ? TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.profileUL100, 6), 1) + " L/100 km · eigene Angabe" : "Verbrauchsprofil fehlt"));
+        o.add("FQ\tQuelle\t" + ("modell".equals(fr.q.source) ? "Motordaten · Drehzahl × Leistung + Reibung, Schubabschaltung" : TripFmt.f(fr.q.reason)));
+        o.add("FQ\tModell\t" + ("modell".equals(fr.q.source) ? TripFmt.liters(fr.q.modelUL, 2) + " · " : "") + FuelModel.paramText());
+        o.add("FQ\tTankabgleich\t" + (cal == null ? "Noch nicht berechnet" : cal.text()));
         double t0 = FahrdatenStore.dbl(v.m, "tankStartL", Double.NaN), t1 = FahrdatenStore.dbl(v.m, "tankEndeL", Double.NaN);
         o.add("FQ\tTankstand Anfang/Ende\t" + TripFmt.unit(t0, 0, "L") + " / " + TripFmt.unit(t1, 0, "L")
                 + (Double.isNaN(t0) && Double.isNaN(t1) ? "" : " · gerundet, kein Verbrauchszähler"));
@@ -283,6 +325,10 @@ final class TripText {
 
     /** "32 km × 6,7 L/100 km × 1,789 €/L = 3,835616 € → ca. 3,84 €" (null ohne Betrag). */
     static String rechenweg(FuelCalc.Result fr) {
+        if (fr.exact != null && "modell".equals(fr.q.source))                         // v2.16: Liter aus Motordaten
+            return TripFmt.liters(fr.q.litersUL, 2) + " (Motordaten" + (Double.isNaN(fr.q.factor) ? "" : " ×" + TripFmt.num(fr.q.factor, 2)) + ") × "
+                    + TripFmt.dec(java.math.BigDecimal.valueOf(fr.primary.microPerL, 6), 3) + " €/L = "
+                    + TripFmt.dec(fr.exact, Math.max(2, Math.min(6, fr.exact.stripTrailingZeros().scale()))) + " € → " + fr.amountText;
         if (fr.exact == null || fr.q.dist.meters <= 0 || fr.q.profileUL100 <= 0) return null;
         return TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.dist.meters, 3), 1) + " km × "
                 + TripFmt.dec(java.math.BigDecimal.valueOf(fr.q.profileUL100, 6), 1) + " L/100 km × "

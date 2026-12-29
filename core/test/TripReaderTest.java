@@ -100,8 +100,8 @@ public class TripReaderTest {
     static List<String> detail(File d, String id, TripReader.Live live) throws IOException {
         TripReader.Detail det = TripReader.read(d, id, live, null, null);
         TripText.View v = TripText.view(det.item, live, det);
-        FuelCalc.Result fr = TripText.fuel(det.item.sum, v, FuelStore.read(d, id), Float.NaN);
-        return TripText.detail(7, det, v, fr, null, Float.NaN);
+        FuelCalc.Result fr = TripText.fuel(det.item.sum, v, FuelStore.read(d, id), null, TripText.Model.of(det));   // wie TripBridge.open
+        return TripText.detail(7, det, v, fr, null, null);
     }
 
     static String find(List<String> l, String prefix) { for (String s : l) if (s.startsWith(prefix)) return s; return null; }
@@ -131,7 +131,7 @@ public class TripReaderTest {
         ok(p.items.size() == 1 && p.items.get(0).id.equals(two) && p.offset == 1, "Seite ab Offset");
         TripText.View v = TripText.view(TripReader.item(d, three, live), live, null);
         String[] st = TripText.status(v, null);
-        String row = TripText.listRow(v, st, TripText.fuel(v.m, v, null, Float.NaN), "");
+        String row = TripText.listRow(v, st, TripText.fuel(v.m, v, null, null), "");
         String[] f = row.split("\t", -1);
         eq(f.length, 13, "13 Felder je Zeile");
         eq(f[0] + "|" + f[1] + "|" + f[2] + "|" + f[3], "T|" + three + "|28.12.2026|16:12 – 16:13", "Datum und Zeitspanne");
@@ -148,7 +148,16 @@ public class TripReaderTest {
         ok(rf != null && rf.contains("16:12:00 · 1,00000° N, 2,00000° O"), "erster Fix mit Zeit und 5 Stellen: " + rf);
         ok(count(dl, "P\t") >= 9, "Verlaufsgroessen mit Daten");
         ok(find(dl, "Q\tDatei\t" + three + ".csv.gz") != null, "Datei & Qualitaet");
-        ok(find(dl, "FB\t—\tVerbrauchsprofil fehlt") != null, "Sprit ohne Profil");
+        // v2.16: Liter aus den Motordaten des Archivs (Fahrt vor 2.16 ohne Modellwert), unabhaengig nachgerechnet:
+        // 900 Proben (10 Hz, 1500 + s U/min), Leistung 14,1 kW aus der 1-Hz-Zeile; die erste Sekunde steht die Zeile erst nach
+        // den Proben in der Datei -> 0,9 s ohne Leistung
+        double ml = FuelModel.rateMlS(1500, Float.NaN) * 0.9;
+        for (int i = 9; i < 899; i++) ml += FuelModel.rateMlS(1500 + i / 10, 14.1f) * 0.1;
+        String lit = "ca. " + TripFmt.liters(Math.round(ml * 1000), 2);
+        ok(find(dl, "O\tLiter\t" + lit) != null, "Liter aus Motordaten ohne Profil: " + lit + " / " + find(dl, "O\tLiter"));
+        ok(find(dl, "FM\tMotordaten · Tankabgleich sammelt") != null, "Verbrauchsquelle Motordaten");
+        String fb = find(dl, "FB\t");
+        ok(fb != null && fb.startsWith("FB\t—\t") && !fb.contains("Verbrauchsprofil"), "ohne Preis kein Betrag, kein Profil gefordert: " + fb);
     }
 
     static void midnight(File d) throws Exception {
@@ -260,14 +269,14 @@ public class TripReaderTest {
         ok(!Double.isNaN(v.km) && v.km > 0 && v.vmax == 36, "Werte aus dem lesbaren Archiv");
         TripText.View lv = TripText.view(it, null, null);
         eq(TripText.kmText(lv), "—", "Liste ohne Summary: Strecke fehlt");
-        eq(TripText.listRow(lv, TripText.status(lv, null), TripText.fuel(null, lv, null, 6.7f), "").split("\t", -1)[2], "23.12.2026", "Datum aus der ID");
+        eq(TripText.listRow(lv, TripText.status(lv, null), TripText.fuel(null, lv, null, null), "").split("\t", -1)[2], "23.12.2026", "Datum aus der ID");
         // Summary mit unbekannten Nullen (Prozessende ohne Abschluss, keine Proben)
         FahrdatenStore.Summary s = new FahrdatenStore.Summary();
         s.id = id; s.complete = false; s.endReason = "Prozessende ohne Abschluss"; s.startWall = w; s.endWall = w + 10_000;
         json(d, id, s.json());
         TripText.View z = TripText.view(TripReader.item(d, id, null), null, null);
         eq(TripText.kmText(z), "—", "0 km ohne Proben = fehlend");
-        eq(TripText.fuel(z.m, z, null, 6.7f).amountText, "—", "keine 0,00 €");
+        eq(TripText.fuel(z.m, z, null, null).amountText, "—", "keine 0,00 €");
     }
 
     static void columns(File d) throws Exception {

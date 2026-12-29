@@ -35,6 +35,7 @@ final class TripReader {
     static final String DEF_E = "#E,ms,name,wert";
 
     /** Float-Spalten der M-Zeile (Index = Konstante unten). wandUhr, lat, lon werden getrennt gehalten. */
+    static final int KW_I = 5;                                     // MF[KW_I] = leistungKw
     static final String[] MF = {"spannungV", "aussenC", "tankL", "kmStand", "drehmomentNm", "leistungKw", "beschlMs2", "limit", "warnung",
             "hoeheM", "gpsKmh", "kurs", "satelliten", "dimmer", "licht", "tueren", "handbremse", "gurtFahrer", "gurtBeifahrer",
             "sitzBeifahrer", "lenkungGrad", "rueckwaerts", "tuerenBekannt"};
@@ -422,8 +423,8 @@ final class TripReader {
             int k = split(s);
             int t = ms(s, k, d.sMsI);
             if (t < 0 || (d.sN > 0 && t <= d.sMs[d.sN - 1])) { d.badLines++; return; }
-            if (d.sN >= MAX_S) return;
             float v = f(s, k, d.sKmhI), r = f(s, k, d.sRpmI);
+            if (d.sN >= MAX_S) { d.derived.sample(t + 1L, Float.isNaN(v) ? -1 : v, Float.isNaN(r) ? -1 : r); return; }   // Kennwerte weiter
             if (d.sN == d.sMs.length) {
                 int m = d.sN * 2;
                 d.sMs = Arrays.copyOf(d.sMs, m); d.sKmh = Arrays.copyOf(d.sKmh, m); d.sRpm = Arrays.copyOf(d.sRpm, m);
@@ -455,6 +456,7 @@ final class TripReader {
                 if (!Float.isNaN(v)) d.mHas[j] = true;
             }
             d.mN++;
+            if (!d.routeOnly && d.mfI[KW_I] >= 0) d.derived.power(t + 1L, f(s, k, d.mfI[KW_I]));   // v2.16 Verbrauchsmodell
         }
 
         private void erow(String s) {

@@ -335,6 +335,7 @@ final class Fahrdaten {
         if (!Float.isNaN(temp)) { sum.tMin = Float.isNaN(sum.tMin) ? temp : Math.min(sum.tMin, temp); sum.tMax = Float.isNaN(sum.tMax) ? temp : Math.max(sum.tMax, temp); }
         if (volt > 0) sum.voltMin = Float.isNaN(sum.voltMin) ? volt : Math.min(sum.voltMin, volt);
         boolean tq = Torque.valid();
+        sum.power(now, tq ? Torque.kw : Float.NaN);                 // v2.16: Verbrauch aus Motordaten (FuelModel)
         LimitWarn.State ls = LimitWarn.current(now);
         int limit = ls.frame.warning ? ls.frame.limit : ls.sign;
         boolean gps = Car.fixFresh(2_000);
@@ -646,6 +647,39 @@ final class Fahrdaten {
         String cid = confId; long clen = confLen;
         synchronized (lock) {
             return new Snap(tripId, pending == null ? null : pending.sum.id, t0E, t0W, sum != null && sum.gps, cid, clen, recordOn, gpsOn);
+        }
+    }
+
+    /**
+     * v2.16 Fahrt loeschen (Fahrtenbuch-Ansicht, zweistufig bestaetigt) – auf dem Schreib-Thread, in derselben Reihenfolge wie
+     * Archiv, Sprit-Zusatzdatensatz und Aufbewahrung; laufende und fortsetzbare Fahrt sind geschuetzt (unter lock geprueft).
+     * Wartet hoechstens waitMs; Ergebnis FahrdatenStore.DEL_*.
+     */
+    static String deleteTrip(String id, long waitMs) {
+        if (!FahrdatenStore.validId(id)) return FahrdatenStore.DEL_INVALID;
+        final String[] r = {null};
+        final Object done = new Object();
+        Runnable job = () -> {
+            String res;
+            File d = dir;
+            synchronized (lock) {
+                List<String> protect = new ArrayList<>(2);
+                if (tripId != null) protect.add(tripId);
+                if (pending != null && pending.sum != null && pending.sum.id != null) protect.add(pending.sum.id);
+                res = FahrdatenStore.deletePair(d, id, protect);
+            }
+            Log.i(TAG, "loeschen " + res);
+            synchronized (done) { r[0] = res; done.notifyAll(); }
+        };
+        if (!postIo(job)) return FahrdatenStore.DEL_FAILED;
+        long end = SystemClock.uptimeMillis() + waitMs;
+        synchronized (done) {
+            while (r[0] == null) {
+                long left = end - SystemClock.uptimeMillis();
+                if (left <= 0) return FahrdatenStore.DEL_FAILED;
+                try { done.wait(left); } catch (InterruptedException e) { return FahrdatenStore.DEL_FAILED; }
+            }
+            return r[0];
         }
     }
 

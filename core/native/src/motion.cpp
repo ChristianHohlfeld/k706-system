@@ -10,11 +10,18 @@ float motionCycles(float kmh, float g) {
     float s = motionSmooth((std::fabs(kmh) - 8) / 122), vis = motionSmooth((std::fabs(kmh) - 3) / 15);
     return (0.13f + 0.44f * s + 0.15f * g) * vis;
 }
+float motionRoadRate(float kmh) { return std::isfinite(kmh) ? std::fabs(kmh) / 400.f : 0.f; }
+float motionBoostTarget(float rpmRate, float loadFrac) {
+    float r = std::isfinite(rpmRate) ? motionSmooth((rpmRate - 500) / 2000) : 0.f;
+    float l = std::isfinite(loadFrac) ? motionSmooth((loadFrac - 0.6f) / 0.35f) : 0.f;
+    return std::max(r, l);
+}
 static float fract(float x) { return x - std::floor(x); }
 static uint32_t al(uint32_t c, float a) { return (c & 0x00FFFFFFu) | ((uint32_t)clampv(jround(255 * a), 0, 255) << 24); }
 
 void FlowMotion::reset() {
     g = h = s = vis = I = cps = 0; ox = 640; oy = 302; spread = 1; lines = 0; last = 0; invalidSince = 0; lastValid = false;
+    roadKmh = boost = energy = rpmRate = 0; rpmPrev = NAN;
     bN = rN = lN = 0; rpmDirRef = NAN; rpmDir = 0; squashT = squashLock = 0; rpmSegLast = -1;
     for (auto& t : rpmSegDropT) t = 0;
 }
@@ -22,7 +29,8 @@ void FlowMotion::reset() {
 void FlowMotion::step(const MotionIn& in, int fam) {
     float dt = last == 0 ? 0.f : (in.now - last) / 1000.f;
     last = in.now;
-    if (dt > 0.25f || dt < 0) { g = h = 0; dt = 0; bN = rN = lN = 0; }   // nach Pause: Phase halten, Signale neu
+    if (dt > 0.25f || dt < 0) { g = h = 0; dt = 0; bN = rN = lN = 0; rpmPrev = NAN; rpmRate = 0; }   // nach Pause: Phase halten, Signale neu
+    float rawDt = dt;                                          // Ableitung der Drehzahl mit echter Bildzeit
     dt = std::min(dt, 0.07f);
     bool severe = in.thermal >= 3, moderate = in.thermal >= 2, unknown = in.thermal < 0;
     vivid = in.level >= FLOW_VIVID && !unknown && !moderate && !in.calm;
@@ -33,7 +41,7 @@ void FlowMotion::step(const MotionIn& in, int fam) {
     stars = vivid && !in.precip;
     if (in.precip) lines /= 2;
     intensity = vivid ? 1.f : 0.52f;
-    if (in.paused) return;                                     // Pause: keine Simulation fortschreiben
+    if (in.paused) { rpmPrev = NAN; return; }                  // Pause: keine Simulation fortschreiben
     float target;
     if (in.valid && !in.reverse && std::isfinite(in.kmh)) {
         invalidSince = 0;
@@ -57,8 +65,25 @@ void FlowMotion::step(const MotionIn& in, int fam) {
     spread = 1 + 0.09f * g - 0.045f * h;
     if (!vivid) spread = 1 + (spread - 1) * 0.5f;
     cps = (0.13f + 0.44f * s + 0.15f * g) * vis;
-    if (lines > 0) phase += dt * cps;                          // Flow Aus / Waerme: Bild steht (kein Takt)
+    if (lines > 0) phase += dt * cps * (1 + 0.6f * boost);     // Flow Aus / Waerme: Bild steht (kein Takt); v2.16 Schub
     if (phase >= 100.f) phase -= 100.f;                        // alle Faktoren x 100 ganzzahlig -> nahtlos
+    // ---- v2.16 Fahrbahn: eigenes Integral, streng proportional zum Tempo (kurze Quellluecke haelt, danach ausrollen)
+    if (in.valid && !in.reverse && std::isfinite(in.kmh)) roadKmh = std::fabs(in.kmh);
+    else if (in.reverse) roadKmh = 0;
+    else if (in.now - invalidSince > 150) { roadKmh *= (float)std::exp(-dt / 0.30f); if (roadKmh < 0.05f) roadKmh = 0; }
+    if (lines > 0) { roadPhase += dt * motionRoadRate(roadKmh); roadPhase -= std::floor(roadPhase); }
+    // ---- v2.16 Schub: gefilterte Drehzahlableitung oder Last; Anstieg 70 ms, Abklingen 420 ms
+    bool rpmOk = std::isfinite(in.rpm) && in.rpm >= 0;
+    if (rpmOk && std::isfinite(rpmPrev) && rawDt > 0) {
+        float r = (in.rpm - rpmPrev) / rawDt;
+        rpmRate += (r - rpmRate) * (1 - (float)std::exp(-rawDt / 0.12f));
+    } else if (!rpmOk) rpmRate = 0;
+    rpmPrev = rpmOk ? in.rpm : NAN;
+    float bt = lines > 0 && !in.reverse ? motionBoostTarget(rpmOk ? rpmRate : NAN, in.load) : 0.f;
+    if (dt > 0) boost += (bt - boost) * (1 - (float)std::exp(-dt / (bt > boost ? 0.07f : 0.42f)));
+    if (bt == 0 && boost < 0.004f) boost = 0;
+    float rpmE = rpmOk ? motionSmooth((in.rpm - 900) / 4600) : 0.f;
+    energy = lines > 0 ? std::min(1.f, 0.6f * rpmE + boost) : 0.f;
 }
 
 // ------------------------------------------------------------------ Geometrie-Stapel
@@ -76,6 +101,17 @@ void FlowMotion::segment(float x0, float y0, float x1, float y1, float w, uint32
     if (l < 1e-3f) return;
     float nx = -dy / l * w / 2, ny = dx / l * w / 2;
     quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c0, c1);
+}
+void FlowMotion::glow(float cx, float cy, float r, uint32_t c, float a) {
+    if (a < 0.004f) return;
+    const int N = 36;
+    uint32_t c0 = al(c, a), c1 = al(c, a * 0.42f), c2 = al(c, 0);
+    for (int i = 0; i < N; i++) {
+        float a0 = (float)(2 * M_PI * i / N), a1 = (float)(2 * M_PI * (i + 1) / N);
+        float x0 = std::cos(a0), y0 = std::sin(a0), x1 = std::cos(a1), y1 = std::sin(a1);
+        tri(cx, cy, cx + x0 * r * 0.4f, cy + y0 * r * 0.4f, cx + x1 * r * 0.4f, cy + y1 * r * 0.4f, c0, c1, c1);
+        quad(cx + x0 * r * 0.4f, cy + y0 * r * 0.4f, cx + x0 * r, cy + y0 * r, cx + x1 * r, cy + y1 * r, cx + x1 * r * 0.4f, cy + y1 * r * 0.4f, c1, c2);
+    }
 }
 void FlowMotion::flushTo(Canvas& c) {
     if (!xy.empty()) c.drawTriangles(xy.data(), col.data(), (int)col.size());
@@ -99,7 +135,7 @@ static void orientedPoly(Path& p, const float* pts, int n, bool positive) { reve
 
 // ------------------------------------------------------------------ Apex: Spuren aus den oberen Fluegeln
 void FlowMotion::drawApex(Canvas& c, const FamPal& p, bool night) {
-    if (!running()) return;
+    if (!running() && !boosting()) return;
     uint32_t acc = night ? p.a : 0xFF23813F, head = night ? 0xFFFFFFFF : p.tip;
     // Fluegel oberhalb der Kante, ohne das Zifferblatt (r 269 um 640/344): beide Fluegel positiv, Kreis negativ
     Path clip;
@@ -117,21 +153,34 @@ void FlowMotion::drawApex(Canvas& c, const FamPal& p, bool night) {
         for (int i = 0; i < lines; i++) {
             float u = fract(0.618034f * i + phase * (0.62f + 0.19f * (i % 3)));
             float x = 230 + 490 * u * u, y = -120 - 0.197f * (x - 215) - 13 * (i % 9);
-            float len = 40 + 64 * u, w = 1.4f + 0.55f * (i % 3);
-            float a = 0.58f * (float)std::sin(M_PI * u) * vis * k;
+            float len = (40 + 64 * u) * (1 + 0.3f * energy), w = 1.4f + 0.55f * (i % 3);
+            float a = std::min(1.f, 0.58f * (float)std::sin(M_PI * u) * vis * k * (1 + 0.4f * energy));
             if (a < 0.01f) continue;
             float x1 = x + len, y1 = y - 0.197f * len;
             segment(640 + side * x, 350 + y, 640 + side * x1, 350 + y1, w, al(acc, 0), al(acc, a));
             if (vivid && i < 4) segment(640 + side * (x1 - 7), 350 + y1 + 1.4f, 640 + side * x1, 350 + y1, 3, al(head, a), al(head, std::min(1.f, a * 1.4f)));
         }
     }
+    // v2.16 Schub: die Fluegel gluehen vom Zifferblatt nach aussen (Verlauf genau in der Fluegelflaeche – der Gegenkreis
+    // des Clips wirkt nur innerhalb der Fluegel, ein radiales Gluehen wuerde das Zifferblatt faerben)
+    float ba = boost * (night ? 0.30f : 0.22f);
+    if (ba >= 0.004f)
+        for (int side = -1; side <= 1; side += 2) {   // heller Kern an der Fluegelwurzel unten, laeuft nach oben/aussen aus
+            float ix = 640 + side * 210.f, ox2 = 640 + side * 660.f, mx = 640 + side * 400.f;
+            uint32_t c0 = al(acc, ba), c1 = al(acc, ba * 0.35f), cz = al(acc, 0);
+            tri(ix, 223, mx, 179, mx, 73, c0, c1, cz);
+            tri(ix, 223, mx, 73, ix, 73, c0, cz, cz);
+            tri(mx, 179, ox2, 131, ox2, 73, c1, cz, cz);
+            tri(mx, 179, ox2, 73, mx, 73, c1, cz, cz);
+        }
     flushTo(c);
     c.restore();
 }
 
 // ------------------------------------------------------------------ Maxim: Asphalt aus der Tiefe nach vorn
 void FlowMotion::drawMaxim(Canvas& c, const FamPal& p, bool night) {
-    // Randsteine und Mittellinie gehoeren zur Strecke (stehen bei Stillstand/Flow Aus), die Flankenreflexe sind Fluss
+    // Randsteine und Mittellinie gehoeren zur Strecke (stehen bei Stillstand/Flow Aus), die Flankenreflexe sind Fluss.
+    // v2.16: die Strecke laeuft mit roadPhase streng proportional zum echten Tempo (vorher Astra-Phase mit Sockel).
     Path clip;
     clip.moveTo(688, 160); clip.lineTo(1110, 160); clip.lineTo(1110, 471); clip.lineTo(617, 471); clip.lineTo(545, 505); clip.lineTo(521, 505); clip.close();
     c.save();
@@ -142,7 +191,7 @@ void FlowMotion::drawMaxim(Canvas& c, const FamPal& p, bool night) {
         float width = sd < 0 ? 431.f : 301.f;
         auto P = [&](float z, float f, float& x, float& y) { x = 833 + sd * (18 + z * width * f); y = 338 + 193 * z; };
         for (int j = 0; j < 20; j++) {
-            float u = fract(j / 20.f + phase * 0.42f * 0.6f), v = u * u * u, kk = std::min(1.f, u + 0.024f); kk = kk * kk * kk;
+            float u = fract(j / 20.f + roadPhase), v = u * u * u, kk = std::min(1.f, u + 0.024f); kk = kk * kk * kk;
             float ax, ay, bx, by, cx, cy, dx, dy;
             P(v, 1, ax, ay); P(kk, 1, bx, by); P(kk, 1.19f, cx, cy); P(v, 1.19f, dx, dy);
             quad(ax, ay, bx, by, cx, cy, dx, dy, al(0xFFFFFFFF, 0.86f), al(0xFFFFFFFF, 0.86f));
@@ -156,10 +205,11 @@ void FlowMotion::drawMaxim(Canvas& c, const FamPal& p, bool night) {
         for (int j = 0; j < lines; j++) {
             float r = fract(j / (float)lines + phase * 0.66f), rx = 36 + 300 * r * r, sl = 0.08f + 0.042f * (j % 6), y = 338 - rx * sl;
             uint32_t rc = j % 3 ? 0xFFFF4760 : 0xFFFFF3AC;
-            float ra = 0.75f * r * vis * k;
-            if (ra > 0.01f) segment(838 + sd * rx * spread, y, 838 + sd * (rx + 96) * spread, y - 96 * sl, 1 + r * 3.4f, al(rc, ra * 0.3f), al(rc, ra));
+            float ra = std::min(1.f, 0.75f * r * vis * k * (1 + 0.4f * energy)), rl = 96 * (1 + 0.3f * energy);
+            if (ra > 0.01f) segment(838 + sd * rx * spread, y, 838 + sd * (rx + rl) * spread, y - rl * sl, 1 + r * 3.4f, al(rc, ra * 0.3f), al(rc, ra));
         }
     }
+    glow(833, 330, 430, 0xFFFF9A5C, boost * (night ? 0.36f : 0.26f));   // v2.16 Schub: Nachbrenner am Fluchtpunkt
     flushTo(c);
     // Schatten der Fahrbahnmitte (Studie: #310720, 14 %)
     Path sh; sh.moveTo(797, 338); sh.lineTo(1005, 548); sh.lineTo(618, 548); sh.close();
@@ -172,7 +222,7 @@ static const float NITRO_BOLT[] = {409, 353, 444, 289, 418, 291, 494, 220, 550, 
                                    694, 436, 652, 499, 538, 451, 426, 482, 468, 396};
 
 void FlowMotion::drawNitro(Canvas& c, const FamPal& p, bool night) {
-    if (!running()) return;
+    if (!running() && !boosting()) return;
     static const float SL[20] = {-0.22f, 0.37f, -0.43f, 0.59f, 0.19f, -0.10f, 0.64f, 0.04f, -0.35f, 0.49f, -0.16f, 0.35f, -0.29f, 0.58f, 0.21f, -0.37f, 0.45f, 0.11f, 0.52f, -0.19f};
     static const float DEP[3] = {0.62f, 1.f, 1.42f};
     // Clip: Flaeche zwischen Band und Dock, ohne Panels und Blitzsilhouette (Nicht-Null mit Gegenrichtung)
@@ -195,12 +245,12 @@ void FlowMotion::drawNitro(Canvas& c, const FamPal& p, bool night) {
             float u = fract(0.618034f * i + phase * DEP[j] + (sd > 0 ? 0.16f : 0.f));
             float z = 0.14f + 0.9f * (float)std::pow(u, 1.65f);
             float rad = 130 + 558 * z, ang = SL[i % 20];
-            float len = 115 * (0.3f + 0.8f * I) * (0.55f + 0.35f * j) * (0.6f + z) * (0.9f + 0.42f * g - 0.35f * h);
+            float len = 115 * (0.3f + 0.8f * I) * (0.55f + 0.35f * j) * (0.6f + z) * (0.9f + 0.42f * g - 0.35f * h) * (1 + 0.3f * energy);
             float hw = 3.7f * (0.6f + z) * (j + 2) / 2;
             float a = (0.2f + 0.65f * I) * (float)std::pow(std::max(0.0, std::sin(M_PI * u)), 0.7) * vis;
             if (j == 0) a *= 0.45f;
             if (!night) a *= 0.8f;
-            a *= std::sqrt(intensity);
+            a = std::min(1.f, a * std::sqrt(intensity) * (1 + 0.4f * energy));
             if (a < 0.01f) continue;
             // wie die Studie: Kopf bei (r, r·Steigung), Schwanz bei (r−len, (r−len)·Steigung), Spreizung um origin
             float hx = ox + sd * rad * spread, hy = oy + rad * ang * spread;
@@ -220,6 +270,7 @@ void FlowMotion::drawNitro(Canvas& c, const FamPal& p, bool night) {
             }
         }
     }
+    glow(ox, oy, 720, p.tip, boost * (night ? 0.34f : 0.26f));   // v2.16 Schub: Kranz um den Blitz
     flushTo(c);
     c.restore();
 }

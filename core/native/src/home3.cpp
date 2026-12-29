@@ -616,7 +616,10 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
     } else {
         MotionIn mi;
         mi.now = nowU; mi.valid = d.spValid; mi.kmh = d.spValid ? sp : 0; mi.accel = acc;
-        if (previewFlow == 1 || previewFlow == 2) { mi.valid = true; mi.kmh = 98; mi.accel = previewFlow == 1 ? 1.9f : -2.2f; }
+        // v2.16: Drehzahl und Lastanteil -> Schub (Gas geben sieht man), ohne Quelle NaN = wie bisher
+        mi.rpm = d.rpmValid ? d.rpm : NAN;
+        mi.load = loadOk ? tqVis / std::max(1.f, maxTq) : NAN;
+        if (previewFlow == 1 || previewFlow == 2) { mi.valid = true; mi.kmh = 98; mi.accel = previewFlow == 1 ? 1.9f : -2.2f; mi.load = previewFlow == 1 ? 1.f : 0.f; }
         mi.reverse = cd.mcuReverse == 1; mi.paused = !animate && previewFlow == 0;
         mi.level = fx.caps.level; mi.calm = prefs.flowCalm != 0;
         mi.thermal = previewFlow ? 0 : flowGovernor().thermal;
@@ -628,7 +631,7 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
         if (fam == FAM_APEX) motion.drawApex(c, p, t.night);
         else if (fam == FAM_MAXIM) motion.drawMaxim(c, p, t.night);
         else motion.drawNitro(c, p, t.night);
-        if (motion.running() && (animate || previewFlow)) famNext = std::min(famNext, motion.frameMs());
+        if ((motion.running() || motion.boosting()) && (animate || previewFlow)) famNext = std::min(famNext, motion.frameMs());
     }
     bool trails = !demo && fx.caps.any() && !prefs.flowCalm && motion.lines > 0;
     if (!headless) anim |= header3(c, d);

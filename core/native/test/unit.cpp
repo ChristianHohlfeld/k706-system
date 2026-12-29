@@ -482,6 +482,87 @@ static void flowTests() {
         for (int i = 0; i < 20; i++) { o.now += 20; off.step(o, FAM_NITRO); }
         check(!off.running(), "Motion: Aus -> keine Bewegung");
     }
+    {   // v2.16 (Fahrgefuehl): Fahrbahn streng proportional zum Tempo, Schub aus Drehzahl/Last, Schub-Licht im Fluss-Clip
+        check(motionRoadRate(0) == 0 && std::fabs(motionRoadRate(120) - 3 * motionRoadRate(40)) < 1e-6f && motionRoadRate(-80) == motionRoadRate(80),
+              "Fahrbahn: Rate proportional, 0 im Stand");
+        auto roadOver = [](float kmh, int level, bool valid) {   // Fahrbahn-Umlaeufe in 1 s (nach 0,5 s Einlauf)
+            FlowMotion m; MotionIn in; in.valid = valid; in.level = level; in.accel = 0; in.kmh = kmh;
+            float acc = 0, last = 0;
+            for (int i = 0; i < 75; i++) {
+                in.now = 200000 + i * 20; m.step(in, FAM_MAXIM);
+                float d = m.roadPhase - last; if (d < -0.5f) d += 1; if (i >= 25) acc += d; last = m.roadPhase;
+            }
+            return acc;
+        };
+        float r40 = roadOver(40, FLOW_VIVID, true), r80 = roadOver(80, FLOW_VIVID, true), r120 = roadOver(120, FLOW_VIVID, true);
+        check(std::fabs(r40 - 0.1f) < 0.002f && std::fabs(r80 - 0.2f) < 0.002f && std::fabs(r120 - 0.3f) < 0.002f,
+              "Fahrbahn: 40/80/120 km/h -> " + std::to_string(r40) + " / " + std::to_string(r80) + " / " + std::to_string(r120) + " Umlaeufe/s (1:2:3)");
+        check(std::fabs(roadOver(12, FLOW_VIVID, true) - 0.03f) < 0.001f, "Fahrbahn: auch Schritttempo kriecht proportional (kein Sockel)");
+        check(roadOver(0, FLOW_VIVID, true) == 0 && roadOver(100, FLOW_OFF, true) == 0 && roadOver(100, FLOW_VIVID, false) == 0,
+              "Fahrbahn: Stand, Flow Aus, ungueltige Quelle -> steht");
+        {   // Tempowechsel ohne Sprung, nie rueckwaerts
+            FlowMotion m; MotionIn in; in.valid = true; in.level = FLOW_SUBTLE; in.accel = 0;
+            float last = 0; bool ok = true;
+            for (int i = 0; i < 200; i++) {
+                in.now = 300000 + i * 20; in.kmh = i < 100 ? 30.f : 160.f; m.step(in, FAM_MAXIM);
+                float d = m.roadPhase - last; if (d < -0.5f) d += 1;
+                if (i > 0) ok &= d >= 0 && d <= motionRoadRate(160) * 0.02f + 1e-5f;
+                last = m.roadPhase;
+            }
+            check(ok, "Fahrbahn: Integral, kein Sprung beim Tempowechsel 30 -> 160 km/h");
+        }
+        // Schub: Drehzahlrampe 1000 -> 4000 in 0,5 s, danach konstant; Last; Verzoegern; ohne Quelle
+        struct Run { float maxB = 0, b150 = 0, end = 0, maxE = 0; float ph = 0; };
+        auto boostRun = [](int mode, int level, bool reverse) {
+            // mode 0: Drehzahlrampe hoch, 1: Rampe runter, 2: ohne Drehzahl/Last, 3: Last 1,0, 4: Last 0,3, 5: Leerlauf-Zittern
+            FlowMotion m; MotionIn in; in.valid = true; in.level = level; in.accel = 0; in.kmh = 60; in.reverse = reverse;
+            Run r; uint32_t rnd = 12345;
+            for (int i = 0; i < 150; i++) {
+                in.now = 400000 + i * 20;
+                float t = i * 0.02f - 0.5f;   // Gas ab 0,5 s
+                float up = 1000 + 3000 * std::min(1.f, std::max(0.f, t / 0.5f));
+                in.rpm = mode == 0 ? up : mode == 1 ? 5000 - up : mode == 5 ? 850 + (float)((rnd = rnd * 1103515245u + 12345u) >> 16 & 40) - 20 : mode == 2 ? NAN : 2000;
+                in.load = mode == 3 ? (t >= 0 ? 1.f : 0.2f) : mode == 4 ? 0.3f : NAN;
+                float ph0 = m.phase;
+                m.step(in, FAM_NITRO);
+                r.maxB = std::max(r.maxB, m.boost); r.maxE = std::max(r.maxE, m.energy);
+                if (std::fabs(t - 0.15f) < 0.011f) r.b150 = m.boost;
+                if (i >= 100 && i < 110) r.ph += m.phase - ph0;
+                r.end = m.boost;
+            }
+            return r;
+        };
+        Run up = boostRun(0, FLOW_VIVID, false), dn = boostRun(1, FLOW_VIVID, false), none = boostRun(2, FLOW_VIVID, false);
+        Run ld = boostRun(3, FLOW_VIVID, false), lo = boostRun(4, FLOW_VIVID, false), idle = boostRun(5, FLOW_VIVID, false);
+        Run off2 = boostRun(0, FLOW_OFF, false), rev = boostRun(0, FLOW_VIVID, true);
+        check(up.b150 > 0.5f, "Schub: Gasstoss nach 150 ms sichtbar (" + std::to_string(up.b150) + ")");
+        check(up.end < 0.05f, "Schub: klingt bei konstanter Drehzahl ab (" + std::to_string(up.end) + ")");
+        check(dn.maxB < 0.01f, "Schub: Verzoegern/Hochschalten ohne Schub (" + std::to_string(dn.maxB) + ")");
+        check(none.maxB == 0 && none.maxE == 0, "Schub: ohne Drehzahl/Last keine Aenderung (wie 2.15)");
+        check(ld.end > 0.9f && lo.maxB == 0, "Schub: Last 100 % haelt den Schub, Teillast 30 % nicht");
+        check(idle.maxB < 0.01f, "Schub: Leerlauf-Zittern +-20 U/min loest nichts aus, kein Takt im Stand (" + std::to_string(idle.maxB) + ")");
+        check(off2.maxB == 0 && off2.maxE == 0 && rev.maxB == 0, "Schub: Flow Aus / Rueckwaerts -> keiner");
+        check(ld.ph > none.ph * 1.5f && ld.ph < none.ph * 1.65f, "Schub: Fahrspuren laufen bei vollem Schub ~60 % schneller");
+        // Schub-Licht: sichtbar, aber nur im Fluss-Clip (Zifferblatt, Zahlflaeche, Blitz pixelgleich)
+        const int prot[3][4] = {{480, 200, 800, 480}, {0, 150, 500, 460}, {560, 290, 760, 420}};
+        for (int f = 0; f < 3; f++) {
+            std::vector<uint8_t> img[2];
+            for (int k = 0; k < 2; k++) {
+                FlowMotion m; MotionIn in; in.valid = true; in.level = FLOW_VIVID; in.accel = 0; in.kmh = 0; in.rpm = 900;
+                in.load = k ? 1.f : NAN;
+                for (int i = 0; i < 40; i++) { in.now = 600000 + i * 20; m.step(in, f); }
+                check(!m.running() && (k == 0 || m.boosting()) && (k == 1 || !m.boosting()), "Schub-Licht: auch im Stand beim Gasstoss (" + std::string(FAM_NAME[f]) + ")");
+                Canvas c(g, 1280, 720, tex.get());
+                c.begin(); c.clear(0xFF101010);
+                FamPal pal = famPal(f, true, false, 0);
+                if (f == FAM_APEX) m.drawApex(c, pal, true); else if (f == FAM_MAXIM) m.drawMaxim(c, pal, true); else m.drawNitro(c, pal, true);
+                c.end();
+                img[k] = readTarget(tex.get());
+            }
+            int all = diffRegion(img[0], img[1], 0, 0, 1280, 720), in = diffRegion(img[0], img[1], prot[f][0], prot[f][1], prot[f][2], prot[f][3]);
+            check(all > 5000 && in == 0, std::string("Schub-Licht ") + FAM_NAME[f] + ": " + std::to_string(all) + " Pixel heller, geschuetzte Flaeche " + std::to_string(in));
+        }
+    }
     {   // v2.15 (Abschnitt 4b): Pruefttabelle Tank, Volumen, Achsen
         const float CROSS[3] = {39.5f, 61.5f, 54.0f}, DEPTH[3] = {16.59f, 25.83f, 22.68f};
         for (int f = 0; f < 3; f++) {

@@ -1,4 +1,5 @@
 #include "painter.h"
+#include <chrono>
 #include "welt3d.h"
 #include <cstdio>
 #include <cstring>
@@ -147,6 +148,7 @@ static int clampIdx(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : 
 
 // ================================================================== Bild
 int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
+    const auto drawStart=std::chrono::steady_clock::now();
     nowU = uptime(); nowE = elapsed();
     cd = car().snapshot();
     // v2.15: genau drei Familien; Helligkeit nur aus theme (0 Auto, 1 Hell, 2 Dunkel) bzw. der Offscreen-Vorschau
@@ -183,7 +185,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != MAP) mapSources = false;
     mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
-    flowFrame(animate);
+    if(mode!=HOME)flowFrame(animate);else {fx.hidden();fxMode=-1;}
 
     c.begin();
     c.clear(t.bg);
@@ -239,7 +241,12 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     // P3.2 has no garage notification overlay.
     c.restore();
     c.end();
-    flowDrew = (fx.caps.any() && (fxAnim || mode == HOME)) || wxAnim;
+    if(mode==HOME){
+        astraHud.draws=c.drawCalls;astraHud.triangles=c.triangles;
+        astraHud.cpuMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count();
+        // MESSUNG: draws, dreiecke, cpu_ms hier. Main panel only; world and map rebuilds are separate.
+    }
+    flowDrew = mode==HOME?astraHud.moving:((fx.caps.any()&&fxAnim)||wxAnim);
     if (wxAnim && animate) next = std::min(next, wx.nextMs());   // v2.13: Niederschlag 30, Himmel 20 Bilder/s
     if (thumbsPending) return 0;
     if (anim && animate) return 0;

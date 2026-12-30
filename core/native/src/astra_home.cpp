@@ -6,7 +6,6 @@
 namespace k706 {
 bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     (void)headless;
-    auto started=std::chrono::steady_clock::now();
     famNext=INT64_MAX;
     const bool demo=demoRender;
     const auto& L=astraLayout(fam);const auto& C=astraColors(fam,t.night);
@@ -27,7 +26,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     }
     miniHome(c,animate,demo);
     c.drawTexture(A.plate.get(),0,0,1280,720);
-    AstraValues v;
+    AstraValues& v=A.values;v.heading=NAN;v.reason.clear();
     int64_t deadline=INT64_MAX;
     v.drive=hasPreviewDrive?previewDrive:drive().view(nowE,&deadline);
     if(deadline!=INT64_MAX)famNext=std::min(famNext,std::max<int64_t>(1,deadline));
@@ -79,7 +78,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+3001-nowE));
         if(u<1 || (mini.courseOk&&std::abs(std::remainder(mini.courseTarget-mini.course,360.f))>.5f))famNext=std::min<int64_t>(famNext,33);
     }
-    bool moving=A.instruments(v);
+    bool moving=A.instruments(v);A.moving=moving;
     // All four actions remain those of the existing launcher. Hit testing on the
     // real slanted shape is repeated at release (see painter.cpp).
     for(int i=0;i<4;++i){const auto& a=L.apps[i];
@@ -96,8 +95,6 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     hitD(fam==0?322:fam==1?0:680,0,fam==0?712:fam==1?292:1024,76,[this]{mode=SETTINGS;});
     c.save();c.scale(1.25f,1.25f);A.finish(c);c.restore();
     if((moving||welt3d::bewegt())&&animate)famNext=std::min<int64_t>(famNext,33);
-    A.draws=c.drawCalls+1;A.cpuMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
-    // MESSUNG: draws, dreiecke, cpu_ms hier (world and map cache rebuilds measured separately).
     return false;
 }
 }

@@ -295,6 +295,7 @@ class Painter {
     bool driveTex(DriveTex& f, bool brake, const DriveView& v, uint64_t key);
     void text3(Canvas& c, const char* s, float x, float y, const Face& f, float size, uint32_t col, Align a, float spacing);
   public:
+    void setPreviewClock(const std::string& value) { clockMin=wallMs()/60000;clockText=value; } // deterministic host captures
     bool hasPreviewDrive = false; DriveView previewDrive;   // Offscreen-Vorschau/Host-Bilder: fester Zustand statt drive()
     int driveTexBuilds = 0;                                  // Tests: Neuaufbauten der Ruhebilder
     bool driveFxRunning() const { return gearFxAt != 0 || pedalFxAt != 0; }   // Tests: laeuft ein Gang-/Pedalimpuls

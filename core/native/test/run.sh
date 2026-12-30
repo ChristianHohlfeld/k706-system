@@ -17,7 +17,7 @@ cd "$(dirname "$0")"
 T=$(pwd); C=$(cd ../.. && pwd)
 J=${JAVA_HOME:-}; [ -n "$J" ] && PATH=$J/bin:$PATH
 J=${J:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+if [ -n "${NATIVE_TEST_OUT:-}" ]; then W=$NATIVE_TEST_OUT; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi
 SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 mkdir -p "$W/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
@@ -25,8 +25,20 @@ for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
 CXX="g++ -std=c++17 -O1 -g -fPIC -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
 LIBS="-l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl"
 echo "== Host-Build libk706 (Test; Host-Fenster/EGL-Fehlerinjektion nur hier: host_egl.cpp, host_jni.cpp)"
-$CXX -shared -fvisibility=hidden -o "$W/libk706.so" ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp $LIBS
-$CXX -o "$W/unit" unit.cpp $(ls ../src/*.cpp | grep -v /jni.cpp) host/host_android.cpp host/host_egl.cpp $LIBS
+# Compile production sources once for the shared library and unit executable.
+# Optional persistent output is only for local, offline tests; CI remains temporary.
+objects=(); unitobjects=()
+for f in ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp; do
+  o="$W/$(basename "$f" .cpp).o"
+  if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || "$(cat "$W/flags")" != "$CXX" ]] || [[ -n "$(find ../src host -name '*.h' -newer "$o" -print -quit 2>/dev/null)" ]]; then
+    $CXX -c "$f" -o "$o"
+  fi
+  objects+=("$o")
+  [[ "$f" = */jni.cpp || "$f" = */host_jni.cpp ]] || unitobjects+=("$o")
+done
+printf '%s' "$CXX" > "$W/flags"
+$CXX -shared -fvisibility=hidden -o "$W/libk706.so" "${objects[@]}" $LIBS
+$CXX -o "$W/unit" unit.cpp "${unitobjects[@]}" $LIBS
 echo "== Java-Klassen"
 S=$C/src/local/k706/guard
 mkdir -p "$W/cls"

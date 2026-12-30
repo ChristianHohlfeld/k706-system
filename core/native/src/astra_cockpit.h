@@ -24,13 +24,14 @@ struct AstraValues {
 };
 class AstraCockpit {
 public:
-    int fam=-1; bool night=true;
+    int fam=-1; bool night=true,moving=false;
     TexRef plate,atlas;
     astra::Motion motion{astra::Theme::V};
+    AstraValues values;
     int64_t at=0,seenShift=0; uint32_t worldGen=0;
     int triangles=0,draws=0; double cpuMs=0;
     bool load(Gfx& g,int family,bool dark);
-    void reset() { plate.reset();atlas.reset();fam=-1;at=seenShift=0; }
+    void reset() { plate.reset();atlas.reset();fam=-1;at=seenShift=0;moving=false; }
     void hidden() { at=0;seenShift=0; }
     void begin();
     bool instruments(const AstraValues& v);
@@ -45,7 +46,9 @@ private:
     struct Run { std::string value; std::vector<const AstraGlyph*> glyph; std::vector<float> x; float width=0; };
     std::array<Run,16> runs;
     int runIndex=0;
+    std::string sourceRaw,sourceFirst,sourceSecond;
     void quad(float l,float t,float r,float b,const AstraRect& uv,uint32_t color,float shear=0);
+    void shape(const Pt* vertices,int count,uint32_t color,float left=-10000,float top=-10000,float right=10000,float bottom=10000,float shear=0);
     void tri(float x,float y,float xx,float yy,float xxx,float yyy,uint32_t a,uint32_t b,uint32_t c);
 };
 }

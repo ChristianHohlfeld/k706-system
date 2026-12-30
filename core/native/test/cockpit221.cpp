@@ -9,6 +9,17 @@
 #include <cassert>
 #include <chrono>
 using namespace k706;
+// Test-only colour surfaces. They never enter src/ or an Android artifact.
+static Texture* background=nullptr;
+namespace welt3d {
+Bild bild(int,bool,int w,int h){return background?Bild{background->id,w,h,true,true}:Bild{};}
+bool bewegt(){return false;}
+const char* grund(){return "Keine 3D-Kartendaten";}
+const char* quellen(){return "";}
+void gl_verloren(){}
+void pause(bool){}
+}
+
 static void save(const std::string& path,Texture* t){
  glBindFramebuffer(GL_FRAMEBUFFER,t->fbo);std::vector<unsigned char> data(t->w*t->h*4);glReadPixels(0,0,t->w,t->h,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
  FILE* f=fopen(path.c_str(),"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",t->w,t->h);for(int y=t->h-1;y>=0;--y)for(int x=0;x<t->w;++x)fwrite(&data[(y*t->w+x)*4],1,3,f);fclose(f);
@@ -27,6 +38,7 @@ int main(int argc,char** argv){
    Painter p(g,fonts);p.prefs.family=f;p.prefs.theme=dark?2:1;p.prefs.flow=0;
    p.hasPreviewDrive=true;p.previewDrive.gearKind=GK_GEAR;p.previewDrive.gear=5;p.previewDrive.stable=true;
    CarData v;int64_t now=elapsed();v.speed=108;v.rpm=3390;v.fuel=41;v.outTemp=6.5;v.lastGroup2=now;car().testInject(v,nullptr,nullptr,0);
+   p.setPreviewClock("06:27");
    // Warm both caches; static references use neutral world, real production fallback.
    for(int i=0;i<2;++i){Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);}
    for(int sp:{0,8,68,108,188,888,-1}){
@@ -34,9 +46,28 @@ int main(int argc,char** argv){
      Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
      save(std::string(argv[2])+"/cockpit-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(sp)+".ppm",target.get());
    }
+   // Current approved v5 reference is frame 232: 54 km/h, 2380 rpm, fourth.
+   p.astraHud.at=0;p.setPreviewClock("06:27");
+   v.speed=54;v.rpm=2380;v.lastGroup2=elapsed();p.previewDrive.gear=4;car().testInject(v,nullptr,nullptr,0);
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);}
+   save(std::string(argv[2])+"/reference-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   for(int bg=0;bg<3;++bg){
+     const auto& l=astraLayout(f);std::vector<uint32_t> px(l.fw*l.fh);
+     for(int y=0;y<l.fh;++y)for(int x=0;x<l.fw;++x)px[y*l.fw+x]=bg==0?0xffffffff:bg==1?0xff000000:((x^y)&1)?0xffffffff:0xff000000;
+     auto surface=g.makeTexture(l.fw,l.fh,px.data(),true);background=surface.get();
+     v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
+     save(std::string(argv[2])+"/background-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(bg)+".ppm",target.get());background=nullptr;
+   }
+   for(int extreme=0;extreme<3;++extreme){
+     v.rpm=extreme==0?-1:extreme==1?9999:12000;v.fuel=extreme==0?-1:99;v.outTemp=extreme==0?NAN:-28.5f;
+     v.lastGroup2=elapsed();p.setPreviewClock("23:59");p.previewDrive.hand=extreme?DS_ON:DS_UNK;
+     car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
+     save(std::string(argv[2])+"/extreme-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(extreme)+".ppm",target.get());
+   }
+   v.fuel=41;v.outTemp=6.5;v.rpm=2380;p.previewDrive.hand=DS_UNK;
    double total=0;int calls=0,tris=0;
-   for(int i=0;i<60;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
-   printf("family=%d dark=%d calls=%d triangles=%d hostCPUmean=%.4f ms (60 frames, excludes GPU finish)\n",f,dark,calls,tris,total/60);
+   for(int i=0;i<20;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
+   printf("family=%d dark=%d calls=%d triangles=%d hostCPUmean=%.4f ms (20 frames, excludes GPU finish)\n",f,dark,calls,tris,total/20);
    assert(glGetError()==GL_NO_ERROR);
    const auto& l=astraLayout(f);for(int i=0;i<4;++i){auto a=l.apps[i];assert(astraAppAt(f,a.x+a.w/2,a.y+a.h/2)==i);}
    MiniFrame m=miniFrame(f,false);assert(miniInside(m,m.px,m.py));assert(!miniInside(m,m.l-1,m.py));

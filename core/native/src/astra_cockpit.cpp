@@ -1,6 +1,7 @@
 #include "astra_cockpit.h"
 #include "k706.h"
 #include "cockpit.h"
+#include "astra_shapes.h"
 #include <cstdio>
 namespace k706 {
 const AstraLayout& astraLayout(int f) {
@@ -35,6 +36,7 @@ bool AstraCockpit::load(Gfx& g,int f,bool dark) {
     reset();fam=f;night=dark;meta=&astraAtlas(f);
     plate=astraTexture(g,f*2+(dark?0:1));atlas=astraTexture(g,meta->blob);
     motion=astra::Motion(static_cast<astra::Theme>(f));mesh.reserve(6600);
+    values.credits.reserve(512);values.reason.reserve(128);
     for(auto& r:runs){r.value.clear();r.glyph.reserve(240);r.x.reserve(240);}
     return plate&&atlas;
 }
@@ -51,6 +53,17 @@ void AstraCockpit::tri(float x,float y,float xx,float yy,float xxx,float yyy,uin
 void AstraCockpit::line(float x,float y,float xx,float yy,float w,uint32_t col){
     float len=std::hypot(xx-x,yy-y);if(len<.001f)return;float dx=(yy-y)*w/2/len,dy=(x-xx)*w/2/len;
     tri(x-dx,y-dy,xx-dx,yy-dy,xx+dx,yy+dy,col,col,col);tri(x-dx,y-dy,xx+dx,yy+dy,x+dx,y+dy,col,col,col);
+}
+// Clip each pretriangulated reference face against the moving glint. Fixed
+// stack storage, including a shear coordinate, keeps this in the one live batch.
+void AstraCockpit::shape(const Pt* vertices,int count,uint32_t color,float left,float top,float right,float bottom,float shear){
+    for(int t=0;t<count;t+=3){Pt a[12],b[12];int n=3;for(int i=0;i<3;++i)a[i]=vertices[t+i];
+        for(int edge=0;edge<4&&n;++edge){auto dist=[&](Pt p){float x=p.x+shear*p.y;return edge==0?x-left:edge==1?p.y-top:edge==2?right-x:bottom-p.y;};int m=0;
+            for(int i=0;i<n;++i){Pt p=a[i],q=a[(i+1)%n];float d=dist(p),e=dist(q);if(d>=0)b[m++]=p;if((d>=0)!=(e>=0)){float u=d/(d-e);b[m++]={p.x+(q.x-p.x)*u,p.y+(q.y-p.y)*u};}}
+            n=m;for(int i=0;i<n;++i)a[i]=b[i];
+        }
+        for(int i=1;i+1<n;++i)tri(a[0].x,a[0].y,a[i].x,a[i].y,a[i+1].x,a[i+1].y,color,color,color);
+    }
 }
 void AstraCockpit::text(int role,const std::string& value,float x,float y,int align,uint32_t col,float maxW){
     if(runIndex>=int(runs.size()))return;
@@ -92,11 +105,23 @@ bool AstraCockpit::instruments(const AstraValues& v){
     const char* gear=v.drive.glyph();if(gear[0]=='R')in.gear=-1;else if(gear[0]>='1'&&gear[0]<='5')in.gear=gear[0]-'0';
     in.shiftConfirmed=v.shift;
     auto f=motion.step(in);
+    using namespace astraShapes;
+    if(f.accent>0&&fam==0){
+        shape(bolt,int(std::size(bolt)),(uint32_t(255*.72*f.accent)<<24)|0x00fff353);
+        uint32_t center=(uint32_t(255*.34*f.accent)<<24)|0x00ffe95d,mid=(uint32_t(255*.34*.31*f.accent)<<24)|0x00ffe95d;
+        for(int i=0;i<32;++i){float a=i*6.2831853f/32,b=(i+1)*6.2831853f/32;
+            float x=std::cos(a),y=std::sin(a),xx=std::cos(b),yy=std::sin(b);
+            tri(253,56,253+14.1f*x,56+14.1f*y,253+14.1f*xx,56+14.1f*yy,center,mid,mid);
+            tri(253+14.1f*x,56+14.1f*y,253+30*x,56+30*y,253+30*xx,56+30*yy,mid,0x00ffe95d,0x00ffe95d);
+            tri(253+14.1f*x,56+14.1f*y,253+30*xx,56+30*yy,253+14.1f*xx,56+14.1f*yy,mid,0x00ffe95d,mid);
+        }
+    }
+    if(f.accent>0&&fam==2)shape(floodAccent,int(std::size(floodAccent)),(uint32_t(255*.86*f.accent)<<24)|(night?0x00ffb476:0x00ff6142));
     // Effects stay under the current glyph, never fade two gear numbers.
-    if(f.shineAlpha>0){uint32_t a=uint32_t(255*f.shineAlpha*.72)<<24|0x00ffffff;
-        if(fam==1){float q=f.shineAlpha;for(int s:{-1,1})line(262+s*(32+10*q),112+8*q,262+s*(32+10*q),150-8*q,2,a);}
-        else if(fam==0){float x=183+95*f.shinePosition;rect(x,140,std::min(18.f,296-x),4,a);}
-        else{float y=145-56*f.shinePosition;float left=250+(148-y)*15/61;float right=316+(148-y)*28/61;rect(left,y,right-left,2,a);}
+    if(f.shineAlpha>0){
+        if(fam==1){uint32_t a=(uint32_t(255*f.shineAlpha)<<24)|(co.accent&0xffffff);float q=f.shineAlpha;for(int s:{-1,1})line(262+s*(32+10*q),112+8*q,262+s*(32+10*q),150-8*q,2,a);}
+        else if(fam==0){float x=162+142*f.shinePosition,sl=20.f/57;shape(violetGear,int(std::size(violetGear)),(uint32_t(255*f.shineAlpha*.72)<<24)|0x00fffde7,x+20+132*sl,132,x+46+132*sl,189,sl);}
+        else{float y=147-70*f.shinePosition;shape(floodGear,int(std::size(floodGear)),(uint32_t(255*f.shineAlpha*.8)<<24)|0x00fff1c8,250,y,344,y+16);}
     }
     {float n=f.rpmBar?std::clamp(float(*f.rpmBar/7000*p.segments),0.f,float(p.segments)):0;
         float sl=fam==0?3.3f:fam==2?3.9f:0,cell=(p.rpm.w-sl)/p.segments;
@@ -124,6 +149,9 @@ bool AstraCockpit::instruments(const AstraValues& v){
                 tri(x,y,xx,yy,xx,bb,top,top,bot);tri(x,y,xx,bb,x,b,top,bot,bot);line(x,y,xx,yy,fam==1?2.3f:1.6f,co.accent);
             }
         }
+        if(fam==0&&f.fill)for(int j=0;j<5;++j){float x=t.x+t.w*(.13f+.18f*j),y=t.y+t.h*(.55f+std::sin(4.f*j)*.11f),r=j%2?1.8f:1.2f;
+            if(y-r<t.y+t.h*(1-*f.fill))continue;
+            for(int i=0;i<8;++i){float a=i*6.2831853f/8,b=(i+1)*6.2831853f/8;tri(x,y,x+r*std::cos(a),y+r*std::sin(a),x+r*std::cos(b),y+r*std::sin(b),0xbaffffff,0xbaffffff,0xbaffffff);}}
         for(int i=1;i<8;++i){float x=t.x+t.w*i/8;line(x,t.y+t.h-1,x,t.y+t.h*(i%2?.74f:.53f),fam==1?1.7f:1.3f,well);}
         // Closed rounded outline, no scissor-only approximation.
         if(radius==0){line(t.x,t.y,t.x+t.w,t.y,1.3f,edge);line(t.x+t.w,t.y,t.x+t.w,t.y+t.h,1.3f,edge);line(t.x+t.w,t.y+t.h,t.x,t.y+t.h,1.3f,edge);line(t.x,t.y+t.h,t.x,t.y,1.3f,edge);}
@@ -133,14 +161,14 @@ bool AstraCockpit::instruments(const AstraValues& v){
     std::string speed=v.speed<0?"—":std::to_string(jround(v.speed));
     text(0,speed,fam==0?145:fam==1?120:speed.size()<3?128:16,fam==0?134:fam==1?174:123,fam==2&&speed.size()>=3?0:1,fam==0?0xffffffff:co.ink,fam==0?169:fam==1?204:239);
     if(gear[0]=='R'||(gear[0]>='1'&&gear[0]<='5'))text(1,gear,p.gearX,p.gearY,1,co.gear);
-    else rect(p.dash.x,p.dash.y,p.dash.w,p.dash.h,co.gear,fam==1?0:1);
+    else rect(p.dash.x,p.dash.y,p.dash.w-(fam==1?0:1),p.dash.h,co.gear,fam==1?0:1);
     text(2,v.rpm<0?"—":fmtGroup(jround(v.rpm)),fam==0?40:fam==1?384:412,fam==0?347:fam==1?402:45,0,co.ink,fam==0?102:fam==1?118:115);
     text(3,(v.fuel<0?"—":std::to_string(jround(v.fuel)))+" L",fam==0?980:fam==1?997:722,fam==0?404:fam==1?402:77,fam==2?0:2,co.ink,fam==0?106:fam==1?112:63);
     text(4,v.clock,p.clockX,p.clockY,0,co.ink);
     text(5,std::isfinite(v.temp)?minusSign(fmtGerman1(v.temp))+" °C":"—",p.tempX,p.tempY,0,co.ink,p.tempMax);
     if(v.drive.hand==DS_ON){
         for(int i=0;i<40;++i){float a=i*6.2831853f/40,b=(i+1)*6.2831853f/40;tri(p.parkX,p.parkY,p.parkX+25*std::cos(a),p.parkY+25*std::sin(a),p.parkX+25*std::cos(b),p.parkY+25*std::sin(b),co.surface,co.surface,co.surface);}
-        float h=44*64.f/56/2;quad(p.parkX-h,p.parkY-h,p.parkX+h,p.parkY+h,meta->park,0xffffffff);
+        float h=44*64.f/56/2;quad(p.parkX-h,p.parkY-h,p.parkX+h,p.parkY+h,{meta->park.x+.5f,meta->park.y+.5f,meta->park.w-1,meta->park.h-1},0xffffffff);
     }
     if(fam==1){rect(572,0,192,42,co.world);
         if(std::isfinite(v.heading)){int start=int(std::floor(v.heading/5))*5;for(int d=start-30;d<=start+30;d+=5){float x=668+(d-v.heading)*3.2f;float alpha=std::clamp(std::min(x-572,764-x)/22,0.f,1.f);uint32_t col=(uint32_t(alpha*255)<<24)|(co.accent&0xffffff);if(x<572||x>764)continue;line(x,13,x,d%15==0?22:18,1,col);if(d%90==0){int k=(d%360+360)%360/90;text(7,std::string(1,"NOSW"[k]),x,37,1,co.ink);}}}
@@ -148,9 +176,17 @@ bool AstraCockpit::instruments(const AstraValues& v){
     }
     if(!v.reason.empty())text(7,v.reason,p.view.x+p.view.w/2,fam==1?300:250,1,co.ink,p.view.w-50);
     if(!v.credits.empty()){
-        auto split=v.credits.find('\n');
-        if(split==std::string::npos)text(6,v.credits,512,566.5f,1,co.credit,1000);
-        else{rect(0,542,1024,34,co.footer);text(6,v.credits.substr(0,split),512,555,1,co.credit,1000);text(6,v.credits.substr(split+1),512,570,1,co.credit,1000);}
+        if(sourceRaw!=v.credits){sourceRaw=v.credits;sourceFirst=v.credits;sourceSecond.clear();
+            auto split=sourceFirst.find('\n');
+            if(split!=std::string::npos){std::string joined=sourceFirst.substr(0,split)+" · "+sourceFirst.substr(split+1);
+                std::vector<uint32_t> cp;utf8Decode(joined.c_str(),cp);float width=0;int prev=0;
+                for(int c:cp){for(int i=0;i<meta->count;++i){const auto& g=meta->glyph[i];if(g.role==6&&g.cp==c){width+=g.advance;break;}}
+                    for(int i=0;prev&&i<meta->kernCount;++i){const auto& k=meta->kern[i];if(k.role==6&&k.a==prev&&k.b==c){width+=k.value;break;}}prev=c;}
+                if(width<=1000)sourceFirst=joined;else{sourceSecond=sourceFirst.substr(split+1);sourceFirst.resize(split);}
+            }
+        }
+        if(sourceSecond.empty())text(6,sourceFirst,512,566.5f,1,co.credit,1000);
+        else{rect(0,542,1024,34,co.footer);text(6,sourceFirst,512,555,1,co.credit,1000);text(6,sourceSecond,512,570,1,co.credit,1000);}
     }
     return f.animate;
 }

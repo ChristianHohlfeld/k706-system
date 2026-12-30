@@ -4,8 +4,8 @@ cd "$(dirname "$0")/../../.."
 : "${P32:?Set P32 to the supplied P3.2 directory}"
 : "${COCKPIT_OUT:?Set COCKPIT_OUT to an output directory outside the repository}"
 : "${ANDROID_NDK:?Set ANDROID_NDK}"
-mkdir -p "$COCKPIT_OUT/build"
-w="$COCKPIT_OUT/build"
+w=${COCKPIT_BUILD:-$COCKPIT_OUT/build}
+mkdir -p "$w"
 inc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 mkdir -p "$w/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$inc/$d" "$w/inc/"; done

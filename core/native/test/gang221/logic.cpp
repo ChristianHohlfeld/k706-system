@@ -203,6 +203,13 @@ int main() {
         z.learn(4,f); z.learn(2,f); z.learn(4,f);
         assert(!z.val().ready);
         z.cycle(f); z.cycle(f);
+        // Mixing old and shifted bands can refute the profile. A later matching subset must not silently
+        // undo that verdict. An explicit model reset permits learning the new consistent scale.
+        if (z.val().profile==PF_NO) {
+            assert(!z.val().gear);
+            z.d.forgetModel();
+            z.cycle(f); z.cycle(f);
+        }
         assert(z.val().ready && z.val().gear==5);
     }
     // Ein Kandidat außerhalb des Filters wird nicht in die FXQ-Reihe einnummeriert.

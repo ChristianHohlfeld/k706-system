@@ -154,7 +154,7 @@ void DriveState::onCan(int64_t t) {
     if (canAt >= 0 && t < canAt) { clearSignals(); return; }
     if (canAt >= 0 && t-canAt > 5000) {
         // MCU-Ereignisse sind vom CAN-Zeitstempel getrennt.
-        clearMotion(); probe.discontinuity(); hbAt=bAt=-1; hb=b24=-1;
+        clearMotion(); breakDir(); probe.discontinuity(); hbAt=bAt=-1; hb=b24=-1;
     }
     canAt = t;
 }
@@ -434,7 +434,8 @@ void DriveState::sample(Pt x) {
         else return;
     }
     // R3 Dauerband: Bei entschiedenem Profil genuegt ein langer ruhiger Abschnitt genau im Band (Autobahn,
-    // Neustart in Gleichfahrt). Ein frei drehender Motor haelt nicht 5 s lang >= 1500 U/min im festen Verhaeltnis.
+    // Neustart in Gleichfahrt). Dies ist ein Gleichlauf-Indiz, kein Kraftschlussbeweis: Ein frei drehender
+    // Motor kann bei konstantem Tempo dieselben Werte liefern (siehe release_acceptance.cpp).
     const Bin& sb=cur().b[i];
     const float center = sb.votes ? sb.q : cfg.mid[i]*kScale;
     const bool steady = profile!=PF_OPEN && slot>=2 && !locked && runT0>=0 && x.t-runT0>=5000 &&
@@ -501,13 +502,16 @@ void DriveState::onG2(int64_t t, float rpm, float kmh, int s, bool kOff, int64_t
     if (!up) return;
     if (!validTime(t) || (gAt>=0 && t<gAt)) { clearSignals(); return; }
     if ((haveSession && s != session) || kOff != off) {
-        clearMotion(); probe.discontinuity(); hbAt=bAt=gAt=-1; hb=b24=-1;
+        clearMotion(); breakDir(); oCounted=-1; probe.discontinuity(); hbAt=bAt=gAt=-1; hb=b24=-1;
         // Neuer Kombi-Zustand bleibt getrennt von der MCU-Linkgeneration.
         if (kOff) { rAt=rEdge=-1; reverse=DS_UNK; }
     }
     off = kOff; session = s; haveSession = true;
     if (off || gAt == t) return;
     ++counters.g2;
+    // Auch lange Gleichfahrt muss Summen sichern koennen; nur Revision markieren, nie hier schreiben.
+    if (totAt<0) totAt=t;
+    else if (t-totAt>=300000) { totAt=t; ++rev; }
     // R3: Der Abfragetakt ist 100-150 ms und adaptiv (Car.java). Ein einzelner verlorener Rahmen darf die
     // Bewegung nicht verwerfen: zaehlen ab 250 ms, verwerfen erst ab GAP_MS.
     if (gAt >= 0 && t-gAt > 250) ++counters.gaps;
@@ -522,11 +526,6 @@ void DriveState::onG2(int64_t t, float rpm, float kmh, int s, bool kOff, int64_t
     if (kmh<3 || standSince>0) {
         if (!stand && reverse==DS_ON && !freshOn(t)) {
             reverse=DS_UNK; rAt=rEdge=-1;
-        }
-        if (!stand) {
-            // Summenzaehler hoechstens alle 5 min beim Anhalten zum Sichern vormerken.
-            if (totAt<0) totAt=t;
-            else if (t-totAt>=300000) { totAt=t; ++rev; }
         }
         clearMotion(); breakDir(); oCounted=-1; stand = true; lastVote = 0; return;
     }
@@ -776,7 +775,8 @@ void DriveState::judge(bool quiet) {
     }
     // Bestaetigt: zwei Plaetze, einer davon 1 oder 2 (dort kann absolut nur ein 1. bzw. 2. Gang liegen),
     // oder drei Plaetze mit gemeinsamem Massstab (zwei passende Stufenspruenge hintereinander).
-    const int next = contra ? PF_NO : ((n>=2 && (mask&6u)) || n>=3) ? PF_OK : PF_OPEN;
+    // Ein einmal widerlegtes Profil darf durch Altern einzelner Baender nicht wieder gueltig werden.
+    const int next = (contra || profile==PF_NO) ? PF_NO : ((n>=2 && (mask&6u)) || n>=3) ? PF_OK : PF_OPEN;
     if (next==PF_OK) kScale=sum/float(n);
     if (next!=profile) {
         if (!quiet && next==PF_OK) ++counters.confirmed;
@@ -839,17 +839,18 @@ void DriveState::renumber() {
 
 // Format 2213: 5 Suchmitten, 2 x 5 Profilplaetze, Leiter (8 Baender), 16 Summenzaehler, 8 Hexstellen
 // gegen versehentliche Beschaedigung. Keine ABI-abhaengigen Struct-Dumps, keine Fahrdaten, Orte oder
-// Zeitstempel. Das Profilurteil wird nicht gespeichert, sondern beim Laden aus der Leiter neu gebildet.
+// Zeitstempel. Die Widerlegung bleibt im letzten Feld (0/1) gespeichert; eine Bestaetigung wird beim
+// Laden aus der Leiter neu gebildet. Nur forgetModel/Profilwechsel darf die Widerlegung aufheben.
 static uint32_t integrity(const std::string& s) {
     uint32_t x=2166136261u;
     for (unsigned char ch:s) x=(x^ch)*16777619u;
     return x;
 }
 std::string DriveState::exportModel(uint64_t* snapshotRevision) {
-    Model a,b; DriveCfg c; Band l[NB]; GearCounters sum;
+    Model a,b; DriveCfg c; Band l[NB]; GearCounters sum; bool refuted;
     {
         std::lock_guard<std::mutex> g(mu);
-        a=model; b=replacement; c=cfg; sum=totals();
+        a=model; b=replacement; c=cfg; sum=totals(); refuted=profile==PF_NO;
         for (int i=0;i<NB;++i) l[i]=lad[i];
         if (snapshotRevision) *snapshotRevision=rev;
     }
@@ -865,7 +866,7 @@ std::string DriveState::exportModel(uint64_t* snapshotRevision) {
     const uint64_t cap=999999999999ull;
     const uint64_t n[16]={sum.g2,sum.gaps,sum.eligible,sum.dash,sum.shown[0],sum.shown[1],sum.shown[2],
         sum.shown[3],sum.shown[4],sum.confirmed,sum.refuted,sum.longGaps,sum.steady,sum.launchOne,
-        sum.rankShown,0};
+        sum.rankShown,uint64_t(refuted)};
     for (uint64_t k:n) add(std::min(k,cap));
     char tag[9]; std::snprintf(tag,sizeof tag,"%08x",unsigned(integrity(text)));
     return text+tag;
@@ -917,7 +918,7 @@ bool DriveState::importModel(const std::string& blob) {
     }
     int64_t n[16];
     for (int64_t& k:n) if ((k=readBig(12))<0) return false;
-    if (pos!=text.size()) return false;
+    if (pos!=text.size() || n[15]>1) return false;
     model=a; replacement=b; lastVote=0; ++rev;
     for (int i=0;i<NB;++i) lad[i]=l[i];
     GearCounters s;
@@ -925,8 +926,8 @@ bool DriveState::importModel(const std::string& blob) {
     for (int i=0;i<5;++i) s.shown[i]=uint64_t(n[4+i]);
     s.confirmed=uint64_t(n[9]); s.refuted=uint64_t(n[10]); s.longGaps=uint64_t(n[11]);
     s.steady=uint64_t(n[12]); s.launchOne=uint64_t(n[13]); s.rankShown=uint64_t(n[14]);
-    base=s; totAt=-1;
-    rank=Model{}; profile=PF_OPEN; kScale=1;
+    base=s; counters=GearCounters{}; totAt=-1;
+    rank=Model{}; profile=n[15] ? PF_NO : PF_OPEN; kScale=1;
     refresh(); clearSignals();
     judge(true);
     return true;

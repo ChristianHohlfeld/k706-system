@@ -17,7 +17,9 @@ mkdir -p "$W/inc" "$WORLD_OUT"
 SYS="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
 J=${JAVA_HOME:?JDK required}
-CXX="g++ -std=c++17 -O1 -g -fPIC -fvisibility=hidden -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $ROOT/core/native/test/host -I $W/inc -I $J/include -I $J/include/linux -DK706_FAHRT"
+cxx=(g++ -std=c++17 -O1 -g -fPIC -fvisibility=hidden -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I "$ROOT/core/native/test/host" -I "$W/inc" -I "$J/include" -I "$J/include/linux" -DK706_FAHRT)
+CXX=${cxx[*]}
+# shellcheck source=/dev/null
 . core/native/kern/third_party/musl_math/flags.sh
 MF=$(kern_math_flags g++)
 nice -n 19 python3 -I ops/build-fahrt.py --cxx g++ --cc gcc --ar ar --out "$W/fahrt" --flags="-O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -DUSE_OZONE -I$W/inc -ffp-contract=off $MF"
@@ -26,12 +28,12 @@ for f in core/native/src/*.cpp core/native/test/host/host_android.cpp core/nativ
   [[ "$f" = */jni.cpp ]] && continue
   o="$W/$(basename "$f" .cpp).o"
   if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || $(cat "$W/flags") != "$CXX" ]] || [[ -n $(find core/native/src core/native/fahrt core/native/test/host -name "*.h" -newer "$o" -print -quit 2>/dev/null) ]]; then
-    nice -n 19 $CXX -c "$f" -o "$o"
+    nice -n 19 "${cxx[@]}" -c "$f" -o "$o"
   fi
   objects+=("$o")
 done
 printf %s "$CXX" > "$W/flags"
-nice -n 19 $CXX core/native/test/feste-welt.cpp "${objects[@]}" "$W/fahrt/libfahrt.a" -Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -ldl -lz -pthread -o "$W/feste-welt"
+nice -n 19 "${cxx[@]}" core/native/test/feste-welt.cpp "${objects[@]}" "$W/fahrt/libfahrt.a" -Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -ldl -lz -pthread -o "$W/feste-welt"
 nice -n 19 python3 -I core/native/test/feste-welt-prepare.py "$WORLD_OUT/input"
 set +e
 nice -n 19 "$W/feste-welt" "$WORLD_OUT/input" "$P32" "$WORLD_OUT"

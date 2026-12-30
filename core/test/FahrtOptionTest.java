@@ -4,7 +4,7 @@ public final class FahrtOptionTest {
     public static void main(String[] args) {
         for (String family : new String[]{"apex", "maxim", "nitro"}) {
             FamilyTest.Mem p = new FamilyTest.Mem();
-            p.edit().putString("family", family).putInt("theme", 2).commit();
+            p.edit().putString(Family.KEY, family).putInt(Family.THEME_KEY, 2).commit();
             java.util.Map<String, ?> before = p.getAll();
             if (!FahrtOption.enabled(p) || !before.equals(p.getAll()))
                 throw new AssertionError("Update aktiviert 3D ohne gespeicherte Auswahl zu veraendern");

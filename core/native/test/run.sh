@@ -80,5 +80,19 @@ run gate-install "$W/$run_id-s-gi2"; run gate-install-again "$W/$run_id-s-gi2"
 run gate-install "$W/$run_id-s-gi3"; run gate-install-newgen "$W/$run_id-s-gi3"
 echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
 (cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)
-(cd "$C/.." && bash "$T/astra-v2.6.1-hosttests.sh" "$NDK")
+(
+  # The pinned historical script uses xargs -P 3. Keep its contents/hash and
+  # assertions intact, but respect the one-compiler budget of the host session.
+  xargs() {
+    local args=()
+    while (( $# )); do
+      case "$1" in -P) args+=(-P 1); shift;; -P*) args+=(-P 1);; *) args+=("$1");; esac
+      shift
+    done
+    command xargs "${args[@]}"
+  }
+  export -f xargs
+  cd "$C/.."
+  bash "$T/astra-v2.6.1-hosttests.sh" "$NDK"
+)
 echo "Native Tests OK"

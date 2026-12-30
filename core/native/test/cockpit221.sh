@@ -9,8 +9,8 @@ mkdir -p "$w"
 inc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 mkdir -p "$w/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$inc/$d" "$w/inc/"; done
-JAVA_HOME=${JAVA_HOME:-/home/chris/k706-fix-20261226/tools/dl-jdk/jdk-17.0.21.1+2}
-flags=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -std=c++17 -O1 -g -DUSE_OZONE -Icore/native/test/host -I"$w/inc" -pthread)
+JAVA_HOME=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
+flags=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -std=c++17 -O1 -g -fPIC -fvisibility=hidden -DUSE_OZONE -Icore/native/test/host -I"$w/inc" -pthread)
 objects=()
 for f in core/native/src/*.cpp core/native/test/host/host_android.cpp core/native/test/host/host_egl.cpp; do
   [[ "$f" = */jni.cpp ]] && continue

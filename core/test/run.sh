@@ -92,7 +92,7 @@ java -cp "$O" local.k706.guard.FuelModelTest
   && ! grep -rnE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' $S/ \
   && grep -q 'FuelPrice.onFix(ft, gpsLat, gpsLon, gpsAcc)' $S/Car.java && grep -q 'FuelKey.onResult' $S/DashActivity.java \
   || { echo 'Sprit: Netz ausserhalb FuelHttp, Netz nicht validiert, Schluessel unverschluesselt/im Log/im Quelltext oder Startort nicht angebunden'; exit 1; }
-bash ../../ops/test/fahrdaten-export-test.sh
+if [ "${K706_SKIP_DEVICE_SCRIPTS:-0}" = 1 ]; then echo "SKIP: Geräteskript-Testdoppel auf ausdruecklichen Wunsch (fahrdaten-export-test.sh)"; else bash ../../ops/test/fahrdaten-export-test.sh; fi
 bash ./pruefen.sh
 # v2.6.3: SelfUpdate muss Archiv-Zertifikate mit GET_SIGNATURES lesen (Android 9/10 liefert sonst keine -> jedes Update abgelehnt)
 grep -q 'SIG_FLAGS = PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES' $S/SelfUpdate.java
@@ -115,7 +115,7 @@ bash ./door-popup-test.sh "$O"
 if grep -nE 'CanTx|cansend|/dev/tty' <(sed -n '/FACTORY_DOOR_OFF =/,/;$/p' $S/Root.java); then echo 'Werks-Tuer-Popup: darf nichts an den CAN senden'; exit 1; fi
 grep -q 'static final int PORT = 8706;' $S/Http.java && grep -q 'static final int HTTP_PORT = 8706;' $S/Root.java || { echo 'Root.HTTP_PORT != Http.PORT'; exit 1; }
 # v2.11 (Gegencheck 03): Zugriff von mag auf /state ueber adb forward 18706 mit Header-Schluessel (Testdoppel)
-bash ../../ops/test/k706-state-test.sh
+if [ "${K706_SKIP_DEVICE_SCRIPTS:-0}" = 1 ]; then echo "SKIP: Geräteskript-Testdoppel auf ausdruecklichen Wunsch (k706-state-test.sh)"; else bash ../../ops/test/k706-state-test.sh; fi
 # v2.6.4: BuildInfo (Anzeige, /state, versionierte Native-Markierungen, Einrichtung pro Version) muss zum Manifest passen
 mv=$(grep -oE 'android:versionCode="[0-9]+" android:versionName="[^"]+"' ../AndroidManifest.xml)
 bv=$(grep -oE 'CODE = [0-9]+' $S/BuildInfo.java | grep -oE '[0-9]+'); bn=$(grep -oE 'VERSION = "[^"]+"' $S/BuildInfo.java | cut -d'"' -f2)

@@ -8,6 +8,7 @@ import subprocess
 p = argparse.ArgumentParser()
 for key in ("cxx", "cc", "ar", "out", "flags"):
     p.add_argument("--" + key, required=True)
+p.add_argument("--objcopy", default="objcopy")
 a = p.parse_args()
 root = Path(__file__).resolve().parent.parent
 base = root / "core/native"
@@ -26,6 +27,17 @@ def compile(src):
     return str(obj)
 with ThreadPoolExecutor(max_workers=2) as pool:
     objects = list(pool.map(compile, sources))
+# Only rename the conventional math symbols exported by this subset, in definitions AND references.
+# Otherwise linking std_names.o would silently replace dashboard libm calls even with 3D disabled.
+import re
+symbols = set()
+for src in sources:
+    if src.name in ("std_names.c", "elementary.c", "hyperbolic.c"):
+        symbols.update(re.findall(r"^(?:float|double|void) ([a-z][a-z0-9]*)\(", src.read_text(), re.M))
+mapfile = out / "math-symbols.txt"
+mapfile.write_text("".join(n + " k706_fahrt_" + n + "\n" for n in sorted(symbols)))
+for obj in objects:
+    subprocess.run([a.objcopy, "--redefine-syms=" + str(mapfile), obj], check=True)
 archive = out / "libfahrt.a"
 if archive.exists():
     archive.unlink()

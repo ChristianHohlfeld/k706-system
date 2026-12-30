@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+ulimit -c 0
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NDK=${1:?NDK}
 W=${2:?output-directory}

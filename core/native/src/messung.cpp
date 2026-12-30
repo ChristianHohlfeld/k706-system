@@ -18,7 +18,7 @@ struct H {
     double q(double p) const { if (!n) return -1; uint64_t t=uint64_t(std::ceil(n*p)), k=0; for(size_t i=0;i<18;i++) { k+=bins[i]; if(k>=t) return i<17?std::min(max,grenzen[i]):max; } return max; }
 };
 struct S {
-    int look=-1; bool dark=false, moving=false, on=false;
+    int look=-1, thermal=-1; bool dark=false, moving=false, on=false;
     int64_t first=0, last=0, prev=0; uint64_t frames=0, missed=0, gpuUnavailable=0, gpuDiscarded=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
     H gap, frame, worldCpu, cockpitCpu, gpu, worldDraw, worldTri, cockpitDraw, cockpitTri, temp, batteryTemp, freq, maxFreq, volts, power;
     double currentSum=0; uint64_t currentN=0;
@@ -37,7 +37,7 @@ void hist(std::ostream& o,const char* name,const H& h) {
 std::string json(const S& a) {
     std::ostringstream o; o.imbue(std::locale::classic()); o<<std::fixed<<std::setprecision(3);
     o<<"{\"schema\":1,\"app\":\"2.21.0\",\"look\":"<<a.look<<",\"dark\":"<<a.dark<<",\"moving\":"<<a.moving<<",\"world\":"<<a.on
-     <<",\"duration_ms\":"<<(a.last-a.first)/1000000<<",\"frames\":"<<a.frames<<",\"missed_30hz\":"<<a.missed
+     <<",\"android_thermal_status_max\":";num(o,a.thermal);o<<",\"duration_ms\":"<<(a.last-a.first)/1000000<<",\"frames\":"<<a.frames<<",\"missed_30hz\":"<<a.missed
      <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat
      <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":"<<a.cacheBytes<<",\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
      <<",\"dropped_segments\":"<<lost<<",\"hist_upper_ms\":[";
@@ -56,6 +56,7 @@ void cockpit(int d,int t,float cpu){std::lock_guard<std::mutex> g(mu);s.cockpitD
 void welt(int art,int d,double t,double cpu,double gpu){std::lock_guard<std::mutex> g(mu);s.worldCpu.add(cpu);s.worldDraw.add(d);s.worldTri.add(t);if(art==2){if(gpu<0)++s.gpuUnavailable;}}
 void bild(int64_t now,float ms){std::lock_guard<std::mutex> g(mu);if(!s.frames)s.first=now;s.last=now;++s.frames;s.frame.add(ms);if(s.prev&&now>s.prev){double gap=(now-s.prev)/1e6;s.gap.add(gap);if(s.moving&&gap>50)s.missed+=uint64_t(std::max(0.0,std::round(gap/33.333333)-1));}s.prev=now;}
 void daten(uint64_t n,uint32_t t,uint32_t c){std::lock_guard<std::mutex> g(mu);s.net+=n>=net0?n-net0:n;s.tiles+=t>=tiles0?t-tiles0:t;s.cache+=c>=cache0?c-cache0:c;net0=n;tiles0=t;cache0=c;}
+void thermal_status(int status){std::lock_guard<std::mutex> g(mu);if(status>=0&&status<=6)s.thermal=std::max(s.thermal,status);}
 void gpu_probe(double ms,bool discarded){std::lock_guard<std::mutex> g(mu);if(discarded)++s.gpuDiscarded;else s.gpu.add(ms);}
 void cache_bytes(uint64_t bytes){std::lock_guard<std::mutex> g(mu);s.cacheBytes+=bytes;}
 void schutz_ausgeloest(){std::lock_guard<std::mutex> g(mu);++s.heat;}

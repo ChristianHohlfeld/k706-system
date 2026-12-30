@@ -10,13 +10,14 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <cassert>
+#include <unistd.h>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <thread>
 #include <chrono>
 namespace k706 {HomePos pos;CarC& car(){static CarC c;return c;}HomePos homePos(){return pos;}}
-static void signal(float speed,float course=0){auto now=k706::elapsed();k706::CarData d;d.speed=speed;d.lastGroup2=now;k706::car().testInject(d,nullptr,nullptr,0);k706::pos={now,0,0,speed,course,2,uint64_t(now)};}
+static void signal(float speed,float course=0){static uint64_t seq=0;auto now=k706::elapsed();k706::CarData d;d.speed=speed;d.lastGroup2=now;k706::car().testInject(d,nullptr,nullptr,0);k706::pos={now,0,0,speed,course,2,++seq};}
 static void wait(){std::this_thread::sleep_for(std::chrono::milliseconds(36));}
 static std::vector<uint8_t> pixels(welt3d::Bild b){GLuint f;glGenFramebuffers(1,&f);glBindFramebuffer(GL_FRAMEBUFFER,f);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,b.tex,0);assert(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);std::vector<uint8_t> p(b.w*b.h*4);glReadPixels(0,0,b.w,b.h,GL_RGBA,GL_UNSIGNED_BYTE,p.data());glBindFramebuffer(GL_FRAMEBUFFER,0);glDeleteFramebuffers(1,&f);return p;}
 struct Net : p2::Netz {int requests=0;int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& bytes)override{
@@ -29,7 +30,7 @@ static void cacheTest(const std::string& root){
  p2::Kachelcache offline;offline.init(root,nullptr);assert(offline.lade(14,2,2,b)==0);assert(offline.lade(14,2,3,b)==-1);
  uint64_t bytes=0;for(int i=1;i<=5;i++){std::ifstream f(root+"/omt/14/1/"+std::to_string(i)+".mvt",std::ios::binary|std::ios::ate);if(f)bytes+=f.tellg();}assert(bytes<64*1024*1024);std::cout<<"OK cache: 64 MiB bound, eviction, 204 reuse, offline, coordinate validation\n";
 }
-int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];cacheTest(root+"/cache-test");
+int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);
  messung::zuruecksetzen();messung::variante(0,true);messung::zustand(true,true);messung::bild(1000000000,2);messung::bild(1100000000,4);messung::gpu_probe(1,false);messung::gpu_probe(-1,true);messung::cache_bytes(123);
  auto json=messung::abschluss("2.21.0");assert(json.find("\"missed_30hz\":2")!=std::string::npos);assert(json.find("\"gpu_discarded\":1")!=std::string::npos);assert(json.find("\"cache_bytes\":123")!=std::string::npos);assert(json.find("lat")==std::string::npos);std::cout<<json;
  assert(!welt3d::bild(0,true,640,360).da);
@@ -50,8 +51,8 @@ int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];cacheTes
     auto still=pixels(b);glViewport(3,5,71,79);glScissor(7,9,65,66);glEnable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE,GL_ONE,GL_ZERO);glActiveTexture(GL_TEXTURE3);
     signal(0,90);b=welt3d::bild(look,dark,640,360);GLint v[4];glGetIntegerv(GL_VIEWPORT,v);assert(v[0]==3&&v[1]==5&&v[2]==71&&v[3]==79);GLint active;glGetIntegerv(GL_ACTIVE_TEXTURE,&active);assert(active==GL_TEXTURE3);assert(glIsEnabled(GL_BLEND)&&glIsEnabled(GL_SCISSOR_TEST));glDisable(GL_SCISSOR_TEST);assert(pixels(b)==still);assert(!welt3d::bewegt());
     std::vector<std::vector<uint8_t>> turn;
-    for(int angle=0;angle<=3;angle++){signal(30,angle);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);turn.push_back(pixels(b));}
-    for(int angle=3;angle>=0;angle--){signal(30,angle);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);auto reverse=pixels(b);assert(reverse==turn[angle]);}
+    for(int angle=0;angle<=3;angle++){signal(30,angle);b=welt3d::bild(look,dark,640,360);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);turn.push_back(pixels(b));}
+    for(int angle=3;angle>=0;angle--){signal(30,angle);b=welt3d::bild(look,dark,640,360);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);auto reverse=pixels(b);if(reverse!=turn[angle]){size_t count=0;int maxdiff=0;for(size_t k=0;k<reverse.size();k++){int diff=std::abs(int(reverse[k])-int(turn[angle][k]));if(diff)++count;maxdiff=std::max(maxdiff,diff);}std::cerr<<"POSE-DIFF look="<<look<<" dark="<<dark<<" angle="<<angle<<" channels="<<count<<" max="<<maxdiff<<"\n";std::ofstream(root+"/forward.rgba",std::ios::binary).write((const char*)turn[angle].data(),turn[angle].size());std::ofstream(root+"/reverse.rgba",std::ios::binary).write((const char*)reverse.data(),reverse.size());assert(false);}}
     assert(glGetError()==GL_NO_ERROR);std::cout<<"OK look "<<look<<" dark "<<dark<<": world, stand pixels, GL state\n";
  }
  messung::geraet(86,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);assert(!welt3d::bild(0,true,640,360).da);assert(std::strstr(welt3d::grund(),"warm"));

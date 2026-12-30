@@ -23,7 +23,7 @@ for ABI in arm64-v8a armeabi-v7a; do
   # 3D-Fahrt (2.21): eigener C++20-Teil, gleiche .so und statische libc++.
   . "$ROOT/core/native/kern/third_party/musl_math/flags.sh"
   MATHFLAGS=$(kern_math_flags "$TC/bin/clang++")
-  python3 -I "$ROOT/ops/build-fahrt.py" --cxx "$TC/bin/clang++" --cc "$TC/bin/clang" --ar "$TC/bin/llvm-ar" \
+  python3 -I "$ROOT/ops/build-fahrt.py" --cxx "$TC/bin/clang++" --cc "$TC/bin/clang" --ar "$TC/bin/llvm-ar" --objcopy "$TC/bin/llvm-objcopy" \
     --out "$OUT/fahrt/$ABI" --flags="--target=$TGT $EXTRA -O2 -fPIC -ffunction-sections -fdata-sections -fvisibility=hidden -ffp-contract=off $MATHFLAGS -DNDEBUG -ffile-prefix-map=$ROOT=."
   CXXFLAGS="$CXXFLAGS -DK706_FAHRT"
   ls "$SRC"/*.cpp | xargs -P "$JOBS" -I{} sh -c '"$0/bin/clang++" $1 -c "$2" -o "$3/$(basename "$2" .cpp).o"' "$TC" "$CXXFLAGS" {} "$O"

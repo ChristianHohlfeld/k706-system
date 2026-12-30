@@ -179,6 +179,7 @@ void Renderer::setVisible(bool v) {
     post([this, v](Painter& p) {
         visible = v;
         welt3d::pause(!v); // 3D-Fahrt (2.21)
+        if (!v) { messung::variante(-1, false); messung::zustand(false, false); }
         if (!v) { p.release(false); p.clearFade(); p.hidden(); }
         else lastDrawStartNs = 0;
         if (g) g->shownValid = false;               // v2.15: nach dem Wiederanzeigen nie ein Bild auslassen
@@ -394,7 +395,7 @@ void Renderer::frame() {
         forcePresent = false;
         // 3D-Fahrt (2.21): page visibility and independent 30 Hz ceiling for the world.
         welt3d::pause(painter->mode != Painter::HOME);
-        if (painter->mode != Painter::HOME) messung::variante(-1, false);
+        if (painter->mode != Painter::HOME) { messung::variante(-1, false); messung::zustand(false, false); }
         next = painter->draw(c, w, h, true, painter->host.sysTop);
         if (welt3d::bewegt()) next = next <= 0 ? 34 : std::min<int64_t>(next, 34);
         skipped = c.skipped; fhash = c.frameHash;

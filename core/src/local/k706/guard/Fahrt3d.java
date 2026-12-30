@@ -98,7 +98,9 @@ final class Fahrt3d {
                 BatteryManager bm=(BatteryManager)app.getSystemService(Context.BATTERY_SERVICE);
                 if(bm!=null){int ua=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);if(ua!=Integer.MIN_VALUE)current=ua/1000;}
             }
-            Native.fahrtDevice(temp,bt,current,volts,freq,maxFreq);
+            int thermal=-1;
+            if(android.os.Build.VERSION.SDK_INT>=29){try{android.os.PowerManager pm=(android.os.PowerManager)app.getSystemService(Context.POWER_SERVICE);if(pm!=null)thermal=pm.getCurrentThermalStatus();}catch(RuntimeException ignored){}}
+            Native.fahrtDevice(temp,bt,current,volts,freq,maxFreq,thermal);
             summary=Native.fahrtSummary();
             if(SystemClock.elapsedRealtime()-lastSave>=60000)save();
         }catch(RuntimeException ignored){}finally{worker.postDelayed(this,10000);}

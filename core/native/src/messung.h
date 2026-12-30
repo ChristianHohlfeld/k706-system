@@ -45,5 +45,6 @@ void zuruecksetzen();
 // App-GLES-/Cache-Adapter: fertige asynchrone GPU-Proben genau einmal, verworfene Intervalle getrennt.
 void gpu_probe(double ms, bool verworfen);
 void cache_bytes(uint64_t bytes);
+void thermal_status(int status);
 
 }  // namespace messung

@@ -40,7 +40,9 @@ struct Transport : p2::Netz {
 struct State {
  GLint draw=0,read=0,viewport[4]{},scissor[4]{},program=0,vao=0,array=0,renderbuffer=0,active=0;
  GLint textures[16][4]{}, samplers[16]{},srcRgb=0,dstRgb=0,srcA=0,dstA=0,eqRgb=0,eqA=0,depthFunc=0,cullFace=0,frontFace=0;
- GLfloat clear[4]{},depthClear=1,blendColor[4]{},depthRange[2]{}; GLboolean color[4]{},depthMask=0;
+ GLfloat clear[4]{},depthClear=1,blendColor[4]{},depthRange[2]{},polygon[2]{};
+ GLint unpack[5]{},unpackBuffer=0;
+ static constexpr GLenum unpackNames[5]={GL_UNPACK_ALIGNMENT,GL_UNPACK_ROW_LENGTH,GL_UNPACK_SKIP_ROWS,GL_UNPACK_SKIP_PIXELS,GL_UNPACK_IMAGE_HEIGHT}; GLboolean color[4]{},depthMask=0;
  static constexpr GLenum caps[8]={GL_BLEND,GL_DEPTH_TEST,GL_SCISSOR_TEST,GL_CULL_FACE,GL_STENCIL_TEST,GL_DITHER,GL_POLYGON_OFFSET_FILL,GL_RASTERIZER_DISCARD};
  GLboolean cap[8]{};
  State(){
@@ -50,6 +52,8 @@ struct State {
     glGetIntegerv(GL_BLEND_SRC_RGB,&srcRgb);glGetIntegerv(GL_BLEND_DST_RGB,&dstRgb);glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);glGetIntegerv(GL_BLEND_EQUATION_RGB,&eqRgb);glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&eqA);
     glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetIntegerv(GL_CULL_FACE_MODE,&cullFace);glGetIntegerv(GL_FRONT_FACE,&frontFace);
     glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);glGetFloatv(GL_DEPTH_CLEAR_VALUE,&depthClear);glGetFloatv(GL_BLEND_COLOR,blendColor);glGetFloatv(GL_DEPTH_RANGE,depthRange);glGetBooleanv(GL_COLOR_WRITEMASK,color);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
+    glGetFloatv(GL_POLYGON_OFFSET_FACTOR,&polygon[0]);glGetFloatv(GL_POLYGON_OFFSET_UNITS,&polygon[1]);
+    for(int i=0;i<5;i++)glGetIntegerv(unpackNames[i],&unpack[i]);glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&unpackBuffer);
     for(int i=0;i<8;i++)cap[i]=glIsEnabled(caps[i]);
  }
  ~State(){
@@ -58,6 +62,7 @@ struct State {
     for(int i=0;i<16;i++){glActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,textures[i][0]);glBindTexture(GL_TEXTURE_CUBE_MAP,textures[i][1]);glBindTexture(GL_TEXTURE_3D,textures[i][2]);glBindTexture(GL_TEXTURE_2D_ARRAY,textures[i][3]);glBindSampler(i,samplers[i]);}glActiveTexture(active);
     glBlendFuncSeparate(srcRgb,dstRgb,srcA,dstA);glBlendEquationSeparate(eqRgb,eqA);glBlendColor(blendColor[0],blendColor[1],blendColor[2],blendColor[3]);
     glDepthFunc(depthFunc);glDepthMask(depthMask);glDepthRangef(depthRange[0],depthRange[1]);glCullFace(cullFace);glFrontFace(frontFace);glColorMask(color[0],color[1],color[2],color[3]);glClearColor(clear[0],clear[1],clear[2],clear[3]);glClearDepthf(depthClear);
+    glPolygonOffset(polygon[0],polygon[1]);for(int i=0;i<5;i++)glPixelStorei(unpackNames[i],unpack[i]);glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpackBuffer);
     for(int i=0;i<8;i++){if(cap[i])glEnable(caps[i]);else glDisable(caps[i]);}
  }
 };
@@ -120,8 +125,8 @@ Bild bild(int look,bool dark,int w,int h){
  if(w<=0||h<=0||w>2048||h>2048)return no("3D-Größe ungültig");
  if(eglGetCurrentContext()==EGL_NO_CONTEXT)return no("Kein GLES 3");
  if(owner!=EGL_NO_CONTEXT&&owner!=eglGetCurrentContext())return no("3D-Kontext nicht freigegeben");
- const char* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
- if(!version||!std::strstr(version,"OpenGL ES 3"))return no("Kein GLES 3");
+ if(!started){const char* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
+ if(!version||!std::strstr(version,"OpenGL ES 3"))return no("Kein GLES 3");}
  if(look<0||look>2)return no("3D-Profil fehlt");
  // Source positions are only interpolated, never additionally displaced using speed.
  if(!pose.gueltig){pose={true,hp.lon,hp.lat,hp.course,0};target=from=pose;seq=hp.seq;lastFix=hp.at;}
@@ -129,11 +134,16 @@ Bild bild(int look,bool dark,int w,int h){
  bool stationary=car.g2show(now)&&car.speed==0;
  if(!stationary){double t=poseDuration?std::clamp(double(now-poseStart)/poseDuration,0.0,1.0):1;pose.lat=from.lat+(target.lat-from.lat)*t;pose.lon=from.lon+(target.lon-from.lon)*t;float d=std::remainder(target.kurs_grad-from.kurs_grad,360.f);pose.kurs_grad=from.kurs_grad+d*t;pose.kmh=target.kmh;moving=moving||(t<1);}
  else {pose.kmh=0;from=target=pose;poseDuration=0;}
+ pose.kmh=stationary?0:std::max(0.f,car.g2show(now)?car.speed:hp.kmh);
  netAllowed=moving;
- if(valid&&look==oldLook&&dark==oldDark&&w==width&&h==height&&now-lastRender<34){reason="";messung::zustand(moving,true);return {tex,width,height,true,false};}
+ if(valid&&look==oldLook&&dark==oldDark&&w==width&&h==height&&(!moving||now-lastRender<34)){reason="";messung::zustand(moving,true);return {tex,width,height,true,false};}
+ if(oldLook==-2-look&&oldDark==dark){moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}
  State restore;
+ for(int i=0;i<16;i++)glBindSampler(i,0);glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+ glPixelStorei(GL_UNPACK_ALIGNMENT,4);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);glPixelStorei(GL_UNPACK_SKIP_ROWS,0);glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);glPixelStorei(GL_UNPACK_IMAGE_HEIGHT,0);
  if(!started){
     p2::FahrtStart cfg;{std::lock_guard<std::mutex> l(configMutex);cfg.cache_ordner=cachePath;cfg.asset=assets;}cfg.netz=&transport;
+    cfg.strassen_paket=cfg.cache_ordner+"/../pakete/strassen-de.bin"; // optional local package; P2 must support the format
     if(cfg.cache_ordner.empty()||!cfg.asset)return no("3D wird vorbereitet");
     if(!p2::fahrt_start(cfg,w,h))return no("3D-Start fehlgeschlagen");started=true;owner=eglGetCurrentContext();
 #if K706_FAHRT_ZIEL_HAELT
@@ -142,7 +152,7 @@ Bild bild(int look,bool dark,int w,int h){
  }
  if(!targetSize(w,h))return no("3D-Puffer fehlt");
  p2::fahrt_groesse(w,h);
- if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark))return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");oldLook=look;oldDark=dark;valid=false;}
+ if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark)){oldLook=-2-look;oldDark=dark;moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}oldLook=look;oldDark=dark;valid=false;}
 #if K706_FAHRT_ZEIT
  p2::fahrt_zeit(now/1000.0);
 #endif

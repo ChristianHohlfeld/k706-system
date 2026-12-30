@@ -192,6 +192,7 @@ class Painter {
     void tripPage(Canvas& c);
     void tripParse();
     void tripBg(Canvas& c);
+    void tripBgDraw(Canvas& c);         // v2.19: Inhalt des Fahrtenbuch-Hintergrunds (direkt oder in die Ebene)
     void tripHeader(Canvas& c, const std::string& title, std::function<void()> back, float right = -1, const std::string& sub = "", bool stacked = false);
     void tripNoGps(Canvas& c, float cx, float cy, float s, uint32_t col);
     void tripTabs(Canvas& c);
@@ -259,6 +260,7 @@ class Painter {
   private:
     struct H3;
     TexRef famLayer; uint64_t famKey = 0; int64_t famNext = INT64_MAX, fluidAt = -1;
+    TexRef tripLayer; uint64_t tripLayerKey = 0; bool tripLayerOk = false;   // v2.19: Fahrtenbuch-Hintergrund als Ebene
     float hcRect = -1;
     void famStatic(Canvas& c, bool headless);
     void ensureFamLayer(int w, int h, bool headless);

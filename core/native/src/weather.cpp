@@ -192,17 +192,32 @@ int64_t Weather::nextMs() const {
     return WX_SLOW_MS;
 }
 
-/** v2.19 (9.5): Strich mit runden Enden (Kapsel), ein konvexer Pfad je Tropfen wie bisher. */
+/** v2.19 (9.5): Strich mit runden Enden (Kapsel). Halbkreise aus festen Richtungsanteilen (keine Winkelfunktionen je
+ *  Tropfen), als konvexer Faecher direkt in den laufenden Solid-Batch (kein Pfadaufbau, kein Flatten): je Ende 3 Abschnitte
+ *  bis Radius 2,5 px (Abweichung <= 0,13 r, unter MSAA unsichtbar), darueber 4. */
 static void capsule(Canvas& c, Path& pt, float x0, float y0, float x1, float y1, float w, uint32_t col) {
+    (void)pt;
+    static const float CS4[5] = {0.f, 0.70710678f, 1.f, 0.70710678f, 0.f}, SN4[5] = {1.f, 0.70710678f, 0.f, -0.70710678f, -1.f};
+    static const float CS3[4] = {0.f, 0.8660254f, 0.8660254f, 0.f}, SN3[4] = {1.f, 0.5f, -0.5f, -1.f};
     float dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
     if (l < 0.01f) { dx = 0; dy = 1; l = 1; }
-    float a = std::atan2(dy, dx), r = w * 0.5f;
-    pt.reset();
-    const int K = 4;                                          // je Ende ein Halbkreis aus 4 Abschnitten
-    for (int i = 0; i <= K; i++) { float t = a + (float)M_PI / 2 - (float)M_PI * i / K; float x = x1 + r * std::cos(t), y = y1 + r * std::sin(t); if (i == 0) pt.moveTo(x, y); else pt.lineTo(x, y); }
-    for (int i = 0; i <= K; i++) { float t = a - (float)M_PI / 2 - (float)M_PI * i / K; pt.lineTo(x0 + r * std::cos(t), y0 + r * std::sin(t)); }
-    pt.close();
-    c.drawPath(pt, Paint(col), true);
+    float r = w * 0.5f, ux = dx / l * r, uy = dy / l * r;                       // Richtung (x0 -> x1) mal Radius
+    const bool fine = r > 2.5f;
+    const int K = fine ? 5 : 4;
+    const float* CS = fine ? CS4 : CS3; const float* SN = fine ? SN4 : SN3;
+    float q[20];                                                                // Umriss: Ende x1, dann Ende x0 (gespiegelt)
+    int n = 0;
+    for (int i = 0; i < K; i++) { q[n++] = x1 + ux * CS[i] - uy * SN[i]; q[n++] = y1 + uy * CS[i] + ux * SN[i]; }
+    for (int i = 0; i < K; i++) { q[n++] = x0 - ux * CS[i] + uy * SN[i]; q[n++] = y0 - uy * CS[i] - ux * SN[i]; }
+    const int m = n / 2;                                                        // Ecken; Faecher um Ecke 0
+    float xy[(10 - 2) * 6]; uint32_t cc[(10 - 2) * 3];
+    int t = 0;
+    for (int i = 1; i + 1 < m; i++) {
+        xy[t * 2] = q[0]; xy[t * 2 + 1] = q[1]; cc[t++] = col;
+        xy[t * 2] = q[i * 2]; xy[t * 2 + 1] = q[i * 2 + 1]; cc[t++] = col;
+        xy[t * 2] = q[i * 2 + 2]; xy[t * 2 + 1] = q[i * 2 + 3]; cc[t++] = col;
+    }
+    c.drawTriangles(xy, cc, t);
 }
 
 namespace {

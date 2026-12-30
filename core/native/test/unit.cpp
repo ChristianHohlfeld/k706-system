@@ -1252,6 +1252,7 @@ int main(int argc, char** argv) {
     flowTests();
     mapTests();
     mapServiceTests(tmp);
+    tripLiveTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;
 }

@@ -180,7 +180,31 @@ void Painter::tripParse() {
 }
 
 // ------------------------------------------------------------------ Grund, Kopf, Spur
+/** v2.19: Der Hintergrund (Verlauf + Apex-Kurven/Nitro-Strahlen/Maxim-Keil) ist statisch, kostete aber jedes Bild
+ *  15 bzw. 26 Pfade (Apex: Kurvenstriche ueber Stencil mit eigenem Flush). Seit die Karte live mit 20 Bildern/s laeuft,
+ *  wird er wie die Cockpit-Ebenen einmal je Familie/Farben/Aufloesung in eine Ebene gezeichnet und 1:1 kopiert
+ *  (gleiches Bild). Waehrend des Seitenwechsels und offscreen direkt wie bisher. */
 void Painter::tripBg(Canvas& c) {
+    if (tripLayerOk && fx.pageShift() <= 0) {
+        int lw = std::max(1, jround(1280 * k)), lh = std::max(1, jround(720 * k));
+        uint64_t key = 1469598103934665603ull;                       // FNV-1a ueber alles, was den Hintergrund bestimmt
+        for (uint64_t v : {(uint64_t)fam, (uint64_t)(t.night ? 1 : 0), (uint64_t)P3.sky, (uint64_t)P3.bg, (uint64_t)P3.a, (uint64_t)P3.b,
+                           (uint64_t)t.bg, (uint64_t)lw, (uint64_t)lh}) { key ^= v; key *= 1099511628211ull; }
+        if (key == 0) key = 1;
+        if (!tripLayer || tripLayerKey != key) {
+            if (!tripLayer || tripLayer->w != lw || tripLayer->h != lh) tripLayer = g.makeTarget(lw, lh, std::min(4, g.maxSamples));
+            if (tripLayer) {
+                Canvas s(g, lw, lh, tripLayer.get());
+                s.begin(); s.clear(t.bg); s.scale(k, k); tripBgDraw(s); s.end();
+                tripLayerKey = key;
+            } else tripLayerKey = 0;
+        }
+        if (tripLayer && tripLayerKey == key) { c.drawTexture(tripLayer.get(), 0, 0, 1280, 720, 1, false); return; }
+    }
+    tripBgDraw(c);
+}
+
+void Painter::tripBgDraw(Canvas& c) {
     const FamPal& p = P3; bool light = !t.night;
     Path full; full.addRect(-200, -200, 1480, 920);
     if (fam == FAM_MAXIM && !light) {
@@ -746,7 +770,9 @@ void Painter::tripOverview(Canvas& c) {
     if (!tripBig && u >= 1) tripData(c, live);
     anim |= tripMap(c, MapBox{L.x, L.y, w, L.h, leg, tripBig});
     c.restore();
-    if (anim) tripNext = std::min<int64_t>(tripNext, prefs.flowCalm ? 1000 : tmap.load.frameMs());   // Live 20 Bilder/s nur bei Bewegung (Laststufe: 15/10/1 Hz)
+    // Groessenwechsel und kurze Gesten mit 30 Bilder/s (wie alle Kosmetik der App), Mitfahren der Karte 20 Bilder/s
+    // (Nordkarte: hoechstens ~1 px Verschiebung je Bild), Stillstand/Archiv ohne Dauertakt
+    if (anim) tripNext = std::min<int64_t>(tripNext, prefs.flowCalm ? 1000 : (u < 1 || tmap.fast) ? 33 : 50);
     else if (live) {
         const TripGeo* G = tmap.geo.get();
         if (G && G->fixAt > 0) { int64_t age = nowU - G->fixAt; if (age < 2000) tripNext = std::min<int64_t>(tripNext, 2000 - age + 5); }

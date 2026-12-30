@@ -204,8 +204,9 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     const bool hasPts = G && !G->track.pts.empty();
     const bool calm = prefs.flowCalm != 0;
     tmap.load.thermal = flowGovernor().thermal;
-    const int lv = tmap.load.eff();                                       // Abschnitt 8: Laststufe 0..3
-    const bool plain = calm || lv >= 1;                                   // ab Stufe 1 ohne Schmuck und Blenden
+    const int lv = tmap.load.eff();                                       // Notstufe nur bei echter Ueberhitzung (0..2)
+    const bool plain = calm;                                              // Schmuck und Gesten immer voll (ausser "Bewegung reduzieren")
+    bool fast = false;                                                    // kurzer Uebergang laeuft (Geste, Blende): 30 Bilder/s
     uint32_t acc = fam == FAM_APEX && !night ? 0xFF136736 : fam == FAM_MAXIM ? (night ? 0xFFFF5973 : 0xFFAF0033) : fam == FAM_NITRO ? (night ? 0xFF52F6FF : 0xFF0044B8) : P3.a;
     if (fam == FAM_APEX && night) acc = P3.a;
     const uint32_t warnY = night ? 0xFFFFD467 : 0xFF8A4600;
@@ -216,24 +217,16 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     const float ppd = k * 1.25f * hs;                                     // echte Bildpunkte je Displaypixel
 
     // ---------------------------------------------------------------- Kamera
-    double cE = 0, cN = 0, s = 1.6, theta = 0; float ax = W / 2, ay = H / 2;
+    // Vorgabe (v2.19-Nachtrag): Die Karte dreht sich in keinem Theme und keinem Zustand – Norden immer oben, nur der Pfeil
+    // dreht. Der Kartenwinkel ist deshalb eine Konstante (jede Zuweisung waere ein Uebersetzungsfehler).
+    constexpr double theta = 0;
+    double cE = 0, cN = 0, s = 1.6; float ax = W / 2, ay = H / 2;
     bool cam = false;
     if (hasPts && live) {
         tmap.cam.calm = calm;
         if (lost) tmap.cam.lost();
         tmap.cam.step(nowU);
         cE = tmap.cam.camE; cN = tmap.cam.camN; s = tmap.cam.s * ppd;
-        // ab Stufe 2 ruhig in die Nordansicht auslaufen (hoechstens 40°/s), zurueck ebenso; sonst folgt der Winkel der Kamera
-        double tgt = calm || lv >= 2 ? 0 : tmap.cam.theta;
-        if (calm || !tmap.thInit) { tmap.dispTheta = tgt; tmap.thInit = true; }
-        else {
-            double d = std::fmod(tgt - tmap.dispTheta + 540.0, 360.0) - 180.0;
-            double mx = 40.0 * std::min<int64_t>(200, std::max<int64_t>(0, nowU - tmap.thAt)) / 1000.0;
-            if (std::fabs(d) <= mx) tmap.dispTheta = tgt;
-            else { tmap.dispTheta = std::fmod(tmap.dispTheta + (d > 0 ? mx : -mx) + 360.0, 360.0); anim = true; }
-        }
-        tmap.thAt = nowU;
-        theta = tmap.dispTheta;
         ay = H * tmap.cam.anchorY;
         anim |= tmap.cam.moving;
         cam = true;
@@ -246,17 +239,18 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
             tmap.view = geoArchiveView(G->track, G->info, W, H, occ);
             tmap.viewFor = G; tmap.viewW = W; tmap.viewH = H;
         }
-        cE = tmap.view.cE; cN = tmap.view.cN; s = tmap.view.s; theta = 0;
+        cE = tmap.view.cE; cN = tmap.view.cN; s = tmap.view.s;
         cam = tmap.view.ok;
     }
 
     // ---------------------------------------------------------------- Strassen anfordern / uebernehmen
     MapService& MS = MapService::get();
     bool roads = false, gridOnly = false, patchy = false;
-    if (cam && lv >= 3) gridOnly = true;                                  // Stufe 3: nur massstaebliche GPS-Spur, keine Kachelauftraege
+    if (cam && lv >= 2) gridOnly = true;                                  // Notstufe 2 (kritisch heiss): nur GPS-Spur, keine Kachelauftraege
     else if (cam && G->plane.ok) {
-        double ext = std::hypot(std::max(ax, W - ax), std::max(ay, H - ay)) * s;   // weitester Eckpunkt vom Anker (Drehung)
-        double visE = live ? ext : W / 2 * s, visN = live ? ext : H / 2 * s;
+        // Nordkarte ohne Drehung: sichtbare Halbachsen vom Anker aus (kein Drehvorrat noetig -> weniger Kacheln und Ecken)
+        double visE = std::max(ax, W - ax) * s, visN = std::max(ay, H - ay) * s;
+        double ext = std::max(visE, visN);
         auto covers = [&](const MapReq& r) {
             double hN = r.halfN < 0 ? r.half : r.halfN;
             return r.plane.lat0 == G->plane.lat0 && r.plane.lon0 == G->plane.lon0 && std::fabs(cE - r.cE) + visE <= r.half && std::fabs(cN - r.cN) + visN <= hN &&
@@ -288,7 +282,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     }
     // Strassenfarben (gleiche Geometrie fuer Hell/Dunkel), einmalige ruhige Blende hoechstens 160 ms
     float fade = roads ? (plain ? 1.f : std::min(1.f, (nowU - tmap.meshShownAt) / 160.f)) : 1.f;
-    if (fade < 1) anim = true;
+    if (fade < 1) { anim = true; fast = true; }
     if (roads) {
         uint32_t key = (uint32_t)fam * 7919u + (night ? 1u : 0u) + (uint32_t)(fade * 255) * 31u;
         if (tmap.argbFor != tmap.mesh.get() || tmap.argbKey != key) {
@@ -392,8 +386,8 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 }
                 int i0 = std::max(0, (int)std::floor((x0 - M.gx0) / M.gcw) - 1), i1 = std::min(MAP_CELLS - 1, (int)std::floor((x1 - M.gx0) / M.gcw) + 1);
                 int j0 = std::max(0, (int)std::floor((y0 - M.gy0) / M.gch) - 1), j1 = std::min(MAP_CELLS - 1, (int)std::floor((y1 - M.gy0) / M.gch) + 1);
-                // ab Stufe 2 ohne feine Strassen
-                for (int cl = lv >= 2 ? MC_NORMAL : 0; cl < MC_N && i0 <= i1; cl++) for (int j = j0; j <= j1; j++) {
+                // Notstufe 1 (ernst heiss): ohne feine Strassen
+                for (int cl = lv >= 1 ? MC_NORMAL : 0; cl < MC_N && i0 <= i1; cl++) for (int j = j0; j <= j1; j++) {
                     size_t b0 = M.cell[(size_t)cl * NC + j * MAP_CELLS + i0];
                     size_t b1 = M.cell[(size_t)cl * NC + j * MAP_CELLS + i1 + 1];      // Zeilenende = Anfang der naechsten Zelle
                     if (b1 > b0) c.drawTriangles(&M.xy[b0 * 2], &tmap.roadArgb[b0], (int)(b1 - b0));
@@ -443,13 +437,13 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 ring(c, x, y, 15, dark, 7); ring(c, x, y, 15, warnY, 3.5f);
             } else {
                 bool arrow = tmap.cam.arrow && !std::isnan(tmap.cam.markerDeg);
-                float md = (float)std::fmod(tmap.cam.markerDeg + tmap.cam.theta - theta + 720.0, 360.0);   // Keil zeigt den Kurs auch bei Nordansicht
+                float md = tmap.cam.markerDeg;                                   // Nordkarte: Pfeilwinkel = (geglaetteter) Kurs
                 auto wedge = [&](float sc) { Path w; w.moveTo(0, -22 * sc); w.lineTo(16 * sc, 16 * sc); w.lineTo(0, 7 * sc); w.lineTo(-16 * sc, 16 * sc); w.close(); return w; };
                 if (fam == FAM_APEX) {
                     if (!plain) circle(c, x, y, 41, Al(acc, 0.08f));
                     ring(c, x, y, 32, Al(acc, 0.55f), 1.2f);
                     float u = plain ? 1.f : ease((nowU - tmap.moveFixAt) / 160.f);
-                    if (u < 1) anim = true;
+                    if (u < 1) { anim = true; fast = true; }
                     float rn = 36 - 4 * u;
                     for (int q = 0; q < 4; q++) {
                         float an = (float)(q * M_PI / 2), co = std::cos(an), si = std::sin(an);
@@ -612,7 +606,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 Path edge; edge.moveTo(x0 + 8, 18); edge.lineTo(x0 + 14, 18); edge.lineTo(x0 + 6, 18 + h2); edge.lineTo(x0, 18 + h2); edge.close();
                 c.drawPath(edge, Paint(0xFFFF7F72));
                 float u = plain || !live ? 1.f : ease((nowU - tmap.reacquireAt) / 140.f);
-                if (u < 1) anim = true;
+                if (u < 1) { anim = true; fast = true; }
                 ln(c, 20 - 8 * (1 - u), -1.5f, 126 - 8 * (1 - u), -1.5f, 0xFFFF7F72, 3, CAP_BUTT);
                 text(c, cut(c, a, maxW, BI, ks), x0 + 24, 18 + 28, BI, ks, warn ? 0xFFFFD467 : 0xFFFFFFF9, AL_LEFT);
                 if (!b2.empty()) text(c, cut(c, b2, maxW, FI, 14), x0 + 24, 18 + 48, FI, 14, 0xFFEBCEDC, AL_LEFT);
@@ -623,7 +617,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 c.drawPath(pl, Paint::strokeP(0xFF0A0C35, 2.5f, CAP_ROUND, JOIN_ROUND));
                 // gelber Blitz neben der Kurzinfo; Kerbe in 180 ms um 6 px in die Lasche
                 float u = plain || !live ? 1.f : ease((nowU - tmap.reacquireAt) / 180.f);
-                if (u < 1) anim = true;
+                if (u < 1) { anim = true; fast = true; }
                 ico3(c, x0 + 24 - 6 * (1 - u), 18 + h2 / 2 - (b2.empty() ? 0 : 9), 11, 22, 0xFFFFCE45, 1.2f);
                 text(c, cut(c, a, maxW, BI, ks), x0 + 44, 18 + 28, BI, ks, warn ? 0xFFFFD467 : 0xFFFFFFFF, AL_LEFT);
                 if (!b2.empty()) text(c, cut(c, b2, maxW, FI, 14), x0 + 44, 18 + 48, FI, 14, 0xFFD8DEFF, AL_LEFT);
@@ -668,7 +662,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     }
     float us = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - tc0).count();
     if (tmap.costUs.size() < 512) tmap.costUs.push_back(us); else { tmap.costUs[tmap.costI] = us; tmap.costI = (tmap.costI + 1) % 512; }
-    if (live && hasPts) tmap.load.frame(us, nowU);                       // nur aktive Live-Bilder zaehlen
+    tmap.fast = fast;
     if (live && hasPts && !lost && tmap.cam.moving) anim = true;
     return anim;
 }

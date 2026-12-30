@@ -19,7 +19,7 @@ final class Changelog {
     static final String[] TEXT = {
         "@ 2.19.0 | 60 | 2026-12-30 | Streckenkarte im Fahrtenbuch",
         "- Jede Fahrt zeigt ihre Strecke jetzt auf einer echten Straßenkarte aus dem Offline-Kartenstand, ganz ohne Internet.",
-        "- Bei der laufenden Fahrt fährt die Karte mit: Blick nach vorn, Maßstab passt sich dem Tempo und der Gegend an.",
+        "- Bei der laufenden Fahrt steht die Karte wie eine Minimap immer mit Norden oben; nur der Pfeil dreht sich in Fahrtrichtung, der Maßstab passt sich dem Tempo an.",
         "- Die Spur ist nach Tempo eingefärbt; Lücken ohne GPS bleiben sichtbar und werden nicht erfunden.",
         "- Antippen vergrößert die Karte, Preis und Status wandern dann in die Kopfzeile.",
         "- Regen und Schnee im Cockpit sind bei Tag und Nacht deutlicher zu sehen.",

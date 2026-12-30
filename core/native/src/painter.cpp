@@ -169,6 +169,9 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     bool thumbsPending = false;
     if (mode == HOME && animate) ensureFamLayer(w, h, headless);
     if (mode != HOME && famLayer) { famLayer.reset(); famKey = 0; }
+    // v2.19: Fahrtenbuch-Hintergrund nur als Ebene, solange Liste/Fahrt sichtbar sind (Fenster ohne Systemleiste)
+    tripLayerOk = animate && !headless && (mode == TRIPS || mode == TRIP);
+    if (!tripLayerOk && tripLayer) { tripLayer.reset(); tripLayerKey = 0; }
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
     flowFrame(animate);
 

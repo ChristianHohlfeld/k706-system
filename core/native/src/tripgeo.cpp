@@ -243,7 +243,7 @@ void LiveCam::fix(const LiveFix& f) {
     if (hist.size() > 8) hist.erase(hist.begin());
     holding = false;
     if (!hasPos) {
-        hasPos = true; camE = fromE = toE = ancE = f.e; camN = fromN = toN = ancN = f.n; moveDur = 0; lastStep = f.at; anchorT0 = f.at;
+        hasPos = true; camE = fromE = toE = ancE = f.e; camN = fromN = toN = ancN = f.n; moveDur = 0; lastStep = f.at;
     }
     std::vector<double> iv, sp;
     for (size_t i = hist.size() >= 6 ? hist.size() - 5 : 1; i < hist.size(); i++) iv.push_back((double)(hist[i].at - hist[i - 1].at));
@@ -275,9 +275,9 @@ void LiveCam::fix(const LiveFix& f) {
         }
     }
     if (!std::isnan(dir)) {
-        if (!thetaSet) { thetaSet = true; if (calm) theta = 0; }
+        if (!thetaSet) { thetaSet = true; markerDeg = dir; }   // erster gesicherter Kurs: Pfeil direkt, Karte bleibt Nord
         thetaTarget = dir;
-        arrow = true; markerDeg = dir;              // relativ in step()
+        arrow = true;
     } else arrow = false;
     // Zoom: robustes Tempo der letzten fuenf gueltigen Werte, neue Stufe erst nach 4 s stabiler Anforderung
     double lvl = levelFor(vRob, reqLevel);
@@ -287,10 +287,9 @@ void LiveCam::fix(const LiveFix& f) {
 void LiveCam::settle(int64_t now) {
     if (!hasPos) return;
     camE = fromE = toE; camN = fromN = toN; moveDur = 0;
-    if (thetaSet && !calm) { theta = thetaTarget; rotating = false; }
+    if (thetaSet) { markerDeg = thetaTarget; turning = false; }
     double want = std::max(1.05, std::min(5.0, reqLevel * density));
     s = sFrom = sTo = sTarget = wantPend = want; zoomT0 = 0; zoomInit = true; wantSince = now;
-    anchorY = anchorFrom = anchorTo = (standing && !arrow) || !thetaSet ? 0.5f : 0.64f; anchorT0 = now;
     lastStep = now;
 }
 
@@ -317,20 +316,20 @@ void LiveCam::step(int64_t now) {
         camE = fromE + (toE - fromE) * u; camN = fromN + (toN - fromN) * u;
         if (u < 1) moving = true; else moveDur = 0;
     } else { camE = toE; camN = toN; }
-    // Drehung: kuerzester Winkel, Totband 3°, τ 280 ms, hoechstens 32°/s; "Bewegung reduzieren" = Norden oben
-    if (calm) theta = 0;
-    else if (thetaSet && !holding) {
-        float d = angDiff(thetaTarget, theta);
-        if (std::fabs(d) > 3.f || rotating) {
+    // Karte: immer Norden oben (theta = 0). Nur der Pfeil folgt dem Kurs: kuerzester Winkel, Totband 3°, τ 280 ms,
+    // hoechstens 180°/s (zuegig genug fuer Abbiegen, ruhig bei Kursrauschen). "Bewegung reduzieren": ohne Animation.
+    if (thetaSet && !holding) {
+        float d = angDiff(thetaTarget, markerDeg);
+        if (calm) { markerDeg = thetaTarget; turning = false; }
+        else if (std::fabs(d) > 3.f || turning) {
             float k = 1.f - (float)std::exp(-dt / 280.0);
-            float stepD = d * k, lim = 32.f * dt / 1000.f;
+            float stepD = d * k, lim = 180.f * dt / 1000.f;
             stepD = std::max(-lim, std::min(lim, stepD));
-            theta = std::fmod(theta + stepD + 360.f, 360.f);
-            rotating = std::fabs(angDiff(thetaTarget, theta)) > 0.5f;
-            if (rotating) moving = true;
+            markerDeg = std::fmod(markerDeg + stepD + 360.f, 360.f);
+            turning = std::fabs(angDiff(thetaTarget, markerDeg)) > 0.5f;
+            if (turning) moving = true;
         }
     }
-    if (arrow) markerDeg = std::fmod(thetaTarget - theta + 720.f, 360.f);
     // Zoom: Stufe × Gegend, erst nach 4 s stabiler Anforderung, logarithmisch ueber 1,2 s
     double want = std::max(1.05, std::min(5.0, reqLevel * density));
     if (!zoomInit) { zoomInit = true; s = sFrom = sTo = wantPend = want; wantSince = now; }
@@ -342,12 +341,8 @@ void LiveCam::step(int64_t now) {
         if (u >= 1) { zoomT0 = 0; s = sTo; } else moving = true;
     }
     sTarget = sTo;
-    // Anker: im Stand ohne Richtung mittig, sonst 64 %
-    float at = (standing && !arrow) || !thetaSet ? 0.5f : 0.64f;
-    if (std::fabs(at - anchorTo) > 1e-4f) { anchorFrom = anchorY; anchorTo = at; anchorT0 = now; }
-    float ua = calm ? 1.f : std::min(1.f, (now - anchorT0) / 600.f);
-    anchorY = anchorFrom + (anchorTo - anchorFrom) * ua;
-    if (ua < 1) moving = true;
+    // Anker: Fahrzeug immer mittig (Nordkarte: keine Vorausrichtung, kein Ankerwechsel)
+    anchorY = 0.5f;
 }
 
 // ---------------------------------------------------------------- Vereinfachung
@@ -376,32 +371,6 @@ void geoSimplify(const std::vector<GeoPt>& p, int a, int b, float tol, std::vect
         if (bi >= 0 && best > t2) { keep[bi] = 1; if (bi - q.first > 1) st.push_back({q.first, bi}); if (q.second - bi > 1) st.push_back({bi, q.second}); }
     }
     for (int i = 0; i < b - a; i++) if (keep[i]) out.push_back(a + i);
-}
-
-// ================================================================== Abstieg bei Last (Abschnitt 8)
-int MapLoad::eff() const {
-    int th = thermal >= 4 ? 3 : thermal == 3 ? 2 : thermal == 2 ? 1 : 0;
-    return std::max(level, th);
-}
-
-void MapLoad::frame(float us, int64_t now) {
-    if (!(us >= 0)) return;
-    win.push_back(us);
-    if ((int)win.size() < WINDOW) return;
-    std::vector<float> w = win; win.clear();
-    size_t k = (size_t)std::ceil(0.95 * w.size()) - 1;
-    std::nth_element(w.begin(), w.begin() + k, w.end());
-    float p95 = w[k];
-    if (p95 > P95_US) {
-        reserveSince = 0;
-        if (++over >= 2 && level < 3) { level++; over = 0; changedAt = now; }
-        else if (level >= 3) over = 0;
-        return;
-    }
-    over = 0;
-    if (p95 > RESERVE_US) { reserveSince = 0; return; }
-    if (reserveSince == 0) reserveSince = now;
-    if (level > 0 && now - reserveSince >= RESERVE_MS && now - changedAt >= STEP_MS) { level--; changedAt = now; }
 }
 
 }  // namespace k706

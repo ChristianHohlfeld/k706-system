@@ -154,43 +154,55 @@ static void mapTests() {
         for (int i : out) if (i == 49 || i == 50) kept = true;
         check(out.size() <= 4 && kept && out.front() == 0 && out.back() == 99, "Vereinfachung: Gerade ausgeduennt, Farbwechsel bleibt Stuetzpunkt");
     }
-    // ---------------------------------------------------------------- G. Bewegung
+    // ---------------------------------------------------------------- G. Bewegung (v2.19-Nachtrag: Karte immer Norden oben, nur der Pfeil dreht)
     {
-        auto run = [](LiveCam& c, int64_t& t, float e, float n, float kmh, float course, int ms = 1000) {
+        int notNorth = 0, offCenter = 0;              // Invariante ueber ALLE Bewegungsfaelle: Karte dreht sich nie, Fahrzeug mittig
+        auto run = [&notNorth, &offCenter](LiveCam& c, int64_t& t, float e, float n, float kmh, float course, int ms = 1000) {
             c.fix({t, e, n, kmh, course, 10, 5});
-            for (int k = 0; k < ms; k += 50) { t += 50; c.step(t); }
+            for (int k = 0; k < ms; k += 50) { t += 50; c.step(t); if (c.theta != 0) notNorth++; if (c.anchorY != 0.5f) offCenter++; }
         };
-        {   // Stillstand mit Kursrauschen: Karte steht
-            LiveCam c; int64_t t = 1000; float th0 = 0;
-            for (int i = 0; i < 6; i++) run(c, t, 0, 0, 30, 90);           // Ausrichtung auf Ost
-            th0 = c.theta;
+        auto adiff = [](float a, float b) { return std::fabs(std::fmod(a - b + 540.f, 360.f) - 180.f); };
+        {   // Stillstand mit Kursrauschen: Karte und Pfeil stehen
+            LiveCam c; int64_t t = 1000;
+            for (int i = 0; i < 6; i++) run(c, t, 0, 0, 30, 90);           // Kurs Ost
+            float m0 = c.markerDeg;
             for (int i = 0; i < 20; i++) run(c, t, (float)(i % 3) * 1.5f, (float)(i % 2), 2, (float)((i * 97) % 360));
-            check(std::fabs(c.theta - th0) < 0.01f && std::fabs(c.camE) < 5 && std::fabs(c.camN) < 5, "Stillstand mit Kursrauschen: kein Taumeln");
-            check(th0 > 85 && th0 < 95, "Nach zwei Bewegungsfixen in Fahrtrichtung gedreht (" + std::to_string(th0) + ")");
+            check(adiff(c.markerDeg, m0) < 0.01f && std::fabs(c.camE) < 5 && std::fabs(c.camN) < 5, "Stillstand mit Kursrauschen: kein Taumeln");
+            check(c.theta == 0 && m0 > 85 && m0 < 95, "Kurs Ost: Karte bleibt Norden oben, Pfeil zeigt nach rechts (" + std::to_string(m0) + ")");
         }
-        {   // Nordübergang 359° -> 1°
+        {   // Nordübergang 359° -> 1°: Pfeil dreht hoechstens 2° auf kurzem Weg (Totband), Karte steht
             LiveCam c; int64_t t = 1000; float e = 0;
             for (int i = 0; i < 8; i++) { run(c, t, 0, e, 50, 359); e += 14; }
-            float before = c.theta, maxStep = 0, prev = c.theta;
+            float before = c.markerDeg, maxStep = 0, prev = c.markerDeg;
             c.fix({t, 0, e, 50, 1, 10, 5});
-            for (int k = 0; k < 3000; k += 50) { t += 50; c.step(t); float d = std::fabs(std::fmod(c.theta - prev + 540.f, 360.f) - 180.f); maxStep = std::max(maxStep, d); prev = c.theta; }
-            float moved = std::fabs(std::fmod(c.theta - before + 540.f, 360.f) - 180.f);
-            check(moved <= 2.01f && maxStep < 1, "359° → 1°: hoechstens 2° auf kurzem Weg (" + std::to_string(moved) + ")");
+            for (int k = 0; k < 3000; k += 50) { t += 50; c.step(t); maxStep = std::max(maxStep, adiff(c.markerDeg, prev)); prev = c.markerDeg; }
+            float moved = adiff(c.markerDeg, before);
+            check(moved <= 2.01f && maxStep < 1 && c.theta == 0, "359° → 1°: Pfeil hoechstens 2° auf kurzem Weg, Karte steht (" + std::to_string(moved) + ")");
         }
-        {   // 90°-Kurve: hoechstens 32°/s, Ziel erreicht
+        {   // 90°-Kurve: Pfeil folgt zuegig (<= 180°/s, Ziel in 1,5 s), Karte dreht nicht mit
             LiveCam c; int64_t t = 1000; float e = 0;
             for (int i = 0; i < 6; i++) { run(c, t, e, 0, 50, 90); e += 14; }
-            float prev = c.theta, maxRate = 0;
+            float prev = c.markerDeg, maxRate = 0;
             c.fix({t, e, 0, 50, 180, 10, 5});
-            for (int k = 0; k < 6000; k += 50) { t += 50; c.step(t); float d = std::fabs(std::fmod(c.theta - prev + 540.f, 360.f) - 180.f); maxRate = std::max(maxRate, d / 0.05f); prev = c.theta; }
-            check(maxRate <= 32.01f && std::fabs(c.theta - 180) < 3.1f, "90°-Kurve: hoechstens 32°/s (" + std::to_string(maxRate) + "), Ziel erreicht");
+            for (int k = 0; k < 1500; k += 50) { t += 50; c.step(t); maxRate = std::max(maxRate, adiff(c.markerDeg, prev) / 0.05f); prev = c.markerDeg; }
+            check(maxRate <= 180.01f && adiff(c.markerDeg, 180) < 3.1f, "90°-Kurve: Pfeil hoechstens 180°/s (" + std::to_string(maxRate) + "), nach 1,5 s am Ziel");
+            check(c.theta == 0, "90°-Kurve: Karte bleibt Norden oben");
         }
-        {   // Rueckwaertsfahrt langsam: Karte ruhig
+        {   // Rueckwaertsfahrt langsam: Pfeil ruhig
             LiveCam c; int64_t t = 1000; float e = 0;
             for (int i = 0; i < 6; i++) { run(c, t, e, 0, 30, 90); e += 8; }
-            float th = c.theta;
+            float m = c.markerDeg;
             for (int i = 0; i < 5; i++) { e -= 1.2f; run(c, t, e, 0, 4, 270); }
-            check(std::fabs(c.theta - th) < 0.01f, "Rueckwaertsfahrt unter 6 km/h: Kartenwinkel gehalten");
+            check(adiff(c.markerDeg, m) < 0.01f, "Rueckwaertsfahrt unter 6 km/h: Pfeilwinkel gehalten");
+        }
+        {   // Rundkurs in alle vier Richtungen: Karte zu keinem Zeitpunkt gedreht
+            LiveCam c; int64_t t = 1000; float e = 0, n = 0;
+            const float dirs[4] = {0, 90, 180, 270};
+            for (int q = 0; q < 4; q++) for (int i = 0; i < 6; i++) {
+                float a = dirs[q] * (float)M_PI / 180; e += 14 * std::sin(a); n += 14 * std::cos(a);
+                run(c, t, e, n, 50, dirs[q]);
+                if (i == 5) check(adiff(c.markerDeg, dirs[q]) < 3.1f, "Rundkurs: Pfeil zeigt " + std::to_string((int)dirs[q]) + "°");
+            }
         }
         {   // Stop-and-go um 60 km/h: kein Pendeln
             double lv = 1.25;
@@ -206,7 +218,7 @@ static void mapTests() {
                 last = c.s;
             }
             check(changes <= 3, "Stop-and-go um 60 km/h: kein wechselndes Rein- und Rauszoomen (" + std::to_string(changes) + ")");
-            check(std::fabs(c.anchorY - 0.64f) < 1e-3, "Anker bei 64 % in Fahrt");
+            check(c.anchorY == 0.5f, "Fahrzeug mittig in Fahrt (Nordkarte)");
         }
         {   // langer gleichmaessiger Abschnitt: Zoom erst nach 4 s, Kamera folgt bis zum juengsten Fix
             LiveCam c; int64_t t = 1000; float e = 0;
@@ -217,35 +229,33 @@ static void mapTests() {
             check(std::fabs(c.s - 3.25) < 1e-6, "Nach 4 s + 1,2 s: 3,25 m/px");
             check(std::fabs(c.camE - (e - 30)) < 0.01, "Keine Bewegung ueber den juengsten Fix hinaus");
             // 20 s Ausfall: Kamera steht
-            double ce = c.camE, s = c.s; float th = c.theta;
+            double ce = c.camE, s = c.s; float m = c.markerDeg;
             c.lost();
             for (int k = 0; k < 20000; k += 50) { t += 50; c.step(t); }
-            check(c.camE == ce && c.s == s && c.theta == th && !c.arrow, "20 s Ausfall: Position, Winkel und Zoom gehalten");
+            check(c.camE == ce && c.s == s && c.markerDeg == m && c.theta == 0 && !c.arrow, "20 s Ausfall: Position, Winkel und Zoom gehalten");
         }
-        {   // Bewegung reduzieren: Norden oben, keine Animation
+        {   // Bewegung reduzieren: Norden oben, Pfeil ohne Animation
             LiveCam c; c.calm = true; int64_t t = 1000; float e = 0;
             for (int i = 0; i < 6; i++) { run(c, t, e, 0, 50, 90); e += 14; }
-            check(c.theta == 0 && !c.moving, "Bewegung reduzieren: Norden oben, keine Animation");
+            c.fix({t, e, 0, 50, 180, 10, 5}); t += 50; c.step(t);
+            check(c.theta == 0 && !c.moving && c.markerDeg == 180, "Bewegung reduzieren: Norden oben, Pfeil springt ohne Animation");
         }
-        {   // Abschnitt 8: Abstieg bei Last (zwei Fenster p95 > 0,75 ms), Thermik, Ruecknahme nach 30 s Reserve
-            MapLoad L; int64_t t = 1000;
-            auto win = [&](float us, int slow = 120) { for (int i = 0; i < MapLoad::WINDOW; i++) { L.frame(i < slow ? us : 100.f, t); t += 10; } };
-            win(800); check(L.level == 0, "Last: ein ueberschrittenes Fenster senkt nicht");
-            win(800); check(L.level == 1 && L.frameMs() == 66, "Last: zwei Fenster -> Stufe 1, 15 Hz");
-            win(800, 6); win(800, 6); check(L.level == 1, "Last: 5 % Ausreisser (p95 im Rahmen) senken nicht");
-            win(800); win(800); win(800); win(800); check(L.level == 3 && L.frameMs() == 1000, "Last: Stufe 3 = nur GPS-Spur, Bild je Fix");
-            win(800); win(800); check(L.level == 3, "Last: nicht unter Stufe 3");
-            win(300); int64_t r0 = t; while (t - r0 < 28000) win(300);
-            check(L.level == 3, "Last: Reserve unter 30 s nimmt nichts zurueck");
-            while (L.level == 3 && t - r0 < 40000) win(300);
-            int64_t d1 = t; check(L.level == 2 && t - r0 >= 30000, "Last: nach 30 s Reserve eine Stufe zurueck");
-            while (L.level == 2 && t - d1 < 20000) win(300);
-            check(L.level == 1 && t - d1 >= 10000, "Last: hoechstens eine Stufe je 10 s");
-            win(600); int64_t r1 = t; while (t - r1 < 28000) win(300);
-            check(L.level == 1, "Last: Fenster ohne Reserve setzt die 30 s neu");
-            L.thermal = 3; check(L.eff() == 2 && L.frameMs() == 100, "Thermik ernst -> mindestens Stufe 2 (10 Hz)");
-            L.thermal = -1; check(L.eff() == L.level, "Thermik unbekannt senkt die Karte nicht");
-            L.frame(NAN, t); check(L.win.empty() || L.win.size() < (size_t)MapLoad::WINDOW, "Last: ungueltige Messung ignoriert");
+        {   // settle (Oeffnen/Wiederempfang): Pfeil direkt, Karte Nord
+            LiveCam c; int64_t t = 1000; float e = 0;
+            for (int i = 0; i < 4; i++) { run(c, t, e, 0, 50, 90); e += 14; }
+            c.fix({t, e, 0, 50, 200, 10, 5}); c.settle(t);
+            check(c.markerDeg == 200 && c.theta == 0 && c.anchorY == 0.5f, "Neu aufsetzen: Pfeil direkt auf Kurs, Karte Nord, Fahrzeug mittig");
+        }
+        check(notNorth == 0, "Invariante: Karte in keinem Bewegungsfall gedreht (" + std::to_string(notNorth) + " Bilder)");
+        check(offCenter == 0, "Invariante: Fahrzeug in keinem Bewegungsfall aus der Mitte (" + std::to_string(offCenter) + " Bilder)");
+        {   // Notstufe nur aus dem Thermalstatus; Zeichenzeit allein nimmt nie Optik weg
+            MapLoad L;
+            check(L.eff() == 0, "Normal: volle Karte");
+            L.thermal = -1; check(L.eff() == 0, "Thermik unbekannt: volle Karte");
+            L.thermal = 2; check(L.eff() == 0, "Thermik maessig: volle Karte");
+            L.thermal = 3; check(L.eff() == 1, "Thermik ernst: ohne feine Strassen");
+            L.thermal = 4; check(L.eff() == 2, "Thermik kritisch: nur GPS-Spur");
+            L.thermal = 6; check(L.eff() == 2, "Thermik Abschaltung: nur GPS-Spur");
         }
         {   // Gegend: zwei uebereinstimmende Auswertungen, Hysterese
             LiveCam c;
@@ -385,4 +395,28 @@ static void mapServiceTests(const std::string& tmp) {
     std::vector<float> pl = {0, 0, 100, 0}, out; std::vector<uint8_t> tags; uint8_t tg = 1;
     meshStroke<uint8_t>(pl.data(), 2, 4, false, &tg, out, tags);
     check(out.size() == 12 && std::fabs(out[1] - 4) < 1e-5f && std::fabs(out[3] + 4) < 1e-5f, "Linienband: halbe Breite je Seite");
+}
+
+// v2.19-Nachtrag (Leistung): Ist die Fahrtseite nicht sichtbar, landen Live-Fixe nur im RAM-Ring – kein Neuaufbau,
+// kein Paket an den Renderer. Beim Wiederoeffnen wird der Ring zusammengefuehrt (nichts geht verloren).
+#include "../src/tripmap.h"
+static void tripLiveTests() {
+    using namespace maptest;
+    const LocalPlane P = plane();
+    TripLive& L = TripLive::get();
+    std::vector<GeoIn> in;
+    for (int i = 0; i < 5; i++) in.push_back(at(P, i * 1000, i * 14.0, 0));
+    auto g = L.open(7, "LT1", TG_LIVE, 4000, 0.06, in);
+    check(g && g->track.pts.size() == 5, "Live geoeffnet: 5 Punkte");
+    auto g2 = L.fix("LT1", at(P, 5000, 70, 0), 1000, true);
+    check(g2 && g2->track.pts.size() == 6, "Fahrtseite offen: neuer Fix -> neues Paket");
+    L.close();                                                    // Cockpit/andere Seite (jni tripFix bei mode != TRIP)
+    int built = 0;
+    for (int i = 6; i < 66; i++) if (L.fix("LT1", at(P, i * 1000, i * 14.0, 0), 1000 + i, true)) built++;
+    check(built == 0, "Fahrtseite zu: 60 Fixe ohne Neuaufbau und ohne Paket (" + std::to_string(built) + ")");
+    check(L.ringSize() >= 60, "Fixe bleiben im RAM-Ring (" + std::to_string(L.ringSize()) + ")");
+    auto g3 = L.open(8, "LT1", TG_LIVE, 4000, 0.06, in);
+    check(g3 && g3->track.pts.size() == 66 && g3->track.segments() == 1, "Wiederoeffnen: Ring lueckenlos zusammengefuehrt (" +
+          std::to_string(g3 ? g3->track.pts.size() : 0) + ")");
+    L.close();
 }

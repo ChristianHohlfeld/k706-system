@@ -127,11 +127,13 @@ class LiveCam {
   public:
     // Ergebnis je Bild
     double camE = 0, camN = 0;              // Kamerapunkt (= angezeigte Position)
-    float theta = 0;                        // Kartenkurs (Grad, Nord im Uhrzeigersinn); Nordnadel = -theta
+    // v2.19 Nachtrag (Vorgabe Chris): Die Karte ist immer nach Norden ausgerichtet und dreht sich in keinem Zustand;
+    // nur der Pfeil dreht sich ("Minimap von oben"). theta bleibt deshalb fest 0, der Anker sitzt mittig.
+    float theta = 0;                        // Kartenkurs: immer Norden oben, wird nie gesetzt (Nordnadel = -theta = 0)
     double s = 1.25;                        // m je Displaypixel
-    float anchorY = 0.64f;                  // Ankerhoehe als Anteil der Weltflaeche
+    float anchorY = 0.5f;                   // Ankerhoehe als Anteil der Weltflaeche (Fahrzeug mittig)
     bool hasPos = false, arrow = false;     // Pfeil nur bei gesichertem Kurs
-    float markerDeg = 0;                    // Pfeilwinkel relativ zur Karte
+    float markerDeg = 0;                    // Pfeilwinkel auf dem Bild = geglaetteter Kurs (Nord im Uhrzeigersinn)
     bool moving = false;                    // laeuft eine Nachfuehrung/Drehung/Zoom (naechstes Bild noetig)
     double density = 1;                     // Gegend-Faktor (0,85 / 1 / 1,25)
     bool calm = false;                      // "Bewegung reduzieren": Norden oben, keine Animation
@@ -143,7 +145,7 @@ class LiveCam {
     void lost() { arrow = false; holding = true; }
     /** Strassendichte (km/km²) im 800 × 800 m Umfeld, good = gut belegt ohne Leseluecke. */
     void densityEval(double kmPerKm2, bool good, int64_t now, double e, double n);
-    /** Neue Kamera direkt aufsetzen (Oeffnen, Wiederempfang): Position, Winkel und Zielmassstab ohne Animation. */
+    /** Neue Kamera direkt aufsetzen (Oeffnen, Wiederempfang): Position, Pfeilwinkel und Zielmassstab ohne Animation. */
     void settle(int64_t now);
     /** Fortschreiben bis now (ms). */
     void step(int64_t now);
@@ -157,32 +159,20 @@ class LiveCam {
     float thetaTarget = 0; bool thetaSet = false; int movingFixes = 0; int64_t lastStep = 0;
     double sTarget = 1.25, sFrom = 1.25, sTo = 1.25, reqLevel = 1.25; int64_t reqSince = 0, zoomT0 = 0;
     int64_t densAt = 0; double densE = 0, densN = 0, densCand = 1; int densAgree = 0;
-    bool holding = false, standing = true, rotating = false, zoomInit = false;
+    bool holding = false, standing = true, turning = false, zoomInit = false;
     double wantPend = 1.25; int64_t wantSince = 0;
-    float anchorFrom = 0.5f, anchorTo = 0.5f; int64_t anchorT0 = 0;
 };
 
 /**
- * Abschnitt 8 "Abstieg bei Last" (nur Render-Thread). Gezaehlt werden nur aktive Live-Bilder der Karte (Archiv und
- * Stillstand zeichnen nicht dauernd). Fenster 120 Bilder; zwei Fenster in Folge mit p95 > 0,75 ms -> eine Stufe tiefer.
- * Thermik (PowerManager-Status) setzt eine Mindeststufe (2 -> 1, 3 -> 2, >= 4 -> 3), unbekannt zaehlt nicht.
- * Zuruecknehmen erst nach 30 s Reserve (p95 <= 0,5 ms in jedem Fenster), danach hoechstens eine Stufe je 10 s.
- *   0 voll · 1 ohne Schmuck/Blenden, 15 Hz · 2 ohne feine Strassen, Nordansicht (ruhig auslaufend), 10 Hz ·
- *   3 nur massstaebliche GPS-Spur, Bild je Fix.
+ * Notstufe der Karte (nur Render-Thread). v2.19-Nachtrag (Vorgabe Chris: volle Optik, volle Effekte, kein Ruckeln, keine
+ * Hitze): Es gibt keinen Abbau nach Zeichenzeit und nie weniger Effekte oder Bilder/s. Nur wenn Android das Geraet als
+ * ernst ueberhitzt meldet (PowerManager.THERMAL_STATUS_SEVERE = 3, das System drosselt dann ohnehin), entfallen die
+ * feinen Strassen; ab CRITICAL (4) zeigt die Karte nur die massstaebliche GPS-Spur ohne Kachelauftraege.
+ * Unbekannter Status (-1) und 0..2 = volle Karte.
  */
 struct MapLoad {
-    static const int WINDOW = 120;
-    static constexpr float P95_US = 750.f, RESERVE_US = 500.f;
-    static const int64_t RESERVE_MS = 30000, STEP_MS = 10000;
-    int level = 0, over = 0, thermal = 0;
-    int64_t reserveSince = 0, changedAt = 0;
-    std::vector<float> win;
-    /** Aktive Bildzeit der Karte in µs. */
-    void frame(float us, int64_t now);
-    /** Wirksame Stufe (Last- und Thermikstufe). */
-    int eff() const;
-    /** Bildabstand fuer bewegte Live-Bilder (ms). */
-    int frameMs() const { int e = eff(); return e >= 3 ? 1000 : e == 2 ? 100 : e == 1 ? 66 : 50; }
+    int thermal = 0;
+    int eff() const { return thermal >= 4 ? 2 : thermal == 3 ? 1 : 0; }
 };
 
 /** Douglas-Peucker auf [a, b) (Toleranz in m); behaelt Endpunkte und Farbwechsel. Ergebnis: Indizes. */

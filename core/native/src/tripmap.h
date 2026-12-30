@@ -59,8 +59,8 @@ struct TripMapState {
     LiveCam cam; std::string camId; int32_t camLastMs = -1; double camLat0 = NAN, camLon0 = NAN;
     int64_t moveFixAt = 0;            // Familiengeste bei neuem bewegten Fix
     int64_t reacquireAt = 0; bool wasLost = true;
-    double dispTheta = 0; int64_t thAt = 0; bool thInit = false;     // angezeigter Kartenwinkel (Nordauslauf ab Laststufe 2)
-    MapLoad load;                     // Abstieg bei Last (bleibt ueber Fahrten hinweg: Geraetezustand)
+    MapLoad load;                     // Notstufe nur aus dem Android-Thermalstatus (Geraetezustand)
+    bool fast = false;                // im letzten Bild lief ein kurzer Uebergang (Geste/Blende) -> 30 Bilder/s
     // Strassen
     std::shared_ptr<const MapMesh> mesh; const MapMesh* argbFor = nullptr; uint32_t argbKey = 0; int64_t meshShownAt = 0;
     std::vector<uint32_t> roadArgb;
@@ -82,7 +82,7 @@ struct TripMapState {
     std::vector<std::pair<std::string, std::shared_ptr<Thumb>>> thumbs;
     void reset() {
         geo.reset(); geoSeq = 0; cam = LiveCam(); camId.clear(); camLastMs = -1; camLat0 = camLon0 = NAN;
-        moveFixAt = reacquireAt = 0; wasLost = true; thInit = false;
+        moveFixAt = reacquireAt = 0; wasLost = true; fast = false;
         mesh.reset(); argbFor = nullptr; reqValid = false; trackFor = nullptr; viewFor = nullptr; bigShown = false; bigT0 = 0; sources = false;
     }
 };

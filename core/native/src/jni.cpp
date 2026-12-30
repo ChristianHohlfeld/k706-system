@@ -393,6 +393,8 @@ FN(void, tripFix)(JNIEnv* e, jclass, jstring jid, jint relMs, jdouble lat, jdoub
     DomainScope ds(DOM_DATA);
     GeoIn f{relMs, lat, lon, kmh, course, acc, 0};
     int64_t at = fixAgeMs >= 0 && std::isfinite(lat) ? uptime() - fixAgeMs : 0;
+    // Fahrtseite nicht sichtbar (Cockpit, andere Seiten): nur in den RAM-Ring, kein Neuaufbau, kein Bild (keine Mehrarbeit)
+    if (Renderer::get().mode() != Painter::TRIP) TripLive::get().close();
     auto g = TripLive::get().fix(str(e, jid), f, at, gpsOn);
     if (!g) return;
     std::shared_ptr<const TripGeo> cg = g;

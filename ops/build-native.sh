@@ -10,7 +10,8 @@ SRC="$ROOT/core/native/src"
 TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
 [ -x "$TC/bin/clang++" ] || { echo "NDK-Toolchain fehlt: $TC"; exit 1; }
 API=28
-JOBS=$(nproc 2>/dev/null || echo 2)
+JOBS=${K706_BUILD_JOBS:-2}
+[[ "$JOBS" =~ ^[12]$ ]] || { echo "K706_BUILD_JOBS muss 1 oder 2 sein"; exit 2; }
 for ABI in arm64-v8a armeabi-v7a; do
   case $ABI in
     arm64-v8a) TGT=aarch64-linux-android$API; EXTRA="" ;;

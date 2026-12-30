@@ -58,7 +58,7 @@ struct MiniFrame {
     float mk = 0.68f;                        // Markermassstab
     float inset = 30;                        // Randabstand fuer die Fahrzeugmarke (Markenradius)
 };
-MiniFrame miniFrame(int fam, bool big);
+const MiniFrame& miniFrame(int fam, bool big);
 bool miniInside(const MiniFrame& f, float x, float y);   // Punkt in der Kartenform (Seitenpixel)
 
 /** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */
@@ -81,7 +81,7 @@ struct MiniState {
     // Gesten
     MiniPinch pinch; bool panning = false, panArmed = false; double panE = 0, panN = 0; float panX = 0, panY = 0;
     bool edgeShown = false, edgeLatched = false; float edgeX = 0, edgeY = 0;   // Randmarke „Auto“ (Seitenpixel)
-    // Wechsel HOME <-> Vollbild (240 / 200 ms)
+    // Wechsel HOME <-> Vollbild (150 ms)
     int64_t switchT0 = 0; bool switchOpen = false; float switchFrom = 0;
     void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; }
 };

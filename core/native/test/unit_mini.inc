@@ -163,6 +163,8 @@ static void miniPainterTests(const std::string& tmp) {
         check(p->mode == Painter::MAP, nm + ": Umschalter oeffnet das Vollbild");
         frame(*p);
         check(p->mini.cam.cE == cE && p->mini.cam.cN == cN && p->mini.cam.k == k, nm + ": Vollbild uebernimmt C und k");
+        // Vollbild: erst nach dem Uebergang bedienbar
+        p->mini.switchT0=uptime()-151; frame(*p);
         // Vollbild: Ein-Finger-Zug verschiebt die Karte
         MiniFrame b = miniFrame(fam, true);
         p->down(b.px, b.py); p->drag(b.px + 50, b.py); p->drag(b.px + 100, b.py + 50); p->release(false);

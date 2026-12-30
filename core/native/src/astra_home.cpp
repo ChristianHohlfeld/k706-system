@@ -4,22 +4,23 @@
 #include "torque.h"
 #include <chrono>
 namespace k706 {
-uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now) {
+uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now, int pbelt, int pseat) {
     uint64_t h = 0xCBF29CE484222325ull;
     auto mix = [&h](int64_t v) { h ^= (uint64_t)v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); };
     const bool g2 = c.g2show(now) && !c.kombiOff, g1 = c.g1(now), g3 = c.g3(now);
-    mix(g2 ? 1 : 0); mix(c.kombiOff ? 1 : 0); mix(driveKey); mix(c.session);
+    mix(g2 ? 1 : 0); mix(c.kombiOff ? 1 : 0); mix(driveKey);
     float sp = c.displaySpeed(now);
     mix(sp >= 0 ? jround(sp) : -1);
     mix(g2 && c.rpm >= 0 ? jround(c.rpm) : -1);
     mix(g2 && c.fuel >= 0 ? jround(c.fuel) : -1);
     mix(g2 && std::isfinite(c.outTemp) ? jround(c.outTemp * 10) : -9999);
     float volt = c.displayVolt(now);
-    mix(volt > 0 && (volt < 11.8f || volt > 15.0f) ? jround(volt * 10) : 0);
+    mix(g2 && c.rpm >= 500 && volt > 0 && (volt < 11.8f || volt > 15.0f) ? jround(volt * 10) : 0);
     mix(g3 ? (c.oilWarn ? 1 : 0) | (c.battWarn ? 2 : 0) : 4);
-    mix(g1 ? (c.belt ? 1 : 0) | 2 : 0); mix(g1 && c.body1Ok ? c.body1Extra : -2);
-    for (int i = 2; i <= 5; i++) mix(c.body1Byte(i, now));
-    mix(c.doors); mix(c.fresh(c.lastDoors, 10000, now) ? 1 : 0); mix(c.fresh(c.lastDoor24, 10000, now) ? 1 : 0);
+    mix(g1 && c.belt);
+    mix(passengerWarn(mappedBit(pbelt,c.body1Byte(pbelt >> 16,now)),mappedBit(pseat,c.body1Byte(pseat >> 16,now))));
+    auto doors=DoorSignal::read(c.doors,c.lastDoors,c.lastDoor24,now);
+    mix(doors.open); mix(doors.stale());
     return h;
 }
 AstraDataGate& astraDataGate() { static AstraDataGate g; return g; }
@@ -27,6 +28,7 @@ welt3d::Bild (*astraWeltAttrappe)(int, bool, int, int) = nullptr;
 
 bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     famNext=INT64_MAX;
+    astraDataGate().pbelt.store(prefs.pbelt); astraDataGate().pseat.store(prefs.pseat);
     const bool demo=demoRender;
     const auto& L=astraLayout(fam);const auto& C=astraColors(fam,t.night);
     if(!astraHud.load(g,fam,t.night)) {
@@ -56,10 +58,10 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     v.speed=cd.displaySpeed(nowE);v.rpm=g2?cd.rpm:-1;v.fuel=g2?cd.fuel:-1;v.temp=g2?cd.outTemp:NAN;v.capacity=prefs.tankCap;
     // Drehzahlzahl in 10er-Stufen mit Hysterese wie 2.20 (Leerlaufzittern erzeugt keine Bilder); der Balken folgt dem Messwert
     rpmHyst=v.rpm>=0?hyst(rpmHyst,v.rpm,10.f,6.f):NONE;v.rpmShown=rpmHyst==NONE?-1:rpmHyst;
-    // Warnfunktionen von 2.20 (Meldungsfeld, Tuerstatus): nicht in Miniaturen und nicht im Offscreen-Bild mit Systemleiste
+    // Warnfunktionen von 2.20 (Meldungsfeld, Tuerstatus): nicht in Miniaturen; auch mit dauerhafter Systemleiste sichtbar
     v.noticeKind=0;v.door=false;
     DoorSignal doors;
-    if(!demo&&!headless){
+    if(!demo){
         v.noticeKind=homeNotice(v.notice,v.noticeAlpha);
         if(v.noticeKind==3)famNext=std::min<int64_t>(famNext,33);                       // Toast blendet ein/aus
         else if(host.toastStart!=0&&nowU<host.toastStart)famNext=std::min<int64_t>(famNext,host.toastStart-nowU+1);
@@ -85,7 +87,6 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     v.dt=hadFrame?double(nowE-A.at)/1000:1;A.at=nowE;
     // One impulse per fresh event. First frame, page return and resume never replay it.
     v.shift=hadFrame&&v.drive.gearAt>0&&v.drive.gearAt!=A.seenShift&&nowE>=v.drive.gearAt&&nowE-v.drive.gearAt<=200;
-    dvInit=true;
     A.seenShift=v.drive.gearAt;
     v.ax=g2?flowAccel().value(nowE):NAN;
     v.ay=cd.fixFresh(1000,nowE)&&nowE-cd.latAt<=1000&&cd.gpsSpeed>=15?cd.latAcc:NAN;
@@ -104,7 +105,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     // The map stays north-up; only this sprite uses bearing. A stale position is a ring.
     mini.edgeShown=false;
     if(mini.hasPos&&mini.cam.set&&!mapSwitching){
-        const auto m=miniFrame(fam,false);double xx,yy;
+        const auto& m=miniFrame(fam,false);double xx,yy;
         float u=mini.moveDur>0?std::clamp(float(nowE-mini.moveT0)/mini.moveDur,0.f,1.f):1;
         mini.cam.toView(mini.fromE+(mini.toE-mini.fromE)*u,mini.fromN+(mini.toN-mini.fromN)*u,m.px/1.25,m.py/1.25,xx,yy);
         bool lost=nowE-mini.fixAt>3000;
@@ -141,7 +142,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     // Status field opens the existing settings; no new visible design element.
     hitD(fam==0?322:fam==1?0:680,0,fam==0?712:fam==1?292:1024,76,[this]{mode=SETTINGS;});
     c.save();c.scale(1.25f,1.25f);A.finish(c);
-    if(!demo&&!headless){
+    if(!demo){
         // Tuersymbol (Vektorzeichnung von 2.9) auf der Traegerflaeche; ohne offene Tuer zeichnet es nichts (kein Draw).
         Pal dp=t;dp.text=C.ink;dp.text2=(C.ink&0xffffff)|0xb0000000;dp.bg=C.surface;dp.hint=t.night?0xffffb23e:0xffb85c00;
         int64_t dn=INT64_MAX;

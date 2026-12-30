@@ -54,7 +54,6 @@ void Painter::dropGl() {
     thumbFor = -1;
     appIcons.clear(); appIconsGen = ~0ull;
     ck.reset();
-    dtGear = DriveTex(); dtBrake = DriveTex();     // 2.20: Ruhebilder Gang/Bremse
     tripLayer.reset(); tripLayerKey = 0;          // v2.19: Fahrtenbuch-Ebene nach Kontextverlust neu backen (kein alter GL-Name)
     mini.resetGl();                               // 2.21: Ruhebild der Karte
 }

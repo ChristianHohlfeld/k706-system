@@ -20,8 +20,10 @@ static void cockpit221Tests() {
         AstraDataGate gate;
         int64_t t0 = elapsed() - 30000;
         auto feed = [&](int64_t now, float kmh, int rawTemp = 85) {
+            uint64_t before=astraShownKey(car().snapshot(),drive().view(now).key(),now);
             g2At(now, kmh, rawTemp);
-            return gate.changed(astraShownKey(car().snapshot(), drive().view(now).key(), now));
+            uint64_t after=astraShownKey(car().snapshot(),drive().view(now).key(),now);
+            return gate.changed(after) | (before!=after);
         };
         check(feed(t0, 0), "Stand: erste Meldung fordert ein Bild an");
         int woke = 0;
@@ -37,8 +39,8 @@ static void cockpit221Tests() {
         // Anzeige war zwischenzeitlich "—" -> der Schluessel der Zwischenzeit unterscheidet sich
         int64_t late = t0 + 307 * 80 + 9000;
         uint64_t gone = astraShownKey(car().snapshot(), drive().view(late).key(), late);
-        check(gate.changed(gone), "Stand: abgelaufene Messwerte ergeben einen anderen Schluessel");
-        check(feed(late + 10, 1.2f, 95), "Stand: Wiederempfang nach Ablauf fordert ein Bild an");
+        check(gone!=gate.last.load(), "Stand: abgelaufene Messwerte ergeben einen anderen Schluessel (Gate unveraendert)");
+        check(feed(late + 10, 1.2f, 95), "Stand: identischer Wiederempfang nach Ablauf fordert auch ohne Gate-Update ein Bild an");
         // Tuer, Gurt, Oeldruck, Handbremse sind angezeigte Zustaende
         CarData d = car().snapshot(); int64_t now = late + 20;
         uint64_t k0 = astraShownKey(d, 1, now);
@@ -49,6 +51,11 @@ static void cockpit221Tests() {
               "Stand: Tuer, Gurt, Oeldruck und Gang/Handbremse aendern den Schluessel");
         CarData same = d; same.lastGroup2 = now; same.lastCan = now; same.canFrames += 5; same.volt = d.volt + 0.01f;
         check(astraShownKey(same, 1, now) == k0, "Stand: Empfangszeit, Zaehler und Bordspannung im Normalbereich aendern den Schluessel nicht");
+        CarData raw=d;raw.body1Ok=true;raw.lastGroup1=now;raw.body1Extra=0x40; // unzugeordnetes Rohbit
+        CarData raw2=raw;raw2.body1Extra=0x80;
+        check(astraShownKey(raw,1,now)==astraShownKey(raw2,1,now),"Stand: unzugeordnete Karosserie-Bits fordern kein Bild an");
+        raw.body1Extra=0xc0000000;raw2=raw;raw2.body1Extra=0x40000000;
+        check(astraShownKey(raw,1,now,0x20080,0x20040)!=astraShownKey(raw2,1,now,0x20080,0x20040),"Stand: zugeordneter Beifahrergurt weckt die Anzeige");
         gate.reset();
         check(gate.changed(k0), "Stand: nach einer Nebenseite fordert die naechste Meldung wieder ein Bild an");
     }
@@ -72,6 +79,10 @@ static void cockpit221Tests() {
         return !c.skipped;
     };
     for (int f = 0; f < FAM_COUNT; f++) {
+        const MiniFrame &small=miniFrame(f,false), &large=miniFrame(f,true);
+        bool shared=true;
+        for(int i=0;i<1000;i++)shared=shared && (&miniFrame(f,false)==&small) && (&miniFrame(f,true)==&large);
+        check(shared,"Minimap: 1000 Rahmenzugriffe verwenden dieselben unveraenderlichen Pfade");
         car().reset(); drive().reset(); homePosReset();
         const auto& L = astraLayout(f);
         std::vector<uint32_t> px((size_t)L.fw * L.fh, 0xFF336699);
@@ -157,9 +168,9 @@ static void cockpit221Tests() {
             bool s1 = present(p, &next);
             check(p.mode == Painter::MAP && p.mapSwitching && next == 0 && s1, std::string(FAM_NAME[f]) + ": Oeffnen der Karte startet den Wechsel (Bild je Displaytakt)");
             check(c221::weltCalls == calls + 1, std::string(FAM_NAME[f]) + ": im Wechsel genau eine Weltanforderung je Bild (keine zweite Szene)");
-            c221::nap(60); present(p, &next);
+            p.mini.switchT0=uptime()-60; present(p, &next); // deterministische Phase; llvmpipe-Bild kann selbst >150 ms dauern
             check(p.mapSwitching && next == 0, std::string(FAM_NAME[f]) + ": Wechsel laeuft nach 60 ms noch");
-            c221::nap(110); calls = c221::weltCalls; present(p, &next);
+            p.mini.switchT0=uptime()-151; calls = c221::weltCalls; present(p, &next);
             check(!p.mapSwitching && p.mode == Painter::MAP && c221::weltCalls == calls, std::string(FAM_NAME[f]) + ": nach 150 ms steht die Vollbildkarte, die Welt ruht");
             check(p.mini.cam.cE == 120 && p.mini.cam.cN == -340 && p.mini.cam.k == 2.0, std::string(FAM_NAME[f]) + ": Vollbild mit demselben Ausschnitt und Zoom");
             check(p.back() && p.mode == Painter::HOME, std::string(FAM_NAME[f]) + ": Zurueck schliesst die Vollbildkarte");

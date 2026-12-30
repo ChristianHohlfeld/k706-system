@@ -43,8 +43,9 @@ void tileRect3(int fam, int i, float& l, float& tp, float& r, float& b);
  * angezeigt, Gueltigkeit zum Zeitpunkt now. Gleiche Meldungen ergeben denselben Schluessel und wecken den Renderer nicht.
  * Fristen (Ablauf von Messwerten, Gang, Tuer) plant HOME selbst; Standort/Tempolimit kommen ueber eigene Wege.
  */
-uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now);
+uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now, int pbelt = 0, int pseat = 0);
 struct AstraDataGate {
+    std::atomic<int> pbelt{0}, pseat{0};
     std::atomic<uint64_t> last{~0ull}, passed{0}, held{0};
     /** true = angezeigter Zustand hat sich geaendert (Bild anfordern); false = identisch (kein Bild). */
     bool changed(uint64_t key) { if (last.exchange(key) == key) { held++; return false; } passed++; return true; }
@@ -99,7 +100,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; multiTouch = true; fx.hidden(); fxMode = -1; dvInit = false; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -307,23 +308,9 @@ class Painter {
     void sign3(Canvas& c, float cx, float cy, const H3& d);
     void fluidStep(bool animate, int level);
     static std::string clockNow3();
-    // ---- 2.20 Gang und Bremse (Astra K706-Bremse-Gang.md Rev. 2, signals3.cpp): je Familie zwei Felder, Ruhebild als Textur
-    struct DriveTex { TexRef tex; uint64_t key = 0; float l = 0, t = 0, r = 0, b = 0; };
-    DriveTex dtGear, dtBrake;
-    bool dvSign = false;   // Tempolimit-Schild sichtbar (Nitro: Splitter aus der Limitzone clippen)
-    bool dvInit = false; int64_t dvGearSeen = 0, dvPedalSeen = 0, gearFxAt = 0, pedalFxAt = 0;
-    void driveFields(Canvas& c, bool animate, bool demo);
-    void gearField(Canvas& c, const DriveView& v, float u, int lvl);
-    void brakeField(Canvas& c, const DriveView& v, float u, int lvl);
-    bool driveTex(DriveTex& f, bool brake, const DriveView& v, uint64_t key);
-    void text3(Canvas& c, const char* s, float x, float y, const Face& f, float size, uint32_t col, Align a, float spacing);
   public:
     void setPreviewClock(const std::string& value) { clockMin=INT64_MAX;clockText=value; } // deterministic host captures
     bool hasPreviewDrive = false; DriveView previewDrive;   // Offscreen-Vorschau/Host-Bilder: fester Zustand statt drive()
-    int driveTexBuilds = 0;                                  // Tests: Neuaufbauten der Ruhebilder
-    bool driveFxRunning() const { return gearFxAt != 0 || pedalFxAt != 0; }   // Tests: laeuft ein Gang-/Pedalimpuls
-    /** Tests (Geometrie): ein Feld allein zeichnen (Familie/Modus aus dem letzten draw). */
-    void driveFieldTest(Canvas& c, const DriveView& v, bool brake, float u, int lvl, bool sign = false) { dvSign = sign; if (brake) brakeField(c, v, u, lvl); else gearField(c, v, u, lvl); }
   private:
   public:
     void ico3(Canvas& c, float x, float y, int id, float w, uint32_t col, float sw);

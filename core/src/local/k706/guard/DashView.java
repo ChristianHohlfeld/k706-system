@@ -446,7 +446,7 @@ public class DashView extends View implements DashSurface {
             astra.draw(c,fam,t.night,v==Integer.MIN_VALUE?-1:v,valid&&rpmHyst!=Integer.MIN_VALUE?rpmHyst:-1,valid?Car.fuel:-1,
                 valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff,strong?warn:0,showSign);
             if(astra.loading())homeNext=50;
-            if(!headless)homeWarnings(c,now);
+            homeWarnings(c,now);
             if(showSign)sign(c,(fam==1?668:512)*1.25f,176*1.25f);
             for(int i=0;i<4;i++) {
                 final int action=i;float[] a=AstraFallback.APPS[fam][i];

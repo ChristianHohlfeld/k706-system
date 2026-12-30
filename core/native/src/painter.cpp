@@ -51,6 +51,7 @@ void Painter::dropGl() {
     thumbFor = -1;
     appIcons.clear(); appIconsGen = ~0ull;
     ck.reset();
+    tripLayer.reset(); tripLayerKey = 0;          // v2.19: Fahrtenbuch-Ebene nach Kontextverlust neu backen (kein alter GL-Name)
 }
 
 void Painter::buildBand() {
@@ -171,6 +172,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != HOME && famLayer) { famLayer.reset(); famKey = 0; }
     // v2.19: Fahrtenbuch-Hintergrund nur als Ebene, solange Liste/Fahrt sichtbar sind (Fenster ohne Systemleiste)
     tripLayerOk = animate && !headless && (mode == TRIPS || mode == TRIP);
+    liveOwner = animate;                                        // K2: nur der Bildschirm-Painter (nicht /dash.png offscreen) meldet die Karte
     if (!tripLayerOk && tripLayer) { tripLayer.reset(); tripLayerKey = 0; }
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
     flowFrame(animate);
@@ -185,6 +187,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     hits.clear();
     hs = 1; hox = 0; hoy = 0;                                  // v2.19: Seitenbehaelter setzt nur das Fahrtenbuch
     if (mode != TRIP && (tmap.geo || tmap.mesh)) { tmap.reset(); MapService::get().cancel(); TripLive::get().close(); }
+    if (liveOwner && mode != TRIP) { TripLive::get().setShown(false); tmap.mapWas = false; }
+    if (liveOwner && mode != TRIP && mode != TRIPS && tmap.cacheHeld) { MapService::get().trim(); tmap.cacheHeld = false; }   // K4
     int64_t next = 1000 - wallMs() % 1000 + 5;
     bool anim = false, fxAnim = false;
     wxAnim = false;

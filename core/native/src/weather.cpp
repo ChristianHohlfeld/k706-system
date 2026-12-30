@@ -209,15 +209,7 @@ static void capsule(Canvas& c, Path& pt, float x0, float y0, float x1, float y1,
     int n = 0;
     for (int i = 0; i < K; i++) { q[n++] = x1 + ux * CS[i] - uy * SN[i]; q[n++] = y1 + uy * CS[i] + ux * SN[i]; }
     for (int i = 0; i < K; i++) { q[n++] = x0 - ux * CS[i] + uy * SN[i]; q[n++] = y0 - uy * CS[i] - ux * SN[i]; }
-    const int m = n / 2;                                                        // Ecken; Faecher um Ecke 0
-    float xy[(10 - 2) * 6]; uint32_t cc[(10 - 2) * 3];
-    int t = 0;
-    for (int i = 1; i + 1 < m; i++) {
-        xy[t * 2] = q[0]; xy[t * 2 + 1] = q[1]; cc[t++] = col;
-        xy[t * 2] = q[i * 2]; xy[t * 2 + 1] = q[i * 2 + 1]; cc[t++] = col;
-        xy[t * 2] = q[i * 2 + 2]; xy[t * 2 + 1] = q[i * 2 + 3]; cc[t++] = col;
-    }
-    c.drawTriangles(xy, cc, t);
+    c.drawFan(q, n / 2, col);                                                   // Faecher um Ecke 0, je Ecke einmal transformiert
 }
 
 namespace {
@@ -303,7 +295,7 @@ bool Weather::draw(Canvas& c, int fam) {
     const uint32_t snowEdgeC = fam == FAM_NITRO ? 0xFF45428C : 0xFF31536A;
     auto snowShape = [&](const P& q, float r, uint32_t col) {
         if (speedF > 0.25f) capsule(c, tmp, q.x, q.y, q.x - q.vx * 0.028f, q.y - q.vy * 0.028f, r * 2, col);   // kurze Kapsel
-        else c.drawCircle(q.x, q.y, r, Paint(col));
+        else c.fillCircle(q.x, q.y, r, col);                         // gleiche Ecken wie drawCircle, ohne Pfadobjekt
     };
     if (snowEdge) {
         for (const auto& q : p) if (q.on && q.type == PT_SNOW) {

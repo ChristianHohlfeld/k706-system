@@ -28,6 +28,10 @@
 #include <android/looper.h>
 #include <csignal>
 #include <thread>
+#include <random>
+#include <condition_variable>
+#include <mutex>
+#include <atomic>
 
 using namespace k706;
 static int fails = 0, checks = 0;
@@ -1253,6 +1257,8 @@ int main(int argc, char** argv) {
     mapTests();
     mapServiceTests(tmp);
     tripLiveTests();
+    tripLivePainterTests();
+    gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;
 }

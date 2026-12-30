@@ -156,6 +156,13 @@ class Canvas {
     /** v2.15: Dreiecksliste mit Farbe je Ecke (ARGB, nicht vormultipliziert), logische Koordinaten; n = Ecken (Vielfaches von 3).
      *  Ein Stapel ohne Stencil (Ueberlappungen mischen sich) – fuer Bewegungsspuren und Partikel (ein Draw-Call). */
     void drawTriangles(const float* xy, const uint32_t* argb, int n);
+    /** 2.19: konvexes Vieleck (m <= 16 Ecken, logische Koordinaten) einfarbig als Faecher um Ecke 0 – dieselben Ecken in derselben
+     *  Reihenfolge wie drawTriangles mit (q0, qi, qi+1), aber jede Ecke nur einmal transformiert und die Farbe einmal
+     *  vormultipliziert (Regen-/Schneekapseln). */
+    void drawFan(const float* xy, int m, uint32_t argb);
+    /** 2.19: gefuellter Kreis, pixelgleich zu drawCircle(cx, cy, r, Paint(argb)) (gleiche Ecken, gleiche Faecherfolge), ohne
+     *  Pfadobjekt und Zwischenpuffer (Schneeflocken im Stand). */
+    void fillCircle(float cx, float cy, float r, uint32_t argb);
     void drawTexture(const Texture* t, float l, float tp, float r, float b, float alpha = 1, bool filter = true);
     void drawTextureRegion(const Texture* t, float sl, float st_, float sr, float sb, float l, float tp, float r, float b, float alpha);
     /** Schatten wie Paint.setShadowLayer(radius, dx, dy, color) unter einem Rundrechteck/Kreis. */

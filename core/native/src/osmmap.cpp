@@ -78,23 +78,30 @@ void meshSimplify(const float* p, int n, float tol, std::vector<int>& out, const
 // ---------------------------------------------------------------- Dienst
 MapService& MapService::get() { static MapService* s = new MapService(); return *s; }
 
+void MapService::dropCache() { cache.clear(); lru.clear(); cbytes = 0; }
+
 void MapService::setIndex(const std::string& r, int64_t stamp, const std::string& ds) {
-    std::lock_guard<std::mutex> g(cmu);
-    if (r == root && stamp == stampV && ds == stand) return;
-    root = r; stampV = stamp; stand = ds;
-    cache.clear(); lru.clear(); cbytes = 0;
-    igen++;
+    uint64_t ng;
+    {
+        std::lock_guard<std::mutex> g(imu);
+        if (r == root && stamp == stampV && ds == stand) return;
+        root = r; stampV = stamp; stand = ds;
+        ng = ++igen;
+    }
+    // Cache sofort verwerfen, wenn kein Aufbau laeuft; sonst verwirft ihn der naechste Aufbau (cacheGen) – nie warten
+    std::unique_lock<std::mutex> c(cmu, std::try_to_lock);
+    if (c.owns_lock() && cacheGen != ng) { dropCache(); cacheGen = ng; }
 }
 
-bool MapService::hasIndex() { std::lock_guard<std::mutex> g(cmu); return !root.empty(); }
-std::string MapService::datenstand() { std::lock_guard<std::mutex> g(cmu); return stand; }
+bool MapService::hasIndex() { std::lock_guard<std::mutex> g(imu); return !root.empty(); }
+std::string MapService::datenstand() { std::lock_guard<std::mutex> g(imu); return stand; }
 size_t MapService::cacheBytes() { std::lock_guard<std::mutex> g(cmu); return cbytes; }
 int MapService::cacheTiles() { std::lock_guard<std::mutex> g(cmu); return (int)cache.size(); }
 
 uint64_t MapService::request(MapReq r) {
     std::lock_guard<std::mutex> g(mu);
     r.gen = ++genCounter;
-    want = r.gen;
+    want = r.gen; wantA.store(want);
     pending = r; havePending = true;
     if (!started) { started = true; th = std::thread([this] { loop(); }); th.detach(); }
     cv.notify_one();
@@ -104,8 +111,16 @@ uint64_t MapService::request(MapReq r) {
 void MapService::cancel() {
     std::lock_guard<std::mutex> g(mu);
     havePending = false;
-    want = ++genCounter;            // laufender Auftrag wird nicht mehr veroeffentlicht
-    result.reset();
+    want = ++genCounter;            // laufender Auftrag bricht ab bzw. wird nicht mehr veroeffentlicht
+    wantA.store(want);
+    result.reset(); seen.reset();   // seen gehoert dem Render-Thread (latest/cancel nur dort)
+}
+
+void MapService::trim() {
+    std::lock_guard<std::mutex> g(mu);
+    if (!started) return;
+    trimPending = true;
+    cv.notify_one();
 }
 
 std::shared_ptr<const MapMesh> MapService::latest() {
@@ -119,8 +134,15 @@ void MapService::loop() {
         MapReq r;
         {
             std::unique_lock<std::mutex> g(mu);
-            cv.wait(g, [this] { return havePending; });
-            r = pending; havePending = false;
+            cv.wait(g, [this] { return havePending || trimPending; });
+            if (!havePending) {                                       // nur Freigabe: Cache leeren, kein Aufbau
+                trimPending = false;
+                g.unlock();
+                std::lock_guard<std::mutex> c(cmu);
+                dropCache();
+                continue;
+            }
+            r = pending; havePending = false; trimPending = false;
         }
         std::shared_ptr<MapMesh> m = build(r);
         std::function<void()> cb;
@@ -156,7 +178,8 @@ std::shared_ptr<const MapTile> MapService::tile(int iy, int ix, const std::strin
         } else t->state = 2;
         fclose(f);
     }
-    // Bytegrenze vor Stueckzahl; laufende Anfrage (keep) nie verdraengen
+    // Bytegrenze vor Stueckzahl; laufende Anfrage (keep) nie verdraengen. Passt die Kachel danach nicht, gilt sie nur fuer
+    // diesen Auftrag (kein Ueberschreiten der Grenze, keine sichtbare Strasse fehlt).
     size_t add = t->bytes();
     auto evictable = [&](uint64_t k) { return std::find(keep.begin(), keep.end(), k) == keep.end(); };
     for (auto li = lru.begin(); li != lru.end() && (cbytes + add > MAP_CACHE_BYTES || (int)cache.size() >= MAP_LRU_TILES);) {
@@ -166,7 +189,7 @@ std::shared_ptr<const MapTile> MapService::tile(int iy, int ix, const std::strin
         cache.erase(ci);
         li = lru.erase(li);
     }
-    if (ig == igen.load()) {
+    if (ig == igen.load() && cbytes + add <= MAP_CACHE_BYTES && (int)cache.size() < MAP_LRU_TILES) {
         lru.push_back(key);
         cache[key] = {t, std::prev(lru.end())};
         cbytes += add;
@@ -192,9 +215,15 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
     auto t0 = std::chrono::steady_clock::now();
     auto m = std::make_shared<MapMesh>();
     m->gen = r.gen; m->plane = r.plane; m->cE = r.cE; m->cN = r.cN; m->half = r.half; m->halfN = r.halfN < 0 ? r.half : r.halfN; m->s = r.s;
+    std::string rootS;
+    { std::lock_guard<std::mutex> g(imu); rootS = root; m->indexGen = igen.load(); }
+    if (rootS.empty() || !r.plane.ok) { m->noIndex = true; return m; }
+    // ueberholt (neuere Anfrage oder Seite verlassen): zwischen Kacheln und Wegbloecken abbrechen; synchron (gen 0) nie
+    auto stale = [&] { if (r.gen == 0 || r.gen == wantA.load(std::memory_order_relaxed)) return false; aborts++; m->aborted = true; return true; };
+    if (stale()) return m;
     std::lock_guard<std::mutex> g(cmu);
-    m->indexGen = igen.load();
-    if (root.empty() || !r.plane.ok) { m->noIndex = true; return m; }
+    if (cacheGen != m->indexGen) { dropCache(); cacheGen = m->indexGen; }
+    if (testInBuild) testInBuild();
     // Kachelbereich: invers transformierte Ecken, exakte Raender beidseitig
     auto range = [&](double half, double halfN, int& y0, int& y1, int& x0, int& x1) {
         double la0 = 1e9, la1 = -1e9, lo0 = 1e9, lo1 = -1e9;
@@ -217,7 +246,8 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) keep.push_back((uint64_t)(uint32_t)y << 32 | (uint32_t)x);
     std::vector<std::shared_ptr<const MapTile>> tiles;
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-        auto t = tile(y, x, root, m->indexGen, keep);
+        if (stale()) return m;
+        auto t = tile(y, x, rootS, m->indexGen, keep);
         tiles.push_back(t);
         m->tiles++;
         if (t->state == 1) m->present++; else if (t->state == 0) m->missing++; else m->bad++;
@@ -266,7 +296,9 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
     m->gx0 = r.cE - r.half; m->gy0 = -(r.cN + m->halfN);
     m->gcw = std::max(1.0, 2 * r.half / MAP_CELLS); m->gch = std::max(1.0, 2 * m->halfN / MAP_CELLS);
     const float segMax = (float)(0.5 * std::min(m->gcw, m->gch));
+    size_t wn = 0;
     for (const WayRef& w : ways) {
+        if ((++wn & 255) == 0 && stale()) return m;
         const MapTile& t = *w.t;
         uint32_t a = t.start[w.w], b = t.start[w.w + 1];
         P.resize((b - a) * 2);
@@ -321,6 +353,7 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
         }
     }
     if (r.density) { m->density = densLen / 1000.0 / 0.64; m->densityGood = densOk && m->present > 0; }
+    if (stale()) return m;
     // Budget: feine Linien zuerst zuruecknehmen, dann normale
     auto verts = [&](int from) { size_t v = 0; for (int c = from; c < MC_N; c++) v += tg[c].size(); return v; };
     int from = MC_FINE;

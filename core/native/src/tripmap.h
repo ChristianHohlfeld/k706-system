@@ -5,6 +5,7 @@
 //    beim Oeffnen der laufenden Fahrt mit dem bestaetigten Archiv nach monotoner Zeit zusammengefuehrt (jeder Punkt einmal).
 //    GPS aus -> Ring sofort verworfen. Keine Dateien, kein Log mit Positionen.
 #pragma once
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -38,17 +39,23 @@ class TripLive {
     static TripLive& get();
     /** Geoeffnete Fahrt (JNI tripGeo): Archivteil merken; laufende Fahrt mit dem Ring zusammenfuehren. */
     std::shared_ptr<TripGeo> open(int req, const std::string& id, int flags, int64_t durMs, double totalKm, std::vector<GeoIn> in);
-    /** 1 Hz: Messsatz (lat NaN = kein frischer Fix); fixAt = uptime der Messung (0 = keine). Neues Paket nur bei offener Fahrt. */
-    std::shared_ptr<TripGeo> fix(const std::string& id, const GeoIn& f, int64_t fixAt, bool gpsOn);
+    /** 1 Hz: Messsatz (lat NaN = kein frischer Fix); fixAt = uptime der Messung (0 = keine). Neues Paket nur bei offener Fahrt
+     *  und build (Karte sichtbar, K2); sonst nur geordnet anhaengen – das naechste sichtbare Paket enthaelt alles. */
+    std::shared_ptr<TripGeo> fix(const std::string& id, const GeoIn& f, int64_t fixAt, bool gpsOn, bool build = true);
     /** Fahrtenbuch verlassen: kein Zusammenfuehren mehr (Ring laeuft weiter). */
     void close();
     int ringSize();
+    int openSize();
+    /** Karte der laufenden Fahrt ist gerade sichtbar (Render-Thread setzt, JNI liest; K2). */
+    void setShown(bool v) { shown.store(v, std::memory_order_relaxed); }
+    bool isShown() const { return shown.load(std::memory_order_relaxed); }
   private:
     std::shared_ptr<TripGeo> rebuild();
     std::mutex mu;
     std::string ringId; std::deque<GeoIn> ring;
     std::string openId; int openReq = 0, openFlags = 0; int64_t openDur = -1;
     std::vector<GeoIn> all; LocalPlane plane; int64_t lastFixAt = 0; float lastKmh = NAN; uint64_t seq = 0;
+    std::atomic<bool> shown{false};
 };
 
 /** Painter-Zustand der Karte (nur Render-Thread). */
@@ -60,6 +67,8 @@ struct TripMapState {
     int64_t moveFixAt = 0;            // Familiengeste bei neuem bewegten Fix
     int64_t reacquireAt = 0; bool wasLost = true;
     MapLoad load;                     // Notstufe nur aus dem Android-Thermalstatus (Geraetezustand)
+    bool mapWas = false; int64_t shownAt = 0;   // K2: Karte wieder sichtbar seit (Pakete waren verdeckt ausgesetzt)
+    bool cacheHeld = false;           // Kachel-Cache seit dem letzten Verlassen des Fahrtenbuchs benutzt (K4: trim)
     bool fast = false;                // im letzten Bild lief ein kurzer Uebergang (Geste/Blende) -> 30 Bilder/s
     // Strassen
     std::shared_ptr<const MapMesh> mesh; const MapMesh* argbFor = nullptr; uint32_t argbKey = 0; int64_t meshShownAt = 0;
@@ -77,13 +86,18 @@ struct TripMapState {
     bool sources = false;
     // Messung (Host/Diagnose): Zeichenzeit der Karte in µs, Ring der letzten 512 Bilder
     std::vector<float> costUs; size_t costI = 0;
+    uint32_t trackBuilds = 0;         // Diagnose: Anzahl Spur-Triangulierungen (K3: hoechstens eine je neuem Paket/Ausschnitt)
     // Listenminiaturen: geparste Spuren je Text (kein split/atof pro Bild)
     struct Thumb { float ext = 0; bool partial = false; std::vector<std::vector<float>> segs; };
     std::vector<std::pair<std::string, std::shared_ptr<Thumb>>> thumbs;
     void reset() {
         geo.reset(); geoSeq = 0; cam = LiveCam(); camId.clear(); camLastMs = -1; camLat0 = camLon0 = NAN;
-        moveFixAt = reacquireAt = 0; wasLost = true; fast = false;
+        moveFixAt = reacquireAt = 0; wasLost = true; fast = false; mapWas = false; shownAt = 0;
         mesh.reset(); argbFor = nullptr; reqValid = false; trackFor = nullptr; viewFor = nullptr; bigShown = false; bigT0 = 0; sources = false;
+        // K4: grosse Puffer (lange Fahrt: einige MB) nicht ueber die Anzeige hinaus halten
+        std::vector<float>().swap(olXY); std::vector<float>().swap(trXY); std::vector<uint32_t>().swap(olC); std::vector<uint32_t>().swap(trC);
+        std::vector<uint8_t>().swap(trB); std::vector<uint32_t>().swap(roadArgb);
+        std::vector<float>().swap(tipXY); std::vector<float>().swap(tipOl); std::vector<uint32_t>().swap(tipC); std::vector<uint32_t>().swap(tipOC);
     }
 };
 

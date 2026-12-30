@@ -66,6 +66,7 @@ class Renderer {
     bool back();
     void goHome();
     int mode() const { return modeMirror.load(); }
+    bool shown() const { return visibleMirror.load(); }
     /** Offscreen (Http /dash.png): RGBA-Zeilen von oben; leer bei Fehler/Zeitueberschreitung. */
     std::vector<uint8_t> offscreen(int w, int h, int theme, int mode, int limit, int timeoutMs);
     FrameStats stats();

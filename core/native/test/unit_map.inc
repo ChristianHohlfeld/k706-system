@@ -387,6 +387,67 @@ static void mapServiceTests(const std::string& tmp) {
     uint64_t g0 = S.indexGen();
     S.setIndex(root, 2, "2026-01-02");
     check(S.indexGen() == g0 + 1 && S.cacheTiles() == 0, "Neuer Datenstand: Cache verworfen");
+    // ---------------------------------------------------------------- 2.19 Leistungspruefung K1: Zeichenpfad wartet nie
+    {
+        std::mutex hm; std::condition_variable hc; bool inB = false, rel = false;
+        S.testInBuild = [&] { std::unique_lock<std::mutex> l(hm); inB = true; hc.notify_all(); hc.wait_for(l, std::chrono::seconds(5), [&] { return rel; }); };
+        std::thread th([&] { S.build(q); });
+        { std::unique_lock<std::mutex> l(hm); hc.wait_for(l, std::chrono::seconds(5), [&] { return inB; }); }
+        auto t0 = std::chrono::steady_clock::now();
+        bool hi = S.hasIndex(); std::string ds = S.datenstand();
+        S.setIndex(root, 3, "2026-01-03");                        // Java-Thread: neuer Datenstand waehrend des Aufbaus
+        bool hi2 = S.hasIndex(); std::string ds2 = S.datenstand();
+        double waited = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        { std::lock_guard<std::mutex> l(hm); rel = true; hc.notify_all(); }
+        th.join();
+        S.testInBuild = nullptr;
+        check(inB && hi && ds == "2026-01-02" && hi2 && ds2 == "2026-01-03" && waited < 1000,
+              "K1: Index-Abfragen und neuer Datenstand waehrend eines Kartenaufbaus ohne Warten (" + std::to_string((int)waited) + " ms)");
+        int r0 = S.fileReads();
+        auto m3 = S.build(q);
+        check(m3->roads() && m3->indexGen == S.indexGen() && S.fileReads() > r0, "K1: naechster Aufbau verwirft den alten Cache und liest neu");
+    }
+    // ---------------------------------------------------------------- K4: Bytegrenze hart, ueberholte Auftraege brechen ab
+    {
+        // vier grosse Kacheln (je ~2,6 MB dekodiert, zusammen > 8 MB) rund um eine Kachelecke, Wege weit weg vom Ladebereich
+        int by = iy + 5, bx = ix + 5;
+        for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
+            std::vector<uint8_t> v;
+            auto i32 = [&](int32_t x) { for (int sh = 24; sh >= 0; sh -= 8) v.push_back((uint8_t)((uint32_t)x >> sh)); };
+            i32((int32_t)MAP_MAGIC); i32(10);
+            int32_t la = (int32_t)std::lround((by + dy + 0.5) * MAP_TILE_DEG * 1e6), lo = (int32_t)std::lround((bx + dx + 0.5) * MAP_TILE_DEG * 1e6);
+            for (int w = 0; w < 10; w++) {
+                i32(9000 + w); v.push_back(50); v.push_back(50); v.push_back(0); v.push_back(32000 >> 8); v.push_back(32000 & 255);
+                for (int k = 0; k < 32000; k++) { i32(la); i32(lo + k % 7); }
+            }
+            std::string fp = root + "/tiles/" + std::to_string(by + dy) + "_" + std::to_string(bx + dx) + ".bin";
+            FILE* f = fopen(fp.c_str(), "wb"); if (f) { fwrite(v.data(), 1, v.size(), f); fclose(f); }
+        }
+        float ce, cn; P.toLocal((by + 1) * MAP_TILE_DEG, (bx + 1) * MAP_TILE_DEG, ce, cn);
+        MapReq bq = q; bq.cE = ce; bq.cN = cn; bq.half = 500; bq.visHalf = 400;
+        auto mbg = S.build(bq);
+        check(mbg->present == 4 && mbg->tiles == 4, "K4: alle vier sichtbaren Kacheln im Ergebnis (keine Strasse fehlt)");
+        check(S.cacheBytes() <= MAP_CACHE_BYTES, "K4: Kachel-Cache haelt die Bytegrenze auch bei grossen Kacheln (" +
+              std::to_string(S.cacheBytes()) + " <= " + std::to_string(MAP_CACHE_BYTES) + ")");
+        // ueberholter Auftrag bricht ab, der neueste wird veroeffentlicht
+        std::mutex hm; std::condition_variable hc; bool inB = false, rel = false; std::atomic<int> nb{0};
+        S.testInBuild = [&] { if (nb++ != 0) return; std::unique_lock<std::mutex> l(hm); inB = true; hc.notify_all(); hc.wait_for(l, std::chrono::seconds(5), [&] { return rel; }); };
+        int a0 = S.aborted();
+        S.request(bq);
+        { std::unique_lock<std::mutex> l(hm); hc.wait_for(l, std::chrono::seconds(5), [&] { return inB; }); }
+        uint64_t g2 = S.request(q);
+        { std::lock_guard<std::mutex> l(hm); rel = true; hc.notify_all(); }
+        std::shared_ptr<const MapMesh> got;
+        for (int i = 0; i < 500 && !(got && got->gen == g2); i++) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); got = S.latest(); }
+        S.testInBuild = nullptr;
+        check(S.aborted() > a0 && got && got->gen == g2 && got->roads(), "K4: ueberholter Auftrag bricht ab, der neueste erscheint");
+        S.cancel();
+        check(!S.latest(), "K4: Seite verlassen gibt das letzte Ergebnis frei");
+        S.trim();
+        int ct = -1;
+        for (int i = 0; i < 300 && ct != 0; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); ct = S.cacheTiles(); }
+        check(ct == 0, "K4: Fahrtenbuch verlassen gibt den Kachel-Cache frei (Worker, ohne Warten)");
+    }
     S.setIndex("", 0, "");
     auto mn = S.build(q);
     check(mn->noIndex && !mn->roads(), "Ohne Index: GPS-Spur ohne Strassen");
@@ -419,4 +480,122 @@ static void tripLiveTests() {
     check(g3 && g3->track.pts.size() == 66 && g3->track.segments() == 1, "Wiederoeffnen: Ring lueckenlos zusammengefuehrt (" +
           std::to_string(g3 ? g3->track.pts.size() : 0) + ")");
     L.close();
+}
+
+// 2.19 Leistungspruefung K2/K3: Live-Karte im echten Painter (Mesa). Spur nur bei neuem Paket neu, verdeckt keine Pakete,
+// Rueckkehr ohne falsches "GPS fehlt", Karte bleibt Norden oben.
+static void tripLivePainterTests() {
+    using namespace maptest;
+    if (!flowGl()) { check(false, "K3: kein GL-Kontext"); return; }
+    Gfx g;
+    if (!g.init()) { check(false, "K3: Gfx init"); return; }
+    Fonts F; F.loadSystem("/nonexistent-k706-fonts");
+    TexRef tex = g.makeTarget(1280, 720, 0);
+    const LocalPlane P = plane();
+    MapService::get().setIndex("", 0, "");
+    Painter p(g, F);
+    auto frame = [&] { Canvas c(g, 1280, 720, tex.get()); p.draw(c, 1280, 720, true, 0); };
+    p.openTrip("K3");
+    p.host.tripDetail = {"D\t" + std::to_string(p.tripReq) + "\tK3\tok", "H\t29.12.2026 / seit 16:12", "S\tL\xC3\xA4uft\t0\t", "O\tDauer\t2 min"};
+    p.host.tripDetailRev++;
+    p.tripTab = 0; p.tripBig = false;
+    frame();
+    check(p.tripLayerReady(), "Fahrtenbuch-Hintergrund als Ebene");
+    p.dropGl();                                                   // Kontextverlust (Renderer::recoverContext)
+    check(!p.tripLayerReady(), "Kontextverlust: Fahrtenbuch-Ebene freigegeben, kein alter GL-Name");
+    frame();
+    check(p.tripLayerReady(), "Kontextverlust: Fahrtenbuch-Ebene neu gebacken");
+    TripLive& L = TripLive::get();
+    std::vector<GeoIn> in;
+    for (int i = 0; i < 100; i++) in.push_back(at(P, i * 1000, i * 14.0, i * 3.0, 50));
+    p.tripGeoIn(L.open(p.tripReq, "K3", TG_LIVE, 99000, 1.4, in));
+    frame();
+    check(L.isShown(), "K2: sichtbare Live-Karte gemeldet");
+    int sec = 100, pk = 0;
+    auto feed = [&](bool build) { auto g2 = L.fix("K3", at(P, sec * 1000, sec * 14.0, sec * 3.0, 50), uptime(), true, build); sec++; if (g2) { pk++; p.tripGeoIn(g2); } return g2 != nullptr; };
+    for (int i = 0; i < 12; i++) { frame(); std::this_thread::sleep_for(std::chrono::milliseconds(40)); }   // Zoom eingeschwungen
+    uint32_t b0 = p.tmap.trackBuilds; int frames = 0; pk = 0;
+    for (int i = 0; i < 60; i++) {                                 // 2,4 s Fahrt mit 25 Bildern/s, Fix je Sekunde
+        if (i % 25 == 0) feed(true);
+        frame(); frames++;
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+    uint32_t builds = p.tmap.trackBuilds - b0;
+    check(p.tmap.cam.moving || p.tmap.cam.hasPos, "K3: Kamera faehrt mit");
+    check(builds <= (uint32_t)pk + 1, "K3: Spur nur bei neuem Paket trianguliert (" + std::to_string(builds) + " Aufbauten, " + std::to_string(pk) +
+          " Pakete, " + std::to_string(frames) + " Bilder)");
+    check(p.tmap.cam.theta == 0, "K3: Karte bleibt Norden oben");
+    // Reiter wechseln: Karte verdeckt -> Fixe nur anhaengen
+    p.tripTab = 1; frame();
+    check(!L.isShown(), "K2: anderer Reiter meldet die Karte als verdeckt");
+    int pk0 = pk, n0 = L.openSize();
+    for (int i = 0; i < 8; i++) feed(L.isShown());
+    check(pk == pk0 && L.openSize() == n0 + 8, "K2: verdeckt kein Paket, Punkte werden angehaengt (" + std::to_string(L.openSize() - n0) + ")");
+    // App im Hintergrund, Rueckkehr nach > 2 s: kein falsches "GPS fehlt", Nachholpaket setzt die Kamera auf die juengste Position
+    p.tripTab = 0; p.hidden();
+    check(!L.isShown(), "K2: App verdeckt meldet die Karte als verdeckt");
+    std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+    p.tmap.wasLost = false;
+    frame();
+    check(L.isShown() && !p.tmap.wasLost, "K2: Rueckkehr zeigt nicht faelschlich 'GPS-Signal fehlt'");
+    feed(true);
+    frame();
+    float le = 0, ln = 0; double la, lo; P.toGeo((sec - 1) * 14.0, (sec - 1) * 3.0, la, lo);
+    if (p.tmap.geo) p.tmap.geo->plane.toLocal(la, lo, le, ln);            // Spur in der Ebene des Pakets
+    check(std::hypot(p.tmap.cam.camE - le, p.tmap.cam.camN - ln) < 30 && p.tmap.cam.theta == 0,
+          "K2: Nachholpaket enthaelt alle verdeckten Punkte, Kamera an der juengsten Position (" +
+          std::to_string((int)std::hypot(p.tmap.cam.camE - le, p.tmap.cam.camN - ln)) + " m)");
+    // ohne weiteres Paket ist der Signalverlust nach der Schonfrist wieder ehrlich sichtbar
+    std::this_thread::sleep_for(std::chrono::milliseconds(2600));
+    frame();
+    check(p.tmap.wasLost, "K2: echter Signalverlust bleibt nach der Schonfrist sichtbar");
+    L.close();
+    p.mode = Painter::HOME; frame();
+    check(!L.isShown(), "K2: Cockpit meldet keine sichtbare Karte");
+}
+
+// 2.19 Leistungspruefung: Schnell-Wege fuer Regen/Schnee sind pixelgleich zu den allgemeinen Wegen (keine Optikaenderung)
+static void gfxFastPathTests() {
+    if (!flowGl()) { check(false, "Schnellweg: kein GL-Kontext"); return; }
+    Gfx g;
+    if (!g.init()) { check(false, "Schnellweg: Gfx init"); return; }
+    TexRef A = g.makeTarget(640, 400, 4), Bt = g.makeTarget(640, 400, 4);
+    std::mt19937 rng(706);
+    std::uniform_real_distribution<float> U(0, 1);
+    struct C { float x, y, r; uint32_t col; };
+    std::vector<C> cs;
+    for (int i = 0; i < 400; i++) cs.push_back({U(rng) * 600 + 20, U(rng) * 360 + 20, 0.3f + U(rng) * (i % 5 == 0 ? 40.f : 6.f),
+                                               (uint32_t)(((int)(U(rng) * 200) + 55) << 24) | (rng() & 0xFFFFFF)});
+    bool same = true; int px = 0;
+    for (int variant = 0; variant < 3 && same; variant++) {
+        auto paint = [&](Texture* t, bool fast) {
+            Canvas c(g, 640, 400, t);
+            c.begin(); c.clear(0xFFFFFFFF);
+            if (variant == 1) c.scale(0.8f, 0.8f);
+            if (variant == 2) { c.translate(320, 200); c.rotate(17); c.scale(1.25f, 1.25f); c.translate(-320, -200); }
+            for (auto& q : cs) { if (fast) c.fillCircle(q.x, q.y, q.r, q.col); else c.drawCircle(q.x, q.y, q.r, Paint(q.col)); }
+            c.end();
+        };
+        paint(A.get(), false); paint(Bt.get(), true);
+        auto a = readTarget(A.get()), b = readTarget(Bt.get());
+        for (size_t i = 0; i < a.size(); i++) if (a[i] != b[i]) px++;
+        same = a == b;
+    }
+    check(same, "fillCircle pixelgleich zu drawCircle (400 Kreise, 3 Transformationen, " + std::to_string(px) + " Bytes verschieden)");
+    // drawFan: gleiche Ecken/Reihenfolge wie drawTriangles mit (q0, qi, qi+1)
+    std::vector<float> poly; for (int i = 0; i < 10; i++) { float a = (float)(i * 2 * M_PI / 10); poly.push_back(300 + 37 * std::cos(a)); poly.push_back(200 + 23 * std::sin(a)); }
+    auto paint2 = [&](Texture* t, bool fast) {
+        Canvas c(g, 640, 400, t);
+        c.begin(); c.clear(0xFF203040); c.translate(5, 3); c.scale(1.1f, 0.9f);
+        for (int k = 0; k < 50; k++) {
+            std::vector<float> p = poly; for (size_t i = 0; i < p.size(); i += 2) { p[i] += k * 3.f; p[i + 1] += (k % 7) * 9.f; }
+            uint32_t col = 0x80FFFFFFu ^ (uint32_t)(k * 0x010203);
+            if (fast) c.drawFan(p.data(), 10, col);
+            else { std::vector<float> xy; std::vector<uint32_t> cc; for (int i = 1; i + 1 < 10; i++) for (int j : {0, i, i + 1}) { xy.push_back(p[2 * j]); xy.push_back(p[2 * j + 1]); cc.push_back(col); }
+                   c.drawTriangles(xy.data(), cc.data(), (int)cc.size()); }
+        }
+        c.end();
+    };
+    paint2(A.get(), false); paint2(Bt.get(), true);
+    check(readTarget(A.get()) == readTarget(Bt.get()), "drawFan pixelgleich zu drawTriangles (Regen-/Schneekapseln)");
 }

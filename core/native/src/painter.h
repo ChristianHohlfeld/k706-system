@@ -47,6 +47,7 @@ class Painter {
     int64_t draw(Canvas& c, int w, int h, bool animate, int sysTop);
     /** GL-Objekte verwerfen (Kontextverlust / Surface weg). */
     void dropGl();
+    bool tripLayerReady() const { return tripLayer && tripLayerKey != 0; }   // Tests/Diagnose
 
     Prefs prefs;          // vom Renderer je Bild aktualisiert
     HostInfo host;
@@ -75,7 +76,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); }
+    void hidden() { fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -261,6 +262,7 @@ class Painter {
     struct H3;
     TexRef famLayer; uint64_t famKey = 0; int64_t famNext = INT64_MAX, fluidAt = -1;
     TexRef tripLayer; uint64_t tripLayerKey = 0; bool tripLayerOk = false;   // v2.19: Fahrtenbuch-Hintergrund als Ebene
+    bool liveOwner = false;           // K2: Bildschirm-Painter (animate), nicht die Offscreen-Bilder
     float hcRect = -1;
     void famStatic(Canvas& c, bool headless);
     void ensureFamLayer(int w, int h, bool headless);

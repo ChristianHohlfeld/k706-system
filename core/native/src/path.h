@@ -69,5 +69,8 @@ void strokeTriangles(const std::vector<std::vector<Pt>>& contours, const std::ve
                      Cap cap, Join join, float miterLimit, std::vector<Pt>& tris);
 /** Fuellung als Faecherdreiecke je Kontur (fuer Stencil-Nicht-Null oder konvexe Direktzeichnung). */
 void fanTriangles(const std::vector<std::vector<Pt>>& contours, std::vector<Pt>& tris);
+/** 2.19: Kreis wie Path::addCircle + flatten (gleiche Kontrollpunkte, gleiche Unterteilung, gleiches Entdoppeln), aber ohne
+ *  Pfad- und Konturpuffer. out braucht hoechstens 801 Punkte; Rueckgabe = Anzahl. */
+int circlePolygon(const Mat& m, float cx, float cy, float r, float tol, Pt* out);
 
 }  // namespace k706

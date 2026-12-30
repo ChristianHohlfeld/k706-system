@@ -581,7 +581,14 @@ void Painter::tripPage(Canvas& c) {
     bool loaded = trip.id == tripId && !tripId.empty();
     bool live = loaded && tripIsLive();
     tripNext = 1000;
-    if (live && tripTab == 0 && sink && nowU - tripLiveAsk >= 1000) {     // Zwischenstand hoechstens 1 Hz (ohne Archivlesen)
+    // K2: Karte der laufenden Fahrt sichtbar? (Reiter Uebersicht, keine Quellenansicht). Verdeckt baut TripLive keine Pakete.
+    const bool mapNow = live && tripTab == 0 && !tmap.sources;
+    if (liveOwner) {
+        if (mapNow && !tmap.mapWas) tmap.shownAt = nowU;
+        tmap.mapWas = mapNow;
+        TripLive::get().setShown(mapNow);
+    }
+    if (mapNow && sink && nowU - tripLiveAsk >= 1000) {                  // Zwischenstand hoechstens 1 Hz (ohne Archivlesen)
         tripLiveAsk = nowU; sink(CMD_TRIP_LIVE, tripReq, tripId);
     }
     if (loaded && trip.state == "gone") {

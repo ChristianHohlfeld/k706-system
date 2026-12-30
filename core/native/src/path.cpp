@@ -272,6 +272,34 @@ void strokeTriangles(const std::vector<std::vector<Pt>>& contours, const std::ve
     }
 }
 
+int circlePolygon(const Mat& m, float cx0, float cy0, float rad, float tol, Pt* out) {
+    // exakt die Ausdruecke von addCircle -> addOval (im Uhrzeigersinn) und flatten (MOVE, 4 × CUBIC, CLOSE)
+    const float l = cx0 - rad, t = cy0 - rad, r = cx0 + rad, b = cy0 + rad;
+    const float cx = (l + r) / 2, cy = (t + b) / 2, rx = (r - l) / 2, ry = (b - t) / 2, kx = rx * KAPPA, ky = ry * KAPPA;
+    const float P[26] = {r, cy,
+                         r, cy + ky, cx + kx, b, cx, b,      cx - kx, b, l, cy + ky, l, cy,
+                         l, cy - ky, cx - kx, t, cx, t,      cx + kx, t, r, cy - ky, r, cy};
+    auto mp = [&](int i) { Pt p; m.map(P[i], P[i + 1], p.x, p.y); return p; };
+    int n = 0;
+    Pt last = mp(0); out[n++] = last;
+    for (int s = 0; s < 4; s++) {
+        Pt p1 = mp(2 + 6 * s), p2 = mp(4 + 6 * s), p3 = mp(6 + 6 * s);
+        float ax = last.x - 2 * p1.x + p2.x, ay = last.y - 2 * p1.y + p2.y;
+        float bx = p1.x - 2 * p2.x + p3.x, by = p1.y - 2 * p2.y + p3.y;
+        float dd = std::max(std::sqrt(ax * ax + ay * ay), std::sqrt(bx * bx + by * by)) * 0.75f * 4;
+        int ns = segsFor(dd, tol);
+        for (int i = 1; i <= ns; i++) {
+            float tt = (float)i / ns, u = 1 - tt;
+            float a0 = u * u * u, a1 = 3 * u * u * tt, a2 = 3 * u * tt * tt, a3 = tt * tt * tt;
+            out[n++] = {a0 * last.x + a1 * p1.x + a2 * p2.x + a3 * p3.x, a0 * last.y + a1 * p1.y + a2 * p2.y + a3 * p3.y};
+        }
+        last = p3;
+    }
+    int k = 0;                                                     // doppelte Punkte entfernen (wie flatten)
+    for (int i = 0; i < n; i++) if (k == 0 || std::fabs(out[i].x - out[k - 1].x) > 1e-4f || std::fabs(out[i].y - out[k - 1].y) > 1e-4f) out[k++] = out[i];
+    return n < 2 ? n : k;
+}
+
 void fanTriangles(const std::vector<std::vector<Pt>>& contours, std::vector<Pt>& t) {
     for (const auto& c : contours) {
         if (c.size() < 3) continue;

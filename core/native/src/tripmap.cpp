@@ -41,7 +41,13 @@ TripLive& TripLive::get() { static TripLive* l = new TripLive(); return *l; }
 
 int TripLive::ringSize() { std::lock_guard<std::mutex> g(mu); return (int)ring.size(); }
 
-void TripLive::close() { std::lock_guard<std::mutex> g(mu); openId.clear(); all.clear(); all.shrink_to_fit(); }
+int TripLive::openSize() { std::lock_guard<std::mutex> g(mu); return (int)all.size(); }
+
+void TripLive::close() {
+    std::lock_guard<std::mutex> g(mu);
+    if (openId.empty() && all.capacity() == 0) return;                   // 1 Hz ohne offene Fahrt: nichts zu tun
+    openId.clear(); all.clear(); all.shrink_to_fit();
+}
 
 std::shared_ptr<TripGeo> TripLive::rebuild() {
     auto g = tripGeoMake(openReq, openId, openFlags, openDur, -1, all, &plane);
@@ -74,12 +80,12 @@ std::shared_ptr<TripGeo> TripLive::open(int req, const std::string& id, int flag
     return rebuild();
 }
 
-std::shared_ptr<TripGeo> TripLive::fix(const std::string& id, const GeoIn& f, int64_t fixAt, bool gpsOn) {
+std::shared_ptr<TripGeo> TripLive::fix(const std::string& id, const GeoIn& f, int64_t fixAt, bool gpsOn, bool build) {
     std::lock_guard<std::mutex> g(mu);
     if (id != ringId) { ring.clear(); ringId = id; lastFixAt = 0; lastKmh = NAN; }
     if (!gpsOn) {                                                         // GPS-Abschaltung: Puffer sofort verwerfen
         ring.clear(); lastFixAt = 0; lastKmh = NAN;
-        if (id == openId) { all.clear(); openFlags |= TG_GPSOFF; return rebuild(); }
+        if (id == openId) { all.clear(); openFlags |= TG_GPSOFF; return build ? rebuild() : nullptr; }
         return nullptr;
     }
     if (!ring.empty() && f.ms <= ring.back().ms) return nullptr;          // gleiche Fixzeit nicht erneut als Bewegung werten
@@ -91,7 +97,7 @@ std::shared_ptr<TripGeo> TripLive::fix(const std::string& id, const GeoIn& f, in
     openFlags &= ~TG_GPSOFF;
     if (all.empty() || f.ms > all.back().ms) all.push_back(f);
     openDur = std::max<int64_t>(openDur, f.ms);
-    return rebuild();
+    return build ? rebuild() : nullptr;                                   // verdeckt: kein Aufbau, kein Bild (K2)
 }
 
 std::shared_ptr<TripMapState::Thumb> tripThumbParse(const std::string& s) {
@@ -172,6 +178,9 @@ void Painter::tripGeoIn(std::shared_ptr<const TripGeo> g) {
     int from = 0;
     while (from < (int)P.size() && P[from].ms <= tmap.camLastMs) from++;
     if (from >= (int)P.size()) return;
+    if (tmap.camLastMs >= 0 && (int)P.size() - from > 3) {                // Nachholpaket (Karte war verdeckt, K2): wie beim Oeffnen
+        tmap.cam = LiveCam(); tmap.cam.calm = prefs.flowCalm != 0; tmap.camLastMs = -1; from = 0;
+    }
     bool init = tmap.camLastMs < 0;
     if (init) from = std::max(0, (int)P.size() - 6);
     int n = (int)P.size() - from;
@@ -212,7 +221,9 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     const uint32_t warnY = night ? 0xFFFFD467 : 0xFF8A4600;
     bool anim = false;
     int64_t lostMs = live && hasPts && G->fixAt > 0 ? nowU - G->fixAt : -1;
-    bool lost = live && hasPts && (G->fixAt == 0 || lostMs >= 2000);
+    // K2: Karte eben wieder sichtbar und das Paket stammt von vorher -> erst das naechste Paket abwarten (kein falsches "GPS fehlt")
+    bool stale = live && hasPts && G->fixAt > 0 && G->fixAt < tmap.shownAt && nowU - tmap.shownAt < 2500;
+    bool lost = live && hasPts && !stale && (G->fixAt == 0 || lostMs >= 2000);
     if (live && lost) tmap.wasLost = true;
     const float ppd = k * 1.25f * hs;                                     // echte Bildpunkte je Displaypixel
 
@@ -263,6 +274,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
             r.shortSideM = std::min(W, H) * s;
             if (live) { r.density = true; r.dE = tmap.cam.camE; r.dN = tmap.cam.camN; }
             r.gen = MS.request(r);
+            tmap.cacheHeld = true;
             tmap.req = r; tmap.reqValid = true; tmap.reqIndexGen = MS.indexGen();
         }
         auto m = MS.latest();
@@ -301,9 +313,13 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     // ---------------------------------------------------------------- Spur (Welt), nur bei Aenderung neu
     const float trW = B.big ? 8.5f : live ? 8.f : 7.f;
     if (cam) {
-        double half = live ? std::max(tmap.req.half, std::hypot(W, H) * s) : 1e12;
+        // K3: Auswahlquadrat um die Kamera mit Vorrat (wie der Strassenauftrag). Neu trianguliert wird nur bei neuem Paket
+        // (1 Hz), Tag/Nacht, Breite, Massstab ±7 % oder wenn der sichtbare Ausschnitt (Nordkarte: Halbachsen vE/vN) den Vorrat
+        // in Ost ODER Nord verlaesst – nicht mehr bei jeder Kamerabewegung.
+        const double vE = std::max(ax, W - ax) * s, vN = std::max(ay, H - ay) * s;
+        double half = live ? std::max(vE, vN) + std::max(250.0, 0.35 * std::max(vE, vN)) : 1e12;
         bool rebuild = tmap.trackFor != G || tmap.trackNight != night || tmap.trackW != trW || s / tmap.trackS < 0.93 || s / tmap.trackS > 1.07 ||
-                       (live && (std::fabs(cE - tmap.trackCE) + std::hypot(W, H) * s > tmap.trackHalf));
+                       (live && (std::fabs(cE - tmap.trackCE) + vE > tmap.trackHalf || std::fabs(cN - tmap.trackCN) + vN > tmap.trackHalf));
         if (rebuild) {
             tmap.olXY.clear(); tmap.trXY.clear(); tmap.olC.clear(); tmap.trC.clear();
             const GeoTrack& T = G->track;
@@ -334,6 +350,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                     i = j;
                 }
             }
+            tmap.trackBuilds++;
             tmap.trackFor = G; tmap.trackNight = night; tmap.trackW = trW; tmap.trackS = s; tmap.trackCE = cE; tmap.trackCN = cN; tmap.trackHalf = half;
         }
     }

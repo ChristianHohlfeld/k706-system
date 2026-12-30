@@ -691,6 +691,34 @@ void Canvas::drawTriangles(const float* xy, const uint32_t* argb, int n) {
     }
 }
 
+void Canvas::drawFan(const float* xy, int m, uint32_t argb) {
+    if (m < 3 || m > 16) return;
+    const Mat& mt = st.back().m;
+    setBatch(M_SOLID, nullptr, 0, XF_SRC_OVER);
+    const uint32_t pm = premul(argb);
+    float X[16], Y[16];
+    for (int i = 0; i < m; i++) mt.map(xy[2 * i], xy[2 * i + 1], X[i], Y[i]);
+    size_t b = verts.size();
+    verts.resize(b + 3 * (size_t)(m - 2));
+    V* v = &verts[b];
+    for (int i = 1; i + 1 < m; i++) {
+        *v++ = {X[0], Y[0], 0, 0, pm}; *v++ = {X[i], Y[i], 0, 0, pm}; *v++ = {X[i + 1], Y[i + 1], 0, 0, pm};
+    }
+}
+
+void Canvas::fillCircle(float cx, float cy, float r, uint32_t argb) {
+    if (r <= 0) return;
+    Pt q[801];
+    int n = circlePolygon(st.back().m, cx, cy, r, tol(), q);
+    if (n < 3) return;                                             // wie fanTriangles: keine Dreiecke -> kein Stapelwechsel
+    setBatch(M_SOLID, nullptr, 0, XF_SRC_OVER);
+    const uint32_t pm = premul(argb);
+    size_t b = verts.size();
+    verts.resize(b + 3 * (size_t)(n - 2));
+    V* v = &verts[b];
+    for (int i = 1; i + 1 < n; i++) { *v++ = {q[0].x, q[0].y, 0, 0, pm}; *v++ = {q[i].x, q[i].y, 0, 0, pm}; *v++ = {q[i + 1].x, q[i + 1].y, 0, 0, pm}; }
+}
+
 void Canvas::drawRect(float l, float t, float r, float b, const Paint& p) {
     if (!p.stroke && st.back().m.isTranslateScale() && !p.shader && p.xfer == XF_SRC_OVER) {
         const Mat& m = st.back().m;

@@ -393,12 +393,16 @@ FN(void, tripFix)(JNIEnv* e, jclass, jstring jid, jint relMs, jdouble lat, jdoub
     DomainScope ds(DOM_DATA);
     GeoIn f{relMs, lat, lon, kmh, course, acc, 0};
     int64_t at = fixAgeMs >= 0 && std::isfinite(lat) ? uptime() - fixAgeMs : 0;
-    // Fahrtseite nicht sichtbar (Cockpit, andere Seiten): nur in den RAM-Ring, kein Neuaufbau, kein Bild (keine Mehrarbeit)
-    if (Renderer::get().mode() != Painter::TRIP) TripLive::get().close();
-    auto g = TripLive::get().fix(str(e, jid), f, at, gpsOn);
+    // Fahrtseite nicht offen (Cockpit, andere Seiten): nur in den RAM-Ring, kein Neuaufbau, kein Bild (keine Mehrarbeit).
+    // K2: Fahrtseite offen, aber Karte verdeckt (App im Hintergrund, Anzeige aus, anderer Reiter, Quellenansicht): Punkt nur
+    // anhaengen; das naechste Paket bei sichtbarer Karte enthaelt alles.
+    TripLive& L = TripLive::get();
+    const bool page = Renderer::get().mode() == Painter::TRIP;
+    if (!page) L.close();
+    auto g = L.fix(str(e, jid), f, at, gpsOn, page && Renderer::get().shown() && L.isShown());
     if (!g) return;
     std::shared_ptr<const TripGeo> cg = g;
-    Renderer::get().post([cg](Painter& p) { p.tripGeoIn(cg); }, Renderer::get().mode() == Painter::TRIP);
+    Renderer::get().post([cg](Painter& p) { p.tripGeoIn(cg); }, true);
 }
 
 /** Vorhandener Offline-Index (root leer = keiner); stamp/datenstand aus meta.txt. Lesend, kein Netz. */

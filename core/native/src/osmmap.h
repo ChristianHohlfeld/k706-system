@@ -4,6 +4,9 @@
 //    i32 lonE6). Laengen und Restbytes vor jeder Allokation geprueft, 2 <= n <= 32000, ungueltige Punkte -> Kachel beschaedigt.
 //  - Eigener nachrangiger Worker, eigener LRU (hoechstens 24 Kacheln, Bytegrenze vor Stueckzahl), keine SpeedLimit-Caches,
 //    nie der ganze Index im RAM, kein Verzeichnis-Scan. Neueste Anfrage gewinnt (Generation), veraltete werden verworfen.
+//  - 2.19 Leistungspruefung: K1 Index-Metadaten unter eigenem kurzen Schloss (Zeichenpfad und Java warten nie auf Datei-
+//    zugriffe), K4 Bytegrenze hart (Ueberzaehliges nur fuer den laufenden Auftrag), ueberholte Auftraege brechen zwischen
+//    Kacheln/Wegbloecken ab, Cache und letztes Ergebnis werden beim Verlassen des Fahrtenbuchs freigegeben.
 //  - Wege ueber Kachelnaehte per ID + Geometrie-Fingerabdruck zusammengefasst und auf echte Gleichheit geprueft.
 //  - Darstellung nach Geometrie (keine Strassenklassen): fein / normal / lange Linie (>= 30 % der kurzen Ansichtsseite,
 //    mit 1 px Trennung in Kartenfarbe); auf dem Worker ausgeduennt (1 px) und als Weltdreiecke vortrianguliert.
@@ -68,7 +71,7 @@ struct MapMesh {
     std::vector<float> xy;                  // Welt (E, -N) in m, Dreiecksliste
     std::vector<uint8_t> cls;               // Klasse je Ecke (MC_*)
     int tiles = 0, present = 0, missing = 0, bad = 0;
-    bool tooMany = false, noIndex = false, thinned = false;
+    bool tooMany = false, noIndex = false, thinned = false, aborted = false;
     double density = -1; bool densityGood = false;
     int ways = 0, dupes = 0;
     double buildMs = 0;
@@ -85,15 +88,17 @@ class MapService {
     static MapService& get();
     /** Index setzen (root leer = kein Index); geaenderter Stand -> Cache atomar verwerfen. */
     void setIndex(const std::string& root, int64_t stamp, const std::string& datenstand);
-    bool hasIndex();
+    bool hasIndex();                        // kurzes Metadaten-Schloss, nie hinter einem laufenden Aufbau
     std::string datenstand();
     uint64_t indexGen() const { return igen.load(); }
     /** Auftrag einreihen (ersetzt einen noch nicht begonnenen); Rueckgabe = Generation. */
     uint64_t request(MapReq r);
     /** Juengstes fertiges Ergebnis (ohne Blockieren; bei belegtem Schloss das zuletzt gesehene). */
     std::shared_ptr<const MapMesh> latest();
-    /** Seite verlassen: offene Auftraege verwerfen, spaete Ergebnisse ignorieren. */
+    /** Seite verlassen: offene Auftraege verwerfen, laufenden abbrechen, spaete Ergebnisse ignorieren. Nur Render-Thread. */
     void cancel();
+    /** Fahrtenbuch verlassen: Kachel-Cache auf dem Worker freigeben (blockiert nie). */
+    void trim();
     /** Aus dem Worker nach jedem veroeffentlichten Ergebnis (Renderer wecken); unter dem Auftragsschloss gesetzt/kopiert. */
     void setOnReady(std::function<void()> f) { std::lock_guard<std::mutex> g(mu); onReady = std::move(f); }
     /** Gleicher Aufbau synchron (Tests, Host-Bilder). */
@@ -101,6 +106,9 @@ class MapService {
     size_t cacheBytes();
     int cacheTiles();
     int fileReads() const { return reads.load(); }
+    int aborted() const { return aborts.load(); }
+    /** Nur Tests: wird im Aufbau unter dem Cache-Schloss aufgerufen (Sperrfreiheit des Zeichenpfads pruefen). */
+    std::function<void()> testInBuild;
 
   private:
     MapService() = default;
@@ -112,12 +120,17 @@ class MapService {
     bool started = false, havePending = false;
     MapReq pending;
     uint64_t want = 0;
+    bool trimPending = false;
     std::shared_ptr<const MapMesh> result, seen;
     std::function<void()> onReady;
-    std::mutex cmu;                         // Index + Cache (nur Worker/Build und setIndex)
+    std::atomic<uint64_t> wantA{0};         // Spiegel von want: laufender Aufbau prueft ihn ohne Schloss (Abbruch)
+    std::mutex imu;                         // Index-Metadaten (kurz, nie ueber Dateizugriffe gehalten)
     std::string root, stand; int64_t stampV = 0;
+    std::mutex cmu;                         // Kachel-Cache (Worker/synchroner Aufbau; setIndex nur per try_lock)
+    uint64_t cacheGen = 0;                  // Indexgeneration des Cache-Inhalts (abweichend -> beim naechsten Aufbau verwerfen)
+    void dropCache();                       // unter cmu
     std::atomic<uint64_t> igen{1}, genCounter{0};
-    std::atomic<int> reads{0};
+    std::atomic<int> reads{0}, aborts{0};
     std::list<uint64_t> lru;
     std::unordered_map<uint64_t, std::pair<std::shared_ptr<const MapTile>, std::list<uint64_t>::iterator>> cache;
     size_t cbytes = 0;

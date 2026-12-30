@@ -80,7 +80,7 @@ for h in (p2 / "src/p2_cockpit.h", ndk / "p1/src/p1_scene.h", ndk / "p1/src/p1_o
     add(h, Path("fahrt") / h.name)
 add(ndk / "src/gl_gles3.cpp", Path("fahrt/gl_gles3.cpp"))
 header = (p2 / "src/p2_fahrt.h").read_text()
-files["fahrt/compat.h"] = ("#pragma once\n" + "\n".join("#define K706_" + n.upper() + " " + str(int(n in header)) for n in ("fahrt_ziel_haelt", "fahrt_zeit", "fahrt_abbrechen", "fahrt_freigeben", "zellen_offen")) + "\n").encode()
+files["fahrt/compat.h"] = ("#pragma once\n" + "\n".join("#define K706_" + (n if n.startswith("fahrt_") else "fahrt_" + n).upper() + " " + str(int(n in header)) for n in ("fahrt_ziel_haelt", "fahrt_zeit", "fahrt_abbrechen", "fahrt_freigeben", "zellen_offen")) + "\n").encode()
 # Lossless chunks meet the 300 kB limit. APK unpacker verifies hashes.
 assets = {}
 assetdir = root / "core/fahrt-assets"

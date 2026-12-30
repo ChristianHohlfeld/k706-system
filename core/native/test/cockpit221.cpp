@@ -81,6 +81,9 @@ int main(int argc,char** argv){
      assert(p.astraHud.values.noticeKind==1&&p.astraHud.values.notice.find("ldruck")!=std::string::npos&&p.astraHud.values.door);
      assert(c.triangles<=1100);printf("meldung family=%d dark=%d calls=%d triangles=%d\n",f,dark,c.drawCalls,c.triangles);}
    save(std::string(argv[2])+"/meldung-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   {Canvas c(g,1280,720,target.get());v.lastGroup1=v.lastGroup2=v.lastGroup3=v.lastDoors=elapsed();car().testInject(v,nullptr,nullptr,0);
+    p.draw(c,1280,720,true,32);assert(p.astraHud.values.door&&p.astraHud.values.noticeKind==1);}
+   save(std::string(argv[2])+"/systemleiste-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    v.oilWarn=false;v.doors=0;v.lastDoors=elapsed();v.lastGroup1=elapsed();v.lastGroup2=elapsed();v.lastGroup3=elapsed();p.previewLimit=0;car().testInject(v,nullptr,nullptr,0);
    {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
      assert(p.astraHud.values.noticeKind==2&&p.astraHud.values.notice=="Gurt Fahrer"&&!p.astraHud.values.door);assert(c.drawCalls<=5&&c.triangles<=1100);}

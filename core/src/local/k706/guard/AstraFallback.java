@@ -85,18 +85,20 @@ final class AstraFallback {
         for(int i=0;i<4;i++){float[] r=APPS[f][i];paint.setColor(surface(f,dark));c.drawRect(r[0],r[1],r[0]+r[2],r[1]+r[3],paint);plain(c,apps[i],r[0]+r[2]/2,r[1]+r[3]/2+8,22,ink,Paint.Align.CENTER);}
         c.restore();
     }
+    // Java rows omit the native role column: cp,x,y,w,h,left,top,advance,tracking.
+    private static final int ADVANCE=7,TRACKING=8;
     private float[] glyph(int role,int cp){for(float[] g:metrics[role])if((int)g[0]==cp)return g;return null;}
     private void text(Canvas c,int role,String text,float x,float y,int align,int color,float max){
         float width=0;boolean first=true;
-        for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g!=null){if(!first)width+=g[9];width+=g[8];first=false;}}
+        for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g!=null){if(!first)width+=g[TRACKING];width+=g[ADVANCE];first=false;}}
         float sx=max>0?Math.min(1,max/Math.max(1,width)):1;if(fam==0&&role==0)sx=Math.min(1.034f,max/Math.max(1,width));
-        float trail=0;for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g!=null)trail=g[9];}
+        float trail=0;for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g!=null)trail=g[TRACKING];}
         float xx=x-(align==1?(width+trail)*sx/2:align==2?width*sx:0);first=true;
         if(colors[role]==null||inks[role]!=color){inks[role]=color;colors[role]=new PorterDuffColorFilter(color,PorterDuff.Mode.MULTIPLY);}
         paint.setColorFilter(colors[role]);
         for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g==null)continue;
-            if(!first)xx+=g[9]*sx;source.set((int)g[1],(int)g[2],(int)(g[1]+g[3]),(int)(g[2]+g[4]));
-            target.set(xx+g[5]*sx,y+g[6],xx+(g[5]+g[3]/1.25f)*sx,y+g[6]+g[4]/1.25f);c.drawBitmap(atlas,source,target,paint);xx+=g[8]*sx;first=false;
+            if(!first)xx+=g[TRACKING]*sx;source.set((int)g[1],(int)g[2],(int)(g[1]+g[3]),(int)(g[2]+g[4]));
+            target.set(xx+g[5]*sx,y+g[6],xx+(g[5]+g[3]/1.25f)*sx,y+g[6]+g[4]/1.25f);c.drawBitmap(atlas,source,target,paint);xx+=g[ADVANCE]*sx;first=false;
         }paint.setColorFilter(null);
     }
     private static final float[][] L={{240,178,398,54,577,54,106,229,158.5f,22,654,115},{262,151,51,44,192,44,103,249,129,26,984,41},{294,135,699,44,883,43,116,281.5f,115,25,983,119}};

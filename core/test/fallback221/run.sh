@@ -59,5 +59,5 @@ public class Base64 {
  public static byte[] decode(String s,int f){try{release.await();}catch(InterruptedException e){throw new RuntimeException(e);}return java.util.Base64.getDecoder().decode(s);}
 }
 JAVA
-javac -J-XX:ActiveProcessorCount=1 -encoding UTF-8 -d "$w/cls" "$w"/android/graphics/*.java "$w"/android/util/*.java core/src/local/k706/guard/Astra*.java core/test/fallback221/FallbackTest.java
+javac -J-XX:ActiveProcessorCount=1 -encoding UTF-8 -d "$w/cls" "$w"/android/graphics/*.java "$w"/android/util/*.java core/src/local/k706/guard/AstraData*.java core/src/local/k706/guard/AstraMetrics.java core/src/local/k706/guard/AstraFallback.java core/test/fallback221/FallbackTest.java
 timeout 60s java -XX:ActiveProcessorCount=1 -cp "$w/cls" local.k706.guard.FallbackTest

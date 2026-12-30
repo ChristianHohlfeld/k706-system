@@ -13,6 +13,8 @@ public final class FallbackTest {
         check((int)key.get(a)==f*2+(dark?0:1)&&plate.get(a)!=null,"latest theme loaded");
     }
     public static void main(String[] args)throws Exception {
+        for(int f=0;f<3;f++)for(int role=0;role<8;role++)for(float[] g:AstraMetrics.glyphs(f,role))
+            check(g.length==9&&g[7]>=0,"Java glyph schema: advance at 7, tracking at 8");
         AstraFallback a=new AstraFallback();
         Canvas first=draw(a,0,true);
         check(first.texts.contains("54")&&first.texts.contains("R")&&first.texts.contains("(P)")&&first.texts.contains("41 L")&&first.texts.contains("06:27"),"essential values during decoding");

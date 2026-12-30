@@ -33,7 +33,7 @@ for f in core/native/src/*.cpp core/native/test/host/host_android.cpp core/nativ
   objects+=("$o")
 done
 printf %s "$CXX" > "$W/flags"
-nice -n 19 "${cxx[@]}" core/native/test/feste-welt.cpp "${objects[@]}" "$W/fahrt/libfahrt.a" -Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -ldl -lz -pthread -o "$W/feste-welt"
+nice -n 19 "${cxx[@]}" core/native/test/feste-welt.cpp "${objects[@]}" "$W/fahrt/libfahrt.a" -Wl,--wrap=glDrawArrays,--wrap=glDrawElements,--wrap=glDrawArraysInstanced,--wrap=glDrawElementsInstanced,--wrap=glBlitFramebuffer -Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -ldl -lz -pthread -o "$W/feste-welt"
 nice -n 19 python3 -I core/native/test/feste-welt-prepare.py "$WORLD_OUT/input"
 set +e
 nice -n 19 "$W/feste-welt" "$WORLD_OUT/input" "$P32" "$WORLD_OUT"

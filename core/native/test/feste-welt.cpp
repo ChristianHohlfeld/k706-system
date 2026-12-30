@@ -1,5 +1,6 @@
 // Actual production Painter + world adapter, private external poses and offline tiles only.
 #include "../src/painter.h"
+#include "gl-count.h"
 #include "../src/welt3d.h"
 #include "../src/welt3d_app.h"
 #include "../src/messung.h"
@@ -36,7 +37,7 @@ int main(int argc,char** argv){
  welt3d_app::Eingang source;source.now_ms=100000;source.can=true;source.acc=2;
  welt3d_app::test_quelle([&](welt3d_app::Eingang& e){e=source;return true;});
  welt3d_app::einrichten(root+"/cache",[&](const std::string& name,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+name,b);},{});welt3d_app::aktiviert(true);
- auto signal=[&](const Pose& p,float speed,int dt){source.now_ms+=dt;source.fix_ms=source.now_ms;source.lon=p.lon;source.lat=p.lat;source.kurs=p.course;source.kmh=source.can_kmh=speed;++source.seq;CarData v;v.speed=speed;v.rpm=2380;v.fuel=41;v.outTemp=6.5;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);};
+ auto signal=[&](const Pose& p,float speed,int dt){source.now_ms+=dt;source.fix_ms=source.now_ms;source.lon=p.lon;source.lat=p.lat;source.kurs=p.course;source.kmh=source.can_kmh=speed;++source.seq;CarData v;v.speed=speed;v.rpm=2380;v.fuel=41;v.outTemp=6.5;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);homePosSet(elapsed(),p.lat,p.lon,speed,p.course,2);};
  std::vector<Pose> checks;std::ifstream checkpoints(root+"/checkpoints.txt");while(checkpoints>>pos.lon>>pos.lat>>pos.course>>pos.speed)checks.push_back(pos);assert(!checks.empty());
  int failures=0,missing=0;
  for(int look=0;look<3;++look)for(bool dark:{false,true}){
@@ -56,8 +57,8 @@ int main(int argc,char** argv){
   int different=0,compared=0;
   for(int restart=0;restart<2;++restart){if(restart)welt3d_app::beenden();for(int k=int(checks.size())-1;k>=0;--k){auto im=settled(checks[k]);++compared;if(im.empty()||im!=ref[k]){++different;if(!im.empty())save(out+"/"+theme+"/diff-"+std::to_string(restart)+"-"+std::to_string(k)+".ppm",im,b.w,b.h);}}}
   failures+=different;std::cout<<"POSE "<<theme<<" comparisons="<<compared<<" different="<<different<<"\n";
-  settled(poses[0]);messung::zuruecksetzen();std::ofstream timing(out+"/"+theme+"/cpu.csv");timing<<"frame,thread_ms,wall_ms,cockpit_draws,cockpit_triangles\n";
-  for(size_t i=0;i<poses.size();++i){signal(poses[i],poses[i].speed,34);Canvas c(g,1280,720,target.get());double t=cpu();auto wall=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);double dt=cpu()-t;timing<<i<<","<<dt<<","<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-wall).count()<<","<<c.drawCalls<<","<<c.triangles<<"\n";messung::bild(source.now_ms*1000000,float(dt));save(out+"/"+theme+"/frame-"+std::to_string(i)+".ppm",pixels(target->id,1280,720),1280,720);}
+  settled(poses[0]);messung::zuruecksetzen();std::ofstream timing(out+"/"+theme+"/cpu.csv");timing<<"frame,thread_ms,wall_ms,cockpit_draws,cockpit_triangles,total_draws,total_triangles,total_blits\n";
+  for(size_t i=0;i<poses.size();++i){signal(poses[i],poses[i].speed,34);Canvas c(g,1280,720,target.get());host_count::value={};double t=cpu();auto wall=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);double dt=cpu()-t;timing<<i<<","<<dt<<","<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-wall).count()<<","<<c.drawCalls<<","<<c.triangles<<","<<host_count::value.draws<<","<<host_count::value.triangles<<","<<host_count::value.blits<<"\n";messung::bild(source.now_ms*1000000,float(dt));save(out+"/"+theme+"/frame-"+std::to_string(i)+".ppm",pixels(target->id,1280,720),1280,720);}
   auto still=settled(poses.back());int redraws=0;for(int k=0;k<20;++k){signal(poses.back(),0,34);b=welt3d::bild(look,dark,layout.fw,layout.fh);if(b.neu)++redraws;assert(b.da);assert(pixels(b.tex,b.w,b.h)==still);}failures+=redraws;std::cout<<"STAND "<<theme<<" new_world_frames="<<redraws<<" (20 requests; not display swaps)\n";
   std::ofstream(out+"/"+theme+"/measurement.jsonl")<<messung::abschluss("2.21.0");assert(glGetError()==GL_NO_ERROR);
  }

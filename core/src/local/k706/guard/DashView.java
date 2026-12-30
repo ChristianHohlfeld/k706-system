@@ -373,7 +373,7 @@ public class DashView extends View implements DashSurface {
                 gestureKey = gk;
             }
             if (mode != THEME && mode != DESIGNS) { if (thumbs != null) releaseThumbs(); draftFam = -1; colorPage = false; }
-            ly0 = headless ? 80 : 0;
+            ly0 = headless && mode != HOME ? 80 : 0;
             float availH = h - sysTop, logH = 720 - ly0;
             k = Math.min(w / 1280f, availH / logH);
             ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
@@ -400,7 +400,7 @@ public class DashView extends View implements DashSurface {
                 else diag(c);
                 anim |= pressed >= 0;
             }
-            if (mode == HOME && !headless) {   // v2.9 Tuerstatus (Astra Rev. 2/3): 60 x 54 ab (530,11), Ablauf der 10-s-Frist neu zeichnen
+            if (false) {   // retired HOME overlay: v2.9 Tuerstatus (Astra Rev. 2/3): 60 x 54 ab (530,11), Ablauf der 10-s-Frist neu zeichnen
                 DoorSignal ds = DoorSignal.read(Car.doors, Car.lastDoors, Car.lastDoor24, SystemClock.elapsedRealtime());
                 c.save(); c.translate(530 - 368, 1);
                 doorGlyph.draw(c, t.text, t.text2, t.bg, t.hint, ds.open, ds.stale());
@@ -442,22 +442,23 @@ public class DashView extends View implements DashSurface {
             else apexStatic(c);
         }
 
+        private final AstraFallback astra = new AstraFallback();
         private boolean home(Canvas c, long now, boolean animate, boolean headless) {
-            if (!fontsAsked) { Cockpit.Fonts.needFamilies(ctx); fontsAsked = true; }
-            if (animate) {
-                if (!layerCurrent()) buildLayer();
-                c.drawBitmap(layer, 0, 0, null);
-            } else drawStatic(c, fam);
-            homeNext = Long.MAX_VALUE;
-            boolean anim = false;
-            if (!headless) anim |= header(c, now);
-            long nowE = SystemClock.elapsedRealtime();
-            frame(nowE);
-            if (fam == Family.MAXIM) maxim(c, nowE);
-            else if (fam == Family.NITRO) nitro(c, nowE);
-            else apex(c, nowE);
-            dock(c);
-            return anim;
+            long at=SystemClock.elapsedRealtime();
+            boolean valid=Car.g2() && !Car.kombiOff;
+            String gear="—";
+            if(Native.active)try { gear=Native.driveGlyph(); } catch(Throwable ignored) {}
+            homeNext=251; // same native freshness deadline also while GLES has failed
+            frame(SystemClock.elapsedRealtime());
+            astra.draw(c,fam,t.night,v==Integer.MIN_VALUE?-1:v,valid?Car.rpm:-1,valid?Car.fuel:-1,
+                valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff,strong?warn:0,showSign);
+            if(showSign)sign(c,(fam==1?668:512)*1.25f,176*1.25f);
+            for(int i=0;i<4;i++) {
+                final int action=i;float[] a=AstraFallback.APPS[fam][i];
+                hit(a[0]*1.25f,a[1]*1.25f,(a[0]+a[2])*1.25f,(a[1]+a[3])*1.25f,()->openTile(action));
+            }
+            hit((fam==0?322:fam==1?0:680)*1.25f,0,(fam==0?712:fam==1?292:1024)*1.25f,95,()->mode=SETTINGS);
+            return false;
         }
 
         // ------------------------------------------------------------------ Messwerte dieses Bildes (genau ein Warnzustand)

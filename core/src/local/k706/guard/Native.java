@@ -386,6 +386,8 @@ final class Native {
     static native void driveLink(int gen, boolean up, boolean acc);
     /** 2.20: Gang/Bremse/Handbremse/Rueckwaerts mit Quellen fuer /state. */
     static native String driveState();
+    static native String driveGlyph();
+    static native boolean driveModel(String privatePath, boolean load);
     // Renderer
     /** Synchron: true nach bestaetigter Uebernahme/Freigabe im Render-Thread, false = Render-Thread haengt. */
     static native boolean setSurface(android.view.Surface s);

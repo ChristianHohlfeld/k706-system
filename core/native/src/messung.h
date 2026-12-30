@@ -16,6 +16,10 @@ void variante(int look, bool dunkel);
 // Einmal je gezeichnetem Cockpit-Bild, NACH dem Zeichnen: Draw Calls und Dreiecke des Cockpits allein
 // (ohne Welt; die Welt meldet welt3d selbst), CPU-Zeit des Cockpit-Zeichnens in ms (< 0 = nicht gemessen).
 void cockpit(int draws, int dreiecke, float cpu_ms);
+// cpu_ms darf die im selben Bild verschachtelte Welt- und Kartenarbeit enthalten: was in diesem Bild ueber welt() und
+// karte() gemeldet wurde, zieht cockpit() selbst ab (Cockpit-CPU = Rest, nie < 0).
+// Minimap im Cockpit: CPU-Zeit ihres Aufrufs in ms (Ruhebild-Neuaufbau eingeschlossen), einmal je Bild VOR cockpit().
+void karte(float cpu_ms);
 
 // --- Aufrufe von welt3d / Renderer (Strang d) -----------------------------------------------------------
 // Ein Aufruf von fahrt_bild: art 0 nichts, 1 kopie, 2 neu. gpu_ms < 0 = Geraet liefert keine.

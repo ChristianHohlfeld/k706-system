@@ -201,7 +201,10 @@ static void streckeTests(const std::string& tmp) {
         const double E0 = e0 + 120, N0 = n0 + 330;                       // Fahrt ostwaerts zwischen den Testwegen
         std::vector<GeoIn> in;
         for (int i = 0; i < 80; i++) in.push_back(at(P, i * 1000, E0 + i * 14.0, N0 + i * 2.0, 50));
+        const int64_t previousFrame=uptime();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000)); // previous frame deliberately stale
         p.tripGeoIn(TL.open(p.tripReq, "S4", TG_LIVE, 79000, 1.1, in));
+        check(p.tmap.accentAt>previousFrame+900,"Live-Geometrie: Akzent startet beim Datenereignis, nicht im alten Bild");
         int sec = 80;
         auto feed = [&](float kmh) { auto g2 = TL.fix("S4", at(P, sec * 1000, E0 + sec * 14.0, N0 + sec * 2.0, kmh), uptime(), true, true); sec++; if (g2) p.tripGeoIn(g2); };
         feed(59);
@@ -210,8 +213,9 @@ static void streckeTests(const std::string& tmp) {
         check(acc0 > 0 && p.tmap.fast, "Strecke v2: Akzent beim ersten Fix, 30 Bilder/s nur waehrend des Impulses");
         check(p.tmap.legendActive == 1, "Strecke v2: aktive Zelle 30–59 bei 59 km/h (" + std::to_string(p.tmap.legendActive) + ")");
         float minD = 1e9f; int drawn = 0; bool roads = false, osmOk = false;
+        int64_t lastFeed=uptime();
         for (int i = 0; i < 90; i++) {
-            if (i % 25 == 0) feed(i < 50 ? 60 : 100);
+            if (i % 25 == 0 || uptime()-lastFeed>=400) {feed(i < 50 ? 60 : 100);lastFeed=uptime();} // host rendering may be slower than 30 Hz
             frame(p);
             if (p.tmap.chvDrawn > 0) { drawn++; minD = std::min(minD, p.tmap.chvMinDist); }
             if (!p.tmap.osmText.empty()) {

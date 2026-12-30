@@ -439,8 +439,8 @@ static void flowTests() {
         g.shownValid = false;
     }
     {   // v2.15 (Designrevision 3, Abschnitt 2): genau drei Familien, je Hell und Dunkel, eigener Akzent mit Kontrastschutz
-        check(FAM_COUNT == 3 && std::string(FAM_NAME[0]) == "Apex" && std::string(FAM_NAME[1]) == "Maxim" && std::string(FAM_NAME[2]) == "Nitro",
-              "Familien: genau Apex, Maxim, Nitro");
+        check(FAM_COUNT == 3 && std::string(FAM_NAME[0]) == "Violett-Neon" && std::string(FAM_NAME[1]) == "Vektor" && std::string(FAM_NAME[2]) == "Flutlicht",
+              "Familien: P3.2-Namen in unveraenderten Slots");
         check(famSanitize(-1) == FAM_APEX && famSanitize(3) == FAM_APEX && famSanitize(7) == FAM_APEX && famSanitize(2) == FAM_NITRO,
               "Familien: Alt-IDs adressieren nie ein Dreier-Array");
         check(famParse("apex") == 0 && famParse("maxim") == 1 && famParse("nitro") == 2 && famParse("clubsport") == -1 && famParse("") == -1,
@@ -653,8 +653,7 @@ static void flowTests() {
                 cd0.lastCan = cd0.lastGroup1 = cd0.lastGroup2 = cd0.lastGroup3 = elapsed() - 50; car().testInject(cd0, nullptr, nullptr, 0);
                 Canvas c(g, 1280, 720, tex.get()); nx = p.draw(c, 1280, 720, true, 0);
             }
-            if (sw == 1) check(p.wx.active() > 0 && nx <= FLOW_FRAME_MS, "Wetter an: Effekte laufen (" + std::to_string(p.wx.active()) + " Teilchen, " + std::to_string(nx) + " ms)");
-            else check(p.wx.active() == 0 && nx > FLOW_FRAME_MS, std::string(sw == 0 ? "Wetter aus" : "Bewegung reduzieren") + ": keine Wettereffekte, keine Weckrufe");
+            check(p.wx.active() == 0 && nx > FLOW_FRAME_MS, "P3.2: keine alten Wetterpartikel oder Wetter-Weckrufe ueber der Welt");
         }
         car().reset();
     }
@@ -671,7 +670,10 @@ static void flowTests() {
                 Painter p(g, F);
                 p.prefs.cockpitDay = p.prefs.cockpitNight = st; p.prefs.theme = night ? 2 : 1;
                 p.prefs.flow = k ? FLOW_VIVID : FLOW_OFF; p.previewFlow = k ? 1 : 0; p.previewLimit = lim;
+                p.hasPreviewDrive=true;
+                d.lastGroup2=elapsed();car().testInject(d,nullptr,nullptr,0);
                 p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+                p.setPreviewClock("06:27");
                 Canvas c(g, 1280, 720, tex.get());
                 p.draw(c, 1280, 720, false, 0);
                 img[k] = readTarget(tex.get());
@@ -682,7 +684,7 @@ static void flowTests() {
             if (diffRegion(img[0], img[1], 0, 0, 1280, 720) > 500) differs++;
         }
         check(bad == 0, "Zahl, Schild, Warn-/Okring pixelgleich mit Flow Lebendig (" + std::to_string(cases) + " Faelle)");
-        check(differs == cases, "Flow sichtbar (Spur, Impuls, Lichtkante, Funken) in " + std::to_string(differs) + "/" + std::to_string(cases) + " Faellen");
+        check(differs == 0, "P3.2: alter Flow-Schalter erzeugt keine kuenstliche Bewegung");
         // Leerlauf ohne Aenderung: keine Effekt-Weckrufe (naechstes Bild erst zur Uhr), Seitenwechsel kurz animiert
         for (int lv = 0; lv < 3; lv++) {
             // v2.10: CAN-Daten je Stufe frisch halten (die Startsequenz verlaengert den Durchlauf ueber die 3-s-Frist)
@@ -693,8 +695,7 @@ static void flowTests() {
             int64_t n1 = 0;
             // erstes Erscheinen: Tankanzeige laeuft 450 ms ein (Bestand), v2.10 Startsequenz (Eigen 700 ms), danach Ruhe
             int64_t n0; { Canvas c(g, 1280, 720, tex.get()); n0 = p.draw(c, 1280, 720, true, 0); }
-            if (lv > 0) check(n0 <= FLOW_FRAME_MS && p.fx.introRunning(), "Stufe " + std::to_string(lv) + ": Startsequenz beim Erscheinen");
-            else check(!p.fx.introRunning(), "Aus: keine Startsequenz");
+            check(!p.fx.introRunning(), "P3.2: keine alte Intro-Sequenz beim Erscheinen");
             std::this_thread::sleep_for(std::chrono::milliseconds(flowIntroMs(0) + 60));
             // Uhrtakt (1 Hz, Sekundengrenze + 5 ms) nicht mit dem Effekttakt verwechseln: Messung nie kurz vor einer Sekundengrenze
             auto clockSafe = [] { while (wallMs() % 1000 > 600) std::this_thread::sleep_for(std::chrono::milliseconds(5)); };
@@ -703,7 +704,7 @@ static void flowTests() {
             // v2.13 (Chris: Animationen sollen nicht "Standard" werden): mit Live-Daten laeuft der Herzschlag weiter,
             // hoechstens 30 Bilder/s; Aus bleibt ruhig
             if (lv == 0) check(n1 > FLOW_FRAME_MS, "Aus: HOME ohne Aenderung -> naechstes Bild nach " + std::to_string(n1) + " ms");
-            else check(n1 > 0 && n1 <= (lv == 1 ? 50 : 33), "Stufe " + std::to_string(lv) + ": HOME mit Live-Daten -> Fahrfluss mit " + (lv == 1 ? "20" : "30") + " Bildern/s (" + std::to_string(n1) + " ms)");
+            else check(n1 > FLOW_FRAME_MS, "P3.2: konstante Werte ohne Weltbewegung haben keinen Dauertakt");
             if (lv > 0) {   // ohne Live-Daten (CAN still, kein GPS): keine Dauer-Bewegung
                 CarData st = d; st.lastCan = st.lastGroup1 = st.lastGroup2 = st.lastGroup3 = elapsed() - 60000;
                 car().testInject(st, nullptr, nullptr, 0);
@@ -741,35 +742,19 @@ static void flowTests() {
                 Painter p(g, f == FAM_MAXIM ? F : TF);
                 p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.tankCap = 55;
                 p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+                p.setPreviewClock("06:27");
                 Canvas c(g, 1280, 720, tex.get());
                 p.draw(c, 1280, 720, false, 0);
                 return readTarget(tex.get());
             };
-            FluidMask m; m.build(f);
-            int x0 = (int)m.ox - 4, y0 = (int)(m.oy - m.D) - 4, x1 = (int)(m.ox + m.W + m.D) + 4, y1 = (int)(m.oy + m.H) + 4;
-            std::vector<uint8_t> low = shot(8), high = shot(50), none = shot(-1);
-            int level = diffRegion(low, high, x0, y0, x1, y1), vessel = diffRegion(none, high, x0, y0, x1, y1);
-            int outside = diffRegion(low, high, 0, 96, 560, 720);
-            std::string nm = FAM_NAME[f];
-            if (f == FAM_MAXIM) {
-                check(level > 1000, nm + "-Tank: 8 L und 50 L sichtbar verschieden im Behaelter (" + std::to_string(level) + " Pixel)");
-                check(vessel > 2000, nm + "-Tank: Fluessigkeit sichtbar gegenueber 'kein Wert' (" + std::to_string(vessel) + " Pixel)");
-            } else {
-                // 2.21 (Astra Minimap): bei Apex und Nitro ersetzt die Karte den Behaelter; die Tankmenge steht als Wert in der
-                // Zeile unter der Karte (Apex y432–484 RP, Nitro y332–359 RP). Die Kartenflaeche haengt nicht vom Tank ab.
-                int rx0 = f == FAM_APEX ? 935 : 960, ry0 = f == FAM_APEX ? 552 : 415, rx1 = f == FAM_APEX ? 1066 : 1080, ry1 = f == FAM_APEX ? 600 : 452;
-                int row = diffRegion(low, high, rx0, ry0, rx1, ry1), rowNone = diffRegion(none, high, rx0, ry0, rx1, ry1);
-                MiniFrame mf = miniFrame(f, false);
-                int inMap = diffRegion(low, high, (int)mf.l, (int)mf.t, (int)mf.r, (int)mf.b);
-                if (haveText) {
-                    check(row > 150, nm + "-Tank: 8 L und 50 L sichtbar verschieden in der Zeile unter der Karte (" + std::to_string(row) + " Pixel)");
-                    check(rowNone > 150, nm + "-Tank: Wert sichtbar gegenueber 'kein Wert' (" + std::to_string(rowNone) + " Pixel)");
-                }
-                int elsewhere = diffRegion(low, high, 0, 0, 1280, 720) - row;
-                check(elsewhere == 0, nm + "-Tank: ausser der Wertzeile aendert sich nichts (kein Behaelter mehr, " + std::to_string(elsewhere) + ")");
-                check(inMap == 0, nm + "-Tank: Kartenflaeche unabhaengig vom Tank (" + std::to_string(inMap) + ")");
-            }
-            check(outside == 0, nm + "-Tank: linke Bildhaelfte unveraendert (" + std::to_string(outside) + ")");
+            const auto& a=astraLayout(f);const auto& m=a.tank;
+            int x0=int(m.x*1.25f)-2,y0=int(m.y*1.25f)-2,x1=int((m.x+m.w)*1.25f)+2,y1=int((m.y+m.h)*1.25f)+2;
+            auto low=shot(8),high=shot(50),none=shot(-1);
+            int level=diffRegion(low,high,x0,y0,x1,y1),vessel=diffRegion(none,high,x0,y0,x1,y1);
+            check(level>1000&&vessel>1000,std::string(FAM_NAME[f])+": P3.2-Tankpegel unterscheidet 8/50/fehlend");
+            MiniFrame mf=miniFrame(f,false);
+            check(diffRegion(low,high,int(mf.l),int(mf.t),int(mf.r),int(mf.b))==0,"P3.2: Tankwert aendert keine Kartenpixel");
+            check(diffRegion(low,high,0,96,560,720)==0,"P3.2: Tankwert aendert nicht die linke Bildhaelfte");
         }
         car().reset();
     }
@@ -794,7 +779,7 @@ static void flowTests() {
         Painter r(g, F); setup(r);
         std::vector<uint8_t> ref = doorImg(r, 1, false);          // Endlage (keine Bewegung)
         int dl = diffRegion(live, ref, 530, 11, 590, 65), dr = diffRegion(resumed, ref, 530, 11, 590, 65);   // v2.15: 60 x 54 ab (530,11)
-        check(dl > 0, "13: Kontrolle – ununterbrochen sichtbar bewegt sich die neu geoeffnete Tuer (" + std::to_string(dl) + " Pixel)");
+        check(dl == 0, "P3.2: kein altes Tuersymbol ueber der abgenommenen Frontplatte");
         check(dr == 0, "13: nach Verbergen erstes Bild = Endlage (" + std::to_string(dr) + " Pixel Abweichung)");
         // Sitzungswechsel: ebenfalls Endlage
         Painter s2(g, F); setup(s2);
@@ -821,7 +806,8 @@ static void flowTests() {
                 return readTarget(tex.get());
             };
             auto setup = [&](Painter& p) { p.prefs.flow = FLOW_OFF; p.prefs.theme = 2; p.prefs.cockpitDay = p.prefs.cockpitNight = st; p.previewLimit = 100;
-                                           p.prefs.garage = p.prefs.garageSeen = MS_ALL; };
+                                           p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+                p.setPreviewClock("06:27"); };
             Painter p(g, F); setup(p);
             std::vector<uint8_t> warn = frame(p, 130, false), off = frame(p, 0, true), back = frame(p, 0, false);
             Painter q(g, F); setup(q);

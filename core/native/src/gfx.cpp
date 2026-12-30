@@ -50,6 +50,7 @@ void main(){
   vec4 c;
   if(uMode==0) c=vCol;
   else if(uMode==1){ c=texture(uTex,vUV)*vCol.a; }
+  else if(uMode==7){ c=texture(uTex,vUV)*vCol; }
   else if(uMode==2){ c=vCol*texture(uTex,vUV).r; }
   else if(uMode==3||uMode==4){
     vec2 p=vec2(dot(uM0,vec3(vPos,1.0)),dot(uM1,vec3(vPos,1.0)));
@@ -524,12 +525,12 @@ void Canvas::applyClipPath() {
     op(O_U1I, g.uMode, M_SOLID); curMode = M_SOLID;
     int first = (int)arena.size();
     for (auto& p : fan) arena.push_back({p.x, p.y, 0, 0, 0});
-    op(O_DRAW, first, (int)fan.size()); drawCalls++;
+    op(O_DRAW, first, (int)fan.size()); drawCalls++; triangles += fan.size()/3;
     op(O_STMASK, 0xFF); op(O_STFUNC, GL_NOTEQUAL, 0x80, 0x7F); op(O_STOP, GL_KEEP, GL_KEEP, GL_REPLACE);
     V q[6] = {{l, t, 0, 0, 0}, {r, t, 0, 0, 0}, {r, b, 0, 0, 0}, {l, t, 0, 0, 0}, {r, b, 0, 0, 0}, {l, b, 0, 0, 0}};
     first = (int)arena.size();
     arena.insert(arena.end(), q, q + 6);
-    op(O_DRAW, first, 6); drawCalls++;
+    op(O_DRAW, first, 6); drawCalls++; triangles += 2;
     op(O_COLORMASK, 1);
     op(O_SCISSOR_EN, 1);
 }
@@ -539,6 +540,7 @@ void Canvas::flush() {
     int first = (int)arena.size();
     arena.insert(arena.end(), verts.begin(), verts.end());
     op(O_DRAW, first, (int)verts.size());
+    triangles += verts.size()/3;
     drawCalls++;
     verts.clear();
 }
@@ -678,6 +680,16 @@ void Canvas::drawPath(const Path& path, const Paint& p, bool convex) {
     fanTriangles(cs, tris);
     for (auto& c : cs) for (auto& q : c) { bl = std::min(bl, q.x); br = std::max(br, q.x); bt = std::min(bt, q.y); bb = std::max(bb, q.y); }
     paintTris(tris, p, false, !(cvx && cs.size() == 1), bl, bt, br, bb);
+}
+
+void Canvas::drawAtlas(const Texture* tex, const GfxVertex* v, int n) {
+    if (!tex || !tex->id || !v || n <= 0) return;
+    setBatch(M_ATLAS, tex, 0, XF_SRC_OVER);
+    const Mat& m = st.back().m;
+    for (int i=0;i<n;++i) {
+        Pt p; m.map(v[i].x, v[i].y, p.x, p.y);
+        verts.push_back({p.x,p.y,v[i].u,v[i].v,premul(v[i].c)});
+    }
 }
 
 void Canvas::drawTriangles(const float* xy, const uint32_t* argb, int n) {

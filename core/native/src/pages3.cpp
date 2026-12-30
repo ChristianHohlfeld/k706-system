@@ -33,6 +33,7 @@ void Painter::settings(Canvas& c) {
         ln(c, r - 32, 38, r - 22, 48, t.accent, 3); ln(c, r - 22, 48, r - 32, 58, t.accent, 3);   // Pfeil als Linien (ohne Glyphe)
         hit(l, tp, r, b, [this] { mode = VERSIONS; verScroll = 0; dragKind = 0; });
     }
+    button(c, 520, 18, 852, 78, "Schriftlizenzen", 24, [this] { if(sink) sink(CMD_ANDROID_SETTINGS,221,""); });
     group(c, 40, 108, 632, 356, "Anzeige");
     static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
     for (int i = 0; i < 3; i++) {

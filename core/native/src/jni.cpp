@@ -10,6 +10,7 @@
 #include <vector>
 #include "car.h"
 #include "drive.h"
+#include "model_store.h"
 #include "crash.h"
 #include "dedup.h"
 #include "fft.h"
@@ -166,6 +167,25 @@ FN(void, driveLink)(JNIEnv*, jclass, jint gen, jboolean up, jboolean acc) {
 FN(jstring, driveState)(JNIEnv* e, jclass) {
     DomainScope ds(DOM_DATA);
     return jstr(e, drive().describe(elapsed()));
+}
+
+// Called only by the single private model worker; never by rendering or CAN callbacks.
+FN(jboolean, driveModel)(JNIEnv* e,jclass,jstring path,jboolean load) {
+    DomainScope ds(DOM_DATA);
+    static uint64_t saved=UINT64_MAX;
+    std::string file=str(e,path);
+    if(load) {
+        std::string blob;
+        bool ok=loadModelFile(file,blob) && drive().importModel(blob);
+        saved=drive().revision();return ok;
+    }
+    if(saved==drive().revision())return true;
+    uint64_t revision=0;std::string blob=drive().exportModel(&revision);
+    if(!saveModelFile(file,blob))return false;
+    saved=revision;return true;
+}
+FN(jstring, driveGlyph)(JNIEnv* e,jclass) {
+    DomainScope ds(DOM_DATA);return jstr(e,drive().view(elapsed()).glyph());
 }
 
 /** Spiegel fuer die Java-Huelle (Http, Diagnose, GuardService, EngineSound lesen weiter Car.*). */

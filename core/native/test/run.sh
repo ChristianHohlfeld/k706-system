@@ -17,12 +17,12 @@ cd "$(dirname "$0")"
 T=$(pwd); C=$(cd ../.. && pwd)
 J=${JAVA_HOME:-}; [ -n "$J" ] && PATH=$J/bin:$PATH
 J=${J:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+if [ -n "${NATIVE_TEST_OUT:-}" ]; then W=$NATIVE_TEST_OUT; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi
 SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 mkdir -p "$W/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
 # USE_OZONE: NDK-eglplatform.h mit zeigergrossen Typen ohne X11-Header (Runner ohne libx11-dev)
-CXX="g++ -std=c++17 -O1 -g -fPIC -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
+CXX="g++ -std=c++17 -O1 -g -fPIC -fvisibility=hidden -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
 LIBS="-Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl -lz"
 # 3D-Fahrt (2.21): compile once, link into both actual host binaries.
 . ../kern/third_party/musl_math/flags.sh
@@ -33,8 +33,20 @@ CXX="$CXX -DK706_FAHRT"
 FAHRT="$W/fahrt/libfahrt.a"
 
 echo "== Host-Build libk706 (Test; Host-Fenster/EGL-Fehlerinjektion nur hier: host_egl.cpp, host_jni.cpp)"
-$CXX -shared -fvisibility=hidden -o "$W/libk706.so" ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp "$FAHRT" $LIBS
-$CXX -o "$W/unit" unit.cpp $(ls ../src/*.cpp | grep -v /jni.cpp) host/host_android.cpp host/host_egl.cpp "$FAHRT" $LIBS
+# Compile production sources once for the shared library and unit executable.
+# Optional persistent output is only for local, offline tests; CI remains temporary.
+objects=(); unitobjects=()
+for f in ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp; do
+  o="$W/$(basename "$f" .cpp).o"
+  if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || "$(cat "$W/flags")" != "$CXX" ]] || [[ -n "$(find ../src host -name '*.h' -newer "$o" -print -quit 2>/dev/null)" ]]; then
+    $CXX -c "$f" -o "$o"
+  fi
+  objects+=("$o")
+  [[ "$f" = */jni.cpp || "$f" = */host_jni.cpp ]] || unitobjects+=("$o")
+done
+printf '%s' "$CXX" > "$W/flags"
+$CXX -shared -fvisibility=hidden -o "$W/libk706.so" "${objects[@]}" "$FAHRT" $LIBS
+$CXX -o "$W/unit" unit.cpp "${unitobjects[@]}" "$FAHRT" $LIBS
 echo "== 3D-Fahrt: echte Engine, synthetische Kacheln, GL-Zustand und Bewegung"
 $CXX -o "$W/fahrt_test" fahrt_test.cpp ../src/welt3d.cpp ../src/messung.cpp "$FAHRT" $LIBS
 python3 -I fahrt_fixture.py "$W/fixture"
@@ -47,6 +59,7 @@ javac -encoding UTF-8 -d "$W/cls" $(find "$C/test/stubs" -name '*.java') $S/Nati
 echo "== Nativ: Paritaet + Einheiten"
 java -cp "$W/cls" local.k706.guard.NativeVectors | "$W/unit" "$W"
 echo "== JNI auf der Host-JVM"
+run_id=$(date +%s%N)
 run() {   # run <szenario> <ordner> [erwarteter Absturz]
   local sc=$1 dir=$2
   mkdir -p "$dir"
@@ -63,20 +76,20 @@ run() {   # run <szenario> <ordner> [erwarteter Absturz]
 }
 # Aufwaermen (ohne Frist): auf frischen CI-Runnern dauert das erste Laden von Mesa/LLVM (llvmpipe) sonst gelegentlich
 # laenger als die 2,5-s-Startfrist, die die folgenden Szenarien pruefen.
-run gl-warmup "$W/s-warmup"
-for sc in fresh gate-fft gate-loading gate-switch gate-off data render; do run $sc "$W/s-$sc"; done
-run gate-render "$W/s-gr"; run gate-render-again "$W/s-gr"
-run crash-data "$W/s-crash" crash; run after-crash "$W/s-crash"
+run gl-warmup "$W/$run_id-s-warmup"
+for sc in fresh gate-fft gate-loading gate-switch gate-off data render; do run $sc "$W/$run_id-s-$sc"; done
+run gate-render "$W/$run_id-s-gr"; run gate-render-again "$W/$run_id-s-gr"
+run crash-data "$W/$run_id-s-crash" crash; run after-crash "$W/$run_id-s-crash"
 echo "== v2.6.1 Absturz ausserhalb zugeordneter Threads, GL-Rueckfall (Blocker 1), Surface-Abbau (Blocker 3)"
-run crash-unbound "$W/s-cu" crash; run after-crash-unbound "$W/s-cu"
-for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/s-$sc"; done
-run gl-pending-dies "$W/s-gpd"; run gl-pending-after "$W/s-gpd"
+run crash-unbound "$W/$run_id-s-cu" crash; run after-crash-unbound "$W/$run_id-s-cu"
+for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/$run_id-s-$sc"; done
+run gl-pending-dies "$W/$run_id-s-gpd"; run gl-pending-after "$W/$run_id-s-gpd"
 echo "== v2.6.2 Astra-Full-Review: Surface-Zugriff nach Zerstoerung (Blocker A), eingefrorenes Cockpit (Blocker B), gelbe Befunde"
-for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/s-$sc"; done
-run gate-bans-unwritable "$W/s-bu"; run gate-bans-after "$W/s-bu"
+for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/$run_id-s-$sc"; done
+run gate-bans-unwritable "$W/$run_id-s-bu"; run gate-bans-after "$W/$run_id-s-bu"
 echo "== v2.11 Gegencheck 11: hoechstens eine entschuldigte Startunterbrechung je Installationsgeneration"
-run gate-install "$W/s-gi2"; run gate-install-again "$W/s-gi2"
-run gate-install "$W/s-gi3"; run gate-install-newgen "$W/s-gi3"
+run gate-install "$W/$run_id-s-gi2"; run gate-install-again "$W/$run_id-s-gi2"
+run gate-install "$W/$run_id-s-gi3"; run gate-install-newgen "$W/$run_id-s-gi3"
 echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
 (cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)
 # Historical, hash-pinned script requests xargs -P 3. Preserve its bytes but cap this invocation at two compilers.

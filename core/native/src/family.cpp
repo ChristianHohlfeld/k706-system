@@ -26,11 +26,14 @@ const FamPal FAM_BASE[FAM_COUNT][2] = {
      {0xFFE7F5FF, 0xFFFFFFFF, 0xFFCDEBFF, 0xFF78A0E0, 0xFF101545, 0xFF35497B, 0xFF0044B8, 0xFF7134E8, 0xFFFFDB39, 0xFFAECDF5, 0xFF0A0C35,
       0xFFBCDFFF, 0xFF8A4300, 0xFFB60936, 0xFF5329BB}}};
 
-const char* const FAM_NAME[FAM_COUNT] = {"Apex", "Maxim", "Nitro"};
+const char* const FAM_NAME[FAM_COUNT] = {"Violett-Neon", "Vektor", "Flutlicht"};
 const char* const FAM_ID[FAM_COUNT] = {"apex", "maxim", "nitro"};
-const char* const FAM_SIGNATURE[FAM_COUNT] = {"Präzise Impulse", "Rennstrecke & Wasser", "Blitze & Sternkonfetti"};
+const char* const FAM_SIGNATURE[FAM_COUNT] = {"Violett und Neon", "Grüne Linien", "Klar im Flutlicht"};
 
 int famParse(const std::string& s) {
+    if(s=="violett")return 0;
+    if(s=="vektor"||s=="peilstation")return 1;
+    if(s=="flutlicht")return 2;
     for (int i = 0; i < FAM_COUNT; i++) if (s == FAM_ID[i]) return i;
     return -1;
 }

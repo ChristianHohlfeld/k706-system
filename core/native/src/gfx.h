@@ -156,6 +156,9 @@ class Canvas {
     /** v2.15: Dreiecksliste mit Farbe je Ecke (ARGB, nicht vormultipliziert), logische Koordinaten; n = Ecken (Vielfaches von 3).
      *  Ein Stapel ohne Stencil (Ueberlappungen mischen sich) – fuer Bewegungsspuren und Partikel (ein Draw-Call). */
     void drawTriangles(const float* xy, const uint32_t* argb, int n);
+    // P3.2: shared RGBA glyph/icon atlas, positions transformed by this canvas.
+    void drawAtlas(const Texture* tex, const GfxVertex* v, int n);
+    int triangles = 0;
     /** 2.19: konvexes Vieleck (m <= 16 Ecken, logische Koordinaten) einfarbig als Faecher um Ecke 0 – dieselben Ecken in derselben
      *  Reihenfolge wie drawTriangles mit (q0, qi, qi+1), aber jede Ecke nur einmal transformiert und die Farbe einmal
      *  vormultipliziert (Regen-/Schneekapseln). */
@@ -188,7 +191,7 @@ class Canvas {
   private:
     using V = GfxVertex;
     struct State { Mat m; float cl, ct, cr, cb; int clipId; std::shared_ptr<Path> clipPath; Mat clipM; };
-    enum Mode { M_SOLID = 0, M_TEX = 1, M_GLYPH = 2, M_LINEAR = 3, M_RADIAL = 4, M_PATTERN = 5, M_SHADOW = 6 };
+    enum Mode { M_SOLID = 0, M_TEX = 1, M_GLYPH = 2, M_LINEAR = 3, M_RADIAL = 4, M_PATTERN = 5, M_SHADOW = 6, M_ATLAS = 7 };
     void setBatch(int mode, const Texture* tex, int stencil, Xfer xf);
     void applyScissor();
     void applyClipPath();

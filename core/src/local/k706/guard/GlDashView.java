@@ -390,6 +390,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
                     if (arg >= 0 && arg < 3) { prefs.edit().putString(DashView.Painter.TARGET_KEY[arg], s).apply(); pushTargets(); }
                     break;
                 case Native.CMD_ANDROID_SETTINGS:
+                    if (arg == 221) { AstraLicenses.show(getContext()); break; }
                     getContext().startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
                 case Native.CMD_DESIGN: MyDesignsUi.command(getContext(), prefs, arg, s); break;   // v2.9; v2.11 mit Listenrevision

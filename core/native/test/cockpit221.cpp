@@ -8,17 +8,12 @@
 #include <cstdio>
 #include <cassert>
 #include <chrono>
+#include <thread>
 using namespace k706;
 // Test-only colour surfaces. They never enter src/ or an Android artifact.
 static Texture* background=nullptr;
-namespace welt3d {
-Bild bild(int,bool,int w,int h){return background?Bild{background->id,w,h,true,true}:Bild{};}
-bool bewegt(){return false;}
-const char* grund(){return "Keine 3D-Kartendaten";}
-const char* quellen(){return "";}
-void gl_verloren(){}
-void pause(bool){}
-}
+// Attrappe ueber den Testhaken des Cockpits (keine eigenen welt3d-Symbole: bindet auch gegen die echte Engine).
+static welt3d::Bild attrappe(int,bool,int w,int h){return background?welt3d::Bild{background->id,w,h,true,true}:welt3d::Bild{};}
 
 static void save(const std::string& path,Texture* t){
  glBindFramebuffer(GL_FRAMEBUFFER,t->fbo);std::vector<unsigned char> data(t->w*t->h*4);glReadPixels(0,0,t->w,t->h,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
@@ -30,7 +25,7 @@ int main(int argc,char** argv){
  EGLint att[]={EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_NONE};EGLConfig cfg;EGLint n;assert(eglChooseConfig(d,att,&cfg,1,&n)&&n);
  EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx));
  printf("Renderer: %s\n",glGetString(GL_RENDERER));assert(std::string((const char*)glGetString(GL_RENDERER)).find("llvmpipe")!=std::string::npos);
- Gfx g;assert(g.init());Fonts fonts;
+ Gfx g;assert(g.init());Fonts fonts;astraWeltAttrappe=attrappe;
  for(int id:{F_INTER,F_INTER_B}){std::ifstream f(std::string(argv[1])+"/Fonts/inter/Inter_700Bold.ttf",std::ios::binary);fonts.setEmbedded(id,std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),{}));}
  fonts.rebuild();
  auto target=g.makeTarget(1280,720,4);assert(target);
@@ -92,6 +87,17 @@ int main(int argc,char** argv){
    save(std::string(argv[2])+"/hinweis-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    v.belt=false;v.lastGroup1=elapsed();v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);
    {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(p.astraHud.values.noticeKind==0&&!p.astraHud.values.door);}
+   // 2.21 (P2): Kartenwechsel 150 ms – Bild in der Mitte des Wechsels (nur zur Ansicht), danach zurueck auf HOME
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);}
+   p.openMap();std::this_thread::sleep_for(std::chrono::milliseconds(75));
+   {Canvas c(g,1280,720,target.get());v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);p.draw(c,1280,720,true,0);assert(p.mapSwitching);
+    printf("wechsel family=%d dark=%d calls=%d triangles=%d\n",f,dark,c.drawCalls,c.triangles);}
+   save(std::string(argv[2])+"/wechsel-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   std::this_thread::sleep_for(std::chrono::milliseconds(160));
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(!p.mapSwitching&&p.mode==Painter::MAP);}
+   save(std::string(argv[2])+"/karte-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   p.closeMap();std::this_thread::sleep_for(std::chrono::milliseconds(160));
+   {Canvas c(g,1280,720,target.get());v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);p.draw(c,1280,720,true,0);assert(p.mode==Painter::HOME&&!p.mapSwitching);}
    double total=0;int calls=0,tris=0;
    for(int i=0;i<20;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
    printf("family=%d dark=%d calls=%d triangles=%d hostWallMean=%.4f ms (20 frames, excludes GPU finish)\n",f,dark,calls,tris,total/20);

@@ -23,6 +23,7 @@ uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now) {
     return h;
 }
 AstraDataGate& astraDataGate() { static AstraDataGate g; return g; }
+welt3d::Bild (*astraWeltAttrappe)(int, bool, int, int) = nullptr;
 
 bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     famNext=INT64_MAX;
@@ -35,7 +36,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     auto& A=astraHud;
     // The engine owns pose, stable geometry and cache generations. No synthetic town.
     if(animate)welt3d::pause(demo);
-    auto world=(!demo && animate)?welt3d::bild(fam,t.night,L.fw,L.fh):welt3d::Bild{};
+    auto world=(!demo && animate)?(astraWeltAttrappe?astraWeltAttrappe(fam,t.night,L.fw,L.fh):welt3d::bild(fam,t.night,L.fw,L.fh)):welt3d::Bild{};
     if(world.neu)++A.worldGen;
     // Opaque full-target base: clearing is pixel-equivalent to the old solid
     // quad, and avoids shading/blending the full panel a second time.
@@ -45,7 +46,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         c.drawTexture(&borrowed,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f);
         borrowed.id=0; // external ownership; recorded command holds GL id, not this pointer
     }
-    miniHome(c,animate,demo);
+    if(!mapSwitching)miniHome(c,animate,demo);   // im Kartenwechsel zeichnet mapSwitch die Karte (Ruhebild der Vollbildkarte bleibt)
     c.drawTexture(A.plate.get(),0,0,1280,720);
     AstraValues& v=A.values;v.heading=NAN;v.reason.clear();
     int64_t deadline=INT64_MAX;
@@ -102,7 +103,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     A.begin();
     // The map stays north-up; only this sprite uses bearing. A stale position is a ring.
     mini.edgeShown=false;
-    if(mini.hasPos&&mini.cam.set){
+    if(mini.hasPos&&mini.cam.set&&!mapSwitching){
         const auto m=miniFrame(fam,false);double xx,yy;
         float u=mini.moveDur>0?std::clamp(float(nowE-mini.moveT0)/mini.moveDur,0.f,1.f):1;
         mini.cam.toView(mini.fromE+(mini.toE-mini.fromE)*u,mini.fromN+(mini.toN-mini.fromN)*u,m.px/1.25,m.py/1.25,xx,yy);

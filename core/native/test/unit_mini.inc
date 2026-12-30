@@ -1,6 +1,8 @@
 // 2.21 Minimap im Fahr-Dashboard und Vollbildkarte (Astra „K706-Minimap-Claude.md“): Kamera, Gesten, Zustaende, Aufwand.
 // Nur fiktives Bezugssystem (Ursprung 1°/1° auf offener See) und relative Meterwerte – keine echten Positionen.
 
+#include <chrono>
+#include <thread>
 namespace minitest {
 static void fixAt(const LocalPlane& P, int64_t at, double e, double n, float kmh = 50, float course = 90, float acc = 5) {
     double la, lo; P.toGeo(e, n, la, lo);
@@ -166,7 +168,8 @@ static void miniPainterTests(const std::string& tmp) {
         p->down(b.px, b.py); p->drag(b.px + 50, b.py); p->drag(b.px + 100, b.py + 50); p->release(false);
         check(std::fabs(p->mini.cam.cE - (cE - 100 / 1.25 * k)) < 1e-6 && std::fabs(p->mini.cam.cN - (cN + 50 / 1.25 * k)) < 1e-6, nm + ": Vollbild verschiebt mit einem Finger");
         double cE2 = p->mini.cam.cE, cN2 = p->mini.cam.cN;
-        // zurueck: innere Ecken im Kopf, dann Android-Zurueck
+        // zurueck: innere Ecken im Kopf, dann Android-Zurueck (2.21: erst nach dem 150-ms-Wechsel ist die Vollbildkarte bedienbar)
+        std::this_thread::sleep_for(std::chrono::milliseconds(Painter::MAP_SWITCH_MS + 15));
         frame(*p);
         p->down(b.tx, b.ty); p->release(p->pressed >= 0 && p->hitIndex(b.tx, b.ty) == p->pressed);
         check(p->mode == Painter::HOME, nm + ": vier innere Ecken fuehren zu HOME");

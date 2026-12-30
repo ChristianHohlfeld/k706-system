@@ -537,11 +537,11 @@ bool Painter::miniTapOk() const {
 }
 
 void Painter::openMap() {
-    if (mode == HOME) { mode = MAP; pressed = -1; mini.switchT0 = nowU; mini.switchOpen = true; }
+    if (mode == HOME) { mode = MAP; pressed = -1; mini.switchT0 = uptime(); mini.switchOpen = true; }   // Zeit des Tipps, nicht des letzten Bildes (Stand = kein Bild)
 }
 
 void Painter::closeMap() {
-    if (mode == MAP) { mode = HOME; pressed = -1; mini.switchT0 = nowU; mini.switchOpen = false; }
+    if (mode == MAP) { mode = HOME; pressed = -1; mini.switchT0 = uptime(); mini.switchOpen = false; }
 }
 
 // ================================================================== HOME
@@ -550,6 +550,33 @@ bool Painter::miniHome(Canvas& c, bool animate, bool demo) {
     int64_t nx = miniView(c, f, animate, demo);
     if (!demo && animate && nx != INT64_MAX) famNext = std::min(famNext, nx);
     return false;
+}
+
+void Painter::mapSwitchRect(int fam, float e, float out[4]) {
+    MiniFrame a = miniFrame(fam, false), b = miniFrame(fam, true);
+    e = sat(e);
+    out[0] = a.l + (b.l - a.l) * e; out[1] = a.t + (b.t - a.t) * e; out[2] = a.r + (b.r - a.r) * e; out[3] = a.b + (b.b - a.b) * e;
+}
+
+/** Kartenflaeche des Wechsels: Inhalt der Vollbildkarte (gleiche Kamera C/k), die Projektionsmitte wandert von der Minimap
+ *  zur Vollbildkarte mit, die Flaeche waechst bzw. schrumpft als Rechteck. Das Ruhebild der Vollbildkarte wird einmal gebaut
+ *  und fuer alle Bilder des Wechsels wiederverwendet. Trefferflaechen der Karte gelten erst nach dem Wechsel. */
+void Painter::mapSwitch(Canvas& c, float e) {
+    MiniFrame a = miniFrame(fam, false), b = miniFrame(fam, true);
+    float q[4]; mapSwitchRect(fam, e, q);
+    e = sat(e);
+    float dx = a.px + (b.px - a.px) * e - b.px, dy = a.py + (b.py - a.py) * e - b.py;
+    const MapLook L = mapLook(fam, t.night);
+    size_t keep = hits.size();
+    c.save();
+    c.clipRect(q[0], q[1], q[2], q[3]);
+    c.drawRect(q[0], q[1], q[2], q[3], Paint(L.land));
+    c.translate(dx, dy);
+    miniView(c, b, true, false);
+    c.restore();
+    hits.resize(keep);
+    c.drawRect(q[0], q[1], q[2], q[1] + 1.5f, Paint(L.line)); c.drawRect(q[0], q[3] - 1.5f, q[2], q[3], Paint(L.line));
+    c.drawRect(q[0], q[1], q[0] + 1.5f, q[3], Paint(L.line)); c.drawRect(q[2] - 1.5f, q[1], q[2], q[3], Paint(L.line));
 }
 
 void Painter::miniMotionCut(FlowMotion& m) const {

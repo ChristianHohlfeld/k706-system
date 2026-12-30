@@ -52,6 +52,9 @@ struct AstraDataGate {
     void reset() { last.store(~0ull); }
 };
 AstraDataGate& astraDataGate();
+/** Nur Host-Tests: Attrappe fuer das Weltbild (ersetzt welt3d::bild, solange gesetzt) – unabhaengig davon, welche
+ *  welt3d-Umsetzung gebunden ist (schwache Leerdefinition oder die Engine). In der App immer nullptr. */
+extern welt3d::Bild (*astraWeltAttrappe)(int look, bool dunkel, int w, int h);
 
 class Painter {
   public:
@@ -398,6 +401,11 @@ class Painter {
     void touch2(int action, float x0, float y0, float x1, float y1);
     bool mapPan(int phase, float x, float y);
     void openMap();
+    /** 2.21: Dauer des Wechsels Minimap <-> Vollbildkarte und Kartenflaeche bei Fortschritt e (0 = Minimap, 1 = Vollbild). */
+    static constexpr int64_t MAP_SWITCH_MS = 150;
+    bool mapSwitching = false;
+    static void mapSwitchRect(int fam, float e, float out[4]);
+    void mapSwitch(Canvas& c, float e);
     void closeMap();
     void miniRecenter();
     void miniZoom(double factor);

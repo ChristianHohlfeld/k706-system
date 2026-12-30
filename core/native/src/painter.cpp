@@ -169,12 +169,18 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != reportedMode) { reportedMode = mode; if (sink) sink(CMD_PAGE, mode, ""); }
     if (mode != DESIGNS && mode != MYDESIGNS && mode != THEME && thumb3Key != 0) { for (auto& th : thumbs3) th.reset(); thumb3Key = 0; }
     ly0 = headless && mode != HOME ? 80.f : 0.f;
+    // 2.21 (v5 §4): Wechsel Minimap <-> Vollbildkarte 150 ms. Waehrenddessen wird HOME gezeichnet (die Welt bleibt bis zur
+    // Deckung stehen, keine zweite Szene) und die Kartenflaeche darueber interpoliert; Kamera (Ausschnitt, Zoom) unveraendert.
+    mapSwitching = animate && !headless && (mode == HOME || mode == MAP) && mini.switchT0 != 0 && nowU - mini.switchT0 < MAP_SWITCH_MS && nowU >= mini.switchT0;
+    if (!mapSwitching) mini.switchT0 = 0;
+    const bool homeDraw = mode == HOME || (mapSwitching && mode == MAP);
     float availH = (float)(h - sysTop), logH = 720 - ly0;
     k = std::min(w / 1280.f, availH / logH);
     ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
     // Offscreen-Teile vor dem eigentlichen Bild (eigene Ziele)
     bool thumbsPending = false;
-    if (mode != HOME) { astraHud.reset(); welt3d::pause(true); }
+    if (!homeDraw) welt3d::pause(true);
+    if (mode != HOME && mode != MAP) astraHud.reset();   // in der Vollbildkarte bleiben Platte/Atlas geladen (Rueckweg ohne Dekodierpause)
     if (mode != HOME && famLayer) { famLayer.reset(); famKey = 0; }
     // v2.19: Fahrtenbuch-Hintergrund nur als Ebene, solange Liste/Fahrt sichtbar sind (Fenster ohne Systemleiste)
     tripLayerOk = animate && !headless && (mode == TRIPS || mode == TRIP);
@@ -185,7 +191,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != MAP) mapSources = false;
     mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
-    flowFrame(animate);if(mode==HOME)fx.hidden();
+    flowFrame(animate);if(homeDraw)fx.hidden();
 
     c.begin();
     c.clear(t.bg);
@@ -199,13 +205,20 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != TRIP && (tmap.geo || tmap.mesh)) { tmap.reset(); MapService::get().cancel(); TripLive::get().close(); }
     if (liveOwner && mode != TRIP) { TripLive::get().setShown(false); tmap.mapWas = false; }
     if (liveOwner && mode != TRIP && mode != TRIPS && tmap.cacheHeld) { MapService::get().trim(); tmap.cacheHeld = false; }   // K4
-    int64_t next = mode == HOME ? 60000 - wallMs() % 60000 + 5 : 1000 - wallMs() % 1000 + 5;
+    int64_t next = homeDraw ? 60000 - wallMs() % 60000 + 5 : 1000 - wallMs() % 1000 + 5;
     bool anim = false, fxAnim = false;
     wxAnim = false;
     if (mode != HOME) wx.reset();
-    if (mode == HOME) {
+    if (homeDraw) {
         anim |= famHome(c, animate, headless);
         next = std::min(next, famNext);
+        if (mapSwitching) {
+            float u = (nowU - mini.switchT0) / (float)MAP_SWITCH_MS;
+            float e = u * u * (3 - 2 * u);
+            mapSwitch(c, mini.switchOpen ? e : 1 - e);
+            hits.clear();                                  // waehrend des Wechsels keine Bedienung (150 ms)
+            next = 0;                                      // jedes Displaybild bis zur Deckung
+        }
     } else {
         fadeTile = -1;
         float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
@@ -241,14 +254,14 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     // P3.2 has no garage notification overlay.
     c.restore();
     c.end();
-    if(mode==HOME){
+    if(homeDraw){
         astraHud.draws=c.drawCalls;astraHud.triangles=c.triangles;
         timespec drawEnd{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&drawEnd);
         astraHud.cpuMs=(drawEnd.tv_sec-drawStart.tv_sec)*1000.+(drawEnd.tv_nsec-drawStart.tv_nsec)/1e6;
         // MESSUNG: draws, dreiecke, cpu_ms hier. Draws/triangles: main panel.
         // CPU: calling thread including nested world/map work; subtract their CPU before summing.
     }
-    flowDrew = mode==HOME?astraHud.moving:((fx.caps.any()&&fxAnim)||wxAnim);
+    flowDrew = homeDraw?astraHud.moving:((fx.caps.any()&&fxAnim)||wxAnim);
     if (wxAnim && animate) next = std::min(next, wx.nextMs());   // v2.13: Niederschlag 30, Himmel 20 Bilder/s
     if (thumbsPending) return 0;
     if (anim && animate) return 0;
@@ -1141,6 +1154,7 @@ void Painter::release(bool fire) {
 bool Painter::back() {
     if (mode == HOME) return false;
     if (mode == MAP && mapSources) { mapSources = false; return true; }
+    if (mode == MAP) { closeMap(); return true; }               // 2.21: Rueckweg mit demselben 150-ms-Wechsel
     if (mode == TRIP) {                                            // Zurueck schliesst Blatt/Vergroesserung, dann die Liste
         if (tripSheet) tripSheet = 0;
         else if (tripBig) tripBig = false;

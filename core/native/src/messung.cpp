@@ -15,6 +15,7 @@ constexpr double grenzen[] = {1,2,4,8,12,16,20,25,30,33.334,40,50,66.667,100,200
 struct H {
     std::array<uint64_t,18> bins{}; uint64_t n=0; double sum=0, max=0;
     void add(double v) { if (!std::isfinite(v) || v<0) return; size_t i=0; while(i<17 && v>grenzen[i]) ++i; ++bins[i]; ++n; sum+=v; max=std::max(max,v); }
+    void signedAdd(double v) { if(!std::isfinite(v))return; ++n; sum+=v; max=n==1?v:std::max(max,v); }
     double q(double p) const { if (!n) return -1; uint64_t t=uint64_t(std::ceil(n*p)), k=0; for(size_t i=0;i<18;i++) { k+=bins[i]; if(k>=t) return i<17?std::min(max,grenzen[i]):max; } return max; }
 };
 struct S {
@@ -27,7 +28,7 @@ std::mutex mu; S s; std::deque<S> ready; uint64_t lost=0;
 uint64_t net0=0, tiles0=0, cache0=0;
 float lastTemp=NAN;
 void close() { if (s.frames) { if(ready.size()==64) { ready.pop_front(); ++lost; } ready.push_back(s); } int l=s.look; bool d=s.dark,m=s.moving,o=s.on; s=S{}; s.look=l;s.dark=d;s.moving=m;s.on=o; }
-void num(std::ostream& o, double v) { if(std::isfinite(v) && v>=0) o<<v; else o<<"null"; }
+void num(std::ostream& o, double v, bool signedValue=false) { if(std::isfinite(v) && (signedValue||v>=0)) o<<v; else o<<"null"; }
 void hist(std::ostream& o,const char* name,const H& h) {
     o<<",\""<<name<<"\":{\"n\":"<<h.n<<",\"bins\":[";
     for(size_t i=0;i<h.bins.size();i++) { if(i) o<<',';o<<h.bins[i]; }
@@ -44,9 +45,9 @@ std::string json(const S& a,const std::string& version,uint64_t dropped) {
     for(size_t i=0;i<17;i++){if(i)o<<',';o<<grenzen[i];} o<<",null]";
     hist(o,"gap_ms",a.gap);hist(o,"frame_ms",a.frame);hist(o,"world_cpu_ms",a.worldCpu);hist(o,"cockpit_cpu_ms",a.cockpitCpu);hist(o,"gpu_ms",a.gpu);
     // Draws/triangles use the same accumulator; only count/mean/max have meaning for these values.
-    auto count=[&](const char* n,const H& h){o<<",\""<<n<<"\":{\"n\":"<<h.n<<",\"mean\":";num(o,h.n?h.sum/h.n:-1);o<<",\"max\":";num(o,h.n?h.max:-1);o<<'}';};
+    auto count=[&](const char* n,const H& h,bool signedValue=false){o<<",\""<<n<<"\":{\"n\":"<<h.n<<",\"mean\":";num(o,h.n?h.sum/h.n:NAN,signedValue);o<<",\"max\":";num(o,h.n?h.max:NAN,signedValue);o<<'}';};
     count("world_draws",a.worldDraw);count("world_triangles",a.worldTri);count("cockpit_draws",a.cockpitDraw);count("cockpit_triangles",a.cockpitTri);
-    count("soc_c",a.temp);count("battery_c",a.batteryTemp);count("cpu_khz",a.freq);count("cpu_max_khz",a.maxFreq);count("battery_mv",a.volts);count("battery_mw",a.power);
+    count("soc_c",a.temp,true);count("battery_c",a.batteryTemp,true);count("cpu_khz",a.freq);count("cpu_max_khz",a.maxFreq);count("battery_mv",a.volts);count("battery_mw",a.power);
     o<<",\"battery_ma_mean\":";if(a.currentN)o<<a.currentSum/a.currentN;else o<<"null";o<<'}';return o.str();
 }
 }
@@ -60,7 +61,7 @@ void thermal_status(int status){std::lock_guard<std::mutex> g(mu);if(status>=0&&
 void gpu_probe(double ms,bool discarded){std::lock_guard<std::mutex> g(mu);if(discarded)++s.gpuDiscarded;else s.gpu.add(ms);}
 void cache_bytes(uint64_t bytes){std::lock_guard<std::mutex> g(mu);s.cacheBytes+=bytes;}
 void schutz_ausgeloest(){std::lock_guard<std::mutex> g(mu);++s.heat;}
-void geraet(float t,float b,int32_t i,int32_t v,int32_t f,int32_t fm){std::lock_guard<std::mutex> g(mu);lastTemp=t;s.temp.add(t);s.batteryTemp.add(b);if(i!=INT32_MIN){s.currentSum+=i;++s.currentN;}if(v!=INT32_MIN)s.volts.add(v);if(f!=INT32_MIN)s.freq.add(f);if(fm!=INT32_MIN)s.maxFreq.add(fm);if(i!=INT32_MIN&&v!=INT32_MIN)s.power.add(std::abs(double(i)*v/1000));}
+void geraet(float t,float b,int32_t i,int32_t v,int32_t f,int32_t fm){std::lock_guard<std::mutex> g(mu);lastTemp=t;s.temp.signedAdd(t);s.batteryTemp.signedAdd(b);if(i!=INT32_MIN){s.currentSum+=i;++s.currentN;}if(v!=INT32_MIN)s.volts.add(v);if(f!=INT32_MIN)s.freq.add(f);if(fm!=INT32_MIN)s.maxFreq.add(fm);if(i!=INT32_MIN&&v!=INT32_MIN)s.power.add(std::abs(double(i)*v/1000));}
 float temperatur(){std::lock_guard<std::mutex> g(mu);return lastTemp;}
 std::string abschluss(const char* appVersion){
     std::deque<S> snapshot; uint64_t dropped;

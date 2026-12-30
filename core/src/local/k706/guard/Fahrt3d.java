@@ -88,7 +88,7 @@ final class Fahrt3d {
             File[] zones=new File("/sys/class/thermal").listFiles();
             if(zones!=null)for(File z:zones){String type=text(new File(z,"type")).toLowerCase(java.util.Locale.ROOT);
                 if(!(type.contains("cpu")||type.contains("soc")||type.contains("gpu")))continue;
-                int raw=integer(new File(z,"temp"));float t=raw>1000?raw/1000f:raw;if(t>0&&t<150&&(Float.isNaN(temp)||t>temp))temp=t;}
+                int raw=integer(new File(z,"temp"));float t=raw/1000f;if(raw!=Integer.MIN_VALUE&&t>=-50&&t<150&&(Float.isNaN(temp)||t>temp))temp=t;}
             File[] policies=new File("/sys/devices/system/cpu/cpufreq").listFiles();
             if(policies!=null)for(File p:policies){freq=Math.max(freq,integer(new File(p,"scaling_cur_freq")));maxFreq=Math.max(maxFreq,integer(new File(p,"cpuinfo_max_freq")));}
             Intent b=app.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

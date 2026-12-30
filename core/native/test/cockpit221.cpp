@@ -67,7 +67,7 @@ int main(int argc,char** argv){
    v.fuel=41;v.outTemp=6.5;v.rpm=2380;p.previewDrive.hand=DS_UNK;
    double total=0;int calls=0,tris=0;
    for(int i=0;i<20;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
-   printf("family=%d dark=%d calls=%d triangles=%d hostCPUmean=%.4f ms (20 frames, excludes GPU finish)\n",f,dark,calls,tris,total/20);
+   printf("family=%d dark=%d calls=%d triangles=%d hostWallMean=%.4f ms (20 frames, excludes GPU finish)\n",f,dark,calls,tris,total/20);
    assert(glGetError()==GL_NO_ERROR);
    const auto& l=astraLayout(f);for(int i=0;i<4;++i){auto a=l.apps[i];assert(astraAppAt(f,a.x+a.w/2,a.y+a.h/2)==i);}
    MiniFrame m=miniFrame(f,false);assert(miniInside(m,m.px,m.py));assert(!miniInside(m,m.l-1,m.py));

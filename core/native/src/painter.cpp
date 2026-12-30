@@ -148,7 +148,7 @@ static int clampIdx(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : 
 
 // ================================================================== Bild
 int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
-    const auto drawStart=std::chrono::steady_clock::now();
+    timespec drawStart{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&drawStart);
     nowU = uptime(); nowE = elapsed();
     cd = car().snapshot();
     // v2.15: genau drei Familien; Helligkeit nur aus theme (0 Auto, 1 Hell, 2 Dunkel) bzw. der Offscreen-Vorschau
@@ -185,7 +185,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != MAP) mapSources = false;
     mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
-    if(mode!=HOME)flowFrame(animate);else {fx.hidden();fxMode=-1;}
+    flowFrame(animate);if(mode==HOME)fx.hidden();
 
     c.begin();
     c.clear(t.bg);
@@ -243,8 +243,10 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     c.end();
     if(mode==HOME){
         astraHud.draws=c.drawCalls;astraHud.triangles=c.triangles;
-        astraHud.cpuMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count();
-        // MESSUNG: draws, dreiecke, cpu_ms hier. Main panel only; world and map rebuilds are separate.
+        timespec drawEnd{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&drawEnd);
+        astraHud.cpuMs=(drawEnd.tv_sec-drawStart.tv_sec)*1000.+(drawEnd.tv_nsec-drawStart.tv_nsec)/1e6;
+        // MESSUNG: draws, dreiecke, cpu_ms hier. Draws/triangles: main panel.
+        // CPU: calling thread including nested world/map work; subtract their CPU before summing.
     }
     flowDrew = mode==HOME?astraHud.moving:((fx.caps.any()&&fxAnim)||wxAnim);
     if (wxAnim && animate) next = std::min(next, wx.nextMs());   // v2.13: Niederschlag 30, Himmel 20 Bilder/s

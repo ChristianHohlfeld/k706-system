@@ -494,6 +494,8 @@ void MapSprites::draw(Canvas& c, int i) {
 void Painter::tripGeoIn(std::shared_ptr<const TripGeo> g) {
     if (!g || g->id != tripId || g->req != tripReq) return;                // fremde Fahrt / veraltete Anfrage
     if (tmap.geo && tmap.geo->id == g->id && g->seq <= tmap.geoSeq && tmap.geo->req == g->req) return;
+    // A data event can arrive long after the previous frame. Use its receipt time.
+    const int64_t eventU=uptime();
     tmap.geo = g; tmap.geoSeq = g->seq;
     if (!(g->flags & TG_LIVE) || !g->plane.ok) return;
     // Live-Kamera: neuer Ursprung -> Kamera neu aufsetzen; neue Punkte einspeisen
@@ -512,20 +514,20 @@ void Painter::tripGeoIn(std::shared_ptr<const TripGeo> g) {
     int n = (int)P.size() - from;
     bool moved = false;
     for (int i = from; i < (int)P.size(); i++) {
-        int64_t at = init ? nowU - (int64_t)(P.size() - 1 - i) * 1000 : nowU;
+        int64_t at = init ? eventU - (int64_t)(P.size() - 1 - i) * 1000 : eventU;
         // neuer Abschnitt nach bestaetigter Luecke: Kamera direkt aufsetzen, keine Fahrt durch unbekanntes Gebiet
         bool segStart = std::find(g->track.segStart.begin(), g->track.segStart.end(), i) != g->track.segStart.end();
-        if (segStart && !init && tmap.camLastMs >= 0) { tmap.cam.fix({at, P[i].e, P[i].n, P[i].kmh, P[i].course, -1, -1}); tmap.cam.settle(at); tmap.reacquireAt = nowU; }
+        if (segStart && !init && tmap.camLastMs >= 0) { tmap.cam.fix({at, P[i].e, P[i].n, P[i].kmh, P[i].course, -1, -1}); tmap.cam.settle(at); tmap.reacquireAt = eventU; }
         else tmap.cam.fix({at, P[i].e, P[i].n, P[i].kmh, P[i].course, -1, -1});
         moved |= P[i].kmh >= 6;
     }
     (void)n;
-    if (init) { tmap.cam.settle(nowU); tmap.reacquireAt = nowU; }
-    else if (moved) tmap.moveFixAt = nowU;
-    if (tmap.wasLost && !init) tmap.reacquireAt = nowU;
+    if (init) { tmap.cam.settle(eventU); tmap.reacquireAt = eventU; }
+    else if (moved) tmap.moveFixAt = eventU;
+    if (tmap.wasLost && !init) tmap.reacquireAt = eventU;
     // 2.21 Akzent (Astra §5): erster gueltiger Fix, Wiederempfang, stabiler Wechsel der aktuellen Tempoklasse (zwei gueltige
     // Werte bestaetigen); mindestens 1,5 s Abstand, kein Aufstauen. Werte, Legende und Spur folgen sofort.
-    auto accent = [&] { if (tmap.accentAt == 0 || nowU - tmap.accentAt >= 1500) tmap.accentAt = nowU; };
+    auto accent = [&] { if (tmap.accentAt == 0 || eventU - tmap.accentAt >= 1500) tmap.accentAt = eventU; };
     if (init || tmap.wasLost) accent();
     int cl = geoLegendActive(g->gpsKmh);
     if (cl < 0) tmap.clsCandN = 0;

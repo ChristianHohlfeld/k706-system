@@ -184,7 +184,11 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
         uint32_t key = (uint32_t)fam * 7919u + (t.night ? 1u : 0u)+(f.big?2u:0u);
         if (M.argbFor != M.mesh.get() || M.argbKey != key) {
             uint32_t col[MC_N]; mapRoadColors(mapLook(fam, t.night), col);
-            if(!f.big){const auto& ac=astraColors(fam,t.night);for(int i=0;i<MC_N;++i)col[i]=i==MC_FINE?ac.minor:ac.major;}
+            if(!f.big){const auto& ac=astraColors(fam,t.night);
+                col[MC_SHADOW]=col[MC_SEP]=ac.map;
+                col[MC_FINE]=col[MC_NORMAL]=mapAlpha(ac.minor,.83f);
+                col[MC_STRONG]=col[MC_LIGHT]=ac.major;
+            }
             M.argb.resize(M.mesh->cls.size());
             for (size_t i = 0; i < M.mesh->cls.size(); i++) M.argb[i] = col[M.mesh->cls[i] < MC_N ? M.mesh->cls[i] : MC_FINE];
             M.argbFor = M.mesh.get(); M.argbKey = key;

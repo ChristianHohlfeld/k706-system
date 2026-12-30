@@ -32,7 +32,7 @@ std::string attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap cont
 #ifdef K706_FAHRT
 struct Transport : p2::Netz {
  int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n) override {
-    if(!netAllowed.load()) return -1;
+    if(!welt3d_app::netz_erlaubt()) return -1;
     welt3d_app::Get fn; {std::lock_guard<std::mutex> l(configMutex);fn=httpGet;}
     return fn?fn(u,b,n):-1;
  }
@@ -160,11 +160,11 @@ Bild bild(int look,bool dark,int w,int h){
  p2::FahrtStat st;double t0=cpuMs();auto art=p2::fahrt_bild(fb,{},pose,false,st);double cpu=cpuMs()-t0;lastRender=now;
  messung::welt(int(art),st.draws,st.dreiecke,cpu,st.gpu_ms);messung::daten(st.netz_bytes,st.kacheln_netz,st.kacheln_cache);
  bool changed=art!=p2::FahrtBild::nichts;
- if(changed)valid=!(st.kacheln_fehlend>0&&st.zellen_wartend==0&&st.kacheln_cache==0&&st.kacheln_netz==0);
+ if(changed)valid=st.kacheln_cache>0||st.kacheln_netz>0||st.amtliche_gebaeude;
  if(st.amtliche_gebaeude)attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0\n© LGL BW · dl-de/by-2-0 (vereinfacht)";
  else attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
  // A bounded initial load is polled only while moving; stand never schedules a world loop.
- if(!valid)return no("Keine Kartendaten");reason="";messung::zustand(moving,true);return {tex,width,height,true,changed};
+ if(!valid){reason="Keine Kartendaten";messung::zustand(moving,false);return {}; }reason="";messung::zustand(moving,true);return {tex,width,height,true,changed};
 #endif
 }
 }

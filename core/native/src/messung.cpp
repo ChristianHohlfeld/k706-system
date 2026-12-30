@@ -34,13 +34,13 @@ void hist(std::ostream& o,const char* name,const H& h) {
     o<<"],\"p50\":";num(o,h.q(.5));o<<",\"p95\":";num(o,h.q(.95));o<<",\"p99\":";num(o,h.q(.99));
     o<<",\"max\":";num(o,h.n?h.max:-1);o<<",\"mean\":";num(o,h.n?h.sum/h.n:-1);o<<'}';
 }
-std::string json(const S& a) {
+std::string json(const S& a,const std::string& version,uint64_t dropped) {
     std::ostringstream o; o.imbue(std::locale::classic()); o<<std::fixed<<std::setprecision(3);
-    o<<"{\"schema\":1,\"app\":\"2.21.0\",\"look\":"<<a.look<<",\"dark\":"<<a.dark<<",\"moving\":"<<a.moving<<",\"world\":"<<a.on
+    o<<"{\"schema\":1,\"app\":\""<<version<<"\",\"look\":"<<a.look<<",\"dark\":"<<a.dark<<",\"moving\":"<<a.moving<<",\"world\":"<<a.on
      <<",\"android_thermal_status_max\":";num(o,a.thermal);o<<",\"duration_ms\":"<<(a.last-a.first)/1000000<<",\"frames\":"<<a.frames<<",\"missed_30hz\":"<<a.missed
      <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat
      <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":"<<a.cacheBytes<<",\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
-     <<",\"dropped_segments\":"<<lost<<",\"hist_upper_ms\":[";
+     <<",\"dropped_segments\":"<<dropped<<",\"hist_upper_ms\":[";
     for(size_t i=0;i<17;i++){if(i)o<<',';o<<grenzen[i];} o<<",null]";
     hist(o,"gap_ms",a.gap);hist(o,"frame_ms",a.frame);hist(o,"world_cpu_ms",a.worldCpu);hist(o,"cockpit_cpu_ms",a.cockpitCpu);hist(o,"gpu_ms",a.gpu);
     // Draws/triangles use the same accumulator; only count/mean/max have meaning for these values.
@@ -62,7 +62,15 @@ void cache_bytes(uint64_t bytes){std::lock_guard<std::mutex> g(mu);s.cacheBytes+
 void schutz_ausgeloest(){std::lock_guard<std::mutex> g(mu);++s.heat;}
 void geraet(float t,float b,int32_t i,int32_t v,int32_t f,int32_t fm){std::lock_guard<std::mutex> g(mu);lastTemp=t;s.temp.add(t);s.batteryTemp.add(b);if(i!=INT32_MIN){s.currentSum+=i;++s.currentN;}if(v!=INT32_MIN)s.volts.add(v);if(f!=INT32_MIN)s.freq.add(f);if(fm!=INT32_MIN)s.maxFreq.add(fm);if(i!=INT32_MIN&&v!=INT32_MIN)s.power.add(std::abs(double(i)*v/1000));}
 float temperatur(){std::lock_guard<std::mutex> g(mu);return lastTemp;}
-std::string abschluss(const char*){std::lock_guard<std::mutex> g(mu);close();std::string r;for(const S& a:ready){r+=json(a);r+='\n';}ready.clear();return r;}
+std::string abschluss(const char* appVersion){
+    std::deque<S> snapshot; uint64_t dropped;
+    {std::lock_guard<std::mutex> g(mu);close();snapshot.swap(ready);dropped=lost;}
+    // Serialisation and allocation never hold up frame counters on the render thread.
+    std::string version=appVersion?appVersion:"unbekannt";
+    if(version.empty()||version.size()>32)version="unbekannt";
+    for(char c:version)if(!((c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='.'||c=='-'||c=='_')){version="unbekannt";break;}
+    std::string r;for(const S& a:snapshot){r+=json(a,version,dropped);r+='\n';}return r;
+}
 std::string anzeige(){std::lock_guard<std::mutex> g(mu);std::ostringstream o;o.imbue(std::locale::classic());o<<"3D-Messung: "<<s.frames<<" Bilder, "<<ready.size()<<" Abschnitte\nBildzeit p50/p95/p99: "<<s.frame.q(.5)<<" / "<<s.frame.q(.95)<<" / "<<s.frame.q(.99)<<" ms\nWelt CPU: "<<(s.worldCpu.n?s.worldCpu.sum/s.worldCpu.n:-1)<<" ms; GPU: "<<(s.gpu.n?s.gpu.sum/s.gpu.n:-1)<<" ms\nWelt Draws max: "<<s.worldDraw.max<<"; Dreiecke max: "<<s.worldTri.max<<"\nNetz: "<<s.net<<" Byte; Wärmepausen: "<<s.heat<<"\n-1 = nicht verfügbar. Histogramm-Quantile sind Klassenobergrenzen.";return o.str();}
 void zuruecksetzen(){std::lock_guard<std::mutex> g(mu);s=S{};ready.clear();lost=net0=tiles0=cache0=0;lastTemp=NAN;}
 }

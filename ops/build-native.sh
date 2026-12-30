@@ -28,7 +28,7 @@ for ABI in arm64-v8a armeabi-v7a; do
   CXXFLAGS="$CXXFLAGS -DK706_FAHRT"
   ls "$SRC"/*.cpp | xargs -P "$JOBS" -I{} sh -c '"$0/bin/clang++" $1 -c "$2" -o "$3/$(basename "$2" .cpp).o"' "$TC" "$CXXFLAGS" {} "$O"
   "$TC/bin/clang++" --target=$TGT $EXTRA -shared -o "$L/libk706.so" "$O"/*.o "$OUT/fahrt/$ABI/libfahrt.a" -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,--version-script,"$ROOT/core/native/libk706.map" \
-    -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1 \
+    -Wl,--gc-sections -Wl,--threads=2 -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1 \
     -landroid -lEGL -lGLESv3 -llog -lz -lm
   "$TC/bin/llvm-strip" --strip-unneeded "$L/libk706.so"
   echo "OK $ABI: $(stat -c %s "$L/libk706.so") Bytes"

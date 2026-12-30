@@ -35,6 +35,10 @@ FAHRT="$W/fahrt/libfahrt.a"
 echo "== Host-Build libk706 (Test; Host-Fenster/EGL-Fehlerinjektion nur hier: host_egl.cpp, host_jni.cpp)"
 $CXX -shared -fvisibility=hidden -o "$W/libk706.so" ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp "$FAHRT" $LIBS
 $CXX -o "$W/unit" unit.cpp $(ls ../src/*.cpp | grep -v /jni.cpp) host/host_android.cpp host/host_egl.cpp "$FAHRT" $LIBS
+echo "== 3D-Fahrt: echte Engine, synthetische Kacheln, GL-Zustand und Bewegung"
+$CXX -o "$W/fahrt_test" fahrt_test.cpp ../src/welt3d.cpp ../src/messung.cpp "$FAHRT" $LIBS
+python3 -I fahrt_fixture.py "$W/fixture"
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 "$W/fahrt_test" "$W/fixture"
 echo "== Java-Klassen"
 S=$C/src/local/k706/guard
 mkdir -p "$W/cls"

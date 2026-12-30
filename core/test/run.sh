@@ -71,7 +71,7 @@ javac -encoding UTF-8 -d "$O" $S/FahrdatenStore.java $S/BuildInfo.java $S/Kombi.
 java -cp "$O" local.k706.guard.TripReaderTest
 java -cp "$O" local.k706.guard.FuelCalcTest
 # v2.17: Spritkosten (Astra-Spezifikation §7) – kontrollierte Uhr, Netz-/Standortereignisse, lokaler HTTP-Server, gezaehlte Anfragen
-java -cp "$O" local.k706.guard.FuelPlanTest
+if [ "${K706_SKIP_LOOPBACK_TESTS:-0}" = 1 ]; then echo "SKIP: FuelPlanTest (lokale Sockets in dieser Umgebung gesperrt)"; else java -cp "$O" local.k706.guard.FuelPlanTest; fi
 # v2.16: Verbrauch aus Motordaten (kein Profil), Tankabgleich, Fahrt loeschen (nur eigene ID, nie die laufende)
 java -cp "$O" local.k706.guard.FuelModelTest
 ! grep -n 'fuel_l100' $S/*.java ../native/src/*.cpp ../native/src/*.h && grep -q 'FuelModel.configure' $S/Torque.java \

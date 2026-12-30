@@ -64,7 +64,7 @@ jobs:
           bash ops/build-native.sh "$ANDROID_NDK" "$RUNNER_TEMP/native"
           for abi in arm64-v8a armeabi-v7a; do
             so="$RUNNER_TEMP/native/lib/$abi/libk706.so"
-            exp=$("$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | grep -vE '^(JNI_OnLoad|Java_local_k706_guard_Native_[A-Za-z]+)$' || true)
+            exp=$("$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | grep -vE '^(JNI_OnLoad|Java_local_k706_guard_Native_[A-Za-z][A-Za-z0-9]*)$' || true)
             [ -z "$exp" ] || { echo "::error::$abi exportiert fremde Symbole: $exp"; exit 1; }
           done
       - name: Build core (local.k706.guard, throwaway key, with native libs)

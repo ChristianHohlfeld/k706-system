@@ -66,7 +66,7 @@ final class Fahrt3d {
             status=h.getResponseCode();
             if(status==200){long end=SystemClock.elapsedRealtime()+8000;ByteArrayOutputStream out=new ByteArrayOutputStream();
                 try(InputStream in=h.getInputStream()){byte[] b=new byte[16384];int n;
-                    while((n=in.read(b))!=-1){bytes+=n;if(bytes>8*1024*1024||SystemClock.elapsedRealtime()>end||!allowed())throw new IOException("abgebrochen");out.write(b,0,n);}}
+                    while((n=in.read(b))!=-1){bytes+=n;if(bytes>8*1024*1024||SystemClock.elapsedRealtime()>end||!enabled||!visible||!Native.fahrtNetAllowed())throw new IOException("abgebrochen");out.write(b,0,n);}}
                 body=out.toByteArray();
             }
         }catch(Exception e){status=-1;body=new byte[0];}

@@ -4,9 +4,12 @@
 // Verspaetete Antworten mit anderer Fahrt-ID/Anfrage-Nr. oder bei geschlossener Seite werden verworfen.
 // v2.19 (Astra-Vorgabe "Die Fahrt auf der Karte", Stufe 1): Uebersicht und Grossansicht mit der Streckenkarte (tripmap.cpp),
 // Raster in Displaypixeln (1024 × 576, einmal × 1,25), Liste mit metrischen Miniaturen, Korrekturen 9.2–9.4.
+// 2.21 (Astra "Streckenkarte v2"): Kopf der Fahrtseite (y 0–62 RP, GPS-Zustand), Karte/Legende/Messwerte je Theme nach §2,
+// Reiter unten ab y 502 RP (Maxim rechts), Grossansicht mit Preis und GPS-Tempo im Kopf.
 #include <cstdio>
 #include <cstdlib>
 #include "k706.h"
+#include "mapstyle.h"
 #include "painter.h"
 
 namespace k706 {
@@ -261,11 +264,14 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
     const FamPal& p = P3; bool light = !t.night;
     const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI]; const Face& FI = F.face[F_INTER];
     uint32_t ink = p.ink;
+    // 2.21: Fahrtseite nach Astra §2 (Zurueck bei (39,32) RP, Titel ab x 76 RP mit Grundlinie 42 RP); Liste unveraendert
+    const bool v2 = mode == TRIP;
     if (pressed == (int)hits.size()) rrect(c, 20, 8, 98, 76, 16, t.pressed);
-    ln(c, 70, 42, 44, 42, ink, 3.2f); ln(c, 56, 29, 44, 42, ink, 3.2f); ln(c, 44, 42, 56, 55, ink, 3.2f);
+    if (v2) { ln(c, 63, 40, 35, 40, ink, 3.2f); ln(c, 49, 26, 35, 40, ink, 3.2f); ln(c, 35, 40, 49, 54, ink, 3.2f); }
+    else { ln(c, 70, 42, 44, 42, ink, 3.2f); ln(c, 56, 29, 44, 42, ink, 3.2f); ln(c, 44, 42, 56, 55, ink, 3.2f); }
     hit(20, 8, 98, 76, std::move(back));
     const Face& TF = fam == FAM_APEX ? FB : BI;
-    float x0 = fam == FAM_APEX ? 110.f : 110.f, ts = fam == FAM_APEX ? 32.f : fam == FAM_MAXIM ? 34.f : 36.f;
+    float x0 = v2 ? 76 * D : 110.f, ts = v2 ? (fam == FAM_APEX ? 26 * D : 31 * D) : fam == FAM_APEX ? 32.f : fam == FAM_MAXIM ? 34.f : 36.f;
     float maxW = (right > 0 ? right : fam == FAM_MAXIM ? 860.f : 1060.f) - x0;
     uint32_t tc = fam == FAM_NITRO && !light ? 0xFFFFFFFF : ink;
     if (stacked) {                                       // v2.19: "Wirklich löschen?" – Datum und Uhrzeit zweizeilig, nie uebermalt
@@ -273,17 +279,26 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
         text(c, cut(c, sub, maxW, FI, 21), x0, 70, FI, 21, p.sub, AL_LEFT);
     } else {
         float tw = measure(c, title, TF, ts);
-        float ss = fitSize(this, ts, 26 * D, maxW, [&](float z) { return measure(c, title, TF, z); });
-        text(c, cut(c, title, maxW, TF, ss), x0, 54, TF, ss, tc, AL_LEFT);
-        if (!sub.empty() && tw + 30 + measure(c, sub, FI, 22) <= maxW) text(c, sub, x0 + tw + 30, 52, FI, 22, p.sub, AL_LEFT);
+        float ss = fitSize(this, ts, v2 ? 22 * D : 26 * D, maxW, [&](float z) { return measure(c, title, TF, z); });
+        text(c, cut(c, title, maxW, TF, ss), x0, v2 ? 42 * D : 54, TF, ss, tc, AL_LEFT);
+        if (v2) {                                        // Beginn nach gemessener Titelbreite plus 40 RP, bei Platzbedarf ausgeblendet
+            if (!sub.empty() && tw + 40 * D + measure(c, sub, FI, 22) <= maxW) {
+                ln(c, x0 + tw + 20 * D, 30, x0 + tw + 20 * D, 58, t.divider, 1.4f, CAP_BUTT);
+                text(c, sub, x0 + tw + 40 * D, 51, FI, 22, p.sub, AL_LEFT);
+            }
+        } else if (!sub.empty() && tw + 30 + measure(c, sub, FI, 22) <= maxW) text(c, sub, x0 + tw + 30, 52, FI, 22, p.sub, AL_LEFT);
     }
+    const float mk = v2 ? (fam == FAM_NITRO ? 25.f : 38.f) : 0.f;     // 2.21: Familienzeichen rechts nach Astra, Trennstrich davor
+    c.save(); c.translate(mk, 0);
     if (fam == FAM_APEX) {
         for (int i = 0; i < 3; i++) { Path s; float x = 1082 + 10.f * i; s.moveTo(x, 50); s.lineTo(x + 7, 36); s.lineTo(x + 13, 36); s.lineTo(x + 6, 50); s.close(); c.drawPath(s, Paint(light ? 0xFF23813F : p.a)); }
         text(c, "APEX", 1124, 50, FB, 19, ink, AL_LEFT, 2.4f);
-        ln(c, 40, 84, 1240, 84, t.divider, 1.4f, CAP_BUTT);
+        c.restore(); c.save();
+        ln(c, v2 ? 27.5f : 40.f, v2 ? 62 * D : 84.f, v2 ? 1252.5f : 1240.f, v2 ? 62 * D : 84.f, t.divider, 1.4f, CAP_BUTT);
     } else if (fam == FAM_MAXIM) {
         for (int i = 0; i < 3; i++) { Path s; float x = 892 + 14.f * i; s.moveTo(x, 52); s.lineTo(x + 11, 25); s.lineTo(x + 20, 25); s.lineTo(x + 9, 52); s.close(); c.drawPath(s, Paint(i == 2 ? ink : 0xFFFF3B5D)); }
         text(c, "MAXIM", 949, 52, BI, 34, ink, AL_LEFT, 4);
+        c.restore(); c.save();
         c.save(); c.clipRect(1110, 0, 1280, 50);
         for (int row = 0; row < 6; row++) for (int col = -2; col < 22; col++) if ((row + col) % 2 == 0) {
             float y0 = row * 9.f, xq = 1110 + col * 9.f - y0 * 0.3057f;
@@ -295,6 +310,7 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
         ico3(c, 1100, 43, 11 /* IC_BOLT */, 28, light ? p.a : p.tip, 1);
         text(c, "NITRO", 1128, 51, BI, 22, ink, AL_LEFT, 2.4f);
     }
+    c.restore();
 }
 
 /** v2.19 Listenminiatur: einfarbige Spur im echten Metermassstab (mindestens 6 m/px, Teilspur 12 m/px und hoechstens 48 %
@@ -503,29 +519,50 @@ void Painter::tripsPage(Canvas& c) {
 void Painter::tripTabs(Canvas& c) {
     const FamPal& p = P3; bool light = !t.night;
     const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI];
+    // 2.21: Reiter mit Zeichen aus dem Vektorbestand; Apex/Nitro unten ab y 502 RP, Maxim rechte Schraegleiste
+    static Path ICO[5]; static bool init = false;
+    if (!init) {
+        const char* d[5] = {"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", "M2 12h4l3-7 5 14 3-7h5", "M5 22V3M5 4h12l-2.5 4 2.5 4H5",
+                            "M5 20v-6M10 20V8M15 20v-9M20 20V4", "M2 21H14M4 20V3H14V20M4 10H14M14 13Q17 12 17 16V18Q17 22 21 19V9L17 5M21 11L18 9V7"};
+        for (int i = 0; i < 5; i++) parseSvg(d[i], ICO[i]);
+        init = true;
+    }
+    auto icon = [&](int i, float x, float y, float sz, uint32_t col) {
+        c.save(); c.translate(x - sz / 2, y - sz / 2); c.scale(sz / 24, sz / 24);
+        c.drawPath(ICO[i], Paint::strokeP(col, 2.0f, CAP_ROUND, JOIN_ROUND)); c.restore();
+    };
     for (int i = 0; i < 5; i++) {
         bool on = i == tripTab, pr = pressed == (int)hits.size();
         float l, tp, r, b;
         if (fam == FAM_APEX) {
-            l = 40 + 240.f * i; tp = 613; r = l + 240; b = 705;
+            l = 27.5f + 245.f * i; tp = 627.5f; r = l + 245; b = 720;
+            uint32_t col = on ? (light ? 0xFF23813F : p.a) : p.sub;
+            if (on) { Shader g = Shader::linear(0, tp, 0, b, {A(light ? 0xFF23813F : p.a, 0.10f), A(light ? 0xFF23813F : p.a, 0.0f)}); Paint q(0xFF000000); q.shader = &g; c.drawRect(l, tp, r, b, q); }
             if (pr) c.drawRect(l, tp, r, b, Paint(t.pressed));
-            ln(c, l + 2, 611, r - 2, 611, on ? (light ? 0xFF23813F : p.a) : t.divider, on ? 4.f : 1.2f, CAP_BUTT);
-            text(c, TAB_NAME[i], (l + r) / 2, 667, FB, 24, on ? (light ? 0xFF23813F : p.a) : p.sub, AL_CENTER);
+            ln(c, l + 2, tp, r - 2, tp, on ? col : t.divider, on ? 4.f : 1.2f, CAP_BUTT);
+            float tw = measure(c, TAB_NAME[i], FB, 24), x = (l + r) / 2 - (tw + 36) / 2;
+            icon(i, x + 13, 671, 26, col);
+            text(c, TAB_NAME[i], x + 36, 680, FB, 24, on ? col : p.ink, AL_LEFT);
         } else if (fam == FAM_MAXIM) {
             l = 1110; tp = 53 + 132.f * i; r = 1280; b = tp + 132;
             Path k2; k2.moveTo(l, tp + 21); k2.lineTo(r, tp); k2.lineTo(r, b - 4); k2.lineTo(l, b + 17 - 4); k2.close();
             c.drawPath(k2, Paint(on ? 0xFFD61C43 : pr ? 0xFF6A2032 : 0xFF4D1821));
             if (on) { Path f; f.moveTo(l, b + 13); f.lineTo(r, b - 8); f.lineTo(r, b - 4); f.lineTo(l, b + 17); f.close(); c.drawPath(f, Paint(0xFFFFD84E)); }
-            text(c, TAB_NAME[i], (l + r) / 2, tp + 80, BI, 26, 0xFFFFF5EC, AL_CENTER, 0.4f);
+            icon(i, (l + r) / 2, tp + 52, 30, 0xFFFFF5EC);
+            text(c, TAB_NAME[i], (l + r) / 2, tp + 100, BI, 26, 0xFFFFF5EC, AL_CENTER, 0.4f);
         } else {
-            l = 27 + 245.f * i; tp = 604; r = l + 239; b = tp + 82;
-            Path s; s.moveTo(l + 20, tp); s.lineTo(r - 8, tp); s.lineTo(r, tp + 11); s.lineTo(r - 20, b - 8); s.lineTo(r - 30, b); s.lineTo(l + 10, b); s.lineTo(l, b - 12); s.close();
-            c.save(); c.translate(0, 6); c.drawPath(s, Paint(p.key)); c.restore();
-            if (on) { Shader g = Shader::linear(0, tp, 0, b, {0xFFFFF9C5, 0xFFFFC52A, 0xFFFF7A06}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s, q); }
-            else { Shader g = Shader::linear(0, tp, 0, b, {0xFF995CFF, 0xFF5A2BD9, 0xFF2F218D}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s, q); }
-            if (pr) c.drawPath(s, Paint(A(0xFFFFFFFF, 0.2f)));
-            c.drawPath(s, Paint::strokeP(p.key, 5, CAP_ROUND, JOIN_ROUND));
-            text(c, TAB_NAME[i], (l + r) / 2, tp + 51, BI, 30, on ? p.key : 0xFFFFFFFF, AL_CENTER);
+            l = 27.5f + 245.f * i; tp = 627.5f; r = l + 237; b = tp + 70;
+            Path s2; s2.moveTo(l + 20, tp); s2.lineTo(r - 8, tp); s2.lineTo(r, tp + 11); s2.lineTo(r - 20, b - 8); s2.lineTo(r - 30, b); s2.lineTo(l + 10, b); s2.lineTo(l, b - 12); s2.close();
+            c.save(); c.translate(0, 6); c.drawPath(s2, Paint(p.key)); c.restore();
+            if (on) { Shader g = Shader::linear(0, tp, 0, b, {0xFFFFF9C5, 0xFFFFC52A, 0xFFFF7A06}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
+            else if (light) { Shader g = Shader::linear(0, tp, 0, b, {0xFFFFFFFF, 0xFFE9E6FF, 0xFFD2CCFA}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
+            else { Shader g = Shader::linear(0, tp, 0, b, {0xFF995CFF, 0xFF5A2BD9, 0xFF2F218D}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
+            if (pr) c.drawPath(s2, Paint(A(0xFFFFFFFF, 0.2f)));
+            c.drawPath(s2, Paint::strokeP(p.key, 4, CAP_ROUND, JOIN_ROUND));
+            uint32_t col = on || light ? p.key : 0xFFFFFFFF;
+            float tw = measure(c, TAB_NAME[i], BI, 28), x = (l + r) / 2 - (tw + 36) / 2 - 4;
+            icon(i, x + 13, tp + 35, 26, col);
+            text(c, TAB_NAME[i], x + 36, tp + 45, BI, 28, col, AL_LEFT);
         }
         hit(l, tp, r, b, [this, i] { tripTab = i; tripSheet = 0; tripBig = false; tmap.sources = false; tripSheetScroll = 0; });
     }
@@ -609,8 +646,19 @@ void Painter::tripPage(Canvas& c) {
     if (!tripDelId.empty() && (tripDelId != tripId || nowU - tripDelT > DEL_ARM_MS || !del)) tripDelId.clear();
     bool armed = del && tripDelId == tripId;
     float dr = fam == FAM_APEX ? 1060.f : fam == FAM_MAXIM ? 860.f : 1070.f, dl = dr - 260;
-    float headL = fam == FAM_APEX ? 524 * D : fam == FAM_MAXIM ? 410 * D : 540 * D;
-    float right = big ? headL - 16 * D : del ? (armed ? dl : dr - 150) - 16 : -1;
+    // 2.21 Kopf (Astra §2): GPS-Zustand bei x 765 RP (Maxim 627) vor dem Familienzeichen; Grossansicht mit Preis und GPS-Tempo
+    const bool liveMap = live && tripTab == 0 && !tmap.sources;
+    const float statusX = (fam == FAM_MAXIM ? 627 : 765) * D, divX = (fam == FAM_MAXIM ? 707 : 845) * D;
+    const float bigR = liveMap ? statusX - 14 * D : (fam == FAM_MAXIM ? 700 : 850) * D, bigW = (fam == FAM_MAXIM ? 252 : 290) * D, bigL = bigR - bigW;
+    const Face& SF = fam == FAM_APEX ? F.face[F_INTER_B] : F.face[F_BARLOW_BI];
+    const float sz = (fam == FAM_APEX ? 24 : 28) * D;
+    std::string spd;
+    float spL = bigL;
+    if (big && live) {
+        spd = (std::isnan(tmap.hdrKmh) ? std::string(DASH) : std::to_string((int)std::lround(tmap.hdrKmh))) + " km/h";
+        spL = bigL - 16 * D - measure(c, spd, SF, sz);
+    }
+    float right = big ? spL - 16 * D : liveMap ? statusX - 24 : del ? (armed ? dl : dr - 150) - 16 : -1;
     std::string title = loaded && !trip.head.empty() ? trip.head : "Fahrt", sub;
     bool stacked = false;
     if (live) {
@@ -620,6 +668,7 @@ void Painter::tripPage(Canvas& c) {
         if (span.size() == 5 && isdigit((unsigned char)span[0]) && span[2] == ':') sub = "seit " + span;
     }
     else if (armed) { size_t q = title.find(" / "); if (q != std::string::npos) { sub = title.substr(q + 3); title = title.substr(0, q); stacked = true; } }
+    if (big && fam == FAM_MAXIM) sub.clear();                            // enger Maxim-Kopf: "seit …" ausblenden
     tripHeader(c, title, [this] {
         tripDelId.clear();
         if (tmap.sources) tmap.sources = false;
@@ -627,10 +676,28 @@ void Painter::tripPage(Canvas& c) {
         else if (tripBig) { tripBig = false; tmap.bigT0 = uptime(); }
         else { mode = TRIPS; tripScroll = tripTop * tripRowH(); TripLive::get().close(); MapService::get().cancel(); if (sink) sink(CMD_TRIP_LIST, std::max(0, tripTop - 1), ""); }
     }, right, sub, stacked);
+    if (liveMap) {
+        const MapLook ML = mapLook(fam, t.night);
+        ln(c, divX, 30, divX, 58, t.divider, 1.4f, CAP_BUTT);
+        if (tmap.hdrLost) {                                              // GPS-Verlust ersetzt die Statusanzeige
+            int64_t sec = std::max<int64_t>(0, tmap.hdrLostMs / 1000);
+            char b[64];
+            if (sec < 60) snprintf(b, sizeof b, "GPS-Signal fehlt \xC2\xB7 %lld s", (long long)sec);
+            else snprintf(b, sizeof b, "GPS-Signal fehlt \xC2\xB7 %lld min", (long long)(sec / 60));
+            text(c, b, divX - 20, 50, F.face[F_INTER_B], 21, t.night ? 0xFFFFD467 : 0xFF8A4600, AL_RIGHT);
+        } else {
+            const TripGeo* G = tmap.geo && tmap.geo->id == tripId ? tmap.geo.get() : nullptr;
+            bool fix = G && !G->track.pts.empty() && G->fixAt > 0;
+            uint32_t ic = fix ? ML.ac : p.sub;
+            float cx = statusX + 14, cy = 40;
+            ring(c, cx, cy, 10, ic, 2.4f); circle(c, cx, cy, 3, ic);
+            for (int q = 0; q < 4; q++) { float an = (float)(q * M_PI / 2), co = std::cos(an), si = std::sin(an); ln(c, cx + co * 7, cy + si * 7, cx + co * 15, cy + si * 15, ic, 2.4f, CAP_BUTT); }
+            text(c, "GPS", statusX + 38, 48, F.face[F_INTER_B], 21, fix ? p.ink : p.sub, AL_LEFT);
+        }
+    }
     if (big) {
-        if (fam == FAM_APEX) tripBigHead(c, 524 * D, 8 * D, 318 * D, 52 * D);
-        else if (fam == FAM_MAXIM) tripBigHead(c, 410 * D, 8 * D, 276 * D, 52 * D);
-        else tripBigHead(c, 540 * D, 10 * D, 295 * D, 48 * D);
+        if (!spd.empty()) text(c, spd, bigL - 16 * D, 42 * D, SF, sz, p.ink, AL_RIGHT);
+        tripBigHead(c, bigL, 7 * D, bigW, 48 * D);
     } else if (del) {
         const Face& FB = F.face[F_INTER_B];
         float l = armed ? dl : dr - 150, tp = 16, r = dr, b = 70;
@@ -642,9 +709,15 @@ void Painter::tripPage(Canvas& c) {
     c.restore();
 }
 
-/** v2.19 Datenblock rechts (Displaypixel): live GPS-Tempo + Strecke/Dauer/Ø/Spitze, Archiv Gesamtstrecke + Werte, Kostenfeld. */
-void Painter::tripData(Canvas& c, bool live) {
-    const FamPal& p = P3; bool light = !t.night;
+/**
+ * 2.21 Streckenkarte v2 (Astra §2/§5): Messwerte samt Sprit rechts der Karte, in Rasterpunkten. Laufende Fahrt: Instrument
+ * mit GPS-Tempo (Apex 206°-Bogen, Maxim 30 Schraegsegmente, Nitro goldener Blitz), Zeilen Strecke / Dauer / Ø in Bewegung /
+ * Spitze, Preisfeld (Betrag gemessen und eingepasst, nie gekuerzt; fehlende Kosten als Strich). Archiv: Gesamtstrecke statt
+ * Tempo, Zeilen Dauer / Fahrzeit / Ø in Bewegung / Spitze.
+ */
+void Painter::tripData(Canvas& cv, bool live) {
+    const bool night = t.night;
+    const MapLook ML = mapLook(fam, night);
     const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = F.face[F_BARLOW_BI];
     const TripGeo* G = tmap.geo && tmap.geo->id == tripId ? tmap.geo.get() : nullptr;
     std::string km = trip.kBig.empty() ? std::string(DASH) : trip.kBig;
@@ -652,117 +725,264 @@ void Painter::tripData(Canvas& c, bool live) {
     std::string amount = trip.fbAmount.empty() ? std::string(DASH) : trip.fbAmount;
     std::string liters = kvOf(trip.O, "Liter"), st = priceState(trip.fbAmount, trip.fbQuality);
     std::string litLine = liters == DASH ? st : liters + (st.empty() ? "" : " \xC2\xB7 " + st);
-    bool lost = G && G->fixAt > 0 && nowU - G->fixAt >= 2000;
-    std::string tempo = !G || std::isnan(G->gpsKmh) || lost ? std::string(DASH) : std::to_string((int)std::lround(G->gpsKmh));
-    // Hauptwert: Zahl + Einheit getrennt ("32,3 km" -> "32,3" / "km")
-    std::string mainV = live ? tempo : km, mainU = live ? "km/h" : "";
+    const bool lost = !G || G->fixAt == 0 || nowU - G->fixAt >= 2000;
+    const float kmh = live && !lost && G && std::isfinite(G->gpsKmh) && G->gpsKmh >= 0 ? G->gpsKmh : NAN;
+    const int ik = std::isnan(kmh) ? -1 : (int)std::lround(kmh);
+    std::string mainV = live ? (ik < 0 ? std::string(DASH) : std::to_string(ik)) : km, mainU = live ? "km/h" : "";
     if (!live) { size_t sp = km.rfind(' '); if (sp != std::string::npos && km.find("km") != std::string::npos) { mainV = km.substr(0, sp); mainU = km.substr(sp + 1); } }
-    const bool none = mainV == DASH;                 // kein Wert: ruhiger, kleiner Strich statt eines schweren Balkens
-    std::vector<std::pair<std::string, std::string>> rows;
-    bool sameDur = fahr == DASH || fahr == dauer;
-    if (live) rows = {{"Strecke", km}, {"Dauer", dauer}, {"\xC3\x98 in Bewegung", avg}, {"Spitze", vmax}};
-    else if (fam == FAM_APEX) rows = {{"Dauer", dauer}, {"Fahrzeit", fahr}, {"\xC3\x98 in Bewegung", avg}, {"Spitze", vmax}};
-    else rows = {{"Dauer", sameDur ? dauer : dauer + " \xC2\xB7 Fahrzeit " + fahr}, {"\xC3\x98 in Bewegung", avg}, {"Spitze", vmax}};
-    if (fam == FAM_APEX) {
-        uint32_t acc = light ? 0xFF136736 : p.a;
-        const float x0 = 704, x1 = 992;
-        text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", x0, 104, FB, 14, acc, AL_LEFT, 1.6f);
-        float vz = fitSize(this, 88, 54, 288 - 90, [&](float z) { return measure(c, mainV, FB, z, -2); });
-        if (none) vz = 56;
-        text(c, mainV, x0 - 3, 187, FB, vz, none ? p.sub : p.ink, AL_LEFT, -2);
-        if (!mainU.empty()) text(c, mainU, x0 + measure(c, mainV, FB, vz, -2) + 14, 183, FI, 24, p.sub, AL_LEFT);
-        for (size_t i = 0; i < rows.size(); i++) {
-            float y = 211 + 42.f * i;
-            ln(c, x0, y, x1, y, t.divider, 1, CAP_BUTT);
-            text(c, rows[i].first, x0, y + 27, FI, 17, p.sub, AL_LEFT);
-            float vw = 288 - measure(c, rows[i].first, FI, 17) - 16;
-            float z = fitSize(this, 19, 15, vw, [&](float q) { return measure(c, rows[i].second, FB, q); });
-            text(c, rows[i].second, x1, y + 27, FB, z, i == 3 && !live ? acc : p.ink, AL_RIGHT);
+    const bool none = mainV == DASH;
+    struct Row { std::string k, v; int icon; };
+    std::vector<Row> rows;
+    if (live) rows = {{"Strecke", km, 0}, {"Dauer", dauer, 1}, {"\xC3\x98 in Bewegung", avg, 2}, {"Spitze", vmax, 3}};
+    else rows = {{"Dauer", dauer, 1}, {"Fahrzeit", fahr, 1}, {"\xC3\x98 in Bewegung", avg, 2}, {"Spitze", vmax, 3}};
+    // Akzent am Instrument (gleiche Uhr wie die Fahrzeugmarke)
+    const float accDur = fam == FAM_MAXIM ? 180.f : fam == FAM_NITRO ? 200.f : 220.f;
+    const float au = prefs.flowCalm || tmap.accentAt == 0 ? 1.f : std::min(1.f, (nowU - tmap.accentAt) / accDur);
+    const bool accent = live && ik >= 0 && au < 1;
+    const float frac = ik < 0 ? 0.f : std::min(1.f, ik / 160.f);       // ueber 160 nur die Skala am Anschlag, Ziffern vollstaendig
+    // Geometrie je Theme (Astra §2): Infofeld, Zeilenbeginn, Zeilenhoehe, Preisflaeche
+    float X, Y, Wd, Hd, rowY, rowH, priceY;
+    if (fam == FAM_MAXIM) { X = 644; Y = 70; Wd = 242; Hd = 484; rowY = 182; rowH = 47; priceY = 387; }
+    else if (fam == FAM_NITRO) { X = 702; Y = 70; Wd = 300; Hd = 414; rowY = 152; rowH = 41; priceY = 328; }
+    else { X = 708; Y = 70; Wd = 294; Hd = 414; rowY = 175; rowH = 39; priceY = 341; }
+    // 2.21: Inhalt ohne Akzent; zeichnet in die Ebene (Rasterpunkte) oder direkt, liefert die Trefferflaeche des Preisfelds
+    auto draw = [&](Canvas& c, bool pr, float& hl, float& ht, float& hr, float& hb) {
+        // Preis: Betrag vor dem Zeichnen messen, zuerst auf 22/26/24 reduzieren, sonst kompakt zweizeilig (Flaeche waechst nach oben)
+        const Face& AF = fam == FAM_APEX ? FB : BI;
+        const float aBig = fam == FAM_MAXIM ? 37.f : fam == FAM_NITRO ? 31.f : 29.f, aMin = fam == FAM_MAXIM ? 26.f : fam == FAM_NITRO ? 24.f : 22.f;
+        const float slantA = fam == FAM_APEX ? 0.f : 0.12f;
+        const float amtX = fam == FAM_MAXIM ? 30.f : fam == FAM_NITRO ? 68.f : 52.f, amtR = fam == FAM_MAXIM ? 40.f : fam == FAM_NITRO ? 44.f : 36.f;
+        const float amtAvail = Wd - amtX - amtR;
+        auto amtW = [&](const std::string& s, float z) { return measure(c, s, AF, z) + z * slantA; };
+        float az = fitSize(this, aBig, aMin, amtAvail, [&](float z) { return amtW(amount, z); });
+        std::string a1 = amount, a2;
+        float ext = 0;
+        if (amtW(amount, az) > amtAvail + 0.5f) {
+            size_t q = amount.find("\xE2\x80\x93");
+            if (q != std::string::npos) { a1 = amount.substr(0, q + 3); a2 = amount.substr(q + 3); }
+            else { size_t sp = amount.rfind(' '); if (sp != std::string::npos) { a1 = amount.substr(0, sp); a2 = amount.substr(sp + 1); } }
+            az = fitSize(this, aMin, 12, amtAvail, [&](float z) { return std::max(amtW(a1, z), amtW(a2, z)); });
+            ext = az + 4;
+            rowH -= ext / 4;                                                // dafuer Instrument/Zeilen etwas enger
         }
-        ln(c, x0, 379, x1, 379, t.divider, 1, CAP_BUTT);
-        bool pr = pressed == (int)hits.size();
-        if (pr) rrect(c, x0 - 6, 382, x1 + 4, 470, 10, t.pressed);
-        ico3(c, x0 + 12, 414, 7 /* IC_TANK */, 22, acc, 1.8f);
-        float az = fitSize(this, 32, 23, 220, [&](float z) { return measure(c, amount, FB, z); });
-        text(c, amount, x0 + 32, 427, FB, az, acc, AL_LEFT);
-        float lz = fitSize(this, 16, 13, 240, [&](float z) { return measure(c, litLine, FI, z); });
-        text(c, litLine, x0 + 32, 456, FI, lz, p.sub, AL_LEFT);
-        ln(c, 981, 411, 988, 418, acc, 2.2f); ln(c, 988, 418, 981, 425, acc, 2.2f);
-        hitD(x0 - 6, 380, x1 + 4, 472, [this] { tripTab = 4; });
-    } else if (fam == FAM_MAXIM) {
-        uint32_t ink = light ? 0xFF430E26 : 0xFFFFFFF9, sub = light ? 0xFF723047 : 0xFFEBCEDC, acc = light ? 0xFFAF0033 : 0xFFFF5973;
-        const float x0 = 604, x1 = 860;
-        text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", x0, 102, BI, 17, sub, AL_LEFT, 1.5f);
-        float vz = fitSize(this, 64, 40, 256 - (mainU.empty() ? 0 : 70), [&](float z) { return measure(c, mainV, BI, z) + z * 0.12f; });
-        if (none) vz = 40;
-        text(c, mainV, x0 - 2, 172, BI, vz, none ? sub : ink, AL_LEFT);
-        if (!mainU.empty()) text(c, mainU, x0 + measure(c, mainV, BI, vz) + 12, 172, BI, 30, ink, AL_LEFT);
-        float rh = live ? 58.f : 74.f, y0 = live ? 192.f : 200.f;
-        for (size_t i = 0; i < rows.size(); i++) {
-            float y = y0 + rh * i;
-            ln(c, x0, y, x1, y, A(sub, 0.35f), 1, CAP_BUTT);
-            std::string lab = rows[i].first; for (auto& ch : lab) ch = (char)toupper((unsigned char)ch);
-            if (lab == "\xC3\x98 IN BEWEGUNG" || rows[i].first == "\xC3\x98 in Bewegung") lab = "\xC3\x98 IN BEWEGUNG";
-            text(c, lab, x0, y + 17, BI, 13, sub, AL_LEFT, 1.2f);
-            float z = fitSize(this, live ? 26.f : 30.f, 18, 256, [&](float q) { return measure(c, rows[i].second, BI, q) + q * 0.12f; });
-            text(c, rows[i].second, x0, y + (live ? 46.f : 54.f), BI, z, i == rows.size() - 1 ? acc : ink, AL_LEFT);
+        const float pTop = Y + priceY - ext, pBot = Y + Hd;
+        auto rowIcon = [&](int id, float x, float y, float sz, uint32_t col) {
+            float h = sz / 2;
+            if (id == 0) { ln(c, x - h * 0.9f, y + h, x - h * 0.35f, y - h, col, 1.6f); ln(c, x + h * 0.9f, y + h, x + h * 0.35f, y - h, col, 1.6f);
+                           ln(c, x, y - h, x, y - h * 0.4f, col, 1.6f); ln(c, x, y + h * 0.1f, x, y + h * 0.6f, col, 1.6f); }
+            else if (id == 1) ico3(c, x, y, 14 /* IC_CLOCK */, sz, col, 1.7f);
+            else if (id == 2) { ring(c, x, y, h * 0.78f, col, 1.6f); ln(c, x - h * 0.85f, y + h * 0.85f, x + h * 0.85f, y - h * 0.85f, col, 1.6f); }
+            else ico3(c, x, y, 9 /* IC_RPM */, sz, col, 1.7f);
+        };
+        auto chevron = [&](float x, float y, uint32_t col) { ln(c, x - 3.5f, y - 7, x + 3.5f, y, col, 2.2f); ln(c, x + 3.5f, y, x - 3.5f, y + 7, col, 2.2f); };
+
+        if (fam == FAM_APEX) {
+            const uint32_t acc = ML.ac, ink = ML.ink, sub = ML.sub;
+            const float cx = X + Wd / 2, cy = Y + 111, R = 101;
+            if (live) {
+                Path track; track.arcTo(cx - R, cy - R, cx + R, cy + R, 167, 206, true);
+                c.drawPath(track, Paint::strokeP(mapAlpha(ML.line, night ? 0.9f : 1.f), 7, CAP_ROUND, JOIN_ROUND));
+                for (int i = 0; i <= 32; i++) {                              // 32 Teilungen 0–160 km/h
+                    float an = (float)((167 + 206.0 * i / 32) * M_PI / 180), co = std::cos(an), si = std::sin(an);
+                    bool major = i % 4 == 0;
+                    ln(c, cx + co * (major ? 80.f : 85.f), cy + si * (major ? 80.f : 85.f), cx + co * 91, cy + si * 91, mapAlpha(sub, major ? 0.85f : 0.5f), major ? 1.8f : 1.2f, CAP_BUTT);
+                }
+                if (frac > 0) {
+                    Path fill; fill.arcTo(cx - R, cy - R, cx + R, cy + R, 167, 206 * frac, true);
+                    c.drawPath(fill, Paint::strokeP(mapAlpha(acc, night ? 0.18f : 0.14f), 15, CAP_ROUND, JOIN_ROUND));
+                    c.drawPath(fill, Paint::strokeP(acc, 7, CAP_ROUND, JOIN_ROUND));
+                    float an = (float)((167 + 206 * frac) * M_PI / 180);
+                    circle(c, cx + std::cos(an) * R, cy + std::sin(an) * R, 6, night ? 0xFFE4FFB8 : 0xFFFFFFFF);         // hellgruene Spitze
+                    ring(c, cx + std::cos(an) * R, cy + std::sin(an) * R, 6, acc, 2);
+                }
+                text(c, "0", cx + std::cos(167 * M_PI / 180) * R + 4, cy + std::sin(167 * M_PI / 180) * R + 24, FB, 13, sub, AL_CENTER);
+                text(c, "160", cx + std::cos(373 * M_PI / 180) * R - 4, cy + std::sin(373 * M_PI / 180) * R + 24, FB, 13, sub, AL_CENTER);
+            }
+            text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", cx, Y + 66, FB, 12, sub, AL_CENTER, 1.6f);
+            float vz = fitSize(this, 77, 40, 146, [&](float z) { return measure(c, mainV, FB, z, -1.5f); });
+            if (none) vz = 44;
+            text(c, mainV, cx, Y + 134, FB, vz, none ? sub : ink, AL_CENTER, -1.5f);
+            if (!mainU.empty()) text(c, mainU, cx, Y + 157, FB, 16, acc, AL_CENTER);
+            for (size_t i = 0; i < rows.size(); i++) {
+                float y = Y + rowY + rowH * i;
+                ln(c, X, y, X + Wd, y, mapAlpha(ML.line, 0.8f), 1, CAP_BUTT);
+                rowIcon(rows[i].icon, X + 12, y + rowH / 2, 18, sub);
+                text(c, rows[i].k, X + 34, y + rowH / 2 + 5.5f, FI, 15.5f, sub, AL_LEFT);
+                float vw = Wd - 34 - measure(c, rows[i].k, FI, 15.5f) - 12;
+                float z = fitSize(this, 19, 11, vw, [&](float q) { return measure(c, rows[i].v, FB, q); });
+                text(c, rows[i].v, X + Wd, y + rowH / 2 + 6.5f, FB, z, ink, AL_RIGHT);
+            }
+            uint32_t fillC = night ? mapMix(ML.bg, acc, 0.10f) : mapMix(0xFFFFFFFFu, acc, 0.12f);
+            rrect(c, X, pTop, X + Wd, pBot, 12, pr ? mapMix(fillC, acc, 0.15f) : fillC);
+            { Path p; p.addRoundRect(X, pTop, X + Wd, pBot, 12, 12); c.drawPath(p, Paint::strokeP(mapAlpha(acc, night ? 0.75f : 0.55f), 1.4f, CAP_BUTT)); }
+            ico3(c, X + 26, pTop + (pBot - pTop) * 0.42f, 7 /* IC_TANK */, 26, acc, 1.8f);
+            float by = pTop + 38 + (a2.empty() ? 0 : 0);
+            text(c, a1, X + amtX, by, AF, az, acc, AL_LEFT);
+            if (!a2.empty()) { by += az + 2; text(c, a2, X + amtX, by, AF, az, acc, AL_LEFT); }
+            float lz = fitSize(this, 15.5f, 9, Wd - amtX - 12, [&](float z) { return measure(c, litLine, FI, z); });
+            text(c, litLine, X + amtX, by + 23, FI, lz, sub, AL_LEFT);
+            chevron(X + Wd - 20, (pTop + pBot) / 2, acc);
+            hl = X; ht = pTop; hr = X + Wd; hb = pBot;
+        } else if (fam == FAM_MAXIM) {
+            const uint32_t ink = ML.ink, sub = ML.sub, acc = night ? 0xFFFF5267 : 0xFFB00035, warm = night ? 0xFFFFB347 : 0xFFC2560E;
+            const float ph = 130;
+            { Shader g2 = night ? Shader::linear(0, Y, 0, Y + ph, {0xFF33101F, 0xFF230B18}) : Shader::linear(0, Y, 0, Y + ph, {0xFFFCEFF0, 0xFFF6E1E3});
+              Paint q(0xFF000000); q.shader = &g2; c.drawRect(X, Y, X + Wd, Y + ph, q); }
+            for (int i = 0; i < 6; i++) {                                    // statische Schraegstreifen oben rechts
+                float x0 = X + 150 + 15.f * i; Path p; p.moveTo(x0 + 26, Y); p.lineTo(x0 + 34, Y); p.lineTo(x0 + 8, Y + 62); p.lineTo(x0, Y + 62); p.close();
+                c.drawPath(p, Paint(mapAlpha(acc, night ? 0.10f : 0.07f)));
+            }
+            ln(c, X, Y + 1.5f, X + 56, Y + 1.5f, acc, 3, CAP_BUTT);
+            text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", X + 12, Y + 24, BI, 15, sub, AL_LEFT, 1);
+            float vz = fitSize(this, 100, 48, 149, [&](float z) { return measure(c, mainV, BI, z) + z * 0.12f; });
+            if (none) vz = 52;
+            text(c, mainV, X + 8, Y + 112, BI, vz, none ? sub : ink, AL_LEFT);
+            if (!mainU.empty()) text(c, mainU, X + Wd - 8, Y + 112, BI, 23, acc, AL_RIGHT);
+            if (live) {
+                const int N = 30; const float sx0 = X + 2, sw = (Wd - 4 - 29 * 1.6f) / N, y0 = Y + 136, y1 = Y + 148;
+                int on = (int)std::lround(frac * N);
+                for (int i = 0; i < N; i++) {
+                    float x = sx0 + i * (sw + 1.6f);
+                    Path p; p.moveTo(x + 3, y0); p.lineTo(x + sw + 3, y0); p.lineTo(x + sw, y1); p.lineTo(x, y1); p.close();
+                    uint32_t col = i < on ? (i >= on - 2 ? warm : acc) : mapAlpha(ML.line, night ? 0.6f : 0.75f);
+                    c.drawPath(p, Paint(col));
+                }
+                text(c, "0", X + 2, Y + 166, FB, 13, sub, AL_LEFT);
+                text(c, "80", X + Wd / 2, Y + 166, FB, 13, sub, AL_CENTER);
+                text(c, "160", X + Wd - 2, Y + 166, FB, 13, sub, AL_RIGHT);
+            }
+            for (size_t i = 0; i < rows.size(); i++) {
+                float y = Y + rowY + rowH * i;
+                ln(c, X, y, X + Wd, y, mapAlpha(ML.line, 0.7f), 1, CAP_BUTT);
+                text(c, rows[i].k, X + 4, y + rowH / 2 + 6, FI, 15.5f, sub, AL_LEFT);
+                float vw = Wd - 8 - measure(c, rows[i].k, FI, 15.5f) - 12;
+                float z = fitSize(this, 23, 12, vw, [&](float q) { return measure(c, rows[i].v, BI, q) + q * 0.12f; });
+                text(c, rows[i].v, X + Wd - 2, y + rowH / 2 + 8, BI, z, ink, AL_RIGHT);
+            }
+            Path pl; pl.moveTo(X + 16, pTop); pl.lineTo(X + Wd + 4, pTop); pl.lineTo(X + Wd - 12, pBot); pl.lineTo(X, pBot); pl.close();
+            { Shader g2 = night ? Shader::linear(X, 0, X + Wd, 0, {0xFF5E1431, 0xFFC4153E}) : Shader::linear(X, 0, X + Wd, 0, {0xFFA0002F, 0xFFD81B45});
+              Paint q(0xFF000000); q.shader = &g2; c.drawPath(pl, q); }
+            Path edge; edge.moveTo(X + 16, pTop); edge.lineTo(X + 22, pTop); edge.lineTo(X + 6, pBot); edge.lineTo(X, pBot); edge.close();
+            { Shader eg = Shader::linear(0, pTop, 0, pBot, {0xFFFFAA74, 0xFFDD0F43}); Paint ep(0xFF000000); ep.shader = &eg; c.drawPath(edge, ep); }
+            if (pr) c.drawPath(pl, Paint(mapAlpha(0xFFFFFFFFu, 0.14f)));
+            ico3(c, X + 38, pTop + 20, 7 /* IC_TANK */, 17, 0xFFFFFFF9, 1.6f);
+            text(c, "SPRITKOSTEN", X + 54, pTop + 26, BI, 15, 0xFFFFFFF9, AL_LEFT, 1.2f);
+            float by = pTop + 64;
+            text(c, a1, X + amtX, by, BI, az, 0xFFFFFFF9, AL_LEFT);
+            if (!a2.empty()) { by += az + 2; text(c, a2, X + amtX, by, BI, az, 0xFFFFFFF9, AL_LEFT); }
+            float lz = fitSize(this, 15.5f, 9, Wd - amtX - 26, [&](float z) { return measure(c, litLine, FI, z); });
+            text(c, litLine, X + amtX, by + 22, FI, lz, 0xFFFFD7DF, AL_LEFT);
+            chevron(X + Wd - 30, (pTop + pBot) / 2 + 4, 0xFFFFFFF9);
+            hl = X; ht = pTop; hr = X + Wd + 4; hb = pBot;
+        } else {
+            const uint32_t ink = night ? 0xFFFFFFFF : 0xFF161048, sub = ML.sub, dark = 0xFF120F3E;
+            const uint32_t cyan = night ? 0xFF52F6FF : 0xFF154AB5;
+            Path sh; const float k2 = 14;
+            sh.moveTo(X + k2, Y); sh.lineTo(X + Wd - k2, Y); sh.lineTo(X + Wd, Y + k2); sh.lineTo(X + Wd, Y + Hd - k2); sh.lineTo(X + Wd - k2, Y + Hd);
+            sh.lineTo(X + k2, Y + Hd); sh.lineTo(X, Y + Hd - k2); sh.lineTo(X, Y + k2); sh.close();
+            { Shader bs = night ? Shader::linear(0, Y, 0, Y + Hd, {0xFF3C2FA3, 0xFF2A2080, 0xFF1D175C}) : Shader::linear(0, Y, 0, Y + Hd, {0xFFFFFFFF, 0xFFF1F3FF, 0xFFE2E6FF});
+              Paint bp(0xFF000000); bp.shader = &bs; c.drawPath(sh, bp); }
+            { Path beam; beam.moveTo(X + Wd - 110, Y); beam.lineTo(X + Wd - k2, Y); beam.lineTo(X + Wd, Y + k2); beam.lineTo(X + Wd, Y + 120); beam.lineTo(X + 150, Y + 210); beam.close();
+              c.drawPath(beam, Paint(night ? mapAlpha(0xFFFFFFFFu, 0.06f) : mapAlpha(0xFF7B5CFFu, 0.07f))); }
+            for (int r = 0; r < 4; r++) for (int q = 0; q < 6; q++) {           // statisches Halbtonmuster
+                float s2 = 2.6f - 0.45f * r, x = X + Wd - 70 + q * 9.f, y = Y + 12 + r * 9.f;
+                c.drawRect(x - s2 / 2, y - s2 / 2, x + s2 / 2, y + s2 / 2, Paint(mapAlpha(night ? 0xFFFFFFFFu : 0xFF5523B8u, 0.22f)));
+            }
+            c.drawPath(sh, Paint::strokeP(dark, 3, CAP_ROUND, JOIN_MITER));
+            Path tab; tab.moveTo(X + 16, Y + 14); tab.lineTo(X + 182, Y + 14); tab.lineTo(X + 172, Y + 46); tab.lineTo(X + 6, Y + 46); tab.close();
+            c.drawPath(tab, Paint(night ? 0xFF15103F : 0xFF5523B8));
+            ico3(c, X + 28, Y + 30, 11 /* IC_BOLT */, 17, 0xFFFFD43A, 1);
+            text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", X + 44, Y + 37, BI, 17, 0xFFFFFFFF, AL_LEFT, 0.6f);
+            // grosser goldener Blitz rechts (statisch), zwei kleine Lichtkanten als Akzent
+            {
+                static Path bolt; static bool init = false;
+                if (!init) { parseSvg("M11 1L3 14h7l-2 9L22 9h-8l3-8Z", bolt); init = true; }
+                const float bs = 4.5f;
+                c.save(); c.translate(X + Wd - 56 - 12.5f * bs, Y + 92 - 12 * bs); c.scale(bs, bs);
+                Shader gs = Shader::linear(0, 1, 0, 23, {0xFFFFF3A6, 0xFFFFC52A, 0xFFFF9A06}); Paint gp(0xFF000000); gp.shader = &gs;
+                c.drawPath(bolt, Paint::strokeP(dark, 5 / bs, CAP_ROUND, JOIN_ROUND));
+                c.drawPath(bolt, gp);
+                c.restore();
+            }
+            float vz = fitSize(this, 98, 48, 132, [&](float z) { return measure(c, mainV, BI, z) + z * 0.12f; });
+            if (none) { vz = 50; text(c, mainV, X + 22, Y + 132, BI, vz, mapAlpha(ink, 0.6f), AL_LEFT); }
+            else textOutline(c, mainV, X + 22, Y + 132, BI, vz, 0xFFFFFFFF, dark, 3.5f, AL_LEFT, 0);   // weisse Zahl, dunkle 7-RP-Kontur
+            if (!mainU.empty()) text(c, mainU, X + 22 + measure(c, mainV, BI, vz) + vz * 0.12f + 6, Y + 132, BI, 20, cyan, AL_LEFT);
+            for (size_t i = 0; i < rows.size(); i++) {
+                float y = Y + rowY + rowH * i;
+                ln(c, X + 18, y, X + Wd - 16, y, mapAlpha(ML.line, 0.55f), 1, CAP_BUTT);
+                rowIcon(rows[i].icon, X + 30, y + rowH / 2, 18, sub);
+                text(c, rows[i].k, X + 50, y + rowH / 2 + 5.5f, FI, 15.5f, sub, AL_LEFT);
+                float vw = Wd - 66 - measure(c, rows[i].k, FI, 15.5f) - 12;
+                float z = fitSize(this, 22, 12, vw, [&](float q) { return measure(c, rows[i].v, BI, q) + q * 0.12f; });
+                text(c, rows[i].v, X + Wd - 16, y + rowH / 2 + 7.5f, BI, z, ink, AL_RIGHT);
+            }
+            Path cf; const float pt = pTop, pb = Y + 398 + 0 * ext;
+            cf.moveTo(X + 8 + 14, pt); cf.lineTo(X + Wd - 8, pt); cf.lineTo(X + Wd - 8 - 14, pb); cf.lineTo(X + 8, pb); cf.close();
+            c.save(); c.translate(0, 4); c.drawPath(cf, Paint(dark)); c.restore();
+            { Shader cs = Shader::linear(0, pt, 0, pb, {0xFFFFF9C5, 0xFFFFC52A, 0xFFFF7A06}); Paint cp(0xFF000000); cp.shader = &cs; c.drawPath(cf, cp); }
+            c.drawPath(cf, Paint::strokeP(dark, 3, CAP_ROUND, JOIN_ROUND));
+            if (pr) c.drawPath(cf, Paint(mapAlpha(0xFFFFFFFFu, 0.2f)));
+            ico3(c, X + 42, (pt + pb) / 2, 7 /* IC_TANK */, 26, dark, 1.9f);
+            float by = pt + 32;
+            text(c, a1, X + amtX, by, BI, az, dark, AL_LEFT);
+            if (!a2.empty()) { by += az + 1; text(c, a2, X + amtX, by, BI, az, dark, AL_LEFT); }
+            float lz = fitSize(this, 14, 9, Wd - amtX - 34, [&](float z) { return measure(c, litLine, FB, z); });
+            text(c, litLine, X + amtX, by + 22, FB, lz, dark, AL_LEFT);
+            chevron(X + Wd - 36, (pt + pb) / 2, dark);
+            hl = X + 8; ht = pt; hr = X + Wd - 8; hb = pb + 4;
         }
-        // Kostenfeld 588 / 436 / 283 / 108: schraege Flaeche #5E1431 -> #A71A3C, Text #FFFFF9, rot-orange Kante nur am Rand
-        Path pl; pl.moveTo(588 + 22, 436); pl.lineTo(871, 436); pl.lineTo(871 - 22, 544); pl.lineTo(588, 544); pl.close();
-        Shader g = Shader::linear(588, 0, 871, 0, {0xFF5E1431, 0xFFA71A3C}); Paint q(0xFF000000); q.shader = &g; c.drawPath(pl, q);
-        Path edge; edge.moveTo(588 + 22, 436); edge.lineTo(588 + 28, 436); edge.lineTo(594, 544); edge.lineTo(588, 544); edge.close();
-        Shader eg = Shader::linear(0, 436, 0, 544, {0xFFFFAA74, 0xFFDD0F43}); Paint ep(0xFF000000); ep.shader = &eg; c.drawPath(edge, ep);
-        if (pressed == (int)hits.size()) c.drawPath(pl, Paint(A(0xFFFFFFFF, 0.14f)));
-        ico3(c, 640, 461, 7, 17, 0xFFFFFFF9, 1.6f);
-        text(c, "SPRIT", 656, 467, BI, 17, 0xFFFFFFF9, AL_LEFT, 1.2f);
-        float az = fitSize(this, 36, 23, 200, [&](float z) { return measure(c, amount, BI, z) + z * 0.12f; });
-        text(c, amount, 624, 503, BI, az, 0xFFFFFFF9, AL_LEFT);
-        float lz = fitSize(this, 15, 12, 205, [&](float z) { return measure(c, litLine, FI, z); });
-        text(c, litLine, 624, 529, FI, lz, 0xFFFFD7DF, AL_LEFT);
-        ln(c, 832, 479, 839, 486, 0xFFFFFFF9, 2.2f); ln(c, 839, 486, 832, 493, 0xFFFFFFF9, 2.2f);
-        hitD(588, 436, 871, 544, [this] { tripTab = 4; });
-    } else {
-        uint32_t ink = light ? 0xFF101545 : 0xFFFFFFFF, sub = light ? 0xFF35497B : 0xFFD8DEFF;
-        const float x = 676, y = 78, w = 320, h = 392;
-        Path sh; sh.moveTo(x + 18, y); sh.lineTo(x + w - 8, y); sh.lineTo(x + w, y + 10); sh.lineTo(x + w - 18, y + h - 8); sh.lineTo(x + w - 28, y + h); sh.lineTo(x + 10, y + h); sh.lineTo(x, y + h - 11); sh.close();
-        c.save(); c.translate(0, 5); c.drawPath(sh, Paint(p.key)); c.restore();
-        Shader bs = light ? Shader::linear(0, y, 0, y + h, {0xFFFFFFFF, 0xFFF0F6FF, 0xFFCDDFFF}) : Shader::linear(0, y, 0, y + h, {0xFF5045B6, 0xFF292575, 0xFF1A1952});
-        Paint bp(0xFF000000); bp.shader = &bs; c.drawPath(sh, bp); c.drawPath(sh, Paint::strokeP(p.key, 4, CAP_ROUND, JOIN_ROUND));
-        text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", x + 24, y + 32, BI, 17, light ? p.a : p.tip, AL_LEFT, 1.2f);
-        float vz = fitSize(this, 60, 40, w - 48 - (mainU.empty() ? 0 : 76), [&](float z) { return measure(c, mainV, BI, z) + z * 0.12f; });
-        if (none) { vz = 40; text(c, mainV, x + 22, y + 92, BI, vz, A(ink, 0.6f), AL_LEFT); }
-        else if (light) text(c, mainV, x + 22, y + 92, BI, vz, ink, AL_LEFT);
-        else textOutline(c, mainV, x + 22, y + 92, BI, vz, 0xFFFFFFFF, p.key, 4.5f, AL_LEFT, 0);
-        if (!mainU.empty()) text(c, mainU, x + 22 + measure(c, mainV, BI, vz) + 12, y + 92, BI, 26, ink, AL_LEFT);
-        float rh = live ? 44.f : 56.f, y0 = y + 112;
-        for (size_t i = 0; i < rows.size(); i++) {
-            float yy = y0 + rh * i;
-            ln(c, x + 22, yy, x + w - 30, yy, A(sub, 0.35f), 1, CAP_BUTT);
-            text(c, rows[i].first, x + 24, yy + (live ? 29.f : 34.f), FI, 16, sub, AL_LEFT);
-            float vw = w - 60 - measure(c, rows[i].first, FI, 16) - 14;
-            float z = fitSize(this, live ? 21.f : 24.f, 15, vw, [&](float q) { return measure(c, rows[i].second, BI, q) + q * 0.12f; });
-            text(c, rows[i].second, x + w - 34, yy + (live ? 29.f : 34.f), BI, z, i == rows.size() - 1 && !live ? (light ? p.a : p.tip) : ink, AL_RIGHT);
+    };
+    // Akzent zuoberst (liegt in keinem Theme ueber anderem Inhalt; dieselben Pixel wie vorher an seiner Stelle)
+    auto accentDraw = [&](Canvas& c) {
+        if (!accent) return;
+        if (fam == FAM_APEX) {                                           // 28°-Lichtbogen oben an der Skala
+            const float cx = X + Wd / 2, cy = Y + 111, R = 101;
+            float a = (float)std::sin(M_PI * au);
+            Path la; la.arcTo(cx - R, cy - R, cx + R, cy + R, 256, 28, true);
+            c.drawPath(la, Paint::strokeP(mapAlpha(night ? 0xFFF2FFE0u : ML.ac, 0.6f * a), 9, CAP_ROUND, JOIN_ROUND));
+        } else if (fam == FAM_MAXIM) {                                   // schmaler diagonaler Reflex, hoechstens 24 % Weiss
+            const float ph = 130;
+            float a = (float)std::sin(M_PI * au), x0 = X - 40 + (Wd + 80) * au;
+            c.save(); c.clipRect(X, Y, X + Wd, Y + ph);
+            Path p; p.moveTo(x0 + 30, Y); p.lineTo(x0 + 52, Y); p.lineTo(x0 + 22, Y + ph); p.lineTo(x0, Y + ph); p.close();
+            c.drawPath(p, Paint(mapAlpha(0xFFFFFFFFu, 0.24f * a)));
+            c.restore();
+        } else {                                                         // zwei Lichtkanten am Blitz
+            const float bs = 4.5f;
+            c.save(); c.translate(X + Wd - 56 - 12.5f * bs, Y + 92 - 12 * bs); c.scale(bs, bs);
+            float a = 1 - au * au * (3 - 2 * au);
+            c.drawLine(10.2f, 3, 5, 11.6f, Paint::strokeP(mapAlpha(0xFFFFFFFFu, 0.9f * a), 0.9f, CAP_ROUND));
+            c.drawLine(9.6f, 15.6f, 8.7f, 20, Paint::strokeP(mapAlpha(0xFFFFFFFFu, 0.9f * a), 0.9f, CAP_ROUND));
+            c.restore();
         }
-        // Kostenfeld 684 / 374 / 304 / 88: Gold #FFF9C5 -> #FFC52A -> #FF7A06 mit #0A0C35
-        Path cf; cf.moveTo(684 + 14, 374); cf.lineTo(988, 374); cf.lineTo(988 - 14, 462); cf.lineTo(684, 462); cf.close();
-        c.save(); c.translate(0, 4); c.drawPath(cf, Paint(0xFF0A0C35)); c.restore();
-        Shader cs = Shader::linear(0, 374, 0, 462, {0xFFFFF9C5, 0xFFFFC52A, 0xFFFF7A06}); Paint cp(0xFF000000); cp.shader = &cs; c.drawPath(cf, cp);
-        c.drawPath(cf, Paint::strokeP(0xFF0A0C35, 3, CAP_ROUND, JOIN_ROUND));
-        if (pressed == (int)hits.size()) c.drawPath(cf, Paint(A(0xFFFFFFFF, 0.2f)));
-        ico3(c, 712, 402, 7, 20, 0xFF0A0C35, 1.8f);
-        float az = fitSize(this, 34, 23, 230, [&](float z) { return measure(c, amount, BI, z) + z * 0.12f; });
-        text(c, amount, 732, 414, BI, az, 0xFF0A0C35, AL_LEFT);
-        float lz = fitSize(this, 15, 12, 250, [&](float z) { return measure(c, litLine, FB, z); });
-        text(c, litLine, 704, 446, FB, lz, 0xFF0A0C35, AL_LEFT);
-        ln(c, 958, 411, 965, 418, 0xFF0A0C35, 2.4f); ln(c, 965, 418, 958, 425, 0xFF0A0C35, 2.4f);
-        hitD(684, 374, 988, 466, [this] { tripTab = 4; });
-    }
+    };
+    const bool pr = pressed == (int)hits.size();
+    // Leistung: Instrument, Zeilen und Preisfeld aendern sich hoechstens je GPS-Fix/Sekunde, die Karte laeuft mit 20 Bildern/s.
+    // Wie der Fahrtenbuch-Hintergrund als Ebene (MapSprites): nur bei geaenderten Werten neu gezeichnet, sonst ein Rechteck.
+    // Ausschnitt mit Rand fuer Nitro-Schatten und Maxim-Plattenkante; ohne Ebene direkt (gleiches Bild).
+    std::string key;
+    key.reserve(200);
+    char nb[96];
+    snprintf(nb, sizeof nb, "%d|%d|%d|%d|%d|%d|", (int)fam, night ? 1 : 0, live ? 1 : 0, ik, pr ? 1 : 0, (int)F.gen);
+    key += nb;
+    for (const std::string* q : {&mainV, &mainU, &amount, &litLine}) { key += *q; key += '\x1f'; }
+    for (const Row& r : rows) { key += r.k; key += '\x1e'; key += r.v; key += '\x1f'; }
+    MapSprites& SP = tmap.dataSp;
+    float* H4 = SP.hit;
+    SP.begin(tripLayerOk && fx.pageShift() <= 0);
+    int pi = SP.add(cv, X - 8, Y - 8, X + Wd + 12, Y + Hd + 12, key, [&, pr, H4](Canvas& c) { draw(c, pr, H4[0], H4[1], H4[2], H4[3]); });
+    SP.ready(g);
+    SP.draw(cv, pi);
+    accentDraw(cv);
+    hitD(H4[0], H4[1], H4[2], H4[3], [this] { tripTab = 4; });
 }
 
 void Painter::tripOverview(Canvas& c) {
     // Raster in Displaypixeln (Abschnitt 3): Kartenblock, Legende unten im Block, Daten rechts, Kostenfeld
     struct Lay { float x, y, w, h, leg, bw, dur; };
-    static const Lay LAY[3] = {{32, 84, 640, 388, 44, 960, 220}, {24, 80, 552, 464, 48, 840, 180}, {28, 78, 624, 392, 46, 968, 200}};
+    // 2.21 (Astra §2): Hoehe einschliesslich Legende 54; Kartenbreite gross 980 / 866 / 980
+    static const Lay LAY[3] = {{22, 70, 664, 414, 54, 980, 220}, {18, 70, 608, 484, 54, 866, 180}, {22, 70, 660, 414, 54, 980, 200}};
     const Lay& L = LAY[fam];
     bool live = tripIsLive();
     // Groessenwechsel: Apex 220 ms weich auslaufend, Maxim 180 ms geradlinig abbremsend, Nitro 200 ms
@@ -770,7 +990,7 @@ void Painter::tripOverview(Canvas& c) {
     float e = fam == FAM_MAXIM ? 1 - (1 - u) * (1 - u) : 1 - (1 - u) * (1 - u) * (1 - u);
     float w0 = tripBig ? L.w : L.bw, w1 = tripBig ? L.bw : L.w;
     float w = w0 + (w1 - w0) * e;
-    float leg = tripBig ? 50.f : L.leg;
+    float leg = L.leg;
     bool anim = u < 1;
     c.save();
     c.scale(D, D);

@@ -137,10 +137,42 @@ int geoSpeedBucket(float kmh) {
 }
 
 uint32_t geoSpeedColor(int bucket, bool night) {
-    static const uint32_t D[5] = {0xFF59D9FF, 0xFF96F75C, 0xFFFFD467, 0xFFFF826F, 0xFFC0C9D7};
-    static const uint32_t L[5] = {0xFF006F9F, 0xFF226D1C, 0xFF965300, 0xFFB32539, 0xFF525D6A};
+    // 2.21 Streckenkarte v2 (Astra, K706-Stile.json): in allen Themes gleich, nur Dunkel/Hell
+    static const uint32_t D[5] = {0xFF52DBFF, 0xFF98F745, 0xFFFFCF4C, 0xFFFF7166, 0xFFB6BDCB};
+    static const uint32_t L[5] = {0xFF006CA6, 0xFF057537, 0xFFA05A00, 0xFFC51B3B, 0xFF606573};
     bucket = std::max(0, std::min(4, bucket));
     return night ? D[bucket] : L[bucket];
+}
+
+int geoLegendActive(float gpsKmh) {
+    if (!(gpsKmh >= 0) || !std::isfinite(gpsKmh)) return -1;           // fehlend, negativ, nicht endlich: keine aktive Zahlenzelle
+    return geoSpeedBucket((float)std::lround(gpsKmh));
+}
+
+int geoEdgeClass(const std::vector<GeoPt>& p, int i) {
+    if (i < 0 || i + 1 >= (int)p.size()) return 4;
+    float a = p[i].kmh, b = p[i + 1].kmh;
+    if (!std::isfinite(a) || !std::isfinite(b) || a < 0 || b < 0) return 4;
+    return geoSpeedBucket((a + b) / 2);
+}
+
+void geoKeptClasses(const std::vector<GeoPt>& p, std::vector<int>& keep, std::vector<int>& cls) {
+    cls.clear();
+    if (keep.size() < 2) return;
+    std::vector<int> out; out.reserve(keep.size());
+    out.push_back(keep[0]);
+    for (size_t q = 0; q + 1 < keep.size(); q++) {
+        int a = keep[q], b = keep[q + 1];
+        int c = geoEdgeClass(p, a);
+        // Pruefung: alle uebersprungenen Originalkanten tragen dieselbe Klasse; sonst an der Wechselstelle teilen
+        for (int i = a + 1; i < b; i++) {
+            int ci = geoEdgeClass(p, i);
+            if (ci != c) { cls.push_back(c); out.push_back(i); c = ci; }
+        }
+        cls.push_back(c);
+        out.push_back(b);
+    }
+    keep.swap(out);
 }
 
 GeoBar geoScaleBar(double mPerPx, float maxPx) {
@@ -350,7 +382,7 @@ void geoSimplify(const std::vector<GeoPt>& p, int a, int b, float tol, std::vect
     out.clear();
     if (b - a <= 0) return;
     if (b - a <= 2) { for (int i = a; i < b; i++) out.push_back(i); return; }
-    auto edgeB = [&](int i) { float m = (p[i].kmh + p[i + 1].kmh) / 2; return geoSpeedBucket(std::isnan(p[i].kmh) || std::isnan(p[i + 1].kmh) ? NAN : m); };
+    auto edgeB = [&](int i) { return geoEdgeClass(p, i); };           // 2.21: dieselbe Kantenklasse wie der Farbaufbau
     std::vector<uint8_t> keep(b - a, 0);
     keep[0] = keep[b - a - 1] = 1;
     for (int i = a + 1; i < b - 1; i++) if (edgeB(i - 1) != edgeB(i)) keep[i - a] = 1;   // Farbwechsel bleibt Stuetzpunkt

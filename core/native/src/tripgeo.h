@@ -103,6 +103,8 @@ std::string geoLen(double m);
 /** Stufe 0..3 (0–29, 30–59, 60–99, 100+), 4 = ohne Wert (NaN/negativ). */
 int geoSpeedBucket(float kmh);
 uint32_t geoSpeedColor(int bucket, bool night);
+/** 2.21: aktive Legendenzelle = Klasse des angezeigten ganzzahligen GPS-Tempos; -1 ohne gueltiges Tempo (nie "ohne Wert"). */
+int geoLegendActive(float gpsKmh);
 
 // ---------------------------------------------------------------- Massstab
 /** Groesster Wert aus 1, 2, 5 × 10^n m mit hoechstens maxPx Laenge bei mPerPx; Laenge in px und Text ("100 m", "2 km"). */
@@ -177,5 +179,13 @@ struct MapLoad {
 
 /** Douglas-Peucker auf [a, b) (Toleranz in m); behaelt Endpunkte und Farbwechsel. Ergebnis: Indizes. */
 void geoSimplify(const std::vector<GeoPt>& p, int a, int b, float tol, std::vector<int>& out);
+/** 2.21: Klasse der Originalkante i -> i+1 aus dem Mittel zweier gueltiger Tempi (fehlt eins: 4 = ohne Wert). */
+int geoEdgeClass(const std::vector<GeoPt>& p, int i);
+/**
+ * 2.21 (Pflichtkorrektur Astra §4): Klasse je verkuerzter Kante keep[q] -> keep[q+1] = Klasse der ersten Originalkante an
+ * keep[q] (nie ein neues Mittel der Endpunkte). Tragen uebersprungene Kanten eine andere Klasse, wird an der Wechselstelle
+ * geteilt (keep erhaelt dann zusaetzliche Indizes). cls hat keep.size() - 1 Eintraege.
+ */
+void geoKeptClasses(const std::vector<GeoPt>& p, std::vector<int>& keep, std::vector<int>& cls);
 
 }  // namespace k706

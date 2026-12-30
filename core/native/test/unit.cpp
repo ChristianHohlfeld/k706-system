@@ -111,6 +111,7 @@ static int diffRegion(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 }
 
 #include "unit_map.inc"
+#include "unit_strecke.inc"
 
 static void flowTests() {
     flowAccel().reset();
@@ -1283,6 +1284,7 @@ int main(int argc, char** argv) {
     mapServiceTests(tmp);
     tripLiveTests();
     tripLivePainterTests();
+    streckeTests(tmp);
     driveRenderTests();
     driveGeometryTests();
     miniCamTests();

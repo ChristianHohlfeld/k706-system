@@ -144,8 +144,8 @@ static void mapTests() {
         check(geoSpeedBucket(59.99f) == 1 && geoSpeedBucket(60) == 2 && geoSpeedBucket(60.5f) == 2, "Tempo 60: Grenze");
         check(geoSpeedBucket(99.99f) == 2 && geoSpeedBucket(100) == 3 && geoSpeedBucket(180) == 3, "Tempo 100: Grenze");
         check(geoSpeedBucket(NAN) == 4 && geoSpeedBucket(-1) == 4 && geoSpeedBucket(0) == 0, "Ohne Wert: grau");
-        check(geoSpeedColor(0, true) == 0xFF59D9FF && geoSpeedColor(3, true) == 0xFFFF826F && geoSpeedColor(4, true) == 0xFFC0C9D7, "Legende dunkel");
-        check(geoSpeedColor(1, false) == 0xFF226D1C && geoSpeedColor(2, false) == 0xFF965300 && geoSpeedColor(4, false) == 0xFF525D6A, "Legende hell");
+        check(geoSpeedColor(0, true) == 0xFF52DBFF && geoSpeedColor(3, true) == 0xFFFF7166 && geoSpeedColor(4, true) == 0xFFB6BDCB, "Legende dunkel");   // 2.21: Astra-Werte
+        check(geoSpeedColor(1, false) == 0xFF057537 && geoSpeedColor(2, false) == 0xFFA05A00 && geoSpeedColor(4, false) == 0xFF606573, "Legende hell");    // 2.21: Astra-Werte
         std::vector<GeoPt> p;
         for (int i = 0; i < 100; i++) { GeoPt q; q.e = i * 10.f; q.n = 0; q.kmh = i < 50 ? 25.f : 45.f; q.course = 90; q.ms = i * 1000; p.push_back(q); }
         std::vector<int> out;

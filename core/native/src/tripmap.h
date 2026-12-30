@@ -7,10 +7,12 @@
 #pragma once
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
+#include "gfx.h"
 #include "osmmap.h"
 #include "tripgeo.h"
 
@@ -58,6 +60,31 @@ class TripLive {
     std::atomic<bool> shown{false};
 };
 
+/**
+ * 2.21 Streckenkarte v2 – Leistung: bildfeste Stuecke (Fahrzeugbasis, Nordzeichen, Gross/Klein, Nachweis, Legende; Messwerte
+ * rechts) aendern sich selten, kosteten aber je Bild Pfade, Stencil-Stapel und Tausende Ecken. Sie liegen in einer gemeinsamen
+ * Ebene (Regalpackung) und werden nur bei geaendertem Schluessel neu gezeichnet; je Bild bleiben Texturrechtecke, die sich zu
+ * einem Draw-Call fuegen. Jedes Stueck wird mit der Unterpixellage seines Bildschirmorts in die Ebene gezeichnet und auf ganze
+ * Geraetepixel gelegt (gleiche Pixel wie direkt, auch bei 27,5 px Kartenrand). Ohne Ebene (offscreen, Seitenwechsel, drehende
+ * oder schraege Matrix, FBO-Fehler) zeichnet draw() direkt. Kontextverlust: Atlas des alten Kontexts abgelaufen -> alte GL-Namen
+ * vergessen, nie im neuen Kontext loeschen.
+ */
+struct MapSprites {
+    struct Piece { int sx = 0, sy = 0, w = 0, h = 0; float l = 0, t = 0, r = 0, b = 0, ma = 1, md = 1, me = 0, mf = 0; int ix = 0, iy = 0;
+                   bool direct = false; std::function<void(Canvas&)> paint; };
+    TexRef tex; std::weak_ptr<Texture> ctx; std::string key, built; bool failed = false, on = false, ok = false;
+    std::vector<Piece> P; int packW = 0, packH = 0, shelfX = 0, shelfY = 0, shelfH = 0;
+    float hit[4] = {0, 0, 0, 0};                                      // vom Zeichnen ermittelte Trefferflaeche (Messwerte)
+    void begin(bool enabled) { on = enabled; ok = false; P.clear(); key.clear(); packW = packH = shelfX = shelfY = shelfH = 0; }
+    /** Stueck mit lokalem Ausschnitt (l,t,r,b) unter der aktuellen Matrix von c; k = alles, was den Inhalt bestimmt. */
+    int add(const Canvas& c, float l, float t, float r, float b, const std::string& k, std::function<void(Canvas&)> paint);
+    /** Ebene bereitstellen und bei geaendertem Schluessel neu zeichnen (vor dem ersten draw). */
+    bool ready(Gfx& g);
+    void draw(Canvas& c, int i);
+    void forgetIfStale() { if (tex && ctx.expired()) tex->id = tex->fbo = tex->msFbo = tex->msColor = tex->msDepth = 0; }
+    void drop() { forgetIfStale(); tex.reset(); built.clear(); failed = false; P.clear(); }
+};
+
 /** Painter-Zustand der Karte (nur Render-Thread). */
 struct TripMapState {
     std::shared_ptr<const TripGeo> geo;
@@ -78,6 +105,24 @@ struct TripMapState {
     std::vector<float> olXY, trXY; std::vector<uint32_t> olC, trC; std::vector<uint8_t> trB;
     const TripGeo* trackFor = nullptr; double trackS = 0, trackCE = 0, trackCN = 0, trackHalf = 0; bool trackNight = true; float trackW = 0;
     std::vector<float> tipXY, tipOl; std::vector<uint32_t> tipC, tipOC;   // beweglicher Endabschnitt (live)
+    // 2.21 Streckenkarte v2: Spurbaender (Licht, Schatten, Saum, Kern, Reflex, Kurzstriche) liegen in Zeichenreihenfolge in
+    // trXY/trC (ein Aufruf je Bild); Richtungswinkel getrennt, je Winkel Weltmitte und Eckbereich (Abstand zum Fahrzeug je Bild)
+    struct Chev { float e, n; uint32_t at, cnt; };
+    std::vector<Chev> chv; std::vector<float> chvXY, chvTmpXY; std::vector<uint32_t> chvC, chvTmpC;
+    double tipPrevE = 0, tipPrevN = 0; bool tipPrev = false;          // Richtung der letzten festen Kante (Anschluss des Endstuecks)
+    // Rasterkachel je Modus (Painter-Textur; bei Kontextverlust verworfen, ohne den alten GL-Namen zu loeschen)
+    TexRef gridTex; std::weak_ptr<Texture> gridCtx; uint32_t gridKey = 0;
+    MapSprites dataSp, chromeSp;                                      // Messwerte rechts (trips3.cpp) / bildfeste Kartenstuecke
+    float chromeW = -1;                                               // Breite des Vorbilds (Groessenwechsel: direkt zeichnen)
+    // Akzent (gemeinsame monotone Uhr): erster Fix, Wiederempfang, stabiler Klassenwechsel; >= 1,5 s Abstand, kein Aufstauen
+    int64_t accentAt = 0; int clsShown = -1, clsCand = -1, clsCandN = 0;
+    // Kopf: GPS-Zustand der laufenden Fahrt (vom Kartenbild gesetzt, vom Seitenkopf gelesen)
+    bool hdrLive = false, hdrLost = false; int64_t hdrLostMs = 0; float hdrKmh = NAN;
+    // Diagnose (Tests): Legende, Nachweis, Umschalter, Richtungswinkel
+    int legendActive = -1; float legendCellMin = 0; bool legendFits = true;
+    std::string osmText; float osmTextW = 0, osmPlateW = 0;
+    float togL = 0, togT = 0, togR = 0, togB = 0;                    // Trefferflaeche Gross/Klein (Rasterpunkte der Seite)
+    float chvMinDist = 1e9f; int chvDrawn = 0;
     // Archivansicht
     GeoView view; const TripGeo* viewFor = nullptr; float viewW = 0, viewH = 0;
     // Groessenwechsel
@@ -98,6 +143,9 @@ struct TripMapState {
         std::vector<float>().swap(olXY); std::vector<float>().swap(trXY); std::vector<uint32_t>().swap(olC); std::vector<uint32_t>().swap(trC);
         std::vector<uint8_t>().swap(trB); std::vector<uint32_t>().swap(roadArgb);
         std::vector<float>().swap(tipXY); std::vector<float>().swap(tipOl); std::vector<uint32_t>().swap(tipC); std::vector<uint32_t>().swap(tipOC);
+        chv.clear(); std::vector<float>().swap(chvXY); std::vector<uint32_t>().swap(chvC); tipPrev = false;
+        accentAt = 0; clsShown = clsCand = -1; clsCandN = 0; hdrLive = hdrLost = false;
+        dataSp.drop(); chromeSp.drop(); chromeW = -1;                  // Seite verlassen: Ebenenspeicher freigeben
     }
 };
 

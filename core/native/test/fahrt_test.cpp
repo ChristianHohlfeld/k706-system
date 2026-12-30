@@ -6,6 +6,7 @@
 #include "../src/car.h"
 #include "../src/k706.h"
 #include "../fahrt/p2_daten.h"
+#include "../app-fahrt/timing.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -33,6 +34,7 @@ static void cacheTest(const std::string& root){
  uint64_t bytes=0;for(int i=1;i<=5;i++){std::ifstream f(root+"/omt/14/1/"+std::to_string(i)+".mvt",std::ios::binary|std::ios::ate);if(f)bytes+=f.tellg();}assert(bytes<64*1024*1024);std::cout<<"OK cache: 64 MiB bound, eviction, 204 reuse, offline, coordinate validation\n";
 }
 int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);
+ assert(fahrt_gl::query_plausible(15,100));assert(!fahrt_gl::query_plausible(1000,50));assert(!fahrt_gl::query_plausible(NAN,50));assert(!fahrt_gl::query_plausible(-1,50));
  messung::zuruecksetzen();messung::variante(0,true);messung::zustand(true,true);messung::bild(1000000000,2);messung::bild(1100000000,4);messung::gpu_probe(1,false);messung::gpu_probe(-1,true);messung::cache_bytes(123);
  auto json=messung::abschluss("2.21.0");assert(json.find("\"missed_30hz\":2")!=std::string::npos);assert(json.find("\"gpu_discarded\":1")!=std::string::npos);assert(json.find("\"cache_bytes\":123")!=std::string::npos);assert(json.find("lat")==std::string::npos);std::cout<<json;
  assert(!welt3d::bild(0,true,640,360).da);

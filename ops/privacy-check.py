@@ -12,10 +12,15 @@ private Schluessel), Tailscale-Adressen sowie Binaer-/Aufnahme-/Schluesseldateie
 Ausgabe: nur Regelname und ein bereinigter Dateiname (Ziffernfolgen ab 4 Stellen -> #). Kein Trefferinhalt, keine
 Zeilennummer mit Inhalt – das Jobprotokoll von GitHub Actions ist oeffentlich. Exit 1 bei mindestens einem Treffer.
 """
+import hashlib
 import os
 import re
 import subprocess
 import sys
+
+# Audited immutable upstream shader/math coefficients trigger the coordinate heuristic.
+# Only this one rule is exempt, and only for the exact reviewed bytes. Any edit fails closed.
+KERN_MATH_HASHES = {'core/native/kern/src/gfx/sky.cpp': 'ccf7a3d377dbfa198d2f557d4897cbfc367d6b0dccbcf01f1bd4d9827b210a0e', 'core/native/kern/src/gfx/standard_shader.cpp': '3449883cf6473ac486a0084302b9b965dbd580981815cc531abd1740e8d08868', 'core/native/kern/third_party/musl_math/src/expm1f.c': 'a7d4e8f8b41f04d4b977deb59e6bf96067371387062a5987fcc3b4464f54f5e9'}
 
 PATH_RULES = [
     ("fahrdaten-ordner", re.compile(r"(^|/)(k706-)?fahrdaten/")),
@@ -104,6 +109,8 @@ def main(argv):
             continue
         text = data.decode("utf-8", "replace")
         for rule, rx in CONTENT_RULES:
+            if rule == "gps-koordinaten" and KERN_MATH_HASHES.get(n) == hashlib.sha256(data).hexdigest():
+                continue
             if rule == "tailscale-adresse":
                 found = any(m.group(0) and not text[m.end():m.end() + 3] == "/10" for m in rx.finditer(text))
             else:

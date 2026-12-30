@@ -11,6 +11,7 @@ void einrichten(const std::string& cache, Asset asset, Get get);
 void aktiviert(bool an);
 // Keine neuen Abrufe nach Verbergen, Sperre oder Wärmepause; threadsicher.
 bool netz_erlaubt();
+bool ist_aktiviert();
 // GL-Kontext ist noch aktuell: geordnet freigeben. gl_verloren verwirft Namen ohne GL-Zugriff.
 void beenden();
 }

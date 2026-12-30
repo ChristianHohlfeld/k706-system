@@ -15,14 +15,14 @@ out = Path(a.out).resolve()
 out.mkdir(parents=True, exist_ok=True)
 sources = sorted([* (base / "kern").rglob("*.cpp"), * (base / "kern").rglob("*.c"), * (base / "fahrt").glob("*.cpp")])
 # App cache is a reviewed replacement for the prototype's unbounded cache. Imported source stays intact.
-sources = [s for s in sources if s.name != "p2_daten.cpp"]
+sources = [s for s in sources if s.name not in ("p2_daten.cpp", "gl_gles3.cpp")]
 sources += sorted((base / "app-fahrt").glob("*.cpp"))
 flags = shlex.split(a.flags)
 inc = ["-I" + str(base / x) for x in ("kern/include", "kern/games/spawncity/src", "fahrt")]
 def compile(src):
     obj = out / (str(src.relative_to(base)).replace("/", "_") + ".o")
     cc = src.suffix == ".c"
-    subprocess.run([a.cc if cc else a.cxx, *flags, "-std=c17" if cc else "-std=c++20", *([] if cc else ["-fno-exceptions", "-fno-rtti"]), *inc, "-c", str(src), "-o", str(obj)], check=True)
+    subprocess.run([a.cc if cc else a.cxx, *flags, "-std=c17" if cc else "-std=c++20", *([] if cc else ["-fno-exceptions", "-fno-rtti", "-include", str(base / "app-fahrt/context.h")]), *inc, "-c", str(src), "-o", str(obj)], check=True)
     return str(obj)
 with ThreadPoolExecutor(max_workers=2) as pool:
     objects = list(pool.map(compile, sources))

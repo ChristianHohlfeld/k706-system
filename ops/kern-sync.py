@@ -60,6 +60,22 @@ files["kern/QUELLE.txt"] = ("https://github.com/ChristianHohlfeld/kernengine.de\
 for n in ("p2_daten", "p2_thema", "p2_astra", "p2_welt", "p2_szene", "p2_fahrt"):
     for ext in (".h", ".cpp"):
         add(p2 / "src" / (n + ext), Path("fahrt") / (n + ext))
+# Additive P2 modules (e.g. road-package loader) are pulled in from quoted includes.
+pending = list(files)
+checked = set()
+while pending:
+    name = pending.pop()
+    if name in checked or not name.startswith("fahrt/"):
+        continue
+    checked.add(name)
+    for inc in re.findall(rb'^\s*#\s*include\s*"(p2_[^"/]+\.h)"', files[name], re.M):
+        header_name = inc.decode()
+        for suffix in (".h", ".cpp"):
+            src = p2 / "src" / (Path(header_name).stem + suffix)
+            target = "fahrt/" + src.name
+            if src.is_file() and target not in files and src.stem != "p2_cockpit":
+                add(src, Path(target))
+                pending.append(target)
 for h in (p2 / "src/p2_cockpit.h", ndk / "p1/src/p1_scene.h", ndk / "p1/src/p1_overlay.h"):
     add(h, Path("fahrt") / h.name)
 add(ndk / "src/gl_gles3.cpp", Path("fahrt/gl_gles3.cpp"))

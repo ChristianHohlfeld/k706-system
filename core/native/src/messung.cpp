@@ -19,7 +19,7 @@ struct H {
 };
 struct S {
     int look=-1; bool dark=false, moving=false, on=false;
-    int64_t first=0, last=0, prev=0; uint64_t frames=0, missed=0, gpuUnavailable=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
+    int64_t first=0, last=0, prev=0; uint64_t frames=0, missed=0, gpuUnavailable=0, gpuDiscarded=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
     H gap, frame, worldCpu, cockpitCpu, gpu, worldDraw, worldTri, cockpitDraw, cockpitTri, temp, batteryTemp, freq, maxFreq, volts, power;
     double currentSum=0; uint64_t currentN=0;
 };
@@ -38,8 +38,8 @@ std::string json(const S& a) {
     std::ostringstream o; o.imbue(std::locale::classic()); o<<std::fixed<<std::setprecision(3);
     o<<"{\"schema\":1,\"app\":\"2.21.0\",\"look\":"<<a.look<<",\"dark\":"<<a.dark<<",\"moving\":"<<a.moving<<",\"world\":"<<a.on
      <<",\"duration_ms\":"<<(a.last-a.first)/1000000<<",\"frames\":"<<a.frames<<",\"missed_30hz\":"<<a.missed
-     <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":null,\"thermal_stops\":"<<a.heat
-     <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":null,\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
+     <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat
+     <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":"<<a.cacheBytes<<",\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
      <<",\"dropped_segments\":"<<lost<<",\"hist_upper_ms\":[";
     for(size_t i=0;i<17;i++){if(i)o<<',';o<<grenzen[i];} o<<",null]";
     hist(o,"gap_ms",a.gap);hist(o,"frame_ms",a.frame);hist(o,"world_cpu_ms",a.worldCpu);hist(o,"cockpit_cpu_ms",a.cockpitCpu);hist(o,"gpu_ms",a.gpu);
@@ -53,9 +53,11 @@ std::string json(const S& a) {
 void variante(int l,bool d){std::lock_guard<std::mutex> g(mu);if(s.look!=l||s.dark!=d){close();s.look=l;s.dark=d;}}
 void zustand(bool m,bool o){std::lock_guard<std::mutex> g(mu);if(s.moving!=m||s.on!=o){close();s.moving=m;s.on=o;}}
 void cockpit(int d,int t,float cpu){std::lock_guard<std::mutex> g(mu);s.cockpitDraw.add(d);s.cockpitTri.add(t);s.cockpitCpu.add(cpu);}
-void welt(int art,int d,double t,double cpu,double gpu){std::lock_guard<std::mutex> g(mu);s.worldCpu.add(cpu);s.worldDraw.add(d);s.worldTri.add(t);if(art==2){if(gpu<0)++s.gpuUnavailable;else s.gpu.add(gpu);}}
+void welt(int art,int d,double t,double cpu,double gpu){std::lock_guard<std::mutex> g(mu);s.worldCpu.add(cpu);s.worldDraw.add(d);s.worldTri.add(t);if(art==2){if(gpu<0)++s.gpuUnavailable;}}
 void bild(int64_t now,float ms){std::lock_guard<std::mutex> g(mu);if(!s.frames)s.first=now;s.last=now;++s.frames;s.frame.add(ms);if(s.prev&&now>s.prev){double gap=(now-s.prev)/1e6;s.gap.add(gap);if(s.moving&&gap>50)s.missed+=uint64_t(std::max(0.0,std::round(gap/33.333333)-1));}s.prev=now;}
 void daten(uint64_t n,uint32_t t,uint32_t c){std::lock_guard<std::mutex> g(mu);s.net+=n>=net0?n-net0:n;s.tiles+=t>=tiles0?t-tiles0:t;s.cache+=c>=cache0?c-cache0:c;net0=n;tiles0=t;cache0=c;}
+void gpu_probe(double ms,bool discarded){std::lock_guard<std::mutex> g(mu);if(discarded)++s.gpuDiscarded;else s.gpu.add(ms);}
+void cache_bytes(uint64_t bytes){std::lock_guard<std::mutex> g(mu);s.cacheBytes+=bytes;}
 void schutz_ausgeloest(){std::lock_guard<std::mutex> g(mu);++s.heat;}
 void geraet(float t,float b,int32_t i,int32_t v,int32_t f,int32_t fm){std::lock_guard<std::mutex> g(mu);lastTemp=t;s.temp.add(t);s.batteryTemp.add(b);if(i!=INT32_MIN){s.currentSum+=i;++s.currentN;}if(v!=INT32_MIN)s.volts.add(v);if(f!=INT32_MIN)s.freq.add(f);if(fm!=INT32_MIN)s.maxFreq.add(fm);if(i!=INT32_MIN&&v!=INT32_MIN)s.power.add(std::abs(double(i)*v/1000));}
 float temperatur(){std::lock_guard<std::mutex> g(mu);return lastTemp;}

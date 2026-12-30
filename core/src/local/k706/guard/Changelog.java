@@ -29,6 +29,11 @@ final class Changelog {
         "- Die Straßen kommen aus dem Offline-Kartenstand auf dem Gerät.",
         "- Zielführung, Suche und Fahrstreifen folgen später mit dem Navigationspaket.",
         "- Die Streckenkarte im Fahrtenbuch ist neu gestaltet: klarere Straßen, eine Tempo-Legende und dieselben Farben wie die Minimap.",
+        // 2.21 Cockpit-Ergänzung: Koordinator übernimmt hier den endgültigen Text aus Strang e.
+        "- Die zuschaltbare 3D-Fahrt nutzt echte Kartenausschnitte. Ohne Kartendaten erscheint ein Hinweis.",
+        "- Der neue Schalter unter Datenquellen erklärt den Abruf von OpenFreeMap: Der Anbieter erfährt dabei die ungefähre Gegend. Die Funktion ist zunächst aus.",
+        "- Das Radio misst Bildzeiten und Gerätewerte im normalen Betrieb lokal, ohne Positionen. Die Messung lässt sich in der Diagnose ansehen und geschützt exportieren.",
+        "- Wird das Gerät zu warm, pausiert die 3D-Fahrt mit sichtbarem Hinweis und setzt nach dem Abkühlen fort. Die Bildqualität wird dabei nicht verringert.",
 
         "@ 2.20.0 | 61 | 2026-12-30 | Gang und Bremse im Cockpit",
         "- Apex, Maxim und Nitro zeigen Gang und Bremse jetzt direkt im Cockpit, in Hell und Dunkel, im eigenen Stil jedes Designs.",

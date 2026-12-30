@@ -16,6 +16,7 @@
 #include <EGL/egl.h>
 #include "../fahrt/p2_fahrt.h"
 #include "../fahrt/compat.h"
+namespace fahrt_gl { extern thread_local bool lost; }
 // Only the transport adapter needs this implementation interface.
 #include "../fahrt/p2_daten.h"
 #endif
@@ -78,6 +79,7 @@ double cpuMs(){timespec t{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t);return t.t
 namespace welt3d_app {
 void einrichten(const std::string& c,Asset a,Get g){std::lock_guard<std::mutex> l(configMutex);cachePath=c;assets=std::move(a);httpGet=std::move(g);}
 void aktiviert(bool an){enabled.store(an);if(!an)netAllowed.store(false);}
+bool ist_aktiviert(){return enabled.load();}
 bool netz_erlaubt(){return netAllowed.load()&&enabled.load();}
 void beenden(){netAllowed=false;
 #ifdef K706_FAHRT
@@ -93,9 +95,10 @@ void pause(bool an){paused=an;if(an){netAllowed=false;moving=false;}}
 void gl_verloren(){
  netAllowed=false;
 #ifdef K706_FAHRT
- // Called before a replacement context exists. Stop the loader and release the old context's names.
- // GLES ignores deletions if the old context is lost; never call this after installing a new context.
- welt3d_app::beenden();
+ // Discard engine names without deleting objects in a replacement context.
+ fahrt_gl::lost=true;
+ if(started)p2::fahrt_stop();started=false;dropTarget(false);oldLook=-1;pose={};seq=0;lastRender=0;owner=EGL_NO_CONTEXT;
+ fahrt_gl::lost=false;
 #endif
  reason="3D wird vorbereitet";
 }
@@ -139,7 +142,7 @@ Bild bild(int look,bool dark,int w,int h){
  }
  if(!targetSize(w,h))return no("3D-Puffer fehlt");
  p2::fahrt_groesse(w,h);
- if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","peilstation","flutlicht"};if(!p2::fahrt_look(names[look],dark))return no("3D-Profil fehlt");oldLook=look;oldDark=dark;valid=false;}
+ if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark))return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");oldLook=look;oldDark=dark;valid=false;}
 #if K706_FAHRT_ZEIT
  p2::fahrt_zeit(now/1000.0);
 #endif

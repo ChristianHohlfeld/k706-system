@@ -1,6 +1,8 @@
 // App cache backend for the unchanged P2 interface. All disk/network work runs on its loader.
 #include "../fahrt/p2_daten.h"
+#include "../src/messung.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -9,6 +11,7 @@
 #include <zlib.h>
 
 namespace p2 { namespace {
+std::atomic<bool> needsTrim{true};
 constexpr size_t limit=64*1024*1024, tileLimit=8*1024*1024, inflatedLimit=16*1024*1024;
 struct File {std::string path;uint64_t size;time_t time;};
 void scan(const std::string& path,std::vector<File>& files,int depth=0){
@@ -26,7 +29,7 @@ bool datei_lesen(const std::string& p,std::vector<uint8_t>& out){FILE* f=std::fo
 bool datei_schreiben(const std::string& p,const std::vector<uint8_t>& d){if(d.size()>inflatedLimit)return false;std::string tmp=p+".tmp";FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;bool ok=d.empty()||std::fwrite(d.data(),1,d.size(),f)==d.size();ok=std::fclose(f)==0&&ok;if(ok)ok=std::rename(tmp.c_str(),p.c_str())==0;if(!ok)std::remove(tmp.c_str());return ok;}
 void ordner_anlegen(const std::string& p){for(size_t i=1;i<=p.size();i++)if(i==p.size()||p[i]=='/')mkdir(p.substr(0,i).c_str(),0700);}
 bool gunzip(const std::vector<uint8_t>& in,std::vector<uint8_t>& out){if(in.size()<2||in[0]!=0x1f||in[1]!=0x8b){out=in;return in.size()<=inflatedLimit;}z_stream s{};if(inflateInit2(&s,16+MAX_WBITS)!=Z_OK)return false;s.next_in=const_cast<Bytef*>(in.data());s.avail_in=in.size();out.clear();uint8_t b[16384];int r=Z_OK;while(r==Z_OK){s.next_out=b;s.avail_out=sizeof b;r=inflate(&s,Z_NO_FLUSH);if((r!=Z_OK&&r!=Z_STREAM_END)||out.size()+sizeof b-s.avail_out>inflatedLimit){inflateEnd(&s);out.clear();return false;}out.insert(out.end(),b,b+sizeof b-s.avail_out);}inflateEnd(&s);return r==Z_STREAM_END;}
-void Kachelcache::init(const std::string& root,Netz* net){root_=root;netz_=net;vorlage_.clear();vorlage_versucht_=false;std::lock_guard<std::mutex> l(mu_);stat_={};}
+void Kachelcache::init(const std::string& root,Netz* net){root_=root;netz_=net;needsTrim=true;vorlage_.clear();vorlage_versucht_=false;std::lock_guard<std::mutex> l(mu_);stat_={};}
 std::string Kachelcache::pfad(int z,int x,int y)const{return root_+"/omt/"+std::to_string(z)+"/"+std::to_string(x)+"/"+std::to_string(y)+".mvt";}
 bool Kachelcache::vorlage_holen(){
  if(!vorlage_.empty())return true;
@@ -38,9 +41,10 @@ bool Kachelcache::vorlage_holen(){
  vorlage_=v;ordner_anlegen(root_+"/omt");datei_schreiben(root_+"/omt/vorlage.txt",std::vector<uint8_t>(v.begin(),v.end()));return true;
 }
 int Kachelcache::lade(int z,int x,int y,std::vector<uint8_t>& mvt){
+ if(needsTrim.exchange(false))trim(root_,0);
  if(z<0||z>22||x<0||y<0||x>=(1<<z)||y>=(1<<z))return -2;
  std::string path=pfad(z,x,y);std::vector<uint8_t> b;
- if(datei_lesen(path,b)&&!b.empty()){utime(path.c_str(),nullptr);std::lock_guard<std::mutex> l(mu_);++stat_.aus_cache;stat_.bytes_cache+=b.size();mvt=std::move(b);return 0;}
+ if(datei_lesen(path,b)&&!b.empty()){utime(path.c_str(),nullptr);std::lock_guard<std::mutex> l(mu_);++stat_.aus_cache;stat_.bytes_cache+=b.size();messung::cache_bytes(b.size());mvt=std::move(b);return 0;}
  if(!netz_){std::lock_guard<std::mutex> l(mu_);++stat_.fehlend_offline;return -1;}
  if(!vorlage_holen()){std::lock_guard<std::mutex> l(mu_);++stat_.fehlend_offline;return -1;}
  std::string url=vorlage_;auto replace=[&](const char* k,int v){size_t i=url.find(k);if(i!=std::string::npos)url.replace(i,std::strlen(k),std::to_string(v));};replace("{z}",z);replace("{x}",x);replace("{y}",y);

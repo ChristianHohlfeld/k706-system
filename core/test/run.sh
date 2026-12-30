@@ -129,5 +129,8 @@ javac -encoding UTF-8 -d "$O" $S/BuildInfo.java $S/Changelog.java ChangelogTest.
 java -cp "$O" local.k706.guard.ChangelogTest
 grep -q 'Native.setLines(8, Changelog.lines())' $S/GlDashView.java && grep -q 'kind == 8' ../native/src/jni.cpp && grep -q 'mode = VERSIONS' ../native/src/pages3.cpp \
   || { echo 'Was ist neu: Protokoll nicht an den Renderer bzw. nicht aus den Einstellungen erreichbar'; exit 1; }
+# 3D-Fahrt (2.21): bounded local measurement storage.
+javac -encoding UTF-8 -d "$O" $S/FahrtRing.java FahrtRingTest.java
+java -cp "$O" local.k706.guard.FahrtRingTest
 # v2.6: nativer Kern (Host-Build, Paritaet mit Java, JNI auf der Host-JVM) – braucht das NDK (GL-Header)
 if [ -n "${ANDROID_NDK:-}" ]; then bash ../native/test/run.sh "$ANDROID_NDK"; else echo "ANDROID_NDK nicht gesetzt: native Tests uebersprungen (bash core/native/test/run.sh <ndk>)"; fi

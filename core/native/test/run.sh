@@ -23,10 +23,18 @@ mkdir -p "$W/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
 # USE_OZONE: NDK-eglplatform.h mit zeigergrossen Typen ohne X11-Header (Runner ohne libx11-dev)
 CXX="g++ -std=c++17 -O1 -g -fPIC -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
-LIBS="-l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl"
+LIBS="-l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl -lz"
+# 3D-Fahrt (2.21): compile once, link into both actual host binaries.
+. ../kern/third_party/musl_math/flags.sh
+MF=$(kern_math_flags g++)
+python3 -I "$C/../ops/build-fahrt.py" --cxx g++ --cc gcc --ar ar --out "$W/fahrt" \
+  --flags="-O2 -fPIC -ffunction-sections -fdata-sections -DUSE_OZONE -I$W/inc -ffp-contract=off $MF"
+CXX="$CXX -DK706_FAHRT"
+FAHRT="$W/fahrt/libfahrt.a"
+
 echo "== Host-Build libk706 (Test; Host-Fenster/EGL-Fehlerinjektion nur hier: host_egl.cpp, host_jni.cpp)"
-$CXX -shared -fvisibility=hidden -o "$W/libk706.so" ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp $LIBS
-$CXX -o "$W/unit" unit.cpp $(ls ../src/*.cpp | grep -v /jni.cpp) host/host_android.cpp host/host_egl.cpp $LIBS
+$CXX -shared -fvisibility=hidden -o "$W/libk706.so" ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp "$FAHRT" $LIBS
+$CXX -o "$W/unit" unit.cpp $(ls ../src/*.cpp | grep -v /jni.cpp) host/host_android.cpp host/host_egl.cpp "$FAHRT" $LIBS
 echo "== Java-Klassen"
 S=$C/src/local/k706/guard
 mkdir -p "$W/cls"

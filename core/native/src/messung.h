@@ -42,5 +42,8 @@ std::string abschluss(const char* app_version);
 std::string anzeige();
 // Alles verwerfen (Tests, Kontextverlust zaehlt NICHT dazu).
 void zuruecksetzen();
+// App-GLES-/Cache-Adapter: fertige asynchrone GPU-Proben genau einmal, verworfene Intervalle getrennt.
+void gpu_probe(double ms, bool verworfen);
+void cache_bytes(uint64_t bytes);
 
 }  // namespace messung

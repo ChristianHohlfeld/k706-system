@@ -1,0 +1,65 @@
+// Real P2 + Kern GLES integration, synthetic suppliers (no CAN traffic, no real positions).
+#include "../src/welt3d.h"
+#include "../src/welt3d_app.h"
+#include "../src/messung.h"
+#include "../src/minimap.h"
+#include "../src/car.h"
+#include "../src/k706.h"
+#include "../fahrt/p2_daten.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <cassert>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <thread>
+#include <chrono>
+namespace k706 {HomePos pos;CarC& car(){static CarC c;return c;}HomePos homePos(){return pos;}}
+static void signal(float speed,float course=0){auto now=k706::elapsed();k706::CarData d;d.speed=speed;d.lastGroup2=now;k706::car().testInject(d,nullptr,nullptr,0);k706::pos={now,0,0,speed,course,2,uint64_t(now)};}
+static void wait(){std::this_thread::sleep_for(std::chrono::milliseconds(36));}
+static std::vector<uint8_t> pixels(welt3d::Bild b){GLuint f;glGenFramebuffers(1,&f);glBindFramebuffer(GL_FRAMEBUFFER,f);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,b.tex,0);assert(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);std::vector<uint8_t> p(b.w*b.h*4);glReadPixels(0,0,b.w,b.h,GL_RGBA,GL_UNSIGNED_BYTE,p.data());glBindFramebuffer(GL_FRAMEBUFFER,0);glDeleteFramebuffers(1,&f);return p;}
+struct Net : p2::Netz {int requests=0;int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& bytes)override{
+ ++requests;if(u==p2::Kachelcache::kTileJson){std::string t="{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}";b.assign(t.begin(),t.end());bytes=b.size();return 200;}b.clear();bytes=0;return 204;
+}};
+static void cacheTest(const std::string& root){
+ p2::ordner_anlegen(root+"/omt/14/1");
+ for(int i=1;i<=5;i++){std::string path=root+"/omt/14/1/"+std::to_string(i)+".mvt";FILE* f=std::fopen(path.c_str(),"wb");assert(f);std::fseek(f,16*1024*1024-1,SEEK_SET);std::fputc(0,f);std::fclose(f);}
+ Net net;p2::Kachelcache cache;cache.init(root,&net);std::vector<uint8_t> b;assert(cache.lade(14,2,2,b)==1);assert(net.requests==2);assert(cache.lade(14,2,2,b)==0);assert(net.requests==2);assert(b.size()==1&&b[0]==0);assert(cache.lade(23,0,0,b)==-2);
+ p2::Kachelcache offline;offline.init(root,nullptr);assert(offline.lade(14,2,2,b)==0);assert(offline.lade(14,2,3,b)==-1);
+ uint64_t bytes=0;for(int i=1;i<=5;i++){std::ifstream f(root+"/omt/14/1/"+std::to_string(i)+".mvt",std::ios::binary|std::ios::ate);if(f)bytes+=f.tellg();}assert(bytes<64*1024*1024);std::cout<<"OK cache: 64 MiB bound, eviction, 204 reuse, offline, coordinate validation\n";
+}
+int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];cacheTest(root+"/cache-test");
+ messung::zuruecksetzen();messung::variante(0,true);messung::zustand(true,true);messung::bild(1000000000,2);messung::bild(1100000000,4);messung::gpu_probe(1,false);messung::gpu_probe(-1,true);messung::cache_bytes(123);
+ auto json=messung::abschluss("2.21.0");assert(json.find("\"missed_30hz\":2")!=std::string::npos);assert(json.find("\"gpu_discarded\":1")!=std::string::npos);assert(json.find("\"cache_bytes\":123")!=std::string::npos);assert(json.find("lat")==std::string::npos);std::cout<<json;
+ assert(!welt3d::bild(0,true,640,360).da);
+ EGLDisplay d=eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,EGL_DEFAULT_DISPLAY,nullptr);assert(eglInitialize(d,nullptr,nullptr));eglBindAPI(EGL_OPENGL_ES_API);
+ EGLint attrs[]={EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_NONE};EGLConfig cfg;EGLint n;assert(eglChooseConfig(d,attrs,&cfg,1,&n)&&n);
+ EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(ctx!=EGL_NO_CONTEXT);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx));
+ const char* renderer=(const char*)glGetString(GL_RENDERER);assert(renderer&&std::strstr(renderer,"llvmpipe"));std::cout<<"Renderer: "<<renderer<<'\n';
+ int gets=0;welt3d_app::einrichten(root+"/cache",[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);},[&](const std::string&,std::vector<uint8_t>&,uint64_t&){++gets;return -1;});welt3d_app::aktiviert(true);
+ // The rejected CRT profile must never be shown. A missing Vektor asset is explicit.
+ { std::vector<uint8_t> v;if(!p2::datei_lesen(root+"/assets/themes/astra-vektor-nacht.theme",v)){signal(30);assert(!welt3d::bild(1,true,436,216).da);assert(std::strstr(welt3d::grund(),"Vektor"));} }
+ for(int look=0;look<3;look++)for(bool dark:{true,false}){
+    if(look==1){std::vector<uint8_t> v;if(!p2::datei_lesen(root+"/assets/themes/astra-vektor-nacht.theme",v))continue;}
+    signal(30);welt3d::Bild b;
+    for(int i=0;i<55;i++){signal(30);b=welt3d::bild(look,dark,640,360);wait();}
+    assert(b.da&&b.tex);auto image=pixels(b);size_t varied=0;for(size_t i=4;i<image.size();i+=4)if(image[i]!=image[0])++varied;assert(varied>1000);
+    // Stand holds exact pixels despite fresh noisy course, and restores caller GL state.
+    signal(0);for(int i=0;i<8;i++){b=welt3d::bild(look,dark,640,360);wait();}
+    auto still=pixels(b);glViewport(3,5,71,79);glScissor(7,9,65,66);glEnable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE,GL_ONE,GL_ZERO);glActiveTexture(GL_TEXTURE3);
+    signal(0,90);b=welt3d::bild(look,dark,640,360);GLint v[4];glGetIntegerv(GL_VIEWPORT,v);assert(v[0]==3&&v[1]==5&&v[2]==71&&v[3]==79);GLint active;glGetIntegerv(GL_ACTIVE_TEXTURE,&active);assert(active==GL_TEXTURE3);assert(glIsEnabled(GL_BLEND)&&glIsEnabled(GL_SCISSOR_TEST));glDisable(GL_SCISSOR_TEST);assert(pixels(b)==still);assert(!welt3d::bewegt());
+    std::vector<std::vector<uint8_t>> turn;
+    for(int angle=0;angle<=3;angle++){signal(30,angle);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);turn.push_back(pixels(b));}
+    for(int angle=3;angle>=0;angle--){signal(30,angle);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);auto reverse=pixels(b);assert(reverse==turn[angle]);}
+    assert(glGetError()==GL_NO_ERROR);std::cout<<"OK look "<<look<<" dark "<<dark<<": world, stand pixels, GL state\n";
+ }
+ messung::geraet(86,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);assert(!welt3d::bild(0,true,640,360).da);assert(std::strstr(welt3d::grund(),"warm"));
+ messung::geraet(80,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);assert(!welt3d::bild(0,true,640,360).da);
+ messung::geraet(77,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);signal(30);assert(welt3d::bild(0,true,640,360).tex);
+ welt3d::pause(true);assert(!welt3d::bild(0,true,640,360).da);assert(!welt3d_app::netz_erlaubt());welt3d::pause(false);
+ // Loss after new context exists must never delete that context's texture names.
+ EGLContext ctx2=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx2));GLuint sentinel;glGenTextures(1,&sentinel);glBindTexture(GL_TEXTURE_2D,sentinel);assert(glIsTexture(sentinel));welt3d::gl_verloren();assert(glIsTexture(sentinel));assert(glGetError()==GL_NO_ERROR);
+ welt3d_app::aktiviert(false);assert(!welt3d::bild(0,true,640,360).da);eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,ctx);eglDestroyContext(d,ctx2);eglTerminate(d);
+ std::cout<<"OK heat hysteresis, pause, context loss, disabled; offline transport calls="<<gets<<'\n';
+}

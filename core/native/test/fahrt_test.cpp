@@ -46,8 +46,8 @@ int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];std::str
  for(int look=0;look<3;look++)for(bool dark:{true,false}){
     if(look==1){std::vector<uint8_t> v;if(!p2::datei_lesen(root+"/assets/themes/astra-vektor-nacht.theme",v))continue;}
     signal(30);welt3d::Bild b;std::vector<double> cost;
-    for(int i=0;i<55;i++){signal(30);auto begin=k706::nanoTime();b=welt3d::bild(look,dark,640,360);cost.push_back((k706::nanoTime()-begin)/1e6);wait();}
-    std::sort(cost.begin(),cost.end());std::cout<<"HOST API wall ms (55 calls, startup/loading included), look="<<look<<" dark="<<dark<<" p50="<<cost[27]<<" p95="<<cost[52]<<" p99/max="<<cost[54]<<"\n";
+    for(int i=0;i<55;i++){signal(30,i*.2f,i*2.0);auto begin=k706::nanoTime();b=welt3d::bild(look,dark,640,360);cost.push_back((k706::nanoTime()-begin)/1e6);wait();}
+    std::sort(cost.begin(),cost.end());std::cout<<"HOST API wall ms (55 moving synthetic poses, startup/loading included), look="<<look<<" dark="<<dark<<" p50="<<cost[27]<<" p95="<<cost[52]<<" p99/max="<<cost[54]<<"\n";
     std::cout<<messung::anzeige()<<"\n";
     assert(b.da&&b.tex);auto image=pixels(b);size_t varied=0;for(size_t i=4;i<image.size();i+=4)if(image[i]!=image[0])++varied;assert(varied>1000);
     // Stand holds exact pixels despite fresh noisy course, and restores caller GL state.

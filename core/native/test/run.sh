@@ -23,12 +23,12 @@ mkdir -p "$W/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
 # USE_OZONE: NDK-eglplatform.h mit zeigergrossen Typen ohne X11-Header (Runner ohne libx11-dev)
 CXX="g++ -std=c++17 -O1 -g -fPIC -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
-LIBS="-l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl -lz"
+LIBS="-Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl -lz"
 # 3D-Fahrt (2.21): compile once, link into both actual host binaries.
 . ../kern/third_party/musl_math/flags.sh
 MF=$(kern_math_flags g++)
 python3 -I "$C/../ops/build-fahrt.py" --cxx g++ --cc gcc --ar ar --out "$W/fahrt" \
-  --flags="-O2 -fPIC -ffunction-sections -fdata-sections -DUSE_OZONE -I$W/inc -ffp-contract=off $MF"
+  --flags="-O2 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -DUSE_OZONE -I$W/inc -ffp-contract=off $MF"
 CXX="$CXX -DK706_FAHRT"
 FAHRT="$W/fahrt/libfahrt.a"
 

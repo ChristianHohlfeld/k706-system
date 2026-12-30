@@ -255,7 +255,7 @@ void Painter::famStatic(Canvas& c, bool headless) {
         text(c, "MAXIM", 92, 50, BI, 39, co, AL_LEFT, 4);
         fillPath(c, svg("M44 160H531L523 165H44Z"), p.a);
         text(c, "KM/H", 70, 481, BI, 38, co, AL_LEFT, 4);
-        for (int i = 0; i < 3; i++) { char b[64]; snprintf(b, sizeof b, "M%d 476l10 -19h68l-10 19Z", 197 + 78 * i); fillPath(c, svg(b), A(i == 0 ? p.a : co, 1 - i * 0.26f)); }
+        // 2.20: die drei Zierstriche hinter KM/H entfallen – dort steht das Gangfeld (signals3.cpp)
         fillPath(c, svg("M730 91H1104V159H698Z"), 0xFF300B24);
         text(c, "U/min", 866, 138, BB, 24, 0xFFFFBDBB, AL_LEFT);
         for (int j = 0; j < 7; j++) { char b[64]; snprintf(b, sizeof b, "M%d 139l12 -27h16l-12 27Z", 940 + j * 21); fillPath(c, svg(b), 0xFF905066); }
@@ -335,19 +335,20 @@ void Painter::famStatic(Canvas& c, bool headless) {
         star4(c, 818, 262, 25, p.tip, 13); star4(c, 470, 225, 17, 0xFFFFFFFF, 5); star4(c, 794, 451, 16, p.tip, 4);
         // Panels
         Shader bp1 = light ? vgrad(199, 513, {0xFFFFFFFF, 0xFFF0F6FF, 0xFFCDDFFF}) : vgrad(199, 513, {0xFF5045B6, 0xFF292575, 0xFF1A1952});
-        shield(c, 32, 199, 347, 314, bp1, light ? 0xFF889EDC : 0xFF261660, p.key, 24);
-        shield(c, 955, 199, 292, 314, bp1, light ? 0xFF889EDC : 0xFF261660, p.key, 22);
+        // 2.20: Traeger enden bei y485 (Astra 388 x 1,25), darunter Gang- und Bremslasche
+        shield(c, 32, 199, 347, 286, bp1, light ? 0xFF889EDC : 0xFF261660, p.key, 24);
+        shield(c, 955, 199, 292, 286, bp1, light ? 0xFF889EDC : 0xFF261660, p.key, 22);
         ico3(c, 89, 237, IC_RPM, 28, p.a, 1.9f);
         text(c, "DREHZAHL", 113, 245, BI, 23, p.sub, AL_LEFT, 0.9f);
-        text(c, "U/min", 344, 332, BB, 26, p.sub, AL_RIGHT);
-        for (int i = 0; i < 4; i++) c.drawLine(65, 372 + i * 86 / 3.f, 333, 372 + i * 86 / 3.f, Paint::strokeP(A(p.edge, 0.6f), 1, CAP_BUTT, JOIN_ROUND));
-        text(c, "\xE2\x88\x92" "30 s", 64, 486, FI, 18, p.sub, AL_LEFT);
-        text(c, "Jetzt", 333, 486, FI, 18, p.sub, AL_RIGHT);
+        text(c, "U/min", 344, 321, BB, 26, p.sub, AL_RIGHT);
+        for (int i = 0; i < 4; i++) c.drawLine(65, 357 + i * 55 / 3.f, 325, 357 + i * 55 / 3.f, Paint::strokeP(A(p.edge, 0.6f), 1, CAP_BUTT, JOIN_ROUND));
+        text(c, "\xE2\x88\x92" "30 s", 64, 438, FI, 18, p.sub, AL_LEFT);
+        text(c, "Jetzt", 326, 438, FI, 18, p.sub, AL_RIGHT);
         ico3(c, 1014, 237, IC_TEMP, 29, p.a, 1.9f);
         text(c, "AUSSEN", 1035, 245, BI, 23, p.sub, AL_LEFT, 0.9f);
-        text(c, "\xC2\xB0" "C", 1123, 330, BI, 39, p.sub, AL_LEFT);
-        ico3(c, 1011, 379, IC_TANK, 28, p.a, 1.9f);
-        text(c, "TANK", 1034, 387, BI, 23, p.sub, AL_LEFT, 0.9f);
+        text(c, "\xC2\xB0" "C", 1123, 319, BI, 39, p.sub, AL_LEFT);
+        ico3(c, 1011, 354, IC_TANK, 28, p.a, 1.9f);
+        text(c, "TANK", 1034, 362, BI, 23, p.sub, AL_LEFT, 0.9f);
         text(c, "km/h", 640, 461, BI, 35, light ? p.ink : 0xFFFFFFFF, AL_CENTER, 1);
         c.drawRoundRect(539, 518, 747, 529, 5, 5, Paint(p.rail));
         text(c, "Schub", 539, 555, FI, 16, p.sub, AL_LEFT);
@@ -503,7 +504,7 @@ bool Painter::header3(Canvas& c, const H3& d) {
         hit(880, 0, 1280, 80, [this] { mode = mode == SETTINGS ? HOME : SETTINGS; });
     }
     if (d.demo) { vw3(c, 640, fam == FAM_APEX ? 39.f : fam == FAM_MAXIM ? 36.f : 41.f, fam == FAM_MAXIM ? co : p.ink, 1); return false; }
-    return slot(c);
+    return slot(c, true);
 }
 
 std::string Painter::clockNow3() {
@@ -786,10 +787,10 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
             c.restore();
             if (d.gps) text(c, "GPS", 640, 490, FB, 16, p.sub, AL_CENTER, 2);
         }
-        text(c, rpmS, 72, 333, BI, 98, d.rpmValid ? p.ink : p.sub, AL_LEFT, -2);
-        chart3(c, demo, 65, 372, 268, 86, 5);
-        text(c, tS, 985, 333, BI, 98, d.tOk ? p.ink : p.sub, AL_LEFT, -1);
-        text(c, fS, 1201, 391, BI, 43, d.fuel >= 0 ? p.ink : p.sub, AL_RIGHT);
+        text(c, rpmS, 72, 322, BI, 98, d.rpmValid ? p.ink : p.sub, AL_LEFT, -2);
+        chart3(c, demo, 65, 357, 260, 55, 5);
+        text(c, tS, 985, 322, BI, 98, d.tOk ? p.ink : p.sub, AL_LEFT, -1);
+        text(c, fS, 1201, 365, BI, 43, d.fuel >= 0 ? p.ink : p.sub, AL_RIGHT);
         fluidDraw(c, d, animate, level);
         // Last
         text(c, nmS + " Nm", 517, 537, BI, 37, lOk ? p.ink : p.sub, AL_RIGHT);
@@ -811,6 +812,8 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
     (void)FI;
     if (!demo && fluid.moving() && (animate || previewFlow)) famNext = std::min<int64_t>(famNext, 33);
     if (trails && motion.bandOld(nowU) >= 0 && std::fabs(motion.bandOld(nowU) - fxU) > 0.002f && animate) famNext = std::min<int64_t>(famNext, 33);
+    dvSign = d.showSign;
+    driveFields(c, animate, demo);       // 2.20 Gang und Bremse: ueber den Instrumenten, vor den Kacheln
     anim |= tiles3(c);
     return anim;
 }

@@ -132,6 +132,7 @@ final class Car {
         Native.init(app);                // v2.6: NDK-Kern laden (oder Java-Rueckfall) – vor dem ersten Frame
         Fahrdaten.init(app);             // v2.8: privates Fahrtenbuch (nur lokal)
         loadPassengerMap(app);
+        loadDriveCfg(app);
         Torque.GuardServiceRef.app = app;
         HandlerThread t = new HandlerThread("car");
         t.start();
@@ -171,8 +172,10 @@ final class Car {
                 b.transact(TX_REGISTER, d, r, 0);
                 r.readException();
             } finally { d.recycle(); r.recycle(); }
-            b.linkToDeath(() -> { mcu = null; status = "MCU-Dienst weg, verbinde neu"; h.postDelayed(Car::connect, 3000); }, 0);
+            b.linkToDeath(() -> { mcu = null; driveLink(); status = "MCU-Dienst weg, verbinde neu"; h.postDelayed(Car::connect, 3000); }, 0);
             mcu = b;
+            linkGen++;
+            driveLink();
             status = "verbunden";
             Log.i(TAG, "mcu_service Listener registriert");
             readPassive(true);
@@ -211,7 +214,8 @@ final class Car {
                 if (mcu != null) tx.onSlowTick(tick, acc, !canVersion.isEmpty());
                 txMirror();
                 gpsWatchdog();
-                if (++secs % 30 == 1) loadPassengerMap(app);        // v2.8: Beifahrer-Zuordnung (settings global k706_beifahrer)
+                if (++secs % 30 == 1) { loadPassengerMap(app); loadDriveCfg(app); }   // v2.8 Beifahrer, 2.20 Bremse/Gang-Freischaltung
+                driveLink();                                       // 2.20: ACC/Verbindung fuer die Gueltigkeit von MCU 0x28
                 Fahrdaten.tick();                                 // v2.8: privates Fahrtenbuch (1 Hz)
                 Brightness.tick(app);                             // v2.8: Kombi-Dimmer -> Displayhelligkeit
                 Weather.tick(app);                                // v2.13: Wetter an der GPS-Position (eigener Thread)
@@ -635,6 +639,31 @@ final class Car {
             android.content.SharedPreferences p = Prefs.get(c);     // fuer den Renderer (GlDashView reicht Aenderungen weiter)
             if (p.getInt("pbelt", 0) != m[0] || p.getInt("pseat", 0) != m[1]) p.edit().putInt("pbelt", m[0]).putInt("pseat", m[1]).apply();
         } catch (RuntimeException e) { Log.w(TAG, "beifahrer", e); }
+    }
+
+    /**
+     * 2.20 Bremse und Gang (Claude-Pruefung-Astra.md 4): Freischaltung nach Chris' Aufnahme ohne neues Release.
+     *   settings put global k706_drive_pedal "24:01"        Fussbremse = CAN-Box 0x24 Byte 0, Maske hex ("!" invertiert); fehlt = aus
+     *   settings put global k706_drive_rueck "24:02"        Rueckwaertsgang zusaetzlich aus 0x24 (MCU 0x28 gilt immer)
+     *   settings put global k706_gang_mitten "147.1,81.9,54.2,40.2,31.6"   gelernte Gangmitten U/min je km/h (Teil B)
+     *   settings put global k706_gang_kalibriert 1          Regel "zwischen zwei Baendern -> ausgekuppelt" frei
+     * Auswertung und Pruefung der Texte nativ (drive.cpp, Unit-Tests); ungueltig = aus bzw. Vorgabe.
+     */
+    static void loadDriveCfg(Context c) {
+        if (!Native.active) return;
+        try {
+            android.content.ContentResolver r = c.getContentResolver();
+            Native.driveConfig(android.provider.Settings.Global.getString(r, "k706_drive_pedal"),
+                               android.provider.Settings.Global.getString(r, "k706_drive_rueck"),
+                               android.provider.Settings.Global.getString(r, "k706_gang_mitten"),
+                               android.provider.Settings.Global.getString(r, "k706_gang_kalibriert"));
+        } catch (Throwable e) { Log.w(TAG, "drive", e); }
+    }
+    private static volatile int linkGen;
+    private static void driveLink() {
+        if (!Native.active) return;
+        try { Native.driveLink(linkGen, mcu != null, !"false".equals(GuardService.prop("sys.qf.is.acc.on"))); }
+        catch (Throwable e) { Log.w(TAG, "drive", e); }
     }
 
     /** v2.8: 41/01-Datenbyte 2..5 (frisch) oder -1. */

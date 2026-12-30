@@ -1059,6 +1059,8 @@ static int g2At(int64_t now, float kmh, int rawTemp = 85) {
     int sp = (int)std::lround(kmh * 100), rpm = kmh > 0 ? 2000 : 800, v = 1410;
     return carFrame(now, 0x41, {2, rpm >> 8, rpm & 0xff, sp >> 8, sp & 0xff, v >> 8, v & 0xff, (rawTemp >> 8) & 0xff, rawTemp & 0xff, 0x01, 0xe2, 0x40, 38});
 }
+#include "unit_drive.inc"
+
 static void carTests() {
     // ---- 05: Zusatzbytes 41/01 nur aus vollstaendigen Paketen
     car().reset();
@@ -1253,11 +1255,14 @@ int main(int argc, char** argv) {
         remove(m.c_str());
     }
     carTests();
+    driveTests();
     flowTests();
     mapTests();
     mapServiceTests(tmp);
     tripLiveTests();
     tripLivePainterTests();
+    driveRenderTests();
+    driveGeometryTests();
     gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;

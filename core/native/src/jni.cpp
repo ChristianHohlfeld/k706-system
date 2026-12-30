@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "car.h"
+#include "drive.h"
 #include "crash.h"
 #include "dedup.h"
 #include "fft.h"
@@ -133,6 +134,30 @@ FN(void, onGps)(JNIEnv*, jclass, jlong fixT, jfloat kmh, jfloat acc, jfloat bear
     car().onGps(fixT, kmh, acc, bearing, bearingAcc, latAcc, latAt, elapsed());
     limitWarn().onGps(fixT, kmh, acc, speedAcc);
     Renderer::get().dataChanged();
+}
+
+/** 2.20 Bremse und Gang: Einstellungen k706_drive_pedal, k706_drive_rueck, k706_gang_mitten, k706_gang_kalibriert (Rohtexte). */
+FN(void, driveConfig)(JNIEnv* e, jclass, jstring pedal, jstring rev, jstring mids, jstring cal) {
+    DomainScope ds(DOM_DATA);
+    DriveCfg c = driveCfgParse(str(e, pedal), str(e, rev), str(e, mids), str(e, cal));
+    DriveCfg o = drive().config();
+    bool same = c.pedal == o.pedal && c.rev == o.rev && c.calibrated == o.calibrated;
+    for (int i = 0; i < 5; i++) same = same && c.mid[i] == o.mid[i];
+    if (same) return;
+    drive().configure(c);
+    Renderer::get().dataChanged();
+}
+
+/** 2.20: mcu_service-Verbindung (gen je Neuverbindung) und ACC – Gueltigkeit des Rueckwaertssignals MCU 0x28. */
+FN(void, driveLink)(JNIEnv*, jclass, jint gen, jboolean up, jboolean acc) {
+    DomainScope ds(DOM_DATA);
+    drive().link(gen, up, acc);
+}
+
+/** 2.20: Zustand fuer /state (Zustaende, Quellen, Verhaeltnis, Rohbyte 0x24). */
+FN(jstring, driveState)(JNIEnv* e, jclass) {
+    DomainScope ds(DOM_DATA);
+    return jstr(e, drive().describe(elapsed()));
 }
 
 /** Spiegel fuer die Java-Huelle (Http, Diagnose, GuardService, EngineSound lesen weiter Car.*). */

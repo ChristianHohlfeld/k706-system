@@ -1,4 +1,5 @@
 #include "car.h"
+#include "drive.h"
 #include "live.h"
 #include "torque.h"
 #include "limit.h"
@@ -48,6 +49,7 @@ void CarC::reset() {
     // alten Zustands) in live() stehen; liegt sie zeitlich vor "jetzt" (Testzeiten auf frisch gestarteter Maschine),
     // lieferte Track::at() ihren Wert statt "keine Messung".
     live().rpm.reset(); live().speed.reset();
+    drive().reset();
 }
 
 int CarC::rpmHistory(int64_t after, int64_t* t, float* v, int max, uint64_t* version) {
@@ -73,6 +75,8 @@ int CarC::onMcu(const uint8_t* b, int len, int64_t now) {
     if (len < 2) return 0;
     int ev = EV_MCU;
     float g2rpm = -1, g2speed = -1, g2temp = NAN, g2fuel = -1; int64_t g2t = 0; bool g2 = false; int g2sess = 0;
+    // 2.20 Bremse und Gang: Eingaenge fuer drive() (nach dem Car-Lock, wie Drehmoment)
+    bool g2off = false; int64_t g2stand = 0, canT = 0, b1T = 0, b24T = 0; bool hand = false; int b24 = -1, rev = -2;
     {
         std::lock_guard<std::mutex> g(mu);
         int cmd = b[0];
@@ -86,8 +90,18 @@ int CarC::onMcu(const uint8_t* b, int len, int64_t now) {
             case 0x28: d.mcuReverse = b[1]; break;
             default: break;
         }
-        if (ev & EV_G2) { g2 = true; g2t = d.lastCan; g2rpm = d.rpm; g2speed = d.speed; g2temp = d.outTemp; g2fuel = d.fuel; g2sess = d.session; }
+        if (ev & EV_G2) { g2 = true; g2t = d.lastCan; g2rpm = d.rpm; g2speed = d.speed; g2temp = d.outTemp; g2fuel = d.fuel; g2sess = d.session;
+                          g2off = d.kombiOff; g2stand = d.standSince; }
+        if (ev & EV_CAN) canT = d.lastCan;
+        if (ev & EV_G1) { b1T = d.lastGroup1; hand = d.handbrake; }
+        if ((ev & EV_DOORS) && d.last24 == now) { b24T = d.last24; b24 = d.body24; }
+        if (cmd == 0x28) rev = d.mcuReverse;
     }
+    if (canT) drive().onCan(canT);
+    if (b1T) drive().onBody1(b1T, hand);
+    if (b24T) drive().onBody24(b24T, b24);
+    if (rev != -2) drive().onMcuReverse(now, rev);
+    if (g2) drive().onG2(g2t, g2rpm, g2speed, g2sess, g2off, g2stand);
     if (g2) {   // ausserhalb des Car-Locks: Interpolation, Tempowarnung (Messung), Drehmoment
         live().rpm.sample(g2t, g2rpm, now);
         live().speed.sample(g2t, g2speed, now);

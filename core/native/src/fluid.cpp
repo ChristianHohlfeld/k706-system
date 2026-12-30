@@ -109,7 +109,7 @@ void FluidMask::build(int family) {
     clip.reset();
     if (fam == FAM_APEX) { ox = 1025; oy = 217; W = 158; H = 158; clip.addCircle(79, 79, 79); }
     else if (fam == FAM_MAXIM) { ox = 828; oy = 594; W = 246; H = 94; parseSvg("M27 0H246L219 94H0Z", clip); }
-    else { ox = 989; oy = 405; W = 216; H = 85; parseSvg("M19 0H216V68L189 85H0V12Z", clip); }
+    else { ox = 989; oy = 376; W = 216; H = 68; parseSvg("M19 0H216V51L189 68H0V12Z", clip); }   // 2.20: Nitro-Tank ueber der Bremslasche
     D = 0.42f * W;
     full = 0;
     for (int i = 0; i < COLS; i++) {

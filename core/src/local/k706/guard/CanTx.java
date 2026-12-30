@@ -62,14 +62,18 @@ final class CanTx {
         return true;
     }
 
-    // ------------------------------------------------------------------ Abfrageplan (unveraendert seit v2.5.1)
+    // ------------------------------------------------------------------ Abfrageplan (2.20: 41/01 jede Sekunde)
     /** Beim (Wieder-)Verbinden mit mcu_service: Version der CAN-Box. */
     void onConnect() { request(0x30, 0x00); }
 
-    /** 1-s-Takt: Karosserie/Warnungen alle 3 s, Klima alle 10 s, Version alle 15 s solange unbekannt. Nicht bei ACC aus. */
+    /**
+     * 1-s-Takt: Karosserie 41/01 jede Sekunde (2.20: Handbremse sichtbar binnen 1 s, vorher alle 3 s – dieselbe erlaubte
+     * Leseanfrage, kein neuer Typ), Warnungen 41/03 alle 3 s, Klima alle 10 s, Version alle 15 s solange unbekannt. Nicht bei ACC aus.
+     */
     void onSlowTick(int tick, boolean accOn, boolean versionKnown) {
         if (!accOn) return;
-        if (tick % 3 == 0) { request(0x41, 0x01); request(0x41, 0x03); }
+        request(0x41, 0x01);
+        if (tick % 3 == 0) request(0x41, 0x03);
         if (tick % 10 == 0) request(0x21, 0x00);
         if (!versionKnown && tick % 15 == 0) request(0x30, 0x00);
     }

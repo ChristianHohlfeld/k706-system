@@ -224,6 +224,7 @@ final class Http {
             kv(b, "nFrames", (long) n[8]); kv(b, "nMissed", (long) n[9]); kv(b, "nTimed", (long) n[10]); kv(b, "msaa", (long) n[11]); kv(b, "nSkippedSame", (long) n[12]);
             kv(b, "gl", Native.glInfo);
             kv(b, "flow", Native.flowState());
+            kv(b, "drive", Native.driveState());                                       // 2.20 Gang/Bremse/Handbremse/Rueckwaerts
         }
         kv(b, "lastToast", UpdateToast.last); kv(b, "lastToastWall", UpdateToast.lastShownWall);
         end(b); b.append(",\"fresh\":{");

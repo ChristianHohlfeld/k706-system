@@ -17,6 +17,14 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.20.0 | 61 | 2026-12-30 | Gang und Bremse im Cockpit",
+        "- Apex, Maxim und Nitro zeigen Gang und Bremse jetzt direkt im Cockpit, in Hell und Dunkel, im eigenen Stil jedes Designs.",
+        "- Der Gang wird aus Drehzahl und Tempo geschätzt und ist immer als Schätzung gekennzeichnet; ist er noch nicht sicher, steht ein Fragezeichen dabei.",
+        "- Im Stand steht STAND statt eines Gangs. Ohne verlässliche Daten steht UNBEKANNT, beim Rollen ohne Kraftschluss AUSGEKUPPELT.",
+        "- Der Rückwärtsgang erscheint, sobald das Radio ihn meldet – auch im Stand.",
+        "- Die Handbremse hat eine eigene rote Zeile und wird jetzt jede Sekunde abgefragt statt alle drei Sekunden.",
+        "- Ein Signal vom Bremspedal ist noch nicht bestätigt. Bis dahin steht PEDAL – und starkes Verzögern wird gelb angezeigt.",
+
         "@ 2.19.0 | 60 | 2026-12-30 | Streckenkarte im Fahrtenbuch",
         "- Jede Fahrt zeigt ihre Strecke jetzt auf einer echten Straßenkarte aus dem Offline-Kartenstand, ganz ohne Internet.",
         "- Bei der laufenden Fahrt steht die Karte wie eine Minimap immer mit Norden oben; nur der Pfeil dreht sich in Fahrtrichtung, der Maßstab passt sich dem Tempo an.",

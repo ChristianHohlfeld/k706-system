@@ -51,6 +51,7 @@ void Painter::dropGl() {
     thumbFor = -1;
     appIcons.clear(); appIconsGen = ~0ull;
     ck.reset();
+    dtGear = DriveTex(); dtBrake = DriveTex();     // 2.20: Ruhebilder Gang/Bremse
     tripLayer.reset(); tripLayerKey = 0;          // v2.19: Fahrtenbuch-Ebene nach Kontextverlust neu backen (kein alter GL-Name)
 }
 
@@ -299,13 +300,14 @@ bool Painter::toastAllowed() const {
     return !(cd.g2show(nowE) && cd.speed > 5);
 }
 
-bool Painter::slot(Canvas& c) {
+bool Painter::slot(Canvas& c, bool driveShown) {
     std::vector<std::string> crit, hint;
     if (cd.g3(nowE) && cd.oilWarn) crit.push_back("Öldruck");
     if (cd.g3(nowE) && cd.battWarn) crit.push_back("Ladekontrolle");
-    if (cd.mcuReverse == 1) hint.push_back("Rückwärtsgang");
+    // 2.20: wo Gang- und Bremsfeld gezeichnet werden (HOME der drei Familien), stehen R und Handbremse dort – kein Doppel
+    if (cd.mcuReverse == 1 && !driveShown) hint.push_back("Rückwärtsgang");
     // v2.9: offene Tueren/Klappen zeigt das Symbol links vom VW-Zeichen (doorStatus), nicht mehr das Meldungsfeld
-    if (cd.g1(nowE) && cd.handbrake) hint.push_back("Handbremse");
+    if (cd.g1(nowE) && cd.handbrake && !driveShown) hint.push_back("Handbremse");
     // v2.8: Gurt je Sitz. Beifahrer nur mit Zuordnung (settings global k706_beifahrer).
     // v2.11 (Befund 05): nur bei nachgewiesen besetztem Sitz (ps == 1); unbekannte Belegung (-1) warnt nicht.
     bool drv = cd.g1(nowE) && cd.belt;

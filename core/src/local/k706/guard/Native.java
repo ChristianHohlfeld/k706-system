@@ -378,6 +378,12 @@ final class Native {
     static native void torqueGps(long t, double alt, float vAcc);
     static native String torqueOut(float[] f, long[] l);
     static native int fftPeak(short[] buf, int rate, float[] out);
+    /** 2.20 Bremse und Gang: Rohtexte der Einstellungen (ungueltig = aus bzw. Vorgabe; Auswertung nativ, drive.cpp). */
+    static native void driveConfig(String pedal, String rueck, String mitten, String kalibriert);
+    /** 2.20: mcu_service-Verbindung (gen je Neuverbindung) und ACC – Gueltigkeit von MCU 0x28 (Rueckwaertsgang). */
+    static native void driveLink(int gen, boolean up, boolean acc);
+    /** 2.20: Gang/Bremse/Handbremse/Rueckwaerts mit Quellen fuer /state. */
+    static native String driveState();
     // Renderer
     /** Synchron: true nach bestaetigter Uebernahme/Freigabe im Render-Thread, false = Render-Thread haengt. */
     static native boolean setSurface(android.view.Surface s);

@@ -12,7 +12,8 @@ enum GearKind { GK_UNKNOWN = 0, GK_STAND = 1, GK_GEAR = 2, GK_COAST = 3, GK_REVE
 enum BrakeKind { BK_NONE = 0, BK_DECEL = 1, BK_PEDAL_ON = 2, BK_PEDAL_OFF = 3 };
 enum { RS_MCU28 = 1, RS_CAN24 = 2 };
 // 2.21.0 R3: Das FXQ-Startprofil ist nur eine Hypothese. Eine Zahl erscheint erst, wenn das Fahrzeug die
-// Struktur selbst belegt hat (PF_OK) oder – nach Widerlegung (PF_NO) – die gelernte Rangfolge lueckenlos ist.
+// Struktur zum Modell passt (PF_OK) oder – nach Widerlegung (PF_NO) – die heuristische Rangfolge passt.
+// Das beweist keine mechanische Nummer; release_acceptance.cpp dokumentiert offene Release-Blocker.
 enum { PF_OPEN = 0, PF_OK = 1, PF_NO = 2 };
 
 // FXQ: Zahnzahlen gegen einen plausiblen q5-Anker aus zwei Paaren normiert.

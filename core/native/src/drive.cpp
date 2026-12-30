@@ -473,7 +473,9 @@ void DriveState::sample(Pt x) {
     if (!bin.votes || (!rankMode && replacement.b[i].votes) || (bin.votes==1 && !run.voted && !steady && !locked)) {
         locked=from=0; shiftAt=0; return;
     }
-    if (locked) return;
+    // Ein intern passendes Einzelband ist vor der Profilentscheidung noch keine sichtbare Zahl.
+    // Es darf deshalb auch keine Quelle eines spaeteren Schaltimpulses sein.
+    if (profile==PF_OPEN || locked) return;
     // Nur der zusammenhaengende passende Schluss zaehlt. Fruehe Proben
     // waehrend des Einkuppelns blockieren nicht das ganze 1,8-s-Lernfenster.
     Pt lower=x,upper=x;
@@ -617,8 +619,9 @@ std::string DriveState::describe(int64_t now) {
 }
 
 // ------------------------------------------------------------------ R3: Struktur statt Profilglaube
-// Die Zahl folgt aus der Uebersetzung. WELCHE Uebersetzung welcher Gang ist, belegt das Fahrzeug selbst:
-// jedes stabil eingekuppelt gefahrene Band kommt in eine kleine Leiter (Verhaeltnis, Besuche, vorwaerts-bewiesen,
+// Das Modell prueft die beobachtete Struktur. Es beweist weder Kraftschluss noch die mechanische Nummer:
+// gleiche Teilmengen verschiedener Getriebe bleiben ununterscheidbar (release_acceptance.cpp).
+// Jedes dynamisch qualifizierte Band kommt in eine kleine Leiter (Verhaeltnis, Besuche, vorwaerts-bewiesen,
 // direkte Schaltverbindungen). Das FXQ-Profil gilt erst, wenn mindestens zwei Vorwaertsbaender – eines davon auf
 // Platz 1 oder 2 – mit gemeinsamem Massstab auf Profilplaetzen liegen und KEIN Vorwaertsband daneben liegt.
 // Liegt eines daneben, ist das Profil widerlegt: Profilzahlen sofort weg, Nummern nur noch aus der Leiter.
@@ -722,7 +725,7 @@ void DriveState::visit(float q, const Pt& x, bool rising) {
         for (int j=0;j<NB;++j) if (j!=i && lad[j].visits) {
             Band& o=lad[j];
             const float r=o.q>lad[i].q ? o.q/lad[i].q : lad[i].q/o.q;
-            // Zwei Gaenge liegen nie weniger als 9 % auseinander: das neuere Band verdraengt das alte.
+            // Heuristik: bei weniger als 9 % Abstand das aeltere Band abbauen (kein allgemeines Getriebegesetz).
             if (r<1.09f) { if (--o.visits==0) removeBand(j); changed=true; }
             // Ein Einzelbesuch ohne Wiederkehr (Schleifplateau) verfaellt nach sechs anderen Besuchen.
             else if (o.visits==1 && ++o.age>=6) { removeBand(j); changed=true; }
@@ -730,10 +733,9 @@ void DriveState::visit(float q, const Pt& x, bool rising) {
         oCounted=i;
     }
     Band& b=lad[i];
-    // Vorwaertsbeweis. Baender <= 92 U/min je km/h koennen kein Rueckwaertsgang sein (R liegt beim 1. Gang);
-    // gefordert ist steigendes Tempo oder >= 65 km/h. Baender darueber (1. Gang / R / Schleifen) gelten nur
-    // als vorwaerts, wenn in derselben Richtungsphase ein zweites Band <= 92 gefahren wurde: der
-    // Rueckwaertsgang hat genau EIN Verhaeltnis und kann nie mit einem zweiten verbunden sein.
+    // Vorwaertsindiz im angenommenen Getriebebereich: q<=92 mit Tempoanstieg oder >=65 km/h.
+    // Hoehere Baender brauchen ein verbundenes zweites Band. Freier Motorlauf/Schlupf oder eine
+    // abweichende R-Uebersetzung koennen dieselben Daten liefern; dies ist kein Richtungsbeweis.
     bool fwd=b.fwd;
     if (q<=92.f && (rising || x.v>=65.f)) fwd=true;
     if (oPrev>=0 && oPrev!=i && lad[oPrev].visits) {
@@ -773,8 +775,8 @@ void DriveState::judge(bool quiet) {
             if (r<.975f || r>(i==1 ? 1.08f : 1.045f)) contra=true;
         }
     }
-    // Bestaetigt: zwei Plaetze, einer davon 1 oder 2 (dort kann absolut nur ein 1. bzw. 2. Gang liegen),
-    // oder drei Plaetze mit gemeinsamem Massstab (zwei passende Stufenspruenge hintereinander).
+    // Modellkonsistent: zwei Plaetze mit einem niedrigen Profilplatz, oder drei mit gemeinsamer Skala.
+    // Die absoluten q-Zonen identifizieren einen Gang NICHT unabhaengig vom Getriebe.
     // Ein einmal widerlegtes Profil darf durch Altern einzelner Baender nicht wieder gueltig werden.
     const int next = (contra || profile==PF_NO) ? PF_NO : ((n>=2 && (mask&6u)) || n>=3) ? PF_OK : PF_OPEN;
     if (next==PF_OK) kScale=sum/float(n);
@@ -782,7 +784,7 @@ void DriveState::judge(bool quiet) {
         if (!quiet && next==PF_OK) ++counters.confirmed;
         if (!quiet && next==PF_NO) ++counters.refuted;
         // Eine Profilzahl ueberlebt die Widerlegung nicht; eine Rangzahl nicht den Moduswechsel.
-        if (next==PF_NO || profile==PF_NO) {
+        if (next!=PF_OK || profile==PF_NO) {
             locked=from=0; shiftAt=0; shift=Shift{}; run.count=0;
             rLike=false; rLikeAt=-1;
         }
@@ -791,10 +793,9 @@ void DriveState::judge(bool quiet) {
     if (profile==PF_NO) renumber();
 }
 
-// Gelernte Rangfolge. 1 = das einzige Vorwaertsband >= 96 (dort liegen nur erste Gaenge). 2 = das hoechste
-// Vorwaertsband in 63..92 (dort liegen nur zweite Gaenge) oder der direkte Anschluss an 1. Jede weitere Nummer
-// nur, wenn der Wechsel vom vorigen Band direkt beobachtet wurde und der Sprung ein Einzelsprung ist.
-// Jedes Band braucht zwei unabhaengige Besuche.
+// Heuristische Rangfolge unter angenommenen q-Zonen: 1 >=96, 2 in 63..92 oder Anschluss an 1.
+// Weitere Nummern folgen beobachteten Verbindungen und typischen Stufenspruengen, je Band zwei Besuche.
+// Das schliesst ausgelassene Gaenge NICHT aus: release_acceptance.cpp zeigt den falschen Anschluss.
 void DriveState::renumber() {
     int idx[NB], n=0;
     for (int j=0;j<NB;++j) if (lad[j].visits>=2 && lad[j].fwd) {
@@ -817,8 +818,8 @@ void DriveState::renumber() {
         }
         if (two) { next.b[1]={b.q,2}; label=2; last=idx[k]; ++k; }
     }
-    // Einzelsprung je Stufe: 2->3 bis 1,70, 3->4 bis 1,48, darueber bis 1,40. Ein Doppelsprung (z. B. 3->5)
-    // liegt darueber und bekommt keine Nummer, bis der Gang dazwischen gefahren wurde.
+    // Angenommene Einzelspruenge: 2->3 bis 1,70, 3->4 bis 1,48, darueber bis 1,40.
+    // Enge Doppelspruenge koennen trotzdem hineinpassen; keine allgemeine Vollstaendigkeitsgarantie.
     static const float top[]={0,0,1.70f,1.48f,1.40f};
     if (label==2) for (;k<n && label<5;++k) {
         const Band& b=lad[idx[k]];

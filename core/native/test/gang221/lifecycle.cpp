@@ -9,12 +9,18 @@ struct Trip {
     int64_t t=1000;
     int session=1;
     Trip() { d.link(1,true,true); }
-    void stop() { d.onG2(t+=100,800,0,session,false,t); }
+    void stop() { t+=100; d.onG2(t,800,0,session,false,t); }
     void band(float q,float v=30) {
         for (int i=0;i<30;++i) d.onG2(t+=100,q*(v+i*.22f),v+i*.22f,session,false,0);
     }
 };
 int main() {
+    // The first visible digit must not emit a shift from a previously hidden candidate.
+    Trip first;
+    first.band(53.3499f,45);
+    assert(first.d.view(first.t).profile==PF_OPEN && first.d.view(first.t).gear==0);
+    first.band(80.5861f,45);
+    assert(first.d.view(first.t).gear==2 && first.d.view(first.t).gearAt==0);
     // Never connect a potential reverse/first band across a Kombi session change.
     Trip session;
     session.band(145,12);

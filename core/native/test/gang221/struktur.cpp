@@ -31,8 +31,8 @@ Box fromRatios(const char* name,int n,const float* i,float r,float fd,float u) {
 const Box FXQ{"FXQ",5,{0,144.9704f,80.5861f,53.3499f,39.4477f,31.25f},122.3776f};
 // Astras Gegenbeispiel: fremder 5. Gang exakt auf FXQ-4. Schaerfste Fassung: 1. und 2. Gang wie FXQ.
 const Box GEGEN{"Gegenbeispiel 5.=FXQ-4",5,{0,144.9704f,80.5861f,60.f,48.f,39.4477f},122.3776f};
-// Literaturwerte aus dem Gedaechtnis, NICHT gegen Werkstatttabellen geprueft; sie dienen als realistische
-// fremde Stufungen, nicht als Aussage ueber ein bestimmtes Fahrzeug.
+// Vom unterbrochenen Stand uebernommene, NICHT gegen Werkstatttabellen gepruefte Verhaeltnisse.
+// Ausschliesslich synthetische Stufungen, kein Nachweis fuer die verlangten drei realen Getriebe.
 const float I020[]={3.455f,2.118f,1.444f,1.129f,0.891f};
 const float IMX5[]={3.136f,1.888f,1.330f,1.000f,0.814f};
 const float IS2K[]={3.133f,2.045f,1.481f,1.161f,0.971f,0.811f};
@@ -44,7 +44,7 @@ struct Stat {
     long moving=0, engaged=0, digits=0, ok=0, wrong=0, rev=0, trans=0, stand=0;
     long wrongRun=0, wrongMax=0, transRun=0, transMax=0;
     int64_t firstMove=-1, firstDigit=-1;
-    long ms=0, movingMs=0, engagedMs=0, digitMs=0, wrongMs=0, revMs=0, transMs=0, wrongMaxMs=0, transMaxMs=0;
+    long ms=0, movingMs=0, engagedMs=0, okMs=0, digitMs=0, wrongMs=0, revMs=0, transMs=0, wrongMaxMs=0, transMaxMs=0;
     long wrongRunMs=0, transRunMs=0;
 };
 
@@ -96,7 +96,7 @@ struct Sim {
         bool w=false, tr=false;
         if (truth>=1 && truth<=6) {
             ++st.engaged; st.engagedMs+=dt;
-            if (digit==truth) ++st.ok;
+            if (digit==truth) { ++st.ok; st.okMs+=dt; }
             else if (digit) { w=true; ++st.wrong; st.wrongMs+=dt; }
         } else if (truth==REV) { if (digit) { ++st.rev; st.revMs+=dt; } }
         else if (digit) { tr=true; ++st.trans; st.transMs+=dt; }
@@ -173,7 +173,7 @@ struct Sim {
         const auto c=const_cast<DriveState&>(d).gearCounters();
         std::printf("%s;%s;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%.1f;%d;%llu;%llu;%llu\n",name,box.name,
             st.movingMs/1000.,st.engagedMs/1000.,st.digitMs/1000.,
-            st.movingMs ? 100.*st.digitMs/st.movingMs : 0.,st.engagedMs ? 100.*st.ok*1./st.engaged : 0.,
+            st.movingMs ? 100.*st.digitMs/st.movingMs : 0.,st.engagedMs ? 100.*st.okMs/st.engagedMs : 0.,
             st.firstDigit<0 ? -1. : (st.firstDigit-st.firstMove)/1000.,
             st.wrongMs/1000.,st.wrongMaxMs/1000.,st.revMs/1000.,st.transMs/1000.,st.transMaxMs/1000.,
             const_cast<DriveState&>(d).view(t).profile,
@@ -278,10 +278,10 @@ int main() {
     }
     const Box boxes[]={GEGEN,
         fromRatios("Variante 1./2. wie FXQ",5,IVAR,3.182f,4.533f,1.964f),
-        fromRatios("VW 020 5-Gang",5,I020,3.167f,3.667f,1.80f),
-        fromRatios("02J-artig 5-Gang",5,I02J,3.167f,4.250f,1.93f),
-        fromRatios("MX-5 NB 5-Gang",5,IMX5,3.758f,4.100f,1.83f),
-        fromRatios("S2000 6-Gang",6,IS2K,2.800f,4.756f,1.93f)};
+        fromRatios("Synthetisch A 5-Gang",5,I020,3.167f,3.667f,1.80f),
+        fromRatios("Synthetisch B 5-Gang",5,I02J,3.167f,4.250f,1.93f),
+        fromRatios("Synthetisch C 5-Gang",5,IMX5,3.758f,4.100f,1.83f),
+        fromRatios("Synthetisch D 6-Gang",6,IS2K,2.800f,4.756f,1.93f)};
     for (const Box& b:boxes) {
         Sim s(b); s.stand(3);
         const int n=b.n;

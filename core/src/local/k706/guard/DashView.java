@@ -87,7 +87,7 @@ public class DashView extends View implements DashSurface {
         invalidate();
     }
 
-    @Override public void onHidden() { shown = false; ui.removeCallbacks(tick); ui.removeCallbacks(dataTick); dataPending = false; p.release(false); p.clearFade(); }
+    @Override public void onHidden() { shown = false; ui.removeCallbacks(tick); ui.removeCallbacks(dataTick); dataPending = false; p.release(false); p.clearFade(); p.astra.release(); }
 
     @Override public View view() { return this; }
 
@@ -400,13 +400,6 @@ public class DashView extends View implements DashSurface {
                 else diag(c);
                 anim |= pressed >= 0;
             }
-            if (false) {   // retired HOME overlay: v2.9 Tuerstatus (Astra Rev. 2/3): 60 x 54 ab (530,11), Ablauf der 10-s-Frist neu zeichnen
-                DoorSignal ds = DoorSignal.read(Car.doors, Car.lastDoors, Car.lastDoor24, SystemClock.elapsedRealtime());
-                c.save(); c.translate(530 - 368, 1);
-                doorGlyph.draw(c, t.text, t.text2, t.bg, t.hint, ds.open, ds.stale());
-                c.restore();
-                if (ds.nextMs > 0) next = Math.min(next, ds.nextMs + 1);
-            }
             c.restore();
             if (anim && animate) return 0;
             return next;
@@ -445,13 +438,15 @@ public class DashView extends View implements DashSurface {
         private final AstraFallback astra = new AstraFallback();
         private boolean home(Canvas c, long now, boolean animate, boolean headless) {
             long at=SystemClock.elapsedRealtime();
-            boolean valid=Car.g2() && !Car.kombiOff;
+            boolean valid=Car.g2show() && !Car.kombiOff;
             String gear="—";
             if(Native.active)try { gear=Native.driveGlyph(); } catch(Throwable ignored) {}
             homeNext=251; // same native freshness deadline also while GLES has failed
             frame(SystemClock.elapsedRealtime());
-            astra.draw(c,fam,t.night,v==Integer.MIN_VALUE?-1:v,valid?Car.rpm:-1,valid?Car.fuel:-1,
+            astra.draw(c,fam,t.night,v==Integer.MIN_VALUE?-1:v,valid&&rpmHyst!=Integer.MIN_VALUE?rpmHyst:-1,valid?Car.fuel:-1,
                 valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff,strong?warn:0,showSign);
+            if(astra.loading())homeNext=50;
+            if(!headless)homeWarnings(c,now);
             if(showSign)sign(c,(fam==1?668:512)*1.25f,176*1.25f);
             for(int i=0;i<4;i++) {
                 final int action=i;float[] a=AstraFallback.APPS[fam][i];
@@ -459,6 +454,38 @@ public class DashView extends View implements DashSurface {
             }
             hit((fam==0?322:fam==1?0:680)*1.25f,0,(fam==0?712:fam==1?292:1024)*1.25f,95,()->mode=SETTINGS);
             return false;
+        }
+
+        /** HOME warning parity: critical > update toast > belt/voltage; door stays independent. */
+        private void homeWarnings(Canvas c,long now){
+            int ink=AstraFallback.ink(fam,t.night), surface=AstraFallback.surface(fam,t.night);
+            float cx=fam==1?668:512;
+            DoorSignal ds=Car.doorSignal();
+            c.save();c.scale(1.25f,1.25f);
+            if(ds.open!=0||ds.stale()){
+                fill.setColor(surface);c.drawCircle(cx-96,176,36,fill);
+                c.save();c.translate(cx-96-32-368,176-32-10);
+                doorGlyph.draw(c,ink,alpha(ink,.7f),surface,t.hint,ds.open,ds.stale());c.restore();
+            }
+            if(ds.nextMs>0)homeNext=Math.min(homeNext,ds.nextMs+1);
+            List<String> crit=slotCrit,hint=slotHint;crit.clear();hint.clear();
+            if(Car.g3()&&Car.oilWarn)crit.add("Öldruck");
+            if(Car.g3()&&Car.battWarn)crit.add("Ladekontrolle");
+            boolean drv=Car.g1()&&Car.belt,pas=Kombi.passengerWarn(Car.passengerBelt(),Car.passengerSeat());
+            if(drv||pas)hint.add(drv?(pas?"Gurt Fahrer + Beifahrer":"Gurt Fahrer"):"Gurt Beifahrer");
+            float volt=Car.displayVolt();
+            if(volt>0&&(volt<11.8f||volt>15)&&Car.g2show()&&Car.rpm>=500)hint.add("Bordspannung "+fmt1(volt)+" V");
+            float a=UpdateToast.alpha(now);String msg="";int color=ink;
+            if(!crit.isEmpty()){msg=crit.get(0)+(crit.size()>1?" · +1":"");color=t.crit;}
+            else if(a>=0){msg=UpdateToast.dashText;homeNext=Math.min(homeNext,33);}
+            else if(!hint.isEmpty())msg=hint.get(0)+(hint.size()>1?" · +1":"");
+            if(!msg.isEmpty()){
+                txt.setTypeface(face(CockpitTypeData.INTER_B));txt.setTextSize(20);
+                float w=Math.min(490,txt.measureText(msg)+32);
+                fill.setColor(surface);r.set(cx-w/2,87,cx+w/2,123);c.drawRoundRect(r,18,18,fill);
+                text(c,msg,cx,113,20,color,face(CockpitTypeData.INTER_B),Paint.Align.CENTER);
+            }
+            c.restore();
         }
 
         // ------------------------------------------------------------------ Messwerte dieses Bildes (genau ein Warnzustand)

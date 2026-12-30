@@ -1,4 +1,5 @@
 #!/bin/bash
+# Functional regressions only. Release also requires run-release-acceptance.sh (currently fails).
 set -euo pipefail
 ulimit -c 0
 cd "$(dirname "$0")/../../../.."

@@ -10,7 +10,7 @@
 namespace messung {
 
 // --- Aufrufe des Cockpits (Strang e), GL-Thread ---------------------------------------------------------
-// Cockpit-Variante, sobald sie feststeht oder wechselt: look 0 Violett, 1 Peilstation, 2 Flutlicht,
+// Cockpit-Variante, sobald sie feststeht oder wechselt: look 0 Violett, 1 Vektor, 2 Flutlicht,
 // -1 = kein neues Cockpit (alte Seiten, Karte, Einstellungen ...). Wechsel schliesst den laufenden Abschnitt.
 void variante(int look, bool dunkel);
 // Einmal je gezeichnetem Cockpit-Bild, NACH dem Zeichnen: Draw Calls und Dreiecke des Cockpits allein
@@ -26,7 +26,7 @@ void karte(float cpu_ms);
 void welt(int art, int draws, double dreiecke, double cpu_ms, double gpu_ms);
 // Zustand des Abschnitts: faehrt = Fahrzeug bewegt sich, welt_an = 3D-Fahrt wird gezeigt.
 void zustand(bool faehrt, bool welt_an);
-// Ein getauschtes Bild (eglSwapBuffers) zum Zeitpunkt now_ns (CLOCK_MONOTONIC); bild_ms = CPU-Zeit des ganzen Bildes.
+// Ein getauschtes Bild (eglSwapBuffers) zum Zeitpunkt now_ns (CLOCK_MONOTONIC); bild_ms = verstrichene Zeit des ganzen Bildes.
 void bild(int64_t now_ns, float bild_ms);
 // Datenverbrauch der Kartenkacheln seit Start (absolute Zaehler, die Messung bildet die Differenz).
 void daten(uint64_t netz_bytes, uint32_t kacheln_netz, uint32_t kacheln_cache);

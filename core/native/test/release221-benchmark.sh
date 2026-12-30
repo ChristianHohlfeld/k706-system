@@ -21,7 +21,8 @@ import sys
 base,root=map(Path,sys.argv[1:])
 h=base/"core/native/src/gfx.h";s=h.read_text();assert s.count("int drawCalls = 0;")==1;s=s.replace("int drawCalls = 0;","int triangles = 0; int drawCalls = 0;");h.write_text(s)
 f=base/"core/native/src/gfx.cpp";s=f.read_text();s=s.replace("op(O_DRAW, first, (int)fan.size()); drawCalls++;","op(O_DRAW, first, (int)fan.size()); drawCalls++; triangles += fan.size()/3;").replace("op(O_DRAW, first, 6); drawCalls++;","op(O_DRAW, first, 6); drawCalls++; triangles += 2;").replace("op(O_DRAW, first, (int)verts.size());","op(O_DRAW, first, (int)verts.size()); triangles += verts.size()/3;");f.write_text(s)
-s=(root/"core/native/test/cockpit221-benchmark.cpp").read_text().replace("p.setPreviewClock(\"06:27\");","p.clockMin=INT64_MAX;p.clockText=\"06:27\";")
+h=base/"core/native/src/painter.h";s=h.read_text();anchor="    int64_t clockMin = -1; std::string clockText;";assert anchor in s;s=s.replace(anchor, "  public: void setPreviewClock(const std::string& value) { clockMin=INT64_MAX;clockText=value; }\n  private:\n"+anchor);h.write_text(s)
+s=(root/"core/native/test/cockpit221-benchmark.cpp").read_text()
 (base/"core/native/test/benchmark.cpp").write_text(s)
 PY
 flags=(-std=c++17 -O1 -g -fPIC -fvisibility=hidden -DUSE_OZONE -I"$BASE/core/native/test/host" -I"$NATIVE_TEST_OUT/inc" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -pthread)

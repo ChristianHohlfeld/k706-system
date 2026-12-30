@@ -265,6 +265,10 @@ Bild bild(int look,bool dark,int w,int h){
  }
  }
  const double cpu=cpuMs()-cpu0;   // ganze Weltarbeit dieses Aufrufs einschliesslich Zustandssicherung und Resolve
+ bool changed=art!=p2::FahrtBild::nichts;
+ if(changed)valid=st.kacheln_cache>0||st.kacheln_netz>0||st.amtliche_gebaeude;
+ // Abschnitt VOR den Zaehlwerten wechseln, sonst verliert das erste sichtbare Bild seine Weltkosten.
+ messung::zustand(moving,valid);
  messung::welt(int(art),st.draws+(resolved?1:0),st.dreiecke,cpu,st.gpu_ms);messung::daten(st.netz_bytes,st.kacheln_netz,st.kacheln_cache);
  if(resolved)messung::welt_resolve(samples);
 #if K706_FAHRT_ZELLEN_OFFEN
@@ -275,11 +279,9 @@ Bild bild(int look,bool dark,int w,int h){
  // Fortschritt im Stand verlaengert das Ladefenster (nie ueber STAND_LADEN_MAX_MS am Stueck).
  const uint32_t jetzt=st.kacheln_netz+st.kacheln_cache;
  if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}
- bool changed=art!=p2::FahrtBild::nichts;
- if(changed)valid=st.kacheln_cache>0||st.kacheln_netz>0||st.amtliche_gebaeude;
  if(st.amtliche_gebaeude)attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0\n© LGL BW · dl-de/by-2-0 (vereinfacht)";
  else attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
- if(!valid){reason="Keine Kartendaten";messung::zustand(moving,false);return {}; }reason="";messung::zustand(moving,true);return {tex,width,height,true,changed};
+ if(!valid){reason="Keine Kartendaten";return {}; }reason="";return {tex,width,height,true,changed};
 #endif
 }
 }

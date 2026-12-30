@@ -11,6 +11,9 @@ enum { DS_UNK = -1, DS_OFF = 0, DS_ON = 1 };
 enum GearKind { GK_UNKNOWN = 0, GK_STAND = 1, GK_GEAR = 2, GK_COAST = 3, GK_REVERSE = 4 };
 enum BrakeKind { BK_NONE = 0, BK_DECEL = 1, BK_PEDAL_ON = 2, BK_PEDAL_OFF = 3 };
 enum { RS_MCU28 = 1, RS_CAN24 = 2 };
+// 2.21.0 R3: Das FXQ-Startprofil ist nur eine Hypothese. Eine Zahl erscheint erst, wenn das Fahrzeug die
+// Struktur selbst belegt hat (PF_OK) oder – nach Widerlegung (PF_NO) – die gelernte Rangfolge lueckenlos ist.
+enum { PF_OPEN = 0, PF_OK = 1, PF_NO = 2 };
 
 // FXQ: Zahnzahlen gegen einen plausiblen q5-Anker aus zwei Paaren normiert.
 // Kein Beweis der Fahrzeugausstattung. Nur nach dynamischer Bestätigung.
@@ -59,6 +62,8 @@ struct DriveView {
     bool rConflict = false;      // MCU meldet R und 41/02 widerspricht
     bool rQuarantine = false;    // nur nach starker Doppelerkennung
     int lockedVotes = 0;         // 1 erster dynamischer Nachweis, 2 gelernt
+    int profile = PF_OPEN;       // PF_*: offen (Strich), bestaetigt (Profilzahlen), widerlegt (Rangfolge)
+    int bands = 0;               // beobachtete Vorwaertsbaender (nur Diagnose)
     const char* glyph() const;
     bool unsure() const { return gearKind == GK_GEAR && (!stable || held); }
 };
@@ -67,7 +72,10 @@ struct DriveView {
 struct GearCounters {
     uint64_t rawOn=0, rawOff=0, changes=0, g2=0, gaps=0, eligible=0;
     uint64_t veto=0, isolated=0, oneDeferred=0, rBand=0;
-    uint64_t shown[5]{}, unknownRDigits=0, axWindows=0, profileTimeout=0;
+    uint64_t shown[5]{}, unknownRDigits=0, axWindows=0;
+    // R3: auswertbare Proben ohne Zahl, Profil bestaetigt/widerlegt (Ereignisse), Luecken > 700 ms,
+    // Dauerband-Freigaben, 1 aus dem Anfahren, Proben mit Zahl aus der gelernten Rangfolge.
+    uint64_t dash=0, confirmed=0, refuted=0, longGaps=0, steady=0, launchOne=0, rankShown=0;
 };
 
 class DriveState {
@@ -91,6 +99,8 @@ class DriveState {
     std::string describe(int64_t now);
     void reset();
     GearCounters gearCounters() { std::lock_guard<std::mutex> g(mu); return counters; }
+    /** Summen ueber alle Fahrten (gespeicherter Stand + dieser Prozess). Keine Zeitreihen, keine Orte. */
+    GearCounters gearTotals() { std::lock_guard<std::mutex> g(mu); return totals(); }
     BrakeProbeStats brakeStats() { std::lock_guard<std::mutex> g(mu); return probe.stats(); }
     // Nur an der Persistenzgrenze benutzen, niemals im Zeichenpfad.
     uint64_t revision() { std::lock_guard<std::mutex> g(mu); return rev; }
@@ -138,15 +148,34 @@ class DriveState {
     Pt prev;
     int locked = 0, candidate = 0, from = 0;
     int64_t shiftAt = 0;
-    // An unverified FXQ band is a hypothesis, not a gearbox identity.
-    // A continuous single-band observation cannot validate its ordinal number.
-    int hypothesis = 0;
-    int64_t hypothesisAt = -1;
-    bool hypothesisExpired = false;
-    static constexpr int64_t HYPOTHESIS_MS = 30000;
-    bool hypothesisVisible(int64_t t) const {
-        return hypothesisAt >= 0 && t >= hypothesisAt && t - hypothesisAt < HYPOTHESIS_MS;
-    }
+    // ---- R3: Beobachter, Profilurteil, Rangfolge --------------------------------------------------
+    static constexpr int NB = 8;
+    static constexpr int64_t GAP_MS = 700;   // laengere Luecke: Bewegung verwerfen, Zahl aus
+    struct Band { float q = 0, saved = 0; int visits = 0; bool fwd = false; unsigned link = 0; int age = 0; };
+    Band lad[NB];                     // unsortiert, feste Plaetze (visits == 0: frei)
+    int profile = PF_OPEN;
+    float kScale = 1;                 // gemeinsamer Massstab der passenden Baender (nur PF_OK)
+    Model rank;                       // Mitten der gelernten Rangfolge (nur PF_NO)
+    Run orun;                         // profilunabhaengiger Lauf
+    int64_t oEnd = -1;                // letzte Probe des zuletzt gezaehlten Bands
+    int oPrev = -1, oCounted = -1;    // voriges Band dieser Richtungsphase, zuletzt gezaehlter Besuch
+    int64_t runT0 = -1;               // Dauerband: Beginn und Grenzen des laufenden Abschnitts
+    float runLo = 0, runHi = 0, runN = 0, runV = 0;
+    bool runLaunch = false;
+    GearCounters base;                // gespeicherte Summen frueherer Prozesse
+    int64_t totAt = -1;
+    GearCounters totals() const;
+    const Model& cur() const { return profile == PF_NO ? rank : model; }
+    int profSlot(float q) const;
+    int rankSlot(float q) const;
+    void observe(const Pt& x);
+    void visit(float q, const Pt& x, bool rising);
+    void removeBand(int i);
+    void judge(bool quiet = false);
+    void renumber();
+    void breakDir();
+    bool fwdNear(float q) const;
+    int fwdBands() const;
     void clearMotion();
     void clearSignals();
     void refresh();

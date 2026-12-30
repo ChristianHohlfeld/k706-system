@@ -133,7 +133,7 @@ void DriveState::configure(const DriveCfg& in) {
         if (ok) c.mid[i] = in.mid[i];
         changed |= c.mid[i] != cfg.mid[i];
     }
-    c.midsSet = ok; cfg = c;
+    c.midsSet = ok; c.launchOne = in.launchOne; cfg = c;
     if (changed) {
         model = Model{}; replacement = Model{}; lastVote = 0;
         for (Band& b : lad) b = Band{};
@@ -444,11 +444,13 @@ void DriveState::sample(Pt x) {
         // Keine dauerhafte Stimme ohne Richtung. Erst ein plausibler
         // Anschluss an 2/3 bei ununterbrochener Fahrt bestätigt diesen Besuch.
         if (evidence) { pendingOne=q; oneAt=x.t; }
-        // R3: 1 aus dem Anfahren nur bei bestaetigtem Profil (R liegt dann 15,6 % daneben), wenn an genau
-        // dieser Stelle schon einmal ein Vorwaertsgang bewiesen wurde (Wechsel 1 -> 2 ohne Halt), ohne
-        // R-Plateau, und nur bei ruhendem Verhaeltnis (eine schleifende Kupplung laeuft durch das Band).
+        // R3, im Release AUS (cfg.launchOne): 1 schon aus dem Anfahren, bei bestaetigtem Profil (R liegt dann
+        // 15,6 % daneben), wenn an genau dieser Stelle schon ein Vorwaertsgang bewiesen wurde (Wechsel 1 -> 2
+        // ohne Halt), ohne R-Plateau und bei ruhendem Verhaeltnis. Grenze: Rueckwaerts mit genau 15,6 %
+        // proportional schleifender Kupplung ueber 10 km/h liefert dieselben Messwerte. Deshalb bleibt die 1
+        // beim Anfahren ein Strich, bis das Radio eine Richtungsquelle belegt; 2 -> 1 im Rollen zeigt die 1.
         bool launch=false;
-        if (evidence && profile==PF_OK && !rLike && fwdNear(q)) {
+        if (cfg.launchOne && evidence && profile==PF_OK && !rLike && fwdNear(q)) {
             const int third=run.count/3;
             float head=0, tail=0;
             for (int j=0;j<third;++j) { head+=run.p[j].q; tail+=run.p[run.count-1-j].q; }
@@ -467,7 +469,7 @@ void DriveState::sample(Pt x) {
     }
     // Keine globale Sperre. Nur das tatsächlich befahrene Band zählt.
     const auto& bin=cur().b[i];
-    if (!bin.votes || (!rankMode && replacement.b[i].votes) || (bin.votes==1 && !run.voted && !steady)) {
+    if (!bin.votes || (!rankMode && replacement.b[i].votes) || (bin.votes==1 && !run.voted && !steady && !locked)) {
         locked=from=0; shiftAt=0; return;
     }
     if (locked) return;
@@ -694,7 +696,7 @@ void DriveState::observe(const Pt& x) {
 void DriveState::visit(float q, const Pt& x, bool rising) {
     if (!(q>=15.f && q<=200.f)) return;
     int i=-1;
-    float best=.04f;
+    float best=.05f;   // dasselbe Band (Messversatz beim Beschleunigen/Verzoegern eingeschlossen)
     for (int j=0;j<NB;++j) if (lad[j].visits) {
         const float d=std::fabs(q-lad[j].q)/lad[j].q;
         if (d<=best) { best=d; i=j; }
@@ -721,8 +723,8 @@ void DriveState::visit(float q, const Pt& x, bool rising) {
         for (int j=0;j<NB;++j) if (j!=i && lad[j].visits) {
             Band& o=lad[j];
             const float r=o.q>lad[i].q ? o.q/lad[i].q : lad[i].q/o.q;
-            // Zwei Gaenge liegen nie weniger als 8 % auseinander: das neuere Band verdraengt das alte.
-            if (r<1.08f) { if (--o.visits==0) removeBand(j); changed=true; }
+            // Zwei Gaenge liegen nie weniger als 9 % auseinander: das neuere Band verdraengt das alte.
+            if (r<1.09f) { if (--o.visits==0) removeBand(j); changed=true; }
             // Ein Einzelbesuch ohne Wiederkehr (Schleifplateau) verfaellt nach sechs anderen Besuchen.
             else if (o.visits==1 && ++o.age>=6) { removeBand(j); changed=true; }
         }
@@ -756,10 +758,7 @@ void DriveState::judge(bool quiet) {
     bool contra=false;
     for (const Band& b:lad) if (b.visits && b.fwd) {
         const int slot=profSlot(b.q);
-        if (slot) {
-            if (mask>>slot&1u) contra=true;
-            mask|=1u<<slot; scale[slot]=b.q/cfg.mid[slot-1];
-        }
+        if (slot) { mask|=1u<<slot; scale[slot]=b.q/cfg.mid[slot-1]; }
         // Vorwaertsband neben allen Profilplaetzen. Zwischen 130 und 136 sowie ueber 154 (schleifende
         // Kupplung, Messversatz beim Anfahren) wird nichts geurteilt.
         else if (b.q<=92.f || (b.q>=96.f && b.q<130.f)) contra=true;
@@ -768,13 +767,16 @@ void DriveState::judge(bool quiet) {
     int n=0;
     for (int i=1;i<=5;++i) if (mask>>i&1u) {
         sum+=scale[i]; ++n;
-        // Gemeinsamer Massstab. Untere Gaenge duerfen unter Beschleunigung etwas hoeher lesen.
+        // Gemeinsamer Massstab. Untere Gaenge duerfen unter Beschleunigung etwas hoeher lesen (Tempo und
+        // Drehzahl eines Rahmens sind nicht gleich alt); im 1. Gang bei kleinem Tempo am meisten.
         for (int j=i+1;j<=5;++j) if (mask>>j&1u) {
             const float r=scale[i]/scale[j];
-            if (r<.975f || r>1.045f) contra=true;
+            if (r<.975f || r>(i==1 ? 1.08f : 1.045f)) contra=true;
         }
     }
-    const int next = contra ? PF_NO : (n>=2 && (mask&6u)) ? PF_OK : PF_OPEN;
+    // Bestaetigt: zwei Plaetze, einer davon 1 oder 2 (dort kann absolut nur ein 1. bzw. 2. Gang liegen),
+    // oder drei Plaetze mit gemeinsamem Massstab (zwei passende Stufenspruenge hintereinander).
+    const int next = contra ? PF_NO : ((n>=2 && (mask&6u)) || n>=3) ? PF_OK : PF_OPEN;
     if (next==PF_OK) kScale=sum/float(n);
     if (next!=profile) {
         if (!quiet && next==PF_OK) ++counters.confirmed;
@@ -815,10 +817,13 @@ void DriveState::renumber() {
         }
         if (two) { next.b[1]={b.q,2}; label=2; last=idx[k]; ++k; }
     }
+    // Einzelsprung je Stufe: 2->3 bis 1,70, 3->4 bis 1,48, darueber bis 1,40. Ein Doppelsprung (z. B. 3->5)
+    // liegt darueber und bekommt keine Nummer, bis der Gang dazwischen gefahren wurde.
+    static const float top[]={0,0,1.70f,1.48f,1.40f};
     if (label==2) for (;k<n && label<5;++k) {
         const Band& b=lad[idx[k]];
         const float r=lad[last].q/b.q;
-        if (r<1.12f || r>1.62f || !(b.link>>last&1u)) break;
+        if (r<1.12f || r>top[label] || !(b.link>>last&1u)) break;
         next.b[label++]={b.q,2}; last=idx[k];
     }
     bool same=true;

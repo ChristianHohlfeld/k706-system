@@ -25,6 +25,7 @@ struct DriveCfg {
     float mid[5] = {GEAR_MID_DEFAULT[0], GEAR_MID_DEFAULT[1], GEAR_MID_DEFAULT[2], GEAR_MID_DEFAULT[3], GEAR_MID_DEFAULT[4]};
     bool midsSet = false;   // eigene Mitten aus k706_gang_mitten
     bool calibrated = false;// ignoriert
+    bool launchOne = false; // R3: 1 schon beim Anfahren (nur Tests; im Release aus, siehe drive.cpp)
 };
 
 /** "24:01" bzw. "24:01!" (CAN-Box 0x24, Byte 0, Maske hex, "!" invertiert) -> Bitcode; alles andere -> 0 (aus). */

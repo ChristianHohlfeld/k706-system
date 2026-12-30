@@ -727,12 +727,17 @@ static void flowTests() {
     }
     {
         // v2.15 (Designrevision 3, Abschnitt 4b): schwappender Tank in allen drei Familien – Pegel folgt dem Tank, nur im Behaelter
+        // 2.21: Apex/Nitro zeigen die Tankmenge als Wert unter der Minimap – Text braucht eine Host-Schrift (DejaVu)
+        Fonts TF; TF.loadSystem("/usr/share/fonts/truetype/dejavu");
+        bool haveText = false;
+        { Canvas q(g, 1280, 720, nullptr); TextStyle ts; ts.face = &TF.face[F_INTER_B]; ts.size = 20; haveText = q.measureText("41 L", ts) > 1; }
+        if (!haveText) printf("  info Tank: keine Host-Schrift (DejaVu) – Wertzeile Apex/Nitro uebersprungen\n");
         for (int f = 0; f < 3; f++) {
             auto shot = [&](float fuel) {
                 CarData d; d.speed = 108; d.rpm = 3420; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = fuel;
                 d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 50;
                 car().testInject(d, nullptr, nullptr, 0);
-                Painter p(g, F);
+                Painter p(g, f == FAM_MAXIM ? F : TF);
                 p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.tankCap = 55;
                 p.prefs.garage = p.prefs.garageSeen = MS_ALL;
                 Canvas c(g, 1280, 720, tex.get());
@@ -745,8 +750,24 @@ static void flowTests() {
             int level = diffRegion(low, high, x0, y0, x1, y1), vessel = diffRegion(none, high, x0, y0, x1, y1);
             int outside = diffRegion(low, high, 0, 96, 560, 720);
             std::string nm = FAM_NAME[f];
-            check(level > 1000, nm + "-Tank: 8 L und 50 L sichtbar verschieden im Behaelter (" + std::to_string(level) + " Pixel)");
-            check(vessel > 2000, nm + "-Tank: Fluessigkeit sichtbar gegenueber 'kein Wert' (" + std::to_string(vessel) + " Pixel)");
+            if (f == FAM_MAXIM) {
+                check(level > 1000, nm + "-Tank: 8 L und 50 L sichtbar verschieden im Behaelter (" + std::to_string(level) + " Pixel)");
+                check(vessel > 2000, nm + "-Tank: Fluessigkeit sichtbar gegenueber 'kein Wert' (" + std::to_string(vessel) + " Pixel)");
+            } else {
+                // 2.21 (Astra Minimap): bei Apex und Nitro ersetzt die Karte den Behaelter; die Tankmenge steht als Wert in der
+                // Zeile unter der Karte (Apex y432–484 RP, Nitro y332–359 RP). Die Kartenflaeche haengt nicht vom Tank ab.
+                int rx0 = f == FAM_APEX ? 935 : 960, ry0 = f == FAM_APEX ? 552 : 415, rx1 = f == FAM_APEX ? 1066 : 1080, ry1 = f == FAM_APEX ? 600 : 452;
+                int row = diffRegion(low, high, rx0, ry0, rx1, ry1), rowNone = diffRegion(none, high, rx0, ry0, rx1, ry1);
+                MiniFrame mf = miniFrame(f, false);
+                int inMap = diffRegion(low, high, (int)mf.l, (int)mf.t, (int)mf.r, (int)mf.b);
+                if (haveText) {
+                    check(row > 150, nm + "-Tank: 8 L und 50 L sichtbar verschieden in der Zeile unter der Karte (" + std::to_string(row) + " Pixel)");
+                    check(rowNone > 150, nm + "-Tank: Wert sichtbar gegenueber 'kein Wert' (" + std::to_string(rowNone) + " Pixel)");
+                }
+                int elsewhere = diffRegion(low, high, 0, 0, 1280, 720) - row;
+                check(elsewhere == 0, nm + "-Tank: ausser der Wertzeile aendert sich nichts (kein Behaelter mehr, " + std::to_string(elsewhere) + ")");
+                check(inMap == 0, nm + "-Tank: Kartenflaeche unabhaengig vom Tank (" + std::to_string(inMap) + ")");
+            }
             check(outside == 0, nm + "-Tank: linke Bildhaelfte unveraendert (" + std::to_string(outside) + ")");
         }
         car().reset();
@@ -1060,6 +1081,7 @@ static int g2At(int64_t now, float kmh, int rawTemp = 85) {
     return carFrame(now, 0x41, {2, rpm >> 8, rpm & 0xff, sp >> 8, sp & 0xff, v >> 8, v & 0xff, (rawTemp >> 8) & 0xff, rawTemp & 0xff, 0x01, 0xe2, 0x40, 38});
 }
 #include "unit_drive.inc"
+#include "unit_mini.inc"
 
 static void carTests() {
     // ---- 05: Zusatzbytes 41/01 nur aus vollstaendigen Paketen
@@ -1263,6 +1285,8 @@ int main(int argc, char** argv) {
     tripLivePainterTests();
     driveRenderTests();
     driveGeometryTests();
+    miniCamTests();
+    miniPainterTests(tmp);
     gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;

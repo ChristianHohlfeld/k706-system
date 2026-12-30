@@ -368,6 +368,8 @@ final class Native {
     // Daten
     static native int onMcu(byte[] frame);
     static native void onGps(long fixT, float kmh, float acc, float bearing, float bearingAcc, float latAcc, long latAt, float speedAcc);
+    /** 2.21 Minimap: juengster Fix nur im RAM des nativen Kerns (kein Log, keine Datei, keine Uebermittlung). */
+    static native void homeFix(long fixT, double lat, double lon, float kmh, float course, float acc);
     static native void carState(float[] f, long[] l, int[] i, byte[] canVersion);
     static native int limitSelect(long now, long[] l, float[] f);
     static native void limitEvaluate(long now, int src, float v, long at, long ttl, int limit, int sign, boolean usable, boolean held,
@@ -389,6 +391,8 @@ final class Native {
     static native boolean setSurface(android.view.Surface s);
     static native void setVisible(boolean v);
     static native void touch(int action, float x, float y);
+    /** 2.21 Minimap: zwei Kontakte (4 = zweiter Finger, 5 = Bewegung, 6 = ein Finger hebt ab, 7 = Abbruch). */
+    static native void touch2(int action, float x0, float y0, float x1, float y1);
     static native void setPrefs(String spec);
     static native void setStatus(boolean sysNight, boolean wifi, boolean vpn, boolean paused, int sysTop);
     static native void setVersion(String v);

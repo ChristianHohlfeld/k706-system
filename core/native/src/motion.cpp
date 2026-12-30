@@ -141,7 +141,13 @@ void FlowMotion::drawApex(Canvas& c, const FamPal& p, bool night) {
     Path clip;
     for (int side = -1; side <= 1; side += 2) {
         float w[8] = {640 + side * 210.f, 223, 640 + side * 660.f, 131, 640 + side * 660.f, 73, 640 + side * 210.f, 73};
-        orientedPoly(clip, w, 4, true);
+        if (side > 0 && mapCut[0] >= 0) {
+            // 2.21: rechter Fluegel ohne die Minimap-Ecke (Unterkante 850,223 -> 1300,131 schneidet die Kartenoberkante)
+            const float l = mapCut[0], t = mapCut[1], sl = (131.f - 223.f) / 450.f;
+            const float yl = 223 + sl * (l - 850), xt = 850 + (t - 223) / sl;
+            if (yl < t || xt <= l) orientedPoly(clip, w, 4, true);
+            else { float w2[14] = {850, 223, l, yl, l, t, xt, t, 1300, 131, 1300, 73, 850, 73}; orientedPoly(clip, w2, 7, true); }
+        } else orientedPoly(clip, w, 4, true);
     }
     float circ[128];
     for (int i = 0; i < 64; i++) { float an = (float)(i * M_PI / 32); circ[2 * i] = 640 + 269 * std::cos(an); circ[2 * i + 1] = 344 + 269 * std::sin(an); }
@@ -230,7 +236,11 @@ void FlowMotion::drawNitro(Canvas& c, const FamPal& p, bool night) {
     const float outer[] = {0, 160, 1280, 160, 1280, 573, 0, 573};
     float ao = area2(outer, 4);
     reversedPoly(clip, outer, 4, false);
-    const float lp[] = {32, 199, 379, 199, 379, 520, 32, 520}, rp[] = {955, 199, 1247, 199, 1247, 520, 955, 520};
+    const float lp[] = {32, 199, 379, 199, 379, 520, 32, 520};
+    float rp[] = {955, 199, 1247, 199, 1247, 520, 955, 520};
+    if (mapCut[0] >= 0) {   // 2.21: Kartenschild mit Zeile und Bremslasche
+        rp[0] = rp[6] = mapCut[0]; rp[1] = rp[3] = mapCut[1]; rp[2] = rp[4] = mapCut[2]; rp[5] = rp[7] = std::max(520.f, mapCut[3]);
+    }
     reversedPoly(clip, lp, 4, (area2(lp, 4) > 0) == (ao > 0));
     reversedPoly(clip, rp, 4, (area2(rp, 4) > 0) == (ao > 0));
     int nb = (int)(sizeof NITRO_BOLT / sizeof NITRO_BOLT[0]) / 2;

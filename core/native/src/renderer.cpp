@@ -200,6 +200,13 @@ void Renderer::touch(int action, float x, float y) {
     }, false);
 }
 
+void Renderer::touch2(int action, float x0, float y0, float x1, float y1) {
+    post([action, x0, y0, x1, y1](Painter& p) {
+        p.touch2(action, p.toLogicalX(x0), p.toLogicalY(y0), p.toLogicalX(x1), p.toLogicalY(y1));
+        Renderer::get().requestFrame();
+    }, false);
+}
+
 bool Renderer::back() {
     if (modeMirror.load() == Painter::HOME) return false;
     post([](Painter& p) { p.back(); });

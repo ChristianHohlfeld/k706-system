@@ -178,8 +178,18 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: a = 0; break;
             case MotionEvent.ACTION_UP: a = 1; performClick(); break;
-            case MotionEvent.ACTION_MOVE: a = 2; break;
+            case MotionEvent.ACTION_MOVE:
+                // 2.21 Minimap: mit zwei Kontakten nur Pinch (kein Ein-Finger-Zug, kein Tipp)
+                if (e.getPointerCount() >= 2) { Native.touch2(5, e.getX(0), e.getY(0), e.getX(1), e.getY(1)); return true; }
+                a = 2; break;
             case MotionEvent.ACTION_CANCEL: a = 3; break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (e.getPointerCount() == 2) Native.touch2(4, e.getX(0), e.getY(0), e.getX(1), e.getY(1));
+                else Native.touch2(7, 0, 0, 0, 0);           // dritter Finger: Geste beenden
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                Native.touch2(6, 0, 0, 0, 0);
+                return true;
             default: return true;
         }
         Native.touch(a, e.getX(), e.getY());

@@ -202,17 +202,12 @@ void Painter::famStatic(Canvas& c, bool headless) {
         for (int i = 0; i < 4; i++) c.drawLine(48, 388 + i * 67 / 3.f, 346, 388 + i * 67 / 3.f, Paint::strokeP(A(p.edge, 0.6f), 1, CAP_BUTT, JOIN_ROUND));
         text(c, "\xE2\x88\x92" "30 s", 48, 483, FI, 18, p.sub, AL_LEFT);
         text(c, "Jetzt", 345, 483, FI, 18, p.sub, AL_RIGHT);
-        // rechts: Tankring
-        c.drawCircle(1104, 296, 107, Paint(gr));
-        { Shader m2 = light ? vgrad(189, 403, {0xFFFBFDFE, 0xFF7B898D, 0xFFE5EBEC, 0xFF909B9F, 0xFFEFF3F5}) : vgrad(189, 403, {0xFF899BA6, 0xFF222E38, 0xFF566471, 0xFF151C24, 0xFF3D4853});
-          Paint rp = Paint::strokeP(0xFF000000, 2, CAP_BUTT); rp.shader = &m2; c.drawCircle(1104, 296, 107, rp); }
-        for (int i = 0; i < 41; i++) spoke(c, 1104, 296, i % 5 ? 92.f : 88.f, 99, 130 + i * 6.5f, p.sub, 1.7f);
-        ico3(c, 1055, 442, IC_TANK, 27, acc, 1.9f);
-        text(c, "KRAFTSTOFF", 1105, 495, FB, 16, p.sub, AL_CENTER, 1.9f);
+        // rechts: 2.21 Minimap statt Tankring (Rahmen je Bild, minimap.cpp); Tank und Aussentemperatur teilen die Zeile y432–484 RP
+        (void)gr;
         c.drawLine(46, 540, 313, 562, Paint::strokeP(p.edge, 1, CAP_BUTT, JOIN_ROUND));
-        c.drawLine(968, 562, 1235, 540, Paint::strokeP(p.edge, 1, CAP_BUTT, JOIN_ROUND));
-        ico3(c, 982, 575, IC_TEMP, 29, acc, 1.9f);
-        text(c, "Au\xC3\x9F" "en", 1007, 584, FB, 21, p.sub, AL_LEFT);
+        ico3(c, 951, 574, IC_TANK, 29, acc, 1.9f);
+        c.drawLine(1069, 552, 1069, 596, Paint::strokeP(p.edge, 1.5f, CAP_BUTT, JOIN_ROUND));
+        ico3(c, 1101, 571, IC_TEMP, 29, acc, 1.9f);
         c.drawLine(40, 620, 1240, 620, Paint::strokeP(p.edge, 1.4f, CAP_BUTT, JOIN_ROUND));
         for (int i = 0; i < 4; i++) {
             float x = 40 + i * 300.f;
@@ -337,18 +332,23 @@ void Painter::famStatic(Canvas& c, bool headless) {
         Shader bp1 = light ? vgrad(199, 513, {0xFFFFFFFF, 0xFFF0F6FF, 0xFFCDDFFF}) : vgrad(199, 513, {0xFF5045B6, 0xFF292575, 0xFF1A1952});
         // 2.20: Traeger enden bei y485 (Astra 388 x 1,25), darunter Gang- und Bremslasche
         shield(c, 32, 199, 347, 286, bp1, light ? 0xFF889EDC : 0xFF261660, p.key, 24);
-        shield(c, 955, 199, 292, 286, bp1, light ? 0xFF889EDC : 0xFF261660, p.key, 22);
+        // 2.21: rechter Schild = Minimap (bis y331 RP) mit Zeile Tank/Aussentemperatur (y332–359 RP); 12 RP Eckschnitt, 4 RP Kontur
+        {
+            const float L = 940, T = 188, R = 1252.5f, B = 456, k2 = 15;
+            Path sp; sp.moveTo(L + k2, T); sp.lineTo(R - k2, T); sp.lineTo(R, T + k2); sp.lineTo(R, B - k2); sp.lineTo(R - k2, B); sp.lineTo(L + k2, B); sp.lineTo(L, B - k2); sp.lineTo(L, T + k2); sp.close();
+            c.save(); c.translate(0, 7); fillPath(c, sp, p.key); strokePath(c, sp, p.key, 5); c.restore();
+            fillShader(c, sp, bp1);
+            c.drawPath(sp, Paint::strokeP(p.key, 5, CAP_BUTT, JOIN_MITER));
+            c.drawLine(1084, 421, 1078, 446, Paint::strokeP(A(p.sub, 0.8f), 2, CAP_BUTT, JOIN_ROUND));
+            ico3(c, 982.5f, 433.75f, IC_TANK, 26, p.a, 1.9f);
+            ico3(c, 1112.5f, 432.5f, IC_TEMP, 27, p.a, 1.9f);
+        }
         ico3(c, 89, 237, IC_RPM, 28, p.a, 1.9f);
         text(c, "DREHZAHL", 113, 245, BI, 23, p.sub, AL_LEFT, 0.9f);
         text(c, "U/min", 344, 321, BB, 26, p.sub, AL_RIGHT);
         for (int i = 0; i < 4; i++) c.drawLine(65, 357 + i * 55 / 3.f, 325, 357 + i * 55 / 3.f, Paint::strokeP(A(p.edge, 0.6f), 1, CAP_BUTT, JOIN_ROUND));
         text(c, "\xE2\x88\x92" "30 s", 64, 438, FI, 18, p.sub, AL_LEFT);
         text(c, "Jetzt", 326, 438, FI, 18, p.sub, AL_RIGHT);
-        ico3(c, 1014, 237, IC_TEMP, 29, p.a, 1.9f);
-        text(c, "AUSSEN", 1035, 245, BI, 23, p.sub, AL_LEFT, 0.9f);
-        text(c, "\xC2\xB0" "C", 1123, 319, BI, 39, p.sub, AL_LEFT);
-        ico3(c, 1011, 354, IC_TANK, 28, p.a, 1.9f);
-        text(c, "TANK", 1034, 362, BI, 23, p.sub, AL_LEFT, 0.9f);
         text(c, "km/h", 640, 461, BI, 35, light ? p.ink : 0xFFFFFFFF, AL_CENTER, 1);
         c.drawRoundRect(539, 518, 747, 529, 5, 5, Paint(p.rail));
         text(c, "Schub", 539, 555, FI, 16, p.sub, AL_LEFT);
@@ -610,10 +610,10 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
     if (demo) {
         if (demoEffect) {
             demoMotion.band(bandSp / 180.f, nowU);
+            miniMotionCut(demoMotion);
             if (fam == FAM_APEX) demoMotion.drawApex(c, p, t.night);
-            else if (fam == FAM_MAXIM) demoMotion.drawMaxim(c, p, t.night);
-            else demoMotion.drawNitro(c, p, t.night);
-        } else if (fam == FAM_MAXIM) { FlowMotion still; still.drawMaxim(c, p, t.night); }
+            else if (fam == FAM_NITRO) demoMotion.drawNitro(c, p, t.night);
+        }   // 2.21: Maxim-Fahrbahn liegt vollstaendig unter der Minimap (keine verdeckte Szene zeichnen)
     } else {
         MotionIn mi;
         mi.now = nowU; mi.valid = d.spValid; mi.kmh = d.spValid ? sp : 0; mi.accel = acc;
@@ -629,10 +629,10 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
         motion.band(d.spValid ? bandSp / 180.f : -1.f, nowU);
         motion.rpm(d.rpm, d.rpmValid, nowU);
         motion.load(tqVis, loadOk, nowU);
+        miniMotionCut(motion);
         if (fam == FAM_APEX) motion.drawApex(c, p, t.night);
-        else if (fam == FAM_MAXIM) motion.drawMaxim(c, p, t.night);
-        else motion.drawNitro(c, p, t.night);
-        if ((motion.running() || motion.boosting()) && (animate || previewFlow)) famNext = std::min(famNext, motion.frameMs());
+        else if (fam == FAM_NITRO) motion.drawNitro(c, p, t.night);
+        if (fam != FAM_MAXIM && (motion.running() || motion.boosting()) && (animate || previewFlow)) famNext = std::min(famNext, motion.frameMs());
     }
     bool trails = !demo && fx.caps.any() && !prefs.flowCalm && motion.lines > 0;
     if (!headless) anim |= header3(c, d);
@@ -690,14 +690,11 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
         textSX(c, rpmS, 44, 309, FB, 83, d.rpmValid ? p.ink : p.sub, AL_LEFT, -3, 0.94f);
         if (d.rpmValid) for (int i = 0; i < 35 && i < d.rpm / 200; i++) c.drawRoundRect(49 + 8.6f * i, 333, 49 + 8.6f * i + 6.1f, 350, 1, 1, Paint(acc2));
         chart3(c, demo, 48, 388, 298, 67, 3.5f);
-        // Tank
-        int lit = d.frac >= 0 ? jround(d.frac * 41) : 0;
-        for (int i = 0; i < lit; i++) spoke(c, 1104, 296, i % 5 ? 92.f : 88.f, 99, 130 + i * 6.5f, acc2, 1.7f);
-        fluidDraw(c, d, animate, level);
-        text(c, fS, 1082, 456, FB, 44, d.fuel >= 0 ? p.ink : p.sub, AL_LEFT);
+        // 2.21: Tank und Aussentemperatur in einer Zeile unter der Minimap (Tankring entfaellt)
+        text(c, fS, 977.5f, 587, FB, 31, d.fuel >= 0 ? p.ink : p.sub, AL_LEFT);
         text(c, nmS + " Nm", 48, 585, FB, 29, lOk ? p.ink : p.sub, AL_LEFT);
         text(c, kwS + " kW", 346, 585, FB, 29, lOk ? p.ink : p.sub, AL_RIGHT);
-        text(c, tS + " \xC2\xB0" "C", 1233, 585, FB, 31, d.tOk ? p.ink : p.sub, AL_RIGHT);
+        text(c, tS + " \xC2\xB0" "C", 1233.75f, 587, FB, 31, d.tOk ? p.ink : p.sub, AL_RIGHT);
         if (d.showSign) sign3(c, 640, 515, d);
     } else if (fam == FAM_MAXIM) {
         uint32_t co = light ? 0xFF54102D : 0xFFFFFFFF;
@@ -789,9 +786,9 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
         }
         text(c, rpmS, 72, 322, BI, 98, d.rpmValid ? p.ink : p.sub, AL_LEFT, -2);
         chart3(c, demo, 65, 357, 260, 55, 5);
-        text(c, tS, 985, 322, BI, 98, d.tOk ? p.ink : p.sub, AL_LEFT, -1);
-        text(c, fS, 1201, 365, BI, 43, d.fuel >= 0 ? p.ink : p.sub, AL_RIGHT);
-        fluidDraw(c, d, animate, level);
+        // 2.21: Zeile unter der Minimap (Werte ab x802 / x906 RP, 23 RP Barlow BI); Tankfluessigkeit entfaellt
+        text(c, fS, 1002.5f, 444, BI, 28.75f, d.fuel >= 0 ? p.ink : p.sub, AL_LEFT);
+        text(c, tS + " \xC2\xB0" "C", 1132.5f, 444, BI, 28.75f, d.tOk ? p.ink : p.sub, AL_LEFT);
         // Last
         text(c, nmS + " Nm", 517, 537, BI, 37, lOk ? p.ink : p.sub, AL_RIGHT);
         text(c, kwS + " kW", 767, 537, BI, 37, lOk ? p.ink : p.sub, AL_LEFT);
@@ -812,6 +809,7 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
     (void)FI;
     if (!demo && fluid.moving() && (animate || previewFlow)) famNext = std::min<int64_t>(famNext, 33);
     if (trails && motion.bandOld(nowU) >= 0 && std::fabs(motion.bandOld(nowU) - fxU) > 0.002f && animate) famNext = std::min<int64_t>(famNext, 33);
+    miniHome(c, animate, demo);          // 2.21 Minimap (Ruhebild als Textur, Fahrzeug je Bild)
     dvSign = d.showSign;
     driveFields(c, animate, demo);       // 2.20 Gang und Bremse: ueber den Instrumenten, vor den Kacheln
     anim |= tiles3(c);

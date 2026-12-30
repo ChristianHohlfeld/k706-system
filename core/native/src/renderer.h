@@ -55,6 +55,8 @@ class Renderer {
     uint64_t wakeCount() const { return wakes.load(); }
     int scratchAllocs() const;
     void touch(int action, float x, float y);
+    /** 2.21: zwei Kontakte (4 = zweiter Finger, 5 = Bewegung, 6 = ein Finger hebt ab, 7 = Abbruch). */
+    void touch2(int action, float x0, float y0, float x1, float y1);
     /** Aufgabe im Render-Thread (Prefs, HostInfo, Schriften ...). */
     void post(std::function<void(Painter&)> fn, bool redraw = true);
     /** Nur im Render-Thread (aus einer post-Aufgabe): Aufgabe hat sichtbaren Zustand geaendert -> Bild anfordern. */

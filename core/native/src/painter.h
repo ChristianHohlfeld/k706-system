@@ -22,6 +22,7 @@
 #include "ui.h"
 #include "weather.h"
 #include "tripmap.h"
+#include "minimap.h"
 
 namespace k706 {
 
@@ -36,7 +37,7 @@ void tileRect3(int fam, int i, float& l, float& tp, float& r, float& b);
 
 class Painter {
   public:
-    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8, TRIPS = 9, TRIP = 10, VERSIONS = 11 };
+    enum { HOME = 0, APPS = 1, DIAG = 2, SETTINGS = 3, PICK = 4, THEME = 5, DESIGNS = 6, GARAGE = 7, MYDESIGNS = 8, TRIPS = 9, TRIP = 10, VERSIONS = 11, MAP = 12 };   // 2.21: MAP = Vollbildkarte
     /** v2.9: Durchlaeufe fuer Offscreen-Bilder der Designauswahl (8 echte Miniaturen, je eine pro Bild, + Abschluss). */
     static constexpr int THUMB_PASSES = 4;   // v2.15: drei Familien-Miniaturen + Abschluss
     static constexpr int NONE = (int)0x80000000;
@@ -77,7 +78,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { fx.hidden(); fxMode = -1; dvInit = false; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { mini.pinch.on = false; mini.panning = false; multiTouch = true; fx.hidden(); fxMode = -1; dvInit = false; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -360,6 +361,36 @@ class Painter {
     // Touch
     float tapX = 0, tapY = 0; int dragSlider = -1; bool dragNight = false;
     std::vector<std::shared_ptr<Texture>> appIcons; uint64_t appIconsGen = ~0ull;
+    // ---- 2.21 Minimap (HOME) und Vollbildkarte (MAP), minimap.cpp
+  public:
+    MiniState mini;
+    bool miniSync = false;                 // Tests/Host-Bilder: Strassen synchron bauen, Standort auch offscreen lesen
+    bool multiTouch = false;               // zweiter Finger seit dem letzten DOWN: kein Tipp
+    int64_t touchDownAt = 0; float touchDownX = 0, touchDownY = 0, touchUpX = 0, touchUpY = 0;
+    bool mapSources = false;               // Quellen-/Lizenzblatt der Vollbildkarte
+    void touch2(int action, float x0, float y0, float x1, float y1);
+    bool mapPan(int phase, float x, float y);
+    void openMap();
+    void closeMap();
+    void miniRecenter();
+    void miniZoom(double factor);
+    bool miniHome(Canvas& c, bool animate, bool demo);
+    void miniMotionCut(FlowMotion& m) const;
+    int64_t mapNext = INT64_MAX;
+    std::string miniStatus(bool demo);     // leer = Strassen sichtbar; sonst ehrlicher Grund (Tests, Bericht)
+  private:
+    void mapPage(Canvas& c);
+    void miniStep(bool live);
+    void miniRoads(const MiniFrame& f, bool live);
+    void miniRoadsDraw(Canvas& c, const MiniFrame& f);
+    int mapLoadLevel() const;
+    void miniPaint(Canvas& c, const MiniFrame& f, bool demo);
+    void miniToggleIcon(Canvas& c, float x, float y, float w, bool inward);
+    bool miniTex(const MiniFrame& f, uint64_t key, bool demo);
+    void miniGrid();
+    int64_t miniMarker(Canvas& c, const MiniFrame& f, bool demo);
+    int64_t miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo);
+    bool miniTapOk() const;
 };
 
 }  // namespace k706

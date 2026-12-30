@@ -549,6 +549,7 @@ final class Car {
                         try { Native.torqueGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
                         try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
                         Native.onGps(ft, gpsSpeed, gpsAcc, gpsBearing, gpsBearingAcc, latAcc, latAt, spAcc);
+                        try { Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
                         try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
                         return;
                     }

@@ -1,0 +1,677 @@
+// 2.21 Minimap (HOME) und Vollbildkarte (Painter::MAP) nach Astra „K706-Minimap-Claude.md“. Siehe minimap.h.
+#include "minimap.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include "k706.h"
+#include "painter.h"
+
+namespace k706 {
+
+// ================================================================== Standort (nur RAM)
+namespace {
+std::mutex posMu;
+HomePos posV;
+uint64_t posSeq = 0;
+const char* const OSM_TXT = "\xC2\xA9 OpenStreetMap contributors";
+float sat(float x) { return std::max(0.f, std::min(1.f, x)); }
+}  // namespace
+
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc) {
+    if (!std::isfinite(lat) || !std::isfinite(lon) || std::fabs(lat) > 90 || std::fabs(lon) > 180) return;
+    std::lock_guard<std::mutex> g(posMu);
+    if (fixAt <= posV.at) return;                                    // je Fix einmal
+    posV.at = fixAt; posV.lat = lat; posV.lon = lon; posV.kmh = kmh; posV.course = course; posV.acc = acc; posV.seq = ++posSeq;
+}
+HomePos homePos() { std::lock_guard<std::mutex> g(posMu); return posV; }
+void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); }
+
+// ================================================================== Kamera
+void MiniPinch::start(const MiniCam& c, double mx, double my, double d, double px, double py) {
+    on = true; k0 = c.k; d0 = std::max(6.0, d);
+    aE = c.cE + (mx - px) * c.k; aN = c.cN - (my - py) * c.k;
+}
+
+bool MiniPinch::move(MiniCam& c, double mx, double my, double d, double px, double py) const {
+    if (!on || !std::isfinite(d) || d < 6 || !std::isfinite(mx) || !std::isfinite(my)) return false;
+    double k = std::max(MiniCam::KMIN, std::min(MiniCam::KMAX, k0 * d0 / d));
+    c.k = k; c.cE = aE - (mx - px) * k; c.cN = aN + (my - py) * k;
+    c.user = true; c.rev++;
+    return true;
+}
+
+// ================================================================== Rahmen je Theme (Vorgabe in RP, hier × 1,25)
+MiniFrame miniFrame(int fam, bool big) {
+    MiniFrame f; f.fam = fam; f.big = big;
+    const float S = 1.25f;
+    auto R = [&](float x, float y, float w, float h) { f.l = x * S; f.t = y * S; f.r = (x + w) * S; f.b = (y + h) * S; };
+    auto P = [&](float x, float y) { f.px = x * S; f.py = y * S; };
+    auto T = [&](float x, float y, float w) { f.tx = x * S; f.ty = y * S; f.tw = w * S; };
+    auto N = [&](float x, float y, float r) { f.nx = x * S; f.ny = y * S; f.nr = r * S; };
+    auto O = [&](float r, float b, float w, float h, float fs) { f.oR = r * S; f.oB = b * S; f.oL = (r - w) * S; f.oT = (b - h) * S; f.osm = fs * S; };
+    if (!big) {
+        f.mk = fam == FAM_NITRO ? 0.635f : 0.68f;
+        if (fam == FAM_MAXIM) {
+            R(432, 128, 455, 276); P(685, 252); T(856, 158, 44); N(570, 154, 17); O(887 - 8, 404 - 36, 199, 21, 12.25f);
+            const float pts[] = {554, 128, 887, 128, 887, 376, 493, 376, 434, 404, 432, 404, 546, 142};
+            f.clip.moveTo(pts[0] * S, pts[1] * S);
+            for (int i = 1; i < 7; i++) f.clip.lineTo(pts[2 * i] * S, pts[2 * i + 1] * S);
+            f.clip.close();
+        } else if (fam == FAM_NITRO) {
+            R(754, 153, 246, 178); P(877, 242); T(968, 183, 44); N(780, 179, 17); O(992, 323, 199, 21, 12.25f);
+            const float k = 12 * S;
+            f.clip.moveTo(f.l + k, f.t); f.clip.lineTo(f.r - k, f.t); f.clip.lineTo(f.r, f.t + k); f.clip.lineTo(f.r, f.b - k);
+            f.clip.lineTo(f.r - k, f.b); f.clip.lineTo(f.l + k, f.b); f.clip.lineTo(f.l, f.b - k); f.clip.lineTo(f.l, f.t + k); f.clip.close();
+        } else {
+            R(736, 154, 264, 254); P(868, 281); T(970, 184, 42); N(762, 180, 17); O(992, 400, 199, 21, 12.25f);
+            f.clip.addRoundRect(f.l, f.t, f.r, f.b, 14 * S, 14 * S);
+        }
+        f.inset = 22 * S;
+    } else {
+        f.mk = 0.94f;
+        T(43, 33, fam == FAM_APEX ? 42.f : 44.f);
+        if (fam == FAM_MAXIM) {
+            R(24, 80, 552, 464);
+            const float k = 16 * S;
+            f.clip.moveTo(f.l + k, f.t); f.clip.lineTo(f.r, f.t); f.clip.lineTo(f.r, f.b - k); f.clip.lineTo(f.r - k, f.b); f.clip.lineTo(f.l, f.b); f.clip.lineTo(f.l, f.t + k); f.clip.close();
+        } else if (fam == FAM_NITRO) {
+            R(28, 78, 624, 392);
+            const float k = 16 * S;
+            f.clip.moveTo(f.l + k, f.t); f.clip.lineTo(f.r - k, f.t); f.clip.lineTo(f.r, f.t + k); f.clip.lineTo(f.r, f.b - k);
+            f.clip.lineTo(f.r - k, f.b); f.clip.lineTo(f.l + k, f.b); f.clip.lineTo(f.l, f.b - k); f.clip.lineTo(f.l, f.t + k); f.clip.close();
+        } else {
+            R(32, 84, 640, 388);
+            f.clip.addRoundRect(f.l, f.t, f.r, f.b, 14 * S, 14 * S);
+        }
+        f.px = (f.l + f.r) / 2; f.py = (f.t + f.b) / 2;
+        f.nx = f.l + 54 * S; f.ny = f.t + 53 * S; f.nr = 38 * S;          // Windrose links oben
+        float r = f.r / S - 14, b = f.b / S - 12;
+        O(r, b, 244, 27, 14.25f);
+        f.inset = 32 * S;
+    }
+    return f;
+}
+
+bool miniInside(const MiniFrame& f, float x, float y) {
+    if (x < f.l || x > f.r || y < f.t || y > f.b) return false;
+    if (f.fam == FAM_MAXIM && !f.big) {                            // schraege Frontscheibe: links der Kante (546,142)-(432,404) draussen
+        const float S = 1.25f;
+        float ax = 546 * S, ay = 142 * S, bx = 432 * S, by = 404 * S;
+        float side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+        if (side > 0) return false;
+        if (y > 376 * S && x > 493 * S) return false;
+        if (y < 142 * S && x < 554 * S - (y - 128 * S) * (8.f / 14.f)) return false;
+    }
+    return true;
+}
+
+// ================================================================== Painter: Zustand, Strassen, Ruhebild
+/** Standort uebernehmen (je neuem Fix einmal), Ebene/Kamera beim ersten verlaesslichen Fix setzen. */
+void Painter::miniStep(bool live) {
+    MiniState& M = mini;
+    HomePos p = live ? homePos() : HomePos();
+    if (live && p.seq != 0 && p.seq != M.seenSeq) {
+        M.seenSeq = p.seq;
+        bool ok = std::isfinite(p.lat) && p.acc >= 0 && p.acc <= 50;   // ungenaue Fixe (> 50 m) bewegen nichts
+        if (ok) {
+            if (!M.cam.plane.ok || geoDist(p.lat, p.lon, M.cam.plane.lat0, M.cam.plane.lon0) > 40000) {
+                LocalPlane np; np.set(std::round(p.lat * 100) / 100, std::round(p.lon * 100) / 100);   // Ursprung im 0,01°-Raster
+                if (M.cam.plane.ok && M.cam.set) {                     // Kamera geografisch mitnehmen (kein Sprung)
+                    double la, lo; M.cam.plane.toGeo(M.cam.cE, M.cam.cN, la, lo);
+                    float e, n; np.toLocal(la, lo, e, n); M.cam.cE = e; M.cam.cN = n;
+                }
+                if (M.hasPos) { double la, lo; M.cam.plane.toGeo(M.toE, M.toN, la, lo); float e, n; np.toLocal(la, lo, e, n); M.toE = M.fromE = e; M.toN = M.fromN = n; }
+                M.cam.plane = np; M.cam.rev++; M.reqValid = false; M.mesh.reset();
+            }
+            float e, n; M.cam.plane.toLocal(p.lat, p.lon, e, n);
+            if (!M.cam.set) { M.cam.center(e, n); M.cam.set = true; }  // erster verlaesslicher Fix setzt C genau einmal
+            const bool stand = p.kmh >= 0 && p.kmh < 3;
+            const double d = std::hypot(e - M.toE, n - M.toN);
+            if (!M.hasPos || nowE - M.fixAt > 3000) {                  // erster Fix / Wiederempfang: keine Linie ueber die Luecke
+                M.fromE = M.toE = e; M.fromN = M.toN = n; M.moveDur = 0; M.hasPos = true;
+            } else if (!(stand && d < std::max(5.0, (double)p.acc))) {  // Zittern im Stand puffern
+                float u = M.moveDur > 0 ? sat((nowE - M.moveT0) / M.moveDur) : 1.f;
+                M.fromE = M.fromE + (M.toE - M.fromE) * u; M.fromN = M.fromN + (M.toN - M.fromN) * u;
+                M.toE = e; M.toN = n; M.moveT0 = nowE;
+                M.moveDur = (float)std::max<int64_t>(120, std::min<int64_t>(950, p.at - M.fixAt));
+            }
+            M.fixAt = p.at; M.kmh = p.kmh;
+            if (p.course >= 0 && p.kmh >= 5) {                         // Kurs nur in Fahrt; im Stand den letzten halten
+                if (!M.courseOk) { M.course = p.course; M.courseT = nowE; }
+                M.courseTarget = p.course; M.courseOk = true;
+            }
+        }
+    }
+    if (M.courseOk) {                                                  // kuerzester Winkelweg, Zielzeit 160 ms
+        float dt = (float)std::max<int64_t>(0, nowE - M.courseT);
+        float diff = std::fmod(M.courseTarget - M.course + 540.f, 360.f) - 180.f;
+        M.course += diff * (1 - std::exp(-dt / 160.f));
+        M.course = std::fmod(M.course + 360.f, 360.f);
+        M.courseT = nowE;
+    }
+}
+
+/** Strassen fuer den aktuellen Ausschnitt anfordern/uebernehmen (nur der Bildschirm-Painter oder synchron in Tests). */
+void Painter::miniRoads(const MiniFrame& f, bool live) {
+    MiniState& M = mini;
+    if (!M.cam.set || !M.cam.plane.ok) return;
+    MapService& MS = MapService::get();
+    const double k = M.cam.k;
+    const double left = (f.px - f.l) / 1.25 * k, right = (f.r - f.px) / 1.25 * k, up = (f.py - f.t) / 1.25 * k, down = (f.b - f.py) / 1.25 * k;
+    const double cE = M.cam.cE + (right - left) / 2, cN = M.cam.cN + (up - down) / 2;
+    const double hE = (left + right) / 2, hN = (up + down) / 2;
+    auto covers = [&](const MapReq& r) {
+        double rN = r.halfN < 0 ? r.half : r.halfN;
+        return r.plane.lat0 == M.cam.plane.lat0 && r.plane.lon0 == M.cam.plane.lon0 && std::fabs(cE - r.cE) + hE <= r.half &&
+               std::fabs(cN - r.cN) + hN <= rN && k / r.s > 0.85 && k / r.s < 1.18;
+    };
+    if (live && (!M.reqValid || !covers(M.req) || M.reqIndexGen != MS.indexGen())) {
+        MapReq r; r.plane = M.cam.plane; r.cE = cE; r.cN = cN; r.s = k;   // m je RP: Linienbreiten in RP wie die Vorgabe
+        const double mg = 0.15 * std::max(hE, hN) + 40;
+        r.half = hE + mg; r.halfN = hN + mg; r.visHalf = hE; r.visHalfN = hN;
+        r.shortSideM = std::min(f.r - f.l, f.b - f.t) / 1.25 * k;
+        M.meshReqs++;
+        const bool fresh = !M.reqValid;
+        if (miniSync) { auto m = MS.build(r); m->indexGen = MS.indexGen(); M.mesh = m; }
+        else r.gen = MS.request(r);
+        if (fresh) M.genFloor = miniSync ? 0 : r.gen;                     // aeltere Ergebnisse (z. B. Fahrtenbuch) nie uebernehmen
+        M.req = r; M.reqValid = true; M.reqIndexGen = MS.indexGen();
+    }
+    if (!miniSync && live) {
+        auto m = MS.latest();
+        if (m && m->plane.ok && m->plane.lat0 == M.cam.plane.lat0 && m->plane.lon0 == M.cam.plane.lon0 && m->indexGen == MS.indexGen() &&
+            m->gen >= M.genFloor && m->gen <= M.req.gen && (!M.mesh || m->gen > M.mesh->gen))
+            M.mesh = m;
+    }
+    if (M.mesh && !(M.mesh->plane.lat0 == M.cam.plane.lat0 && M.mesh->plane.lon0 == M.cam.plane.lon0)) M.mesh.reset();
+    if (M.mesh) {
+        uint32_t key = (uint32_t)fam * 7919u + (t.night ? 1u : 0u);
+        if (M.argbFor != M.mesh.get() || M.argbKey != key) {
+            uint32_t col[MC_N]; mapRoadColors(mapLook(fam, t.night), col);
+            M.argb.resize(M.mesh->cls.size());
+            for (size_t i = 0; i < M.mesh->cls.size(); i++) M.argb[i] = col[M.mesh->cls[i] < MC_N ? M.mesh->cls[i] : MC_FINE];
+            M.argbFor = M.mesh.get(); M.argbKey = key;
+        }
+    }
+}
+
+/** Kartenstatus (ehrlich, ohne Vortaeuschung): leer = Strassen sichtbar. */
+std::string Painter::miniStatus(bool demo) {
+    if (demo) return "";
+    const MiniState& M = mini;
+    if (!M.cam.set) return "GPS fehlt";
+    if (!MapService::get().hasIndex()) return "Keine Kartendaten";
+    if (!M.mesh) return "";
+    if (M.mesh->tooMany) return "Ausschnitt zu gro\xC3\x9F f\xC3\xBCr das Stra\xC3\x9F" "ennetz";
+    if (M.mesh->noIndex || M.mesh->present == 0) return "Keine Kartendaten hier";
+    return "";
+}
+
+/** Strassen in Weltkoordinaten zeichnen (nur sichtbare Zellen). */
+void Painter::miniRoadsDraw(Canvas& c, const MiniFrame& f) {
+    const MiniState& M = mini;
+    if (!M.mesh || !M.mesh->roads() || M.argbFor != M.mesh.get()) return;
+    const MapMesh& m = *M.mesh;
+    const double s = M.cam.k / 1.25;                                   // m je Seitenpixel
+    c.save();
+    c.translate(f.px, f.py); c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
+    const int NC = MAP_CELLS * MAP_CELLS;
+    if (m.cell.size() == (size_t)MC_N * NC + 1 && m.cell.back() == M.argb.size()) {
+        double x0 = M.cam.cE + (f.l - f.px) * s, x1 = M.cam.cE + (f.r - f.px) * s;
+        double y0 = -M.cam.cN + (f.t - f.py) * s, y1 = -M.cam.cN + (f.b - f.py) * s;
+        int i0 = std::max(0, (int)std::floor((x0 - m.gx0) / m.gcw) - 1), i1 = std::min(MAP_CELLS - 1, (int)std::floor((x1 - m.gx0) / m.gcw) + 1);
+        int j0 = std::max(0, (int)std::floor((y0 - m.gy0) / m.gch) - 1), j1 = std::min(MAP_CELLS - 1, (int)std::floor((y1 - m.gy0) / m.gch) + 1);
+        const int lv = mapLoadLevel();
+        for (int cl = 0; cl < MC_N && i0 <= i1; cl++) {
+            if (cl == MC_FINE && lv >= 1) continue;                        // Notstufe 1 (ernst heiss): ohne feine Strassen
+            for (int j = j0; j <= j1; j++) {
+                size_t b0 = m.cell[(size_t)cl * NC + j * MAP_CELLS + i0], b1 = m.cell[(size_t)cl * NC + j * MAP_CELLS + i1 + 1];
+                if (b1 > b0) c.drawTriangles(&m.xy[b0 * 2], &M.argb[b0], (int)(b1 - b0));
+            }
+        }
+    } else c.drawTriangles(m.xy.data(), M.argb.data(), (int)M.argb.size());
+    c.restore();
+}
+
+int Painter::mapLoadLevel() const { MapLoad l; l.thermal = flowGovernor().thermal; return l.eff(); }
+
+/** Ruhebild: Grund, Raster, Strassen, Rahmen, N, Umschalter, Quellenzeile, Status (ohne Fahrzeug). */
+void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
+    const MapLook L = mapLook(fam, t.night);
+    const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B];
+    const MiniState& M = mini;
+    const std::string st = miniStatus(demo);
+    const bool roads = M.mesh && M.mesh->roads() && st.empty() && !demo && M.mapLv < 2;
+    // ---- Karte
+    c.save();
+    c.clipPath(f.clip);
+    mapGround(c, L, f.l, f.t, f.r, f.b, f.px, f.py);
+    if (M.grid) {                                                      // Raster mit Weltbezug, Teilung 1/2/5 × 10^n m
+        double stepM = 80 * M.cam.k, p10 = std::pow(10.0, std::floor(std::log10(stepM))), q = stepM / p10;
+        double nice = (q < 1.5 ? 1 : q < 3.5 ? 2 : q < 7.5 ? 5 : 10) * p10;
+        float step = (float)(nice / M.cam.k * 1.25);
+        float gx = (float)(f.px - M.cam.cE / M.cam.k * 1.25), gy = (float)(f.py + M.cam.cN / M.cam.k * 1.25);
+        mapGrid(c, M.grid.get(), f.l, f.t, f.r, f.b, step, gx, gy, 1);
+    }
+    if (roads) miniRoadsDraw(c, f);
+    c.restore();
+    // ---- Rahmen je Theme
+    const float S = 1.25f;
+    if (fam == FAM_APEX) {
+        c.drawPath(f.clip, Paint::strokeP(t.night ? 0xFF33424C : 0xFFB4C7C4, 1.8f * S, CAP_BUTT, JOIN_ROUND));
+        float ax = f.big ? f.l + 22 * S : 753 * S, aw = f.big ? 160 * S : 66 * S;   // aktive Oberkante
+        c.drawRect(ax, f.t - 1.2f * S, ax + aw, f.t + 1.6f * S, Paint(L.ac));
+    } else if (fam == FAM_MAXIM) {
+        c.drawPath(f.clip, Paint::strokeP(t.night ? 0xFF753146 : 0xFFD4A6A7, 1.7f * S, CAP_BUTT, JOIN_MITER));
+        if (!f.big) ln(c, 546 * S, 142 * S, 434 * S, 404 * S, 0xFFFF4A63, 4.8f * S, CAP_BUTT);   // Akzent am schraegen Steg
+        else c.drawRect(f.l + 16 * S, f.t - 1.2f * S, f.l + 136 * S, f.t + 2.4f * S, Paint(0xFFFF4A63));
+    } else {
+        c.drawPath(f.clip, Paint::strokeP(0xFF120F3E, 4 * S, CAP_BUTT, JOIN_MITER));
+        float k = (f.big ? 16 : 12) * S;
+        ln(c, f.l + k, f.t + 1.2f * S, f.r - k, f.t + 1.2f * S, t.night ? 0xFF8C7BFF : 0xFF7C6BF0, 2.25f * S, CAP_BUTT);
+    }
+    // ---- Nordmarke (fest, Buchstabe aufrecht)
+    if (!f.big) {
+        circle(c, f.nx, f.ny, f.nr, L.plate);
+        ring(c, f.nx, f.ny, f.nr, mapAlpha(L.sub, 0.55f), 1.2f);
+        text(c, "N", f.nx, f.ny + 1.5f, FB, 15, L.ink, AL_CENTER);
+        Path nd; nd.moveTo(f.nx, f.ny + 4); nd.lineTo(f.nx + 5, f.ny + 13); nd.lineTo(f.nx - 5, f.ny + 13); nd.close();
+        c.drawPath(nd, Paint(fam == FAM_MAXIM ? 0xFFFF4A63 : L.ac));
+    } else {                                                           // Windrose wie Navi V3
+        circle(c, f.nx, f.ny, f.nr, L.plate);
+        ring(c, f.nx, f.ny, f.nr, mapAlpha(L.sub, 0.6f), 1.4f);
+        for (int i = 0; i < 24; i++) {
+            float an = (float)((i * 15 - 90) * M_PI / 180), co = std::cos(an), si = std::sin(an);
+            float r0 = i % 6 == 0 ? f.nr - 11 : f.nr - 6;
+            ln(c, f.nx + co * r0, f.ny + si * r0, f.nx + co * (f.nr - 3), f.ny + si * (f.nr - 3), mapAlpha(L.sub, i % 6 == 0 ? 0.9f : 0.5f), 1.2f, CAP_BUTT);
+        }
+        const char* const D[4] = {"N", "O", "S", "W"};
+        for (int i = 0; i < 4; i++) {
+            float an = (float)((i * 90 - 90) * M_PI / 180), rr = f.nr - 22;
+            text(c, D[i], f.nx + std::cos(an) * rr, f.ny + std::sin(an) * rr + 6, FB, i == 0 ? 19.f : 15.f, i == 0 ? L.ink : L.sub, AL_CENTER);
+        }
+        Path nd; nd.moveTo(f.nx, f.ny - 11); nd.lineTo(f.nx + 7, f.ny + 8); nd.lineTo(f.nx, f.ny + 4); nd.lineTo(f.nx - 7, f.ny + 8); nd.close();
+        c.drawPath(nd, Paint(fam == FAM_MAXIM ? 0xFFFF4A63 : L.ac));
+    }
+    // ---- Umschalter in der kleinen Karte (vier Ecken nach aussen)
+    if (!f.big) miniToggleIcon(c, f.tx, f.ty, f.tw, false);
+    // ---- Quellenzeile (nur bei sichtbarer OSM-Geometrie; ungekuerzt)
+    if (roads) {
+        float tw = measure(c, OSM_TXT, FI, f.osm), w = std::max(f.oR - f.oL, tw + 16), l = f.oR - w;
+        rrect(c, l, f.oT, f.oR, f.oB, 6, mapAlpha(L.plate, 0.92f));
+        text(c, OSM_TXT, (l + f.oR) / 2, f.oB - (f.oB - f.oT) * 0.28f, FI, f.osm, L.ink, AL_CENTER);
+    }
+    // ---- Navi: Fadenkreuz, ± und Massstab
+    if (f.big) {
+        float bx = f.r - 44 * S, by = f.t + 44 * S, bs = 27 * S;
+        rrect(c, bx - bs, by - bs, bx + bs, by + bs, 12, L.control);
+        ring(c, bx, by, 11 * S, L.ink, 2.2f); circle(c, bx, by, 3 * S, L.ink);
+        for (int q = 0; q < 4; q++) { float an = (float)(q * M_PI / 2); ln(c, bx + std::cos(an) * 14 * S, by + std::sin(an) * 14 * S, bx + std::cos(an) * 19 * S, by + std::sin(an) * 19 * S, L.ink, 2.2f, CAP_BUTT); }
+        float zx = f.r - 44 * S, zy0 = f.b - 152 * S, zy1 = f.b - 48 * S;
+        rrect(c, zx - bs, zy0, zx + bs, zy1, 12, L.control);
+        ln(c, zx - 12 * S, zy0 + 26 * S, zx + 12 * S, zy0 + 26 * S, L.ink, 2.6f, CAP_ROUND); ln(c, zx, zy0 + 14 * S, zx, zy0 + 38 * S, L.ink, 2.6f, CAP_ROUND);
+        ln(c, zx - 18 * S, (zy0 + zy1) / 2, zx + 18 * S, (zy0 + zy1) / 2, mapAlpha(L.sub, 0.5f), 1.2f, CAP_BUTT);
+        ln(c, zx - 12 * S, zy1 - 26 * S, zx + 12 * S, zy1 - 26 * S, L.ink, 2.6f, CAP_ROUND);
+        GeoBar bar = geoScaleBar(M.cam.k / 1.25, 118 * S);
+        if (bar.px > 0 && M.cam.set) {
+            float tw = measure(c, bar.text, FB, 15 * S), x0 = f.l + 12 * S, y1 = f.b - 12 * S;
+            rrect(c, x0, y1 - 27 * S, x0 + bar.px + tw + 34 * S, y1, 6, mapAlpha(L.plate, 0.92f));
+            float bx0 = x0 + 12 * S, byy = y1 - 9 * S;
+            ln(c, bx0, byy, bx0 + bar.px, byy, L.ink, 2, CAP_BUTT);
+            ln(c, bx0, byy - 7, bx0, byy + 1, L.ink, 2, CAP_BUTT); ln(c, bx0 + bar.px, byy - 7, bx0 + bar.px, byy + 1, L.ink, 2, CAP_BUTT);
+            text(c, bar.text, bx0 + bar.px + 10 * S, y1 - 8 * S, FB, 15 * S, L.ink, AL_LEFT);
+        }
+    }
+    // ---- Status statt Strassen (ehrlich benannt)
+    if (!st.empty()) {
+        float cx = (f.l + f.r) / 2 + (fam == FAM_MAXIM && !f.big ? 40.f : 0.f), cy = (f.t + f.b) / 2 + (f.big ? 0.f : 20.f);
+        float fs = f.big ? 22.f : 17.f, tw = measure(c, st, FB, fs);
+        float maxW = (f.r - f.l) - 40;
+        if (tw > maxW) { fs *= maxW / tw; tw = maxW; }
+        rrect(c, cx - tw / 2 - 16, cy - fs - 6, cx + tw / 2 + 16, cy + 12, 10, mapAlpha(L.plate, 0.94f));
+        text(c, st, cx, cy, FB, fs, L.sub, AL_CENTER);
+    }
+}
+
+void Painter::miniToggleIcon(Canvas& c, float x, float y, float w, bool inward) {
+    const MapLook L = mapLook(fam, t.night);
+    const float S = 1.25f, h = w / 2;
+    uint32_t plate, ink, edge = 0;
+    if (fam == FAM_MAXIM) { plate = 0xFFD81F45; ink = 0xFFFFFFFF; }
+    else if (fam == FAM_NITRO) { plate = 0xFFFFD43A; ink = 0xFF120F3E; edge = 0xFF120F3E; }
+    else { plate = L.control; ink = L.ink; edge = L.ac; }
+    if (fam == FAM_MAXIM) {
+        Path p; p.moveTo(x - h, y - h); p.lineTo(x + h, y - h); p.lineTo(x + h, y + h - 7 * S); p.lineTo(x + h - 7 * S, y + h); p.lineTo(x - h, y + h); p.close();
+        c.drawPath(p, Paint(plate));
+    } else if (fam == FAM_NITRO) {
+        c.drawRoundRect(x - h, y - h, x + h, y + h, 6, 6, Paint(plate));
+        c.drawRoundRect(x - h, y - h, x + h, y + h, 6, 6, Paint::strokeP(edge, 2.6f, CAP_BUTT));
+    } else {
+        c.drawRoundRect(x - h, y - h, x + h, y + h, 9, 9, Paint(plate));
+        c.drawRoundRect(x - h, y - h, x + h, y + h, 9, 9, Paint::strokeP(edge, 1.8f, CAP_BUTT));
+    }
+    // vier 2,7 RP dicke Winkel (ein Symbol): Spitzen aussen = vergroessern, Spitzen innen = verkleinern
+    const float o = 11 * S, k2 = 7 * S;
+    for (int q = 0; q < 4; q++) {
+        const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+        Path a;
+        if (!inward) {                                                 // Spitze in der Ecke, Schenkel zur Mitte
+            float px = x + sx * o, py = y + sy * o;
+            a.moveTo(px - sx * k2, py); a.lineTo(px, py); a.lineTo(px, py - sy * k2);
+        } else {                                                       // Spitze zur Mitte, Schenkel nach aussen
+            float px = x + sx * (o - k2), py = y + sy * (o - k2);
+            a.moveTo(px + sx * k2, py); a.lineTo(px, py); a.lineTo(px, py + sy * k2);
+        }
+        c.drawPath(a, Paint::strokeP(ink, 2.7f * S, CAP_BUTT, JOIN_MITER));
+    }
+}
+
+/** Ruhebild als Textur im ganzzahligen Pixelrechteck des Rahmens (wie 2.20 driveTex). */
+bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
+    MiniState& M = mini;
+    const float m = 6;                                                 // Rand fuer Kontur und Akzentkanten
+    // Seite -> Display: x * ks + X, y * ks + Y (Seitenbehaelter hs/hox/hoy nur im Vollbild mit Systemleiste)
+    const float ks = k * hs, X = ox + hox * k, Y = oy + (hoy - ly0) * k;
+    int px0 = (int)std::floor((f.l - m) * ks + X), py0 = (int)std::floor((f.t - m) * ks + Y);
+    int px1 = (int)std::ceil((f.r + m) * ks + X), py1 = (int)std::ceil((f.b + m) * ks + Y);
+    uint64_t full = key ^ ((uint64_t)(uint32_t)px0 << 20) ^ ((uint64_t)(uint32_t)py0 << 34) ^ ((uint64_t)(uint32_t)(px1 - px0) << 46) ^ ((uint64_t)F.gen << 58);
+    M.tl = (px0 - X) / ks; M.tt = (py0 - Y) / ks; M.tr = (px1 - X) / ks; M.tb = (py1 - Y) / ks;
+    if (M.tex && M.texKey == full) return true;
+    int w = px1 - px0, h = py1 - py0;
+    if (w <= 0 || h <= 0) return false;
+    if (!M.tex || M.tex->w != w || M.tex->h != h) {
+        M.tex = g.makeTarget(w, h, std::min(4, g.maxSamples));
+        if (!M.tex) { M.texKey = 0; return false; }
+    }
+    Canvas s(g, w, h, M.tex.get());
+    s.begin(); s.clear(0);
+    s.translate(X - px0, Y - py0); s.scale(ks, ks);
+    miniPaint(s, f, demo);
+    s.end();
+    M.texKey = full;
+    M.texBuilds++;
+    return true;
+}
+
+void Painter::miniGrid() {
+    MiniState& M = mini;
+    uint32_t key = (uint32_t)fam * 2 + (t.night ? 1 : 0) + 1;
+    if (M.grid && M.gridKey == key) return;
+    std::vector<uint32_t> px;
+    mapGridPixels(mapLook(fam, t.night), 160, px);
+    M.grid = g.makeTexture(160, 160, px.data(), true, true);
+    M.gridKey = M.grid ? key : 0;
+}
+
+/** Fahrzeug, Verlust, Randmarke „Auto“ (je Bild ueber dem Ruhebild). @return naechste Frist (ms) oder INT64_MAX. */
+int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
+    MiniState& M = mini;
+    const MapLook L = mapLook(fam, t.night);
+    int64_t next = INT64_MAX;
+    M.edgeShown = false;
+    if (demo) {                                                        // Vorschau: Pfeil in der Projektionsmitte
+        c.save(); c.clipPath(f.clip); c.translate(f.px, f.py);
+        mapMarkerBase(c, fam, t.night, f.mk * 1.25f); mapMarkerArrow(c, fam, t.night, f.mk * 1.25f, true, 48);
+        c.restore();
+        return next;
+    }
+    if (!M.hasPos || !M.cam.set) return next;
+    float u = M.moveDur > 0 ? sat((nowE - M.moveT0) / M.moveDur) : 1.f;
+    double e = M.fromE + (M.toE - M.fromE) * u, n = M.fromN + (M.toN - M.fromN) * u;
+    double vx, vy; M.cam.toView(e, n, f.px / 1.25, f.py / 1.25, vx, vy);
+    float x = (float)(vx * 1.25), y = (float)(vy * 1.25);
+    const bool lost = nowE - M.fixAt > 3000;
+    if (u < 1 && !lost) {
+        // Bildtakt nach Bildschirmweg: ein Bild je ~1 px Pfeilweg (ruhig ab Schritttempo), hoechstens 30 Bilder/s
+        const double pxPerMs = std::hypot(M.toE - M.fromE, M.toN - M.fromN) / std::max(1.f, M.moveDur) / (M.cam.k / 1.25);
+        const int64_t rest = (int64_t)std::ceil((1 - u) * M.moveDur) + 1;
+        int64_t iv = pxPerMs > 1e-6 ? (int64_t)std::lround(1.0 / pxPerMs) : rest;
+        next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>({iv, rest, 1000})));
+    }
+    if (M.courseOk) {                                                  // Drehung: ein Bild je ~4° (Spitze ~1 px), hoechstens 30/s
+        const float diff = std::fabs(std::fmod(M.courseTarget - M.course + 540.f, 360.f) - 180.f);
+        if (diff > 0.5f) next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>(1000, (int64_t)std::lround(4.f * 160.f / diff))));
+    }
+    const float in = f.inset;
+    const bool inside = x >= f.l + in && x <= f.r - in && y >= f.t + in && y <= f.b - in && miniInside(f, x - in * 0.7f, y) && miniInside(f, x, y);
+    const bool edgeWas = M.edgeLatched;
+    // 8 RP Hysterese zur normalen Marke zurueck
+    bool deep = x >= f.l + in + 10 && x <= f.r - in - 10 && y >= f.t + in + 10 && y <= f.b - in - 10 && miniInside(f, x - in, y);
+    M.edgeLatched = edgeWas ? !deep : !inside;
+    if (!M.edgeLatched) {
+        c.save(); c.clipPath(f.clip); c.translate(x, y);
+        if (lost) mapMarkerLost(c, L, f.mk * 1.25f);
+        else { mapMarkerBase(c, fam, t.night, f.mk * 1.25f); mapMarkerArrow(c, fam, t.night, f.mk * 1.25f, M.courseOk, M.course); }
+        c.restore();
+    } else {
+        // Randmarke: hohler Winkel mit „Auto“ an der Seite Richtung Fahrzeug (keine angebliche Position am Rand)
+        float cx = (f.l + f.r) / 2, cy = (f.t + f.b) / 2;
+        if (fam == FAM_MAXIM && !f.big) cx = 720 * 1.25f;
+        float dx = x - cx, dy = y - cy;
+        float hw = 47 * 1.25f, hh = 20 * 1.25f;
+        float ex0 = f.l + hw + 10, ex1 = f.r - hw - 10, ey0 = f.t + hh + 10, ey1 = f.b - hh - 10;
+        if (fam == FAM_MAXIM && !f.big) ex0 = 560 * 1.25f + hw;
+        float sx = dx != 0 ? ((dx > 0 ? ex1 : ex0) - cx) / dx : 1e9f, sy = dy != 0 ? ((dy > 0 ? ey1 : ey0) - cy) / dy : 1e9f;
+        float s = std::max(0.f, std::min(sx, sy));
+        float qx = cx + dx * s, qy = cy + dy * s;
+        // Kollision mit N, Umschalter, Quellenzeile vermeiden (entlang der Kontur verschieben)
+        auto hitsBox = [&](float l2, float t2, float r2, float b2) { return qx + hw > l2 && qx - hw < r2 && qy + hh > t2 && qy - hh < b2; };
+        for (int it = 0; it < 6; it++) {
+            bool moved = false;
+            if (hitsBox(f.nx - f.nr - 6, f.ny - f.nr - 6, f.nx + f.nr + 6, f.ny + f.nr + 6)) { if (qy - cy < 0) { qx = std::max(qx, f.nx + f.nr + hw + 8); } else qy = f.ny + f.nr + hh + 8; moved = true; }
+            if (!f.big && hitsBox(f.tx - 35, f.ty - 35, f.tx + 35, f.ty + 35)) { qy = f.ty + 35 + hh + 4; moved = true; }
+            if (hitsBox(f.oL - 4, f.oT - 4, f.oR + 4, f.oB + 4)) { qy = f.oT - hh - 6; moved = true; }
+            if (!moved) break;
+        }
+        M.edgeShown = true; M.edgeX = qx; M.edgeY = qy;
+        uint32_t lite, dark, edge; mapArrowColors(fam, lite, dark, edge);
+        rrect(c, qx - hw, qy - hh, qx + hw, qy + hh, 10, mapAlpha(L.plate, 0.95f));
+        srrect(c, qx - hw, qy - hh, qx + hw, qy + hh, 10, fam == FAM_APEX && !t.night ? dark : lite, 2);
+        float an = std::atan2(dy, dx), ax = qx - hw + 22, ay = qy;
+        c.save(); c.translate(ax, ay); c.rotate(an * 180.f / (float)M_PI + 90);
+        Path w; w.moveTo(0, -11); w.lineTo(9, 8); w.lineTo(0, 3); w.lineTo(-9, 8); w.close();
+        c.drawPath(w, Paint::strokeP(fam == FAM_APEX && !t.night ? dark : lite, 2.6f, CAP_ROUND, JOIN_ROUND));
+        c.restore();
+        text(c, "Auto", qx + 12, qy + 8, F.face[F_INTER_B], 21, L.ink, AL_CENTER);
+        if (lost) text(c, "Letzter Fix", qx + 12, qy + hh + 18, F.face[F_INTER], 15, L.sub, AL_CENTER);
+        hit(qx - hw, qy - 24 * 1.25f, qx + hw, qy + 24 * 1.25f, [this] { miniRecenter(); });
+    }
+    if (lost && !M.edgeLatched) {                                       // Alter des letzten Fixes, freie Statusflaeche
+        int64_t s = (nowE - M.fixAt) / 1000;
+        char b[48];
+        if (s < 60) snprintf(b, sizeof b, "Letzter Fix \xC2\xB7 %lld s", (long long)s); else snprintf(b, sizeof b, "Letzter Fix \xC2\xB7 %lld min", (long long)(s / 60));
+        const Face& FB = F.face[F_INTER_B];
+        float fs = f.big ? 18.f : 15.f, tw = measure(c, b, FB, fs);
+        float bx = std::max(f.l + 8 + tw / 2 + 10, std::min(f.r - 8 - tw / 2 - 10, x)), by = std::min(f.b - 40.f, y + 40 * f.mk * 1.25f);
+        rrect(c, bx - tw / 2 - 10, by - fs - 4, bx + tw / 2 + 10, by + 8, 8, mapAlpha(L.plate, 0.94f));
+        text(c, b, bx, by, FB, fs, L.sub, AL_CENTER);
+        next = std::min<int64_t>(next, 1000 - (nowE - M.fixAt) % 1000 + 5);
+    } else if (M.hasPos && !lost) next = std::min<int64_t>(next, std::max<int64_t>(5, 3000 - (nowE - M.fixAt) + 5));   // Uebergang zu „Letzter Fix“
+    return next;
+}
+
+void Painter::miniRecenter() {
+    MiniState& M = mini;
+    if (!M.hasPos) return;
+    M.cam.center(M.toE, M.toN);                                        // genau einmal, k bleibt
+    M.edgeLatched = false;
+}
+
+/** Ein Kartenrahmen: Strassen, Ruhebild, Fahrzeug. @return naechste Frist (ms). */
+int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo) {
+    MiniState& M = mini;
+    M.mapLv = demo ? 0 : mapLoadLevel();
+    const bool live = !demo && (animate || miniSync);
+    miniStep(live);
+    if (M.mapLv < 2) miniRoads(f, live);
+    miniGrid();
+    const std::string st = miniStatus(demo);
+    uint64_t key = 1469598103934665603ull;
+    auto mix = [&key](uint64_t v) { key ^= v; key *= 1099511628211ull; };
+    mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix(M.cam.rev); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
+    mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
+    const bool gesture = M.pinch.on || M.panning;
+    if (animate && !gesture && miniTex(f, key, demo)) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
+    else miniPaint(c, f, demo);                                        // Geste / offscreen: direkt (vorhandene Geometrie sofort transformiert)
+    int64_t next = miniMarker(c, f, demo);
+    if (!f.big) hit(f.tx - 35, f.ty - 35, f.tx + 35, f.ty + 35, [this] { if (miniTapOk()) openMap(); });
+    return next;
+}
+
+bool Painter::miniTapOk() const {
+    // Tasten erst beim Loslassen im selben Feld, Weg unter 9 RP, Dauer bis 320 ms; nach Pinch nie
+    return !multiTouch && uptime() - touchDownAt <= 320 && std::hypot(touchUpX - touchDownX, touchUpY - touchDownY) <= 9 * 1.25f;
+}
+
+void Painter::openMap() {
+    if (mode == HOME) { mode = MAP; pressed = -1; mini.switchT0 = nowU; mini.switchOpen = true; }
+}
+
+void Painter::closeMap() {
+    if (mode == MAP) { mode = HOME; pressed = -1; mini.switchT0 = nowU; mini.switchOpen = false; }
+}
+
+// ================================================================== HOME
+bool Painter::miniHome(Canvas& c, bool animate, bool demo) {
+    MiniFrame f = miniFrame(fam, false);
+    int64_t nx = miniView(c, f, animate, demo);
+    if (!demo && animate && nx != INT64_MAX) famNext = std::min(famNext, nx);
+    return false;
+}
+
+void Painter::miniMotionCut(FlowMotion& m) const {
+    MiniFrame f = miniFrame(fam, false);
+    if (fam == FAM_NITRO) { m.mapCut[0] = 938; m.mapCut[1] = 186; m.mapCut[2] = 1254; m.mapCut[3] = 520; }
+    else { m.mapCut[0] = f.l - 4; m.mapCut[1] = f.t - 4; m.mapCut[2] = f.r + 4; m.mapCut[3] = f.b + 4; }
+}
+
+// ================================================================== Vollbildkarte (vorhandene Kartenansicht, kein Routing)
+void Painter::mapPage(Canvas& c) {
+    const MapLook L = mapLook(fam, t.night);
+    const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI];
+    const float S = 1.25f;
+    // Seitenbehaelter bei sichtbarer Systemleiste (wie das Fahrtenbuch)
+    if (ly0 > 0) { hs = (720 - ly0) / 720.f; hox = (1280 - 1280 * hs) / 2; hoy = ly0; c.translate(hox, hoy); c.scale(hs, hs); }
+    Shader bg = Shader::linear(0, 0, 0, 720, {L.bg, mapMix(L.bg, L.land, 0.35f)});
+    { Paint p(0xFF000000); p.shader = &bg; c.drawRect(0, 0, 1280, 720, p); }
+    // Kopf: Verkleinern-Taste (vier innere Ecken), Titel, Tempo, Uhr, Marke
+    MiniFrame f = miniFrame(fam, true);
+    miniToggleIcon(c, f.tx, f.ty, f.tw, true);
+    hit(f.tx - 35, f.ty - 35, f.tx + 35, f.ty + 35, [this] { if (miniTapOk()) closeMap(); });
+    const Face& TF = fam == FAM_APEX ? FB : BI;
+    text(c, "Karte", 98 * S, 43 * S, TF, fam == FAM_APEX ? 26 * S : 31 * S, L.ink, AL_LEFT);
+    int64_t min = wallMs() / 60000;
+    if (min != clockMin) { clockText = clockNow3(); clockMin = min; }
+    float rx = 990 * S;
+    const char* brand = fam == FAM_MAXIM ? "MAXIM" : fam == FAM_NITRO ? "NITRO" : "APEX";
+    float bw = measure(c, brand, fam == FAM_APEX ? FB : BI, fam == FAM_APEX ? 22.f : 30.f, 3);
+    text(c, brand, rx, 43 * S, fam == FAM_APEX ? FB : BI, fam == FAM_APEX ? 22.f : 30.f, fam == FAM_MAXIM ? L.ink : L.ink, AL_RIGHT, 3);
+    rx -= bw + 40;
+    text(c, clockText, rx, 43 * S, FB, 30, L.ink, AL_RIGHT);
+    rx -= measure(c, clockText, FB, 30) + 30;
+    ln(c, rx, 22 * S, rx, 48 * S, L.line, 1.5f, CAP_BUTT);
+    rx -= 26;
+    {   // Tempo wie im Cockpit (CAN, sonst GPS); ohne gueltigen Wert ein Strich
+        const float sp = cd.displaySpeed(nowE);
+        std::string v = sp >= 0 ? std::to_string((int)std::lround(sp)) : std::string("\xE2\x80\x94");
+        text(c, "km/h", rx, 43 * S, FB, 18, L.sub, AL_RIGHT);
+        rx -= measure(c, "km/h", FB, 18) + 8;
+        text(c, v, rx, 43 * S, FB, 32, L.ink, AL_RIGHT);
+    }
+    // Fahrzeugwarnungen und Hinweise behalten Vorrang: derselbe Meldeplatz wie in HOME (Mitte der Kopfzeile)
+    if (slot(c, false)) mapNext = std::min<int64_t>(mapNext, 16);
+    ln(c, 24 * S, 64 * S, 1000 * S, 64 * S, mapAlpha(L.line, 0.8f), 1.2f, CAP_BUTT);
+    // Karte
+    int64_t nx = miniView(c, f, true, false);
+    if (nx != INT64_MAX) mapNext = std::min(mapNext, nx);
+    // Bedienung in der grossen Karte: Fadenkreuz (einmal zentrieren), ± (Massstab um die Projektionsmitte)
+    float bx = f.r - 44 * S, by = f.t + 44 * S, zx = f.r - 44 * S, zy0 = f.b - 152 * S, zy1 = f.b - 48 * S;
+    hit(bx - 35, by - 35, bx + 35, by + 35, [this] { miniRecenter(); });
+    hit(zx - 35, zy0, zx + 35, (zy0 + zy1) / 2, [this] { miniZoom(1 / 1.6); });
+    hit(zx - 35, (zy0 + zy1) / 2, zx + 35, zy1, [this] { miniZoom(1.6); });
+    // rechte Spalte: ehrlicher Stand statt Navigationsdaten
+    float l = f.r + 24 * S, r = 1000 * S;
+    if (fam == FAM_MAXIM) r = 1000 * S;
+    float y = f.t + 34 * S;
+    text(c, "Navigation", l, y, TF, fam == FAM_APEX ? 24 * S : 28 * S, L.ink, AL_LEFT);
+    y += 34 * S;
+    std::vector<std::string> lines = wrap(c, "Zielf\xC3\xBChrung, Suche und Fahrstreifen kommen mit dem Navigationspaket. "
+                                             "Diese Karte zeigt das Stra\xC3\x9F" "ennetz aus dem Offline-Index auf dem Ger\xC3\xA4t.", r - l, FI, 18);
+    for (const std::string& s : lines) { text(c, s, l, y, FI, 18, L.sub, AL_LEFT); y += 26; }
+    y += 18;
+    std::string ds = MapService::get().datenstand();
+    const MiniState& M = mini;
+    std::string gps = !M.hasPos ? std::string("fehlt") : nowE - M.fixAt > 3000 ? std::string("Signal fehlt") : std::string("Empfang");
+    const std::pair<std::string, std::string> rows[] = {
+        {"Kartendaten", MapService::get().hasIndex() ? std::string("Offline-Index") : std::string("nicht vorhanden")},
+        {"Datenstand", ds.empty() ? std::string("\xE2\x80\x94") : ds},
+        {"GPS", gps},
+        {"Ansicht", "Norden oben \xC2\xB7 fest"},
+    };
+    for (const auto& rw : rows) {
+        ln(c, l, y - 30, r, y - 30, mapAlpha(L.line, 0.8f), 1, CAP_BUTT);
+        text(c, rw.first, l, y, FI, 18, L.sub, AL_LEFT);
+        text(c, cut(c, rw.second, r - l - 130, FB, 19), r, y, FB, 19, L.ink, AL_RIGHT);
+        y += 50;
+    }
+    // Quellen- und Lizenzseite bleibt erreichbar (Tipp auf die Quellenzeile)
+    hit(f.oL - 10, f.oT - 10, f.oR + 4, f.oB + 6, [this] { mapSources = true; });
+    if (mapSources) {
+        rrect(c, 60, 110, 1220, 650, 18, mapAlpha(L.plate, 0.97f));
+        text(c, "Kartendaten", 100, 170, FB, 28, L.ink, AL_LEFT);
+        const std::pair<const char*, std::string> src[] = {
+            {"Quelle", OSM_TXT}, {"Lizenz", "Open Database License (ODbL) 1.0"}, {"Datenstand", ds.empty() ? std::string("\xE2\x80\x94") : ds},
+            {"Urheberrecht", "https://www.openstreetmap.org/copyright"}, {"Verwendung", "Stra\xC3\x9F" "ennetz aus dem lokalen Index, ohne Netzverbindung"}};
+        float yy = 240;
+        for (const auto& s2 : src) { text(c, s2.first, 100, yy, FI, 20, L.sub, AL_LEFT); text(c, s2.second, 300, yy, FB, 21, L.ink, AL_LEFT); yy += 56; }
+        text(c, "Schlie\xC3\x9F" "en", 1160, 170, FB, 22, L.ac, AL_RIGHT);
+        hit(60, 110, 1220, 650, [this] { mapSources = false; });
+    }
+}
+
+void Painter::miniZoom(double factor) {
+    MiniState& M = mini;
+    M.cam.k = std::max(MiniCam::KMIN, std::min(MiniCam::KMAX, M.cam.k * factor));   // um die Projektionsmitte, C bleibt
+    M.cam.user = true; M.cam.rev++;
+}
+
+// ================================================================== Zwei Finger (Pinch) und Verschieben im Vollbild
+void Painter::touch2(int action, float x0, float y0, float x1, float y1) {
+    // action 4 = zweiter Kontakt, 5 = Bewegung mit zwei Kontakten, 6 = ein Kontakt hebt ab, 7 = dritter Finger / Abbruch
+    MiniState& M = mini;
+    auto page = [this](float& x, float& y) { x = (x - hox) / hs; y = (y - hoy) / hs; };
+    page(x0, y0); page(x1, y1);
+    MiniFrame f = miniFrame(fam, mode == MAP);
+    if (action == 4) {
+        multiTouch = true;
+        if (pressed >= 0) release(false);                              // zweiter Kontakt verwirft den Tipp sofort
+        M.panning = false;
+        if ((mode == HOME || mode == MAP) && miniInside(f, x0, y0) && miniInside(f, x1, y1) && M.cam.set) {
+            float d = std::hypot(x1 - x0, y1 - y0) / 1.25f;
+            M.pinch.start(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, d, f.px / 1.25f, f.py / 1.25f);
+        }
+    } else if (action == 5) {
+        if (M.pinch.on) M.pinch.move(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, std::hypot(x1 - x0, y1 - y0) / 1.25f, f.px / 1.25f, f.py / 1.25f);
+    } else {
+        M.pinch.on = false;                                            // nach dem Loslassen sofort stabil, keine Rueckstelluhr
+        if (action == 7) { multiTouch = true; if (pressed >= 0) release(false); }
+    }
+}
+
+/** Ein Finger im Vollbild verschiebt die Karte (HOME: ohne Wirkung). @return true = Geste verbraucht. */
+bool Painter::mapPan(int phase, float x, float y) {
+    MiniState& M = mini;
+    if (mode != MAP || !M.cam.set) return false;
+    x = (x - hox) / hs; y = (y - hoy) / hs;
+    MiniFrame f = miniFrame(fam, true);
+    if (phase == 0) { M.panning = false; M.panX = x; M.panY = y; M.panE = M.cam.cE; M.panN = M.cam.cN; M.panArmed = miniInside(f, x, y); return false; }
+    if (!M.panArmed || multiTouch) return false;
+    if (!M.panning && std::hypot(x - M.panX, y - M.panY) < 9 * 1.25f) return false;
+    if (!M.panning) { M.panning = true; if (pressed >= 0) release(false); }
+    M.cam.cE = M.panE - (x - M.panX) / 1.25 * M.cam.k; M.cam.cN = M.panN + (y - M.panY) / 1.25 * M.cam.k;
+    M.cam.user = true; M.cam.rev++;
+    return true;
+}
+
+}  // namespace k706

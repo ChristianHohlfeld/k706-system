@@ -53,6 +53,7 @@ void Painter::dropGl() {
     ck.reset();
     dtGear = DriveTex(); dtBrake = DriveTex();     // 2.20: Ruhebilder Gang/Bremse
     tripLayer.reset(); tripLayerKey = 0;          // v2.19: Fahrtenbuch-Ebene nach Kontextverlust neu backen (kein alter GL-Name)
+    mini.resetGl();                               // 2.21: Ruhebild der Karte
 }
 
 void Painter::buildBand() {
@@ -175,6 +176,10 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     tripLayerOk = animate && !headless && (mode == TRIPS || mode == TRIP);
     liveOwner = animate;                                        // K2: nur der Bildschirm-Painter (nicht /dash.png offscreen) meldet die Karte
     if (!tripLayerOk && tripLayer) { tripLayer.reset(); tripLayerKey = 0; }
+    // 2.21 Karte: ausserhalb von HOME/Vollbild keine Kartenarbeit, kein Ruhebild; beim Wiederkommen frisch anfordern
+    if (mode != HOME && mode != MAP) { mini.reqValid = false; mini.pinch.on = false; mini.panning = false; if (mini.tex) mini.resetGl(); }
+    if (mode != MAP) mapSources = false;
+    mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
     flowFrame(animate);
 
@@ -202,12 +207,13 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
         c.save();
         if (shift > 0) c.translate(0, shift);
-        if (!headless && mode != DESIGNS && mode != MYDESIGNS && mode != THEME && mode != TRIPS && mode != TRIP && mode != SETTINGS && mode != VERSIONS) header(c);
+        if (!headless && mode != DESIGNS && mode != MYDESIGNS && mode != THEME && mode != TRIPS && mode != TRIP && mode != SETTINGS && mode != VERSIONS && mode != MAP) header(c);
         if (mode == APPS || mode == PICK) appGrid(c);
         else if (mode == TRIPS) tripsPage(c);
         else if (mode == TRIP) tripPage(c);
         else if (mode == SETTINGS) settings(c);
         else if (mode == VERSIONS) versionsPage(c);
+        else if (mode == MAP) mapPage(c);
         else if (mode == THEME) themeEditor(c);
         else if (mode == DESIGNS) designs(c, headless);
         else if (mode == MYDESIGNS) myDesigns(c, headless);
@@ -223,6 +229,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (mode == MYDESIGNS && delArm >= 0) next = std::min<int64_t>(next, std::max<int64_t>(1, delArmT + DEL_ARM_MS - nowU + 1));
         if (mode == TRIP && !tripDelId.empty()) next = std::min<int64_t>(next, std::max<int64_t>(1, tripDelT + DEL_ARM_MS - nowU + 1));   // v2.16
         if (mode == TRIP) next = std::min<int64_t>(next, std::max<int64_t>(1, tripNext));   // v2.19 Karte: Bewegung 20 Bilder/s, Statusfristen
+        if (mode == MAP && mapNext != INT64_MAX) next = std::min<int64_t>(next, std::max<int64_t>(1, mapNext));   // 2.21: Pfeil 20 Bilder/s, Fristen
     }
     fxAnim |= fx.drawRipple(c);
     if (mode == HOME && !headless) fxAnim |= doorStatus(c, animate, next);
@@ -1005,6 +1012,9 @@ void Painter::frameCost(float ms) { flowGovernor().frame(ms, flowDrew, fx.caps.l
 // ================================================================== Touch
 void Painter::down(float x, float y) {
     tapX = x; tapY = y;
+    // 2.21: Tipp-Regel der Karte (Weg < 9 RP, bis 320 ms, kein zweiter Finger)
+    touchDownAt = uptime(); touchDownX = touchUpX = x; touchDownY = touchUpY = y; multiTouch = false;
+    mapPan(0, x, y);
     // v2.15 Fahrtenbuch: Scrollen ab 12 px (Liste, Ereignisse, Messwerte), Cursor im Verlauf
     dragKind = 0; dragY0 = y;
     // v2.19: Fahrtenbuch im verkleinerten Seitenbehaelter (Systemleiste) – Beruehrung in Seitenkoordinaten
@@ -1034,6 +1044,8 @@ void Painter::down(float x, float y) {
 }
 
 bool Painter::drag(float x, float y) {
+    touchUpX = x; touchUpY = y;
+    if (mode == MAP && mapPan(1, x, y)) return true;               // 2.21: ein Finger verschiebt nur im Vollbild
     if (mode == TRIPS || mode == TRIP) { x = (x - hox) / hs; y = (y - hoy) / hs; }
     if (mode == TRIP && tripSheet && (dragKind == 1 || std::fabs(y - dragY0) > 12)) {   // v2.19 Quellenblatt scrollt, schliesst nie
         dragKind = 1; pressed = -1;
@@ -1066,6 +1078,7 @@ bool Painter::drag(float x, float y) {
 
 void Painter::release(bool fire) {
     dragSlider = -1;
+    mini.panning = false; mini.panArmed = false;
     if (dragKind == 1 && mode == TRIPS) {                          // auf ganze Zeilen einrasten
         float rowH = tripRowH();
         tripScroll = std::max(0.f, std::round(tripScroll / rowH) * rowH);
@@ -1085,6 +1098,7 @@ void Painter::release(bool fire) {
 
 bool Painter::back() {
     if (mode == HOME) return false;
+    if (mode == MAP && mapSources) { mapSources = false; return true; }
     if (mode == TRIP) {                                            // Zurueck schliesst Blatt/Vergroesserung, dann die Liste
         if (tripSheet) tripSheet = 0;
         else if (tripBig) tripBig = false;

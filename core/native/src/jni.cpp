@@ -20,6 +20,8 @@
 #include "renderer.h"
 #include "torque.h"
 #include "tripmap.h"
+#include "minimap.h"
+#include "painter.h"
 
 using namespace k706;
 
@@ -129,6 +131,12 @@ FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
     return ev;
 }
 
+// 2.21 Minimap: juengster Standort nur im RAM (kein Log, keine Datei); Render-Thread liest ihn nur bei sichtbarer Karte
+FN(void, homeFix)(JNIEnv*, jclass, jlong fixT, jdouble lat, jdouble lon, jfloat kmh, jfloat course, jfloat acc) {
+    DomainScope ds(DOM_DATA);
+    homePosSet(fixT, lat, lon, kmh, course, acc);
+    if (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::MAP) Renderer::get().dataChanged();
+}
 FN(void, onGps)(JNIEnv*, jclass, jlong fixT, jfloat kmh, jfloat acc, jfloat bearing, jfloat bearingAcc, jfloat latAcc, jlong latAt, jfloat speedAcc) {
     DomainScope ds(DOM_DATA);
     car().onGps(fixT, kmh, acc, bearing, bearingAcc, latAcc, latAt, elapsed());
@@ -277,6 +285,7 @@ FN(jstring, renderState)(JNIEnv* e, jclass, jlongArray out) {
 
 FN(void, setVisible)(JNIEnv*, jclass, jboolean v) { DomainScope ds(DOM_RENDER); Renderer::get().setVisible(v); }
 FN(void, touch)(JNIEnv*, jclass, jint a, jfloat x, jfloat y) { DomainScope ds(DOM_RENDER); Renderer::get().touch(a, x, y); }
+FN(void, touch2)(JNIEnv*, jclass, jint a, jfloat x0, jfloat y0, jfloat x1, jfloat y1) { DomainScope ds(DOM_RENDER); Renderer::get().touch2(a, x0, y0, x1, y1); }
 
 FN(void, setPrefs)(JNIEnv* e, jclass, jstring spec) {
     DomainScope ds(DOM_RENDER);

@@ -17,6 +17,19 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.21.0 | 62 | 2026-12-30 | Minimap im Cockpit und neue Streckenkarte",
+        "- Apex, Maxim und Nitro zeigen jetzt eine kleine Karte direkt im Cockpit, in Hell und Dunkel.",
+        "- Norden ist immer oben und die Karte bleibt stehen; nur der Pfeil fährt und dreht sich.",
+        "- Mit zwei Fingern lässt sich die Karte vergrößern und verkleinern. Ein einzelner Tipp in die kleine Karte löst nichts aus.",
+        "- Das Eckensymbol oben rechts öffnet die Karte im Vollbild. Dort verschiebt ein Finger die Karte, das Fadenkreuz holt das Auto zurück.",
+        "- Zurück zum Cockpit geht es über das Symbol oben links oder die Zurück-Taste.",
+        "- Fährt das Auto aus dem Ausschnitt, zeigt der Hinweis Auto am Rand die Richtung; Antippen holt es einmal zurück.",
+        "- Ohne GPS steht GPS fehlt, nach drei Sekunden ohne Empfang Letzter Fix.",
+        "- Bei Apex und Nitro sitzt die Karte dort, wo vorher die Tankanzeige war. Tankmenge und Außentemperatur stehen in einer Zeile darunter.",
+        "- Die Straßen kommen aus dem Offline-Kartenstand auf dem Gerät.",
+        "- Zielführung, Suche und Fahrstreifen folgen später mit dem Navigationspaket.",
+        "- Die Streckenkarte im Fahrtenbuch ist neu gestaltet: klarere Straßen, eine Tempo-Legende und dieselben Farben wie die Minimap.",
+
         "@ 2.20.0 | 61 | 2026-12-30 | Gang und Bremse im Cockpit",
         "- Apex, Maxim und Nitro zeigen Gang und Bremse jetzt direkt im Cockpit, in Hell und Dunkel, im eigenen Stil jedes Designs.",
         "- Der Gang wird aus Drehzahl und Tempo geschätzt und ist immer als Schätzung gekennzeichnet; ist er noch nicht sicher, steht ein Fragezeichen dabei.",

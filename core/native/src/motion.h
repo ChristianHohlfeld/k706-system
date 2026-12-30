@@ -62,6 +62,8 @@ class FlowMotion {
     /** v2.16: Schub-Licht noch sichtbar (Takt anfordern, auch im Stand beim Gasstoss). */
     bool boosting() const { return boost > 0.01f; }
     // ---- Zeichnen (Hintergrundfluss vor den Instrumenten)
+    /** 2.21: Minimap-Rechteck (l, t, r, b; l < 0 = keine Karte) – Spuren bleiben ausserhalb der Kartenflaeche. */
+    float mapCut[4] = {-1, 0, 0, 0};
     void drawApex(Canvas& c, const FamPal& p, bool night);
     void drawMaxim(Canvas& c, const FamPal& p, bool night);
     void drawNitro(Canvas& c, const FamPal& p, bool night);

@@ -1,0 +1,89 @@
+// 2.21 Minimap im Fahr-Dashboard und Vollbildkarte (Astra „K706-Minimap-Claude.md“, 30.12.2026).
+//  - Genau zwei Ansichten: Minimap in HOME (fest im Instrumentensatz) und die grosse Kartenansicht (Painter::MAP).
+//    Ein einziger Umschalter verbindet beide; Mittelpunkt C und Massstab k bleiben beim Wechsel erhalten.
+//  - Feste Nordkamera: Bild(F) = P + (F − C) / k (x Ost, y Sued, k in m je RP). C wird einmal mit dem ersten verlaesslichen
+//    Fix gesetzt; danach bewegen nur Pinch/Verschieben/„Auto“-Tipp/Fadenkreuz die Karte. Nur der Pfeil wandert und dreht.
+//  - Strassen aus dem vorhandenen Offline-Index (MapService, gleiche Grenzen wie die Streckenkarte). Keine Route, keine Suche,
+//    keine Namen – dafuer gibt es (noch) keine Daten. Nichts wird vorgetaeuscht.
+//  - Standort nur im RAM (juengster Fix), keine Datei, kein Log, keine Uebermittlung.
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include "gfx.h"
+#include "mapstyle.h"
+#include "osmmap.h"
+#include "tripgeo.h"
+
+namespace k706 {
+
+/** Juengster Standort (Java-GPS-Rueckruf schreibt, Render-Thread liest). at = elapsedRealtime des Fixes. */
+struct HomePos { int64_t at = 0; double lat = NAN, lon = NAN; float kmh = -1, course = -1, acc = -1; uint64_t seq = 0; };
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc);
+HomePos homePos();
+void homePosReset();                         // Tests
+
+/** Feste Nordkamera. Einheiten: Bild in RP (1024er Raster), Welt in m der lokalen Ebene. */
+struct MiniCam {
+    LocalPlane plane;
+    double cE = 0, cN = 0, k = 1.5;          // Stadtstart 1,5 m je RP (Vorgabe)
+    bool set = false, user = false;
+    uint32_t rev = 1;
+    static constexpr double KMIN = 0.6, KMAX = 6.0;          // 0,6 … 6 m je RP (Stadt bis Ueberland)
+    /** Welt -> Bild (RP) mit Projektionsmitte (px, py) in RP. */
+    void toView(double e, double n, double px, double py, double& x, double& y) const { x = px + (e - cE) / k; y = py - (n - cN) / k; }
+    void toWorld(double x, double y, double px, double py, double& e, double& n) const { e = cE + (x - px) * k; n = cN - (y - py) * k; }
+    void center(double e, double n) { cE = e; cN = n; rev++; }
+};
+
+/** Pinch nach Vorgabe §3: A = C0 + (M0 − P)·k0; k = clamp(k0·d0/d); C = A − (M − P)·k. Masse in RP. */
+struct MiniPinch {
+    bool on = false;
+    double aE = 0, aN = 0, k0 = 1, d0 = 1;
+    void start(const MiniCam& c, double mx, double my, double d, double px, double py);
+    bool move(MiniCam& c, double mx, double my, double d, double px, double py) const;   // false = ungueltiger Abstand (< 6 RP)
+};
+
+/** Rahmen einer Ansicht in 1280er Seitenpixeln (alle Masse der Vorgabe × 1,25). */
+struct MiniFrame {
+    int fam = 0; bool big = false;
+    float l = 0, t = 0, r = 0, b = 0;        // umschliessendes Rechteck
+    Path clip;                               // Kartenform
+    float px = 0, py = 0;                    // Projektionsmitte P
+    float tx = 0, ty = 0, tw = 0;            // Umschalter (Mitte, sichtbare Kante); Treffer 70 × 70
+    float nx = 0, ny = 0, nr = 0;            // Nordmarke
+    float oL = 0, oT = 0, oR = 0, oB = 0, osm = 0;   // Quellenzeile (deckendes Feld, Schriftgroesse)
+    float mk = 0.68f;                        // Markermassstab
+    float inset = 30;                        // Randabstand fuer die Fahrzeugmarke (Markenradius)
+};
+MiniFrame miniFrame(int fam, bool big);
+bool miniInside(const MiniFrame& f, float x, float y);   // Punkt in der Kartenform (Seitenpixel)
+
+/** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */
+struct MiniState {
+    MiniCam cam;
+    // Fahrzeug (angezeigte Lage interpoliert zwischen qualifizierten Fixen, nie ueber den juengsten hinaus)
+    uint64_t seenSeq = 0; int64_t fixAt = 0;
+    bool hasPos = false;
+    double fromE = 0, fromN = 0, toE = 0, toN = 0; int64_t moveT0 = 0; float moveDur = 0;
+    float course = 0, courseTarget = 0; bool courseOk = false; int64_t courseT = 0;
+    float kmh = -1;
+    // Strassen
+    std::shared_ptr<const MapMesh> mesh; MapReq req; bool reqValid = false; uint64_t reqIndexGen = 0, genFloor = 0;
+    int mapLv = 0;                                        // Notstufe (nur echte Ueberhitzung): 1 ohne feine, 2 ohne Strassen
+    std::vector<uint32_t> argb; const MapMesh* argbFor = nullptr; uint32_t argbKey = 0;
+    // Ruhebild (Karte ohne Fahrzeug) als Textur
+    TexRef tex; uint64_t texKey = 0; float tl = 0, tt = 0, tr = 0, tb = 0;
+    TexRef grid; uint32_t gridKey = 0;
+    int texBuilds = 0, meshReqs = 0;
+    // Gesten
+    MiniPinch pinch; bool panning = false, panArmed = false; double panE = 0, panN = 0; float panX = 0, panY = 0;
+    bool edgeShown = false, edgeLatched = false; float edgeX = 0, edgeY = 0;   // Randmarke „Auto“ (Seitenpixel)
+    // Wechsel HOME <-> Vollbild (240 / 200 ms)
+    int64_t switchT0 = 0; bool switchOpen = false; float switchFrom = 0;
+    void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; }
+};
+
+}  // namespace k706

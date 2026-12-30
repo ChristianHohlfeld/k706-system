@@ -65,9 +65,8 @@ void AstraCockpit::shape(const Pt* vertices,int count,uint32_t color,float left,
         for(int i=1;i+1<n;++i)tri(a[0].x,a[0].y,a[i].x,a[i].y,a[i+1].x,a[i+1].y,color,color,color);
     }
 }
-void AstraCockpit::text(int role,const std::string& value,float x,float y,int align,uint32_t col,float maxW){
-    if(runIndex>=int(runs.size()))return;
-    Run& r=runs[runIndex++];
+AstraCockpit::Run& AstraCockpit::layout(int role,const std::string& value){
+    Run& r=runs[runIndex];
     // Layout only when a displayed string changes. Fixed atlas metrics/kerning.
     if(r.value!=value || r.glyph.empty() || r.glyph[0]->role!=role){
         r.value=value;r.glyph.clear();r.x.clear();r.width=0;
@@ -80,9 +79,26 @@ void AstraCockpit::text(int role,const std::string& value,float x,float y,int al
             r.x.push_back(r.width);r.glyph.push_back(q);r.width+=q->advance;prev=c;
         }
     }
+    return r;
+}
+float AstraCockpit::width(int role,const std::string& value){
+    return runIndex<int(runs.size())?layout(role,value).width:0;
+}
+void AstraCockpit::pill(float cx,float cy,float w,float h,uint32_t col){
+    float r=h/2,l=cx-w/2+r,rr=cx+w/2-r;
+    quad(l,cy-r,rr,cy+r,{1,1,1,1},col);
+    for(int s=0;s<2;++s){float x=s?rr:l,a0=s?-1.57079633f:1.57079633f;
+        for(int i=0;i<8;++i){float a=a0+i*3.14159265f/8,b=a0+(i+1)*3.14159265f/8;tri(x,cy,x+r*std::cos(a),cy+r*std::sin(a),x+r*std::cos(b),cy+r*std::sin(b),col,col,col);}}
+}
+void AstraCockpit::text(int role,const std::string& value,float x,float y,int align,uint32_t col,float maxW){
+    if(runIndex>=int(runs.size()))return;
+    Run& r=layout(role,value);++runIndex;
     float sx=maxW>0&&r.width>maxW?maxW/r.width:1;
     if(fam==0&&role==0)sx=std::min(1.034f,maxW/r.width);
-    float start=x-(align==1?r.width*sx/2:align==2?r.width*sx:0);
+    // Mittig gesetzte Werte mit Laufweite: die Vorlage rechnet die Laufweite auch hinter dem letzten Zeichen mit
+    // (gemessen an Astras Panelbildern: Tempo Vektor/Flutlicht lag sonst 3 px zu weit links).
+    float trail=r.glyph.empty()?0:r.glyph.back()->tracking;
+    float start=x-(align==1?(r.width+trail)*sx/2:align==2?r.width*sx:0);
     for(size_t i=0;i<r.glyph.size();++i){const auto& q=*r.glyph[i];
         float l=start+(r.x[i]+q.left)*sx,t=y+q.top;
         quad(l,t,l+q.w/1.25f*sx,t+q.h/1.25f,{float(q.x),float(q.y),float(q.w),float(q.h)},col);
@@ -162,7 +178,7 @@ bool AstraCockpit::instruments(const AstraValues& v){
     text(0,speed,fam==0?145:fam==1?120:speed.size()<3?128:16,fam==0?134:fam==1?174:123,fam==2&&speed.size()>=3?0:1,v.speedColor?v.speedColor:fam==0?0xffffffff:co.ink,fam==0?169:fam==1?204:239);
     if(gear[0]=='R'||(gear[0]>='1'&&gear[0]<='5'))text(1,gear,p.gearX,p.gearY,1,co.gear);
     else rect(p.dash.x,p.dash.y,p.dash.w-(fam==1?0:1),p.dash.h,co.gear,fam==1?0:1);
-    text(2,v.rpm<0?"—":fmtGroup(jround(v.rpm)),fam==0?40:fam==1?384:412,fam==0?347:fam==1?402:45,0,co.ink,fam==0?102:fam==1?118:115);
+    text(2,v.rpmShown<0?"—":fmtGroup(v.rpmShown),fam==0?40:fam==1?384:412,fam==0?347:fam==1?402:45,0,co.ink,fam==0?102:fam==1?118:115);
     text(3,(v.fuel<0?"—":std::to_string(jround(v.fuel)))+" L",fam==0?980:fam==1?997:722,fam==0?404:fam==1?402:77,fam==2?0:2,co.ink,fam==0?106:fam==1?112:63);
     text(4,v.clock,p.clockX,p.clockY,0,co.ink);
     text(5,std::isfinite(v.temp)?minusSign(fmtGerman1(v.temp))+" °C":"—",p.tempX,p.tempY,0,co.ink,p.tempMax);
@@ -184,6 +200,19 @@ bool AstraCockpit::instruments(const AstraValues& v){
         text(2,std::to_string(v.limit),cx,cy+10,1,0xff151515,53);
         text(7,v.excess>0?"+"+std::to_string(v.excess):v.limitHeld?"OSM ·":"OSM",cx,cy+58,1,v.excess>0?v.limitRing:co.ink);
         if(v.limitZone)text(7,"Zone",cx,cy+75,1,co.ink);
+    }
+    // Meldungsfeld und Tuerflaeche: deckend in den Farben des Themes, nur solange eine Meldung ansteht (wie 2.20).
+    if(v.noticeKind&&!v.notice.empty()){
+        float cx=noticeX(fam),a=std::clamp(v.noticeAlpha,0.f,1.f);
+        auto fade=[&](uint32_t c){return (uint32_t(((c>>24)&255)*a)<<24)|(c&0xffffff);};
+        float w=std::min(360.f,width(7,v.notice))+34;
+        uint32_t edge=v.noticeKind==1?0xffd92832:co.accent,fill=v.noticeKind==1?0xffd92832:co.surface,ink=v.noticeKind==1?0xffffffff:co.ink;
+        pill(cx,NOTICE_Y,w+3,31,fade(edge));pill(cx,NOTICE_Y,w,28,fade(fill));
+        text(7,v.notice,cx,NOTICE_Y+5.8f,1,fade(ink),360);
+    }
+    if(v.door){
+        float cx=noticeX(fam)+DOOR_DX,cy=DOOR_Y;
+        rect(cx-35.5f,cy-35.5f,71,71,co.accent);rect(cx-34,cy-34,68,68,co.surface);
     }
     if(!v.reason.empty())text(7,v.reason,p.view.x+p.view.w/2,fam==1?300:v.limit>0?286:250,1,co.ink,p.view.w-50);
     if(!v.credits.empty()){

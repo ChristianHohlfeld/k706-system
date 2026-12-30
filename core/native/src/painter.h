@@ -4,6 +4,7 @@
 #pragma once
 #include "astra_cockpit.h"
 #include "welt3d.h"
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -36,6 +37,21 @@ int hyst(int shown, float v, float step, float band);
 int mappedBit(int code, int byteVal);
 /** v2.15: Kachelflaeche der Familie (Studio-Geometrie). */
 void tileRect3(int fam, int i, float& l, float& tp, float& r, float& b);
+
+/**
+ * 2.21 "Stand = kein Bild": Schluessel aller Werte, die HOME aus Fahrzeugmeldungen (MCU/CAN-Box) anzeigt – gerundet wie
+ * angezeigt, Gueltigkeit zum Zeitpunkt now. Gleiche Meldungen ergeben denselben Schluessel und wecken den Renderer nicht.
+ * Fristen (Ablauf von Messwerten, Gang, Tuer) plant HOME selbst; Standort/Tempolimit kommen ueber eigene Wege.
+ */
+uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now);
+struct AstraDataGate {
+    std::atomic<uint64_t> last{~0ull}, passed{0}, held{0};
+    /** true = angezeigter Zustand hat sich geaendert (Bild anfordern); false = identisch (kein Bild). */
+    bool changed(uint64_t key) { if (last.exchange(key) == key) { held++; return false; } passed++; return true; }
+    /** Ausserhalb von HOME: naechste Meldung auf HOME fordert wieder ein Bild an. */
+    void reset() { last.store(~0ull); }
+};
+AstraDataGate& astraDataGate();
 
 class Painter {
   public:
@@ -253,7 +269,11 @@ class Painter {
     DoorGlyph doorGlyph;
     DoorSignal doorPrev; bool doorLive = false;
     int64_t doorStart[4] = {}; float doorAmp[4] = {}, doorDur[4] = {};
-    bool doorStatus(Canvas& c, bool animate, int64_t& next);
+    /** pal/ox/oy: 2.21-Cockpits zeichnen das Symbol in den Farben des Themes auf ihrer Traegerflaeche (sonst Kopfzeile 530/11). */
+    bool doorStatus(Canvas& c, bool animate, int64_t& next, const Pal* pal = nullptr, float ox = 530, float oy = 11);
+    /** 2.21: Meldung fuer HOME wie das Meldungsfeld von 2.20 (slot): 1 kritisch, 2 Hinweis, 3 Toast, 0 nichts. */
+    int homeNotice(std::string& out, float& alpha);
+    uint64_t noticeKey = ~0ull;
     int doorSession = -1, doorStyle = -1; bool doorNight = false;
     void resetDoors() { doorLive = false; doorPrev = DoorSignal(); for (int i = 0; i < 4; i++) { doorAmp[i] = 0; doorStart[i] = 0; } }
     // ---- v2.15 Familien (Astra Rev. 3): HOME Apex/Maxim/Nitro, Fahrfluss, 2D-Tank

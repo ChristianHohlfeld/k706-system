@@ -128,7 +128,11 @@ FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
     int ev = car().onMcu(buf, n, now);
     // v2.11 (Gegencheck 12): byte-identische Wiederholungen ohne Fahrdaten-/Tuergruppe wecken den Renderer nicht (dedup.h)
     bool rep = mcuDedup.repeat(buf, n, now);
-    if ((ev & UI_EV) && (!rep || (ev & (EV_G1 | EV_G2 | EV_G3 | EV_DOORS)))) Renderer::get().dataChanged();
+    if ((ev & UI_EV) && (!rep || (ev & (EV_G1 | EV_G2 | EV_G3 | EV_DOORS)))) {
+        // 2.21 Stand = kein Bild: auf HOME weckt eine Meldung den Renderer nur, wenn sich ein ANGEZEIGTER Wert geaendert hat
+        if (Renderer::get().mode() != Painter::HOME) { astraDataGate().reset(); Renderer::get().dataChanged(); }
+        else if (astraDataGate().changed(astraShownKey(car().snapshot(), drive().view(now).key(), now))) Renderer::get().dataChanged();
+    }
     return ev;
 }
 

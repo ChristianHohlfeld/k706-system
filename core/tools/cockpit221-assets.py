@@ -18,7 +18,8 @@ for name in themes:
 # Roles (font family/file, em size in logical pixels, tracking).
 fonts=src/'Fonts'
 B='barlow-condensed/BarlowCondensed_700Bold_Italic.ttf'; I='inter/Inter_700Bold_Italic.ttf'; U='inter/Inter_700Bold.ttf'; R='inter/Inter_400Regular.ttf'; S='space-grotesk/SpaceGrotesk_700Bold.ttf'
-roles=[[(B,143,0),(B,51,0),(B,47,-.7),(B,44,-.7),(B,36,0),(B,36,0),(R,12.4,0),(U,16,0)],[(S,133,-6),(S,56,0),(S,39,0),(S,39,0),(S,26,0),(S,24,0),(R,12.4,0),(U,16,0)],[(I,144,-6),(I,49,0),(I,36,0),(I,22,0),(U,33,0),(U,27,0),(R,12.4,0),(U,16,0)]]
+# Laufweiten an Astras Panelbildern gemessen (P2, Lauf 5): Violett Drehzahl/Tank 0, Vektor Drehzahl/Tank -0,8 px.
+roles=[[(B,143,0),(B,51,0),(B,47,0),(B,44,0),(B,36,0),(B,36,0),(R,12.4,0),(U,16,0)],[(S,133,-6),(S,56,0),(S,39,-.8),(S,39,-.8),(S,26,0),(S,24,0),(R,12.4,0),(U,16,0)],[(I,144,-6),(I,49,0),(I,36,0),(I,22,0),(U,33,0),(U,27,0),(R,12.4,0),(U,16,0)]]
 chars='0123456789R—−.,: L°C'; small=''.join(chr(c) for c in range(32,256))+'—−…'
 # Glyph metrics use 4x logical resolution then raster down to physical 1.25x.
 for fam,name in enumerate(themes):

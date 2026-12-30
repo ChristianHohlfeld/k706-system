@@ -4,8 +4,27 @@
 #include "torque.h"
 #include <chrono>
 namespace k706 {
+uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    auto mix = [&h](int64_t v) { h ^= (uint64_t)v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); };
+    const bool g2 = c.g2show(now) && !c.kombiOff, g1 = c.g1(now), g3 = c.g3(now);
+    mix(g2 ? 1 : 0); mix(c.kombiOff ? 1 : 0); mix(driveKey); mix(c.session);
+    float sp = c.displaySpeed(now);
+    mix(sp >= 0 ? jround(sp) : -1);
+    mix(g2 && c.rpm >= 0 ? jround(c.rpm) : -1);
+    mix(g2 && c.fuel >= 0 ? jround(c.fuel) : -1);
+    mix(g2 && std::isfinite(c.outTemp) ? jround(c.outTemp * 10) : -9999);
+    float volt = c.displayVolt(now);
+    mix(volt > 0 && (volt < 11.8f || volt > 15.0f) ? jround(volt * 10) : 0);
+    mix(g3 ? (c.oilWarn ? 1 : 0) | (c.battWarn ? 2 : 0) : 4);
+    mix(g1 ? (c.belt ? 1 : 0) | 2 : 0); mix(g1 && c.body1Ok ? c.body1Extra : -2);
+    for (int i = 2; i <= 5; i++) mix(c.body1Byte(i, now));
+    mix(c.doors); mix(c.fresh(c.lastDoors, 10000, now) ? 1 : 0); mix(c.fresh(c.lastDoor24, 10000, now) ? 1 : 0);
+    return h;
+}
+AstraDataGate& astraDataGate() { static AstraDataGate g; return g; }
+
 bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
-    (void)headless;
     famNext=INT64_MAX;
     const bool demo=demoRender;
     const auto& L=astraLayout(fam);const auto& C=astraColors(fam,t.night);
@@ -34,6 +53,20 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     if(deadline!=INT64_MAX)famNext=std::min(famNext,std::max<int64_t>(1,deadline));
     bool g2=cd.g2show(nowE)&&!cd.kombiOff;
     v.speed=cd.displaySpeed(nowE);v.rpm=g2?cd.rpm:-1;v.fuel=g2?cd.fuel:-1;v.temp=g2?cd.outTemp:NAN;v.capacity=prefs.tankCap;
+    // Drehzahlzahl in 10er-Stufen mit Hysterese wie 2.20 (Leerlaufzittern erzeugt keine Bilder); der Balken folgt dem Messwert
+    rpmHyst=v.rpm>=0?hyst(rpmHyst,v.rpm,10.f,6.f):NONE;v.rpmShown=rpmHyst==NONE?-1:rpmHyst;
+    // Warnfunktionen von 2.20 (Meldungsfeld, Tuerstatus): nicht in Miniaturen und nicht im Offscreen-Bild mit Systemleiste
+    v.noticeKind=0;v.door=false;
+    DoorSignal doors;
+    if(!demo&&!headless){
+        v.noticeKind=homeNotice(v.notice,v.noticeAlpha);
+        if(v.noticeKind==3)famNext=std::min<int64_t>(famNext,33);                       // Toast blendet ein/aus
+        else if(host.toastStart!=0&&nowU<host.toastStart)famNext=std::min<int64_t>(famNext,host.toastStart-nowU+1);
+        doors=DoorSignal::read(cd.doors,cd.lastDoors,cd.lastDoor24,nowE);
+        v.door=doors.open!=0||doors.stale();
+        if(cd.lastGroup3&&cd.lastGroup3+10000>nowE)famNext=std::min<int64_t>(famNext,cd.lastGroup3+10000-nowE+1);
+        if(cd.lastGroup1&&cd.lastGroup1+10000>nowE)famNext=std::min<int64_t>(famNext,cd.lastGroup1+10000-nowE+1);
+    }else noticeKey=~0ull;
     v.limit=0;v.excess=0;v.speedColor=v.limitRing=0;v.limitHeld=v.limitZone=v.limitKept=false;
     if(!demo){
         const auto ls=limitState();const auto& fr=ls.frame;
@@ -106,7 +139,16 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     }
     // Status field opens the existing settings; no new visible design element.
     hitD(fam==0?322:fam==1?0:680,0,fam==0?712:fam==1?292:1024,76,[this]{mode=SETTINGS;});
-    c.save();c.scale(1.25f,1.25f);A.finish(c);c.restore();
+    c.save();c.scale(1.25f,1.25f);A.finish(c);
+    if(!demo&&!headless){
+        // Tuersymbol (Vektorzeichnung von 2.9) auf der Traegerflaeche; ohne offene Tuer zeichnet es nichts (kein Draw).
+        Pal dp=t;dp.text=C.ink;dp.text2=(C.ink&0xffffff)|0xb0000000;dp.bg=C.surface;dp.hint=t.night?0xffffb23e:0xffb85c00;
+        int64_t dn=INT64_MAX;
+        bool dm=doorStatus(c,animate,dn,&dp,AstraCockpit::noticeX(fam)+AstraCockpit::DOOR_DX-32,AstraCockpit::DOOR_Y-32);
+        if(dn!=INT64_MAX)famNext=std::min(famNext,dn);
+        if(dm&&animate)famNext=std::min<int64_t>(famNext,33);
+    }
+    c.restore();
     if((moving||welt3d::bewegt())&&animate)famNext=std::min<int64_t>(famNext,33);
     return false;
 }

@@ -37,7 +37,8 @@ final class AstraFallback {
         float width=0;boolean first=true;
         for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g!=null){if(!first)width+=g[9];width+=g[8];first=false;}}
         float sx=max>0?Math.min(1,max/Math.max(1,width)):1;if(fam==0&&role==0)sx=Math.min(1.034f,max/Math.max(1,width));
-        float xx=x-(align==1?width*sx/2:align==2?width*sx:0);first=true;
+        float trail=0;for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g!=null)trail=g[9];}
+        float xx=x-(align==1?(width+trail)*sx/2:align==2?width*sx:0);first=true;
         if(colors[role]==null||inks[role]!=color){inks[role]=color;colors[role]=new PorterDuffColorFilter(color,PorterDuff.Mode.MULTIPLY);}
         paint.setColorFilter(colors[role]);
         for(int p=0;p<text.length();){int cp=text.codePointAt(p);p+=Character.charCount(cp);float[] g=glyph(role,cp);if(g==null)continue;

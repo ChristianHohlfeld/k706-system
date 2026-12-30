@@ -236,8 +236,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (mode == MAP && mapNext != INT64_MAX) next = std::min<int64_t>(next, std::max<int64_t>(1, mapNext));   // 2.21: Pfeil 20 Bilder/s, Fristen
     }
     if (mode != HOME) fxAnim |= fx.drawRipple(c);
-    if (false) fxAnim |= doorStatus(c, animate, next); // P3.2 plate owns HOME layout
-    else doorLive = false;               // Rueckkehr zu HOME: Zustand sofort, ohne Wiederholung
+    // 2.21: Tuerstatus und Meldungsfeld zeichnet HOME selbst (astraHome, freie Weltflaeche in den Farben des Themes)
+    if (mode != HOME) doorLive = false;  // Rueckkehr zu HOME: Zustand sofort, ohne Wiederholung
     // P3.2 has no garage notification overlay.
     c.restore();
     c.end();
@@ -316,6 +316,37 @@ bool Painter::toastAllowed() const {
     if (cd.mcuReverse == 1) return false;
     if (cd.g3(nowE) && (cd.oilWarn || cd.battWarn)) return false;
     return !(cd.g2show(nowE) && cd.speed > 5);
+}
+
+/** 2.21: dieselben Meldungen und derselbe Vorrang wie slot() in 2.20 (kritisch vor Toast vor Hinweis); R und Handbremse stehen
+ *  im Gangfeld bzw. als P-Leuchte. Neu als Hinweis: Bordspannung ausserhalb 11,8..15,0 V bei laufendem Motor (2.20 faerbte
+ *  dafuer die Spannungszahl der Kopfzeile, die es in den neuen Cockpits nicht gibt). Der Text wird nur bei Wechsel neu gebaut. */
+int Painter::homeNotice(std::string& out, float& alpha) {
+    alpha = 1;
+    const bool g3 = cd.g3(nowE), g1 = cd.g1(nowE);
+    const bool oil = g3 && cd.oilWarn, batt = g3 && cd.battWarn;
+    const bool drv = g1 && cd.belt;
+    int pb = mappedBit(prefs.pbelt, cd.body1Byte(prefs.pbelt >> 16, nowE)), ps = mappedBit(prefs.pseat, cd.body1Byte(prefs.pseat >> 16, nowE));
+    const bool pas = passengerWarn(pb, ps);
+    float volt = cd.displayVolt(nowE);
+    const bool vWarn = volt > 0 && (volt < 11.8f || volt > 15.0f) && cd.g2show(nowE) && cd.rpm >= 500;
+    int vKey = vWarn ? jround(volt * 10) : 0;
+    float a = toastAlpha();
+    int kind = oil || batt ? 1 : a >= 0 ? 3 : drv || pas || vWarn ? 2 : 0;
+    uint64_t key = (uint64_t)kind | (oil ? 8u : 0u) | (batt ? 16u : 0u) | (drv ? 32u : 0u) | (pas ? 64u : 0u) | ((uint64_t)vKey << 8)
+                 | (kind == 3 ? (uint64_t)host.toastStart << 20 : 0);
+    if (kind == 3) alpha = a;
+    if (key == noticeKey) return kind;
+    noticeKey = key; out.clear();
+    if (kind == 1) { out = oil ? "Öldruck" : "Ladekontrolle"; if (oil && batt) out += "  · +1"; }
+    else if (kind == 3) out = host.toastText;
+    else if (kind == 2) {
+        int n = (drv || pas ? 1 : 0) + (vWarn ? 1 : 0);
+        if (drv && pas) out = "Gurt Fahrer + Beifahrer"; else if (drv) out = "Gurt Fahrer"; else if (pas) out = "Gurt Beifahrer";
+        else out = "Bordspannung " + fmtGerman1(vKey / 10.f) + " V";
+        if (n > 1) out += "  · +1";
+    }
+    return kind;
 }
 
 bool Painter::slot(Canvas& c, bool driveShown) {
@@ -960,7 +991,7 @@ bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) 
 
 /** v2.9 Tuerstatus (Astra Rev. 2, Abschnitt 5): Endlage sofort; nur neu geoeffnete Seitentueren bauen einmalig einen
  *  Restwinkel ab (Dezent 4 Grad / 100 ms, Lebendig 8 Grad / 140 ms), nie bei Waerme, reduzierter Bewegung oder im Hintergrund. */
-bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
+bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next, const Pal* pal, float ox, float oy) {
     // v2.11 (Befund 13): neue Sitzung oder anderes Design/Tag-Nacht -> kein Verlauf, erstes Bild zeigt die Endlage
     if (cd.session != doorSession || fam != doorStyle || t.night != doorNight) {
         resetDoors(); doorSession = cd.session; doorStyle = fam; doorNight = t.night;
@@ -984,7 +1015,7 @@ bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
         angle[i] = doorAmp[i] * r * r * r;
         if (u >= 1.f) doorAmp[i] = 0; else moving = true;
     }
-    doorGlyph.draw(c, t, s.open, s.stale(), moving ? angle : nullptr);
+    doorGlyph.draw(c, pal ? *pal : t, s.open, s.stale(), moving ? angle : nullptr, ox, oy);
     if (s.nextMs > 0) next = std::min<int64_t>(next, s.nextMs + 1);
     return moving;
 }

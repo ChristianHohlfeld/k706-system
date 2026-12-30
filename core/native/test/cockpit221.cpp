@@ -79,6 +79,19 @@ int main(int argc,char** argv){
      assert(c.drawCalls<=5&&c.triangles<=1100);}
    save(std::string(argv[2])+"/warning-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    p.previewLimit=0;
+   // 2.21 (P2): Warnfunktionen von 2.20 auf HOME – Meldungsfeld (kritisch vor Hinweis) und Tuerstatus, im Budget
+   v.doors=1|4;v.lastDoors=elapsed();v.oilWarn=true;v.lastGroup3=elapsed();v.belt=true;v.lastGroup1=elapsed();v.lastGroup2=elapsed();
+   p.previewLimit=50;car().testInject(v,nullptr,nullptr,0);
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
+     assert(p.astraHud.values.noticeKind==1&&p.astraHud.values.notice.find("ldruck")!=std::string::npos&&p.astraHud.values.door);
+     assert(c.triangles<=1100);printf("meldung family=%d dark=%d calls=%d triangles=%d\n",f,dark,c.drawCalls,c.triangles);}
+   save(std::string(argv[2])+"/meldung-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   v.oilWarn=false;v.doors=0;v.lastDoors=elapsed();v.lastGroup1=elapsed();v.lastGroup2=elapsed();v.lastGroup3=elapsed();p.previewLimit=0;car().testInject(v,nullptr,nullptr,0);
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
+     assert(p.astraHud.values.noticeKind==2&&p.astraHud.values.notice=="Gurt Fahrer"&&!p.astraHud.values.door);assert(c.drawCalls<=5&&c.triangles<=1100);}
+   save(std::string(argv[2])+"/hinweis-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   v.belt=false;v.lastGroup1=elapsed();v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(p.astraHud.values.noticeKind==0&&!p.astraHud.values.door);}
    double total=0;int calls=0,tris=0;
    for(int i=0;i<20;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
    printf("family=%d dark=%d calls=%d triangles=%d hostWallMean=%.4f ms (20 frames, excludes GPU finish)\n",f,dark,calls,tris,total/20);

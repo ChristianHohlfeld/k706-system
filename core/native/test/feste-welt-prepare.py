@@ -30,6 +30,10 @@ if data:
 else:
     lon = lat = 0
     pts = [(0., 0.), (0., 55.), (30., 100.), (90., 130.)]
+if (out / "source-cache").exists():
+    shutil.rmtree(out / "source-cache")
+(out / "cache").rename(out / "source-cache")
+(out / "cache").mkdir()
 lengths = [0.]
 for a, b in zip(pts, pts[1:]):
     lengths.append(lengths[-1] + math.dist(a, b))

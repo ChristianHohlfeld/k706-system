@@ -15,6 +15,8 @@
 #include <thread>
 #include <chrono>
 #include <filesystem>
+#include <regex>
+#include <atomic>
 using namespace k706;
 struct Pose { double lon,lat; float course,speed; };
 static std::vector<uint8_t> pixels(unsigned tex,int w,int h){
@@ -36,7 +38,15 @@ int main(int argc,char** argv){
  Gfx g;assert(g.init());Fonts fonts;for(int id:{F_INTER,F_INTER_B}){std::ifstream f(fontsPath+"/Fonts/inter/Inter_700Bold.ttf",std::ios::binary);assert(f);fonts.setEmbedded(id,std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),{}));}fonts.rebuild();auto target=g.makeTarget(1280,720,4);assert(target);
  welt3d_app::Eingang source;source.now_ms=100000;source.can=true;source.acc=2;
  welt3d_app::test_quelle([&](welt3d_app::Eingang& e){e=source;return true;});
- welt3d_app::einrichten(root+"/cache",[&](const std::string& name,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+name,b);},{});welt3d_app::aktiviert(true);
+ // Cold private cache, file-backed transport double. No socket or internet access.
+ static std::atomic<unsigned> reads{0};
+ welt3d_app::einrichten(root+"/cache",[root](const std::string& name,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+name,b);},
+ [root](const std::string& url,std::vector<uint8_t>& b,uint64_t& bytes){
+  if(url==p2::Kachelcache::kTileJson){std::string json="{\"tiles\":[\"https://tiles.openfreemap.org/offline/{z}/{x}/{y}\"]}";b.assign(json.begin(),json.end());bytes=b.size();return 200;}
+  std::smatch m;static const std::regex tile("https://tiles.openfreemap.org/offline/([0-9]+)/([0-9]+)/([0-9]+)");
+  if(!std::regex_match(url,m,tile)||!p2::datei_lesen(root+"/source-cache/omt/"+m[1].str()+"/"+m[2].str()+"/"+m[3].str()+".mvt",b))return -1;
+  ++reads;bytes=b.size();return b.size()==1&&b[0]==0?204:200;
+ });welt3d_app::aktiviert(true);
  auto signal=[&](const Pose& p,float speed,int dt){source.now_ms+=dt;source.fix_ms=source.now_ms;source.lon=p.lon;source.lat=p.lat;source.kurs=p.course;source.kmh=source.can_kmh=speed;++source.seq;CarData v;v.speed=speed;v.rpm=2380;v.fuel=41;v.outTemp=6.5;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);homePosSet(elapsed(),p.lat,p.lon,speed,p.course,2);};
  std::vector<Pose> checks;std::ifstream checkpoints(root+"/checkpoints.txt");while(checkpoints>>pos.lon>>pos.lat>>pos.course>>pos.speed)checks.push_back(pos);assert(!checks.empty());
  int failures=0,missing=0;
@@ -62,5 +72,5 @@ int main(int argc,char** argv){
   auto still=settled(poses.back());int redraws=0;for(int k=0;k<20;++k){signal(poses.back(),0,34);b=welt3d::bild(look,dark,layout.fw,layout.fh);if(b.neu)++redraws;assert(b.da);assert(pixels(b.tex,b.w,b.h)==still);}failures+=redraws;std::cout<<"STAND "<<theme<<" new_world_frames="<<redraws<<" (20 requests; not display swaps)\n";
   std::ofstream(out+"/"+theme+"/measurement.jsonl")<<messung::abschluss("2.21.0");assert(glGetError()==GL_NO_ERROR);
  }
- welt3d_app::beenden();welt3d_app::test_quelle({});std::cout<<"RESULT failures="<<failures<<" missing="<<missing<<"\n";return failures?1:missing?3:0;
+ welt3d_app::beenden();welt3d_app::test_quelle({});std::cout<<"LOCAL_TRANSPORT tile_reads="<<reads<<" (network counters below are simulated file bytes)\n";std::cout<<"RESULT failures="<<failures<<" missing="<<missing<<"\n";return failures?1:missing?3:0;
 }

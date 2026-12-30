@@ -1,0 +1,3 @@
+https://github.com/ChristianHohlfeld/kernengine.de
+Commit: e7cc6ea54003c31e56d7e2458c0d50be06564f5b
+Unveraenderte Rendering-Teilmenge. Keine Robotik, Modelle oder Spielassets.

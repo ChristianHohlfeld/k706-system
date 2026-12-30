@@ -60,9 +60,16 @@ struct MapReq {
     bool density = false; double dE = 0, dN = 0;   // Strassendichte im 800 × 800 m Umfeld von (dE, dN)
 };
 
-enum { MC_FINE = 0, MC_NORMAL, MC_SEP, MC_STRONG, MC_N };
-/** Linienbreiten in Displaypixeln je Klasse (fein 1,3–1,8, normal 2,0–2,8, lang 3,5–4,5 + 1 px Trennung je Seite). */
-constexpr float MAP_W[MC_N] = {1.6f, 2.4f, 6.0f, 4.0f};
+// 2.21 (Astra Streckenkarte v2 §3): Zeichenreihenfolge = Klassenreihenfolge. Schatten unter allen kraeftigen Zuegen, dann
+// fein, normal, Trennkante aller kraeftigen Zuege (Knoten zuerst konturiert), Kerne, zuletzt die obere Lichtlinie.
+enum { MC_SHADOW = 0, MC_FINE, MC_NORMAL, MC_SEP, MC_STRONG, MC_LIGHT, MC_N };
+/** Linienbreiten in Rasterpunkten (RP) je Klasse: Schatten 9, fein 1,55, normal 2,65, kraeftig 7,8 gesamt / 5,25 Kern, Licht 0,87. */
+constexpr float MAP_W[MC_N] = {9.0f, 1.55f, 2.65f, 7.8f, 5.25f, 0.87f};
+/** Querversatz im Bild (RP, +y nach unten): Schatten +1,3, Lichtlinie −1,62. */
+constexpr float MAP_DY_SHADOW = 1.3f, MAP_DY_LIGHT = -1.62f;
+/** Einstufung (Astra §3, S = kurze Ansichtsseite in m): fein < 0,06 S; Zone bis 0,30 S fein, darueber hoechstens normal;
+ *  kraeftig ab 0,30 S nur, wenn der Weg laengs durchlaeuft (Luftlinie der Enden >= 0,18 S). Laenge = unbeschnittene Geometrie. */
+int mapRoadClass(double lenM, double chordM, bool zone, double shortSideM);
 
 struct MapMesh {
     uint64_t gen = 0, indexGen = 0;

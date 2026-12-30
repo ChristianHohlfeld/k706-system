@@ -315,7 +315,8 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
                 }
             }
         }
-        int cls = len >= 0.3 * r.shortSideM ? MC_STRONG : ((t.flags[w.w] & 1) || len < 0.06 * r.shortSideM) ? MC_FINE : MC_NORMAL;
+        double chord = b - a >= 2 ? std::hypot(P[2 * (b - a - 1)] - P[0], P[2 * (b - a - 1) + 1] - P[1]) : 0;
+        int cls = mapRoadClass(len, chord, (t.flags[w.w] & 1) != 0, r.shortSideM);
         int n = (int)(b - a);
         // zusammenhaengende Laeufe im Ladebereich
         int i = 0;
@@ -348,28 +349,44 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
                 std::vector<uint8_t> sepTag(tagRun.size(), (uint8_t)MC_SEP);
                 meshStroke<uint8_t>(sp.data(), np, (float)(MAP_W[MC_SEP] * 0.5 * r.s), true, sepTag.data(), xy[MC_SEP], tg[MC_SEP]);
                 meshStroke<uint8_t>(sp.data(), np, (float)(MAP_W[MC_STRONG] * 0.5 * r.s), true, tagRun.data(), xy[MC_STRONG], tg[MC_STRONG]);
+                // 2.21: weicher Schatten (y +1,3 RP) und obere Lichtlinie (y −1,62 RP) – Versatz in Weltmetern (y = −N, Bild nach unten)
+                for (int pass = 0; pass < 2; pass++) {
+                    const int cl = pass ? MC_LIGHT : MC_SHADOW;
+                    const float dy = (float)((pass ? MAP_DY_LIGHT : MAP_DY_SHADOW) * r.s);
+                    std::vector<float> off(sp);
+                    for (size_t q = 1; q < off.size(); q += 2) off[q] += dy;
+                    std::vector<uint8_t> tagX(tagRun.size(), (uint8_t)cl);
+                    meshStroke<uint8_t>(off.data(), np, (float)(MAP_W[cl] * 0.5 * r.s), !pass, tagX.data(), xy[cl], tg[cl]);
+                }
             } else meshStroke<uint8_t>(sp.data(), np, (float)(MAP_W[cls] * 0.5 * r.s), false, tagRun.data(), xy[cls], tg[cls]);
             i = j;
         }
     }
     if (r.density) { m->density = densLen / 1000.0 / 0.64; m->densityGood = densOk && m->present > 0; }
     if (stale()) return m;
-    // Budget: feine Linien zuerst zuruecknehmen, dann normale
-    auto verts = [&](int from) { size_t v = 0; for (int c = from; c < MC_N; c++) v += tg[c].size(); return v; };
+    // Budget (bisherige Zaehlweise: Strassenecken fein..Kern, ohne Schatten/Lichtlinie): feine Linien zuerst zuruecknehmen,
+    // dann normale. Schatten und Lichtlinie gehoeren zu den kraeftigen Zuegen und entfallen mit ihnen.
+    auto verts = [&](int from) { size_t v = 0; for (int c = from; c <= MC_STRONG; c++) v += tg[c].size(); return v; };
     int from = MC_FINE;
     if (verts(MC_FINE) > (size_t)MAP_ROAD_VERTS) { from = MC_NORMAL; m->thinned = true; }
     if (verts(from) > (size_t)MAP_ROAD_VERTS) { from = MC_SEP; m->thinned = true; }
     size_t total = 0;
     for (int c = from; c < MC_N; c++) total += tg[c].size();
-    m->xy.reserve(std::min(total, (size_t)MAP_ROAD_VERTS) * 2); m->cls.reserve(std::min(total, (size_t)MAP_ROAD_VERTS));
+    total += tg[MC_SHADOW].size();
+    const size_t cap = (size_t)MAP_ROAD_VERTS + tg[MC_SHADOW].size() + tg[MC_LIGHT].size();
+    m->xy.reserve(std::min(total, cap) * 2); m->cls.reserve(std::min(total, cap));
     // je Klasse (Zeichenreihenfolge fein -> lang) nach Zelle des Dreiecksschwerpunkts sortiert (Zaehlsortierung)
     const int NC = MAP_CELLS * MAP_CELLS;
     m->cell.assign((size_t)MC_N * NC + 1, 0);
     std::vector<int> cid; std::vector<uint32_t> cnt(NC);
     size_t used = 0;
+    bool strongCut = false;
     for (int c = 0; c < MC_N; c++) {
-        size_t nv = c < from ? 0 : tg[c].size();
-        if (used + nv > (size_t)MAP_ROAD_VERTS) { nv = ((size_t)MAP_ROAD_VERTS - used) / 3 * 3; m->thinned = true; }
+        const bool deco = c == MC_SHADOW || c == MC_LIGHT;
+        size_t nv = c < from && !deco ? 0 : tg[c].size();
+        if (!deco && used + nv > (size_t)MAP_ROAD_VERTS) { nv = ((size_t)MAP_ROAD_VERTS - used) / 3 * 3; m->thinned = true; if (c >= MC_SEP) strongCut = true; }
+        if (deco && strongCut) nv = 0;                                  // gekuerzte kraeftige Zuege: keine Deko ohne Strasse
+        if (c == MC_SHADOW && verts(from) > (size_t)MAP_ROAD_VERTS && from >= MC_SEP) nv = 0;
         int nt = (int)(nv / 3);
         cid.assign(nt, 0); std::fill(cnt.begin(), cnt.end(), 0);
         for (int k = 0; k < nt; k++) {
@@ -389,11 +406,19 @@ std::shared_ptr<MapMesh> MapService::build(const MapReq& r) {
             std::memcpy(&m->xy[o * 2], &xy[c][6 * k], 6 * sizeof(float));
             m->cls[o] = tg[c][3 * k]; m->cls[o + 1] = tg[c][3 * k + 1]; m->cls[o + 2] = tg[c][3 * k + 2];
         }
-        used += nv;
+        if (!deco) used += nv;
     }
     m->cell[(size_t)MC_N * NC] = (uint32_t)m->cls.size();
     m->buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return m;
+}
+
+int mapRoadClass(double lenM, double chordM, bool zone, double shortSideM) {
+    const double S = shortSideM > 1 ? shortSideM : 1;
+    if (!(lenM >= 0.06 * S)) return MC_FINE;
+    if (zone) return lenM <= 0.30 * S ? MC_FINE : MC_NORMAL;
+    if (lenM >= 0.30 * S && chordM >= 0.18 * S) return MC_STRONG;
+    return MC_NORMAL;
 }
 
 }  // namespace k706

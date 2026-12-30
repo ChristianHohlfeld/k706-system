@@ -10,6 +10,7 @@
 #include "k706.h"
 #include "painter.h"
 #include "flow.h"
+#include "mapstyle.h"
 
 namespace k706 {
 
@@ -298,7 +299,8 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     if (roads) {
         uint32_t key = (uint32_t)fam * 7919u + (night ? 1u : 0u) + (uint32_t)(fade * 255) * 31u;
         if (tmap.argbFor != tmap.mesh.get() || tmap.argbKey != key) {
-            const uint32_t col[MC_N] = {L.fine, L.normal, L.map, L.strong};
+            uint32_t col[MC_N];
+            mapRoadColors(mapLook(fam, night), col);
             const MapMesh& M = *tmap.mesh;
             tmap.roadArgb.resize(M.cls.size());
             for (size_t i = 0; i < M.cls.size(); i++) {
@@ -404,7 +406,8 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 int i0 = std::max(0, (int)std::floor((x0 - M.gx0) / M.gcw) - 1), i1 = std::min(MAP_CELLS - 1, (int)std::floor((x1 - M.gx0) / M.gcw) + 1);
                 int j0 = std::max(0, (int)std::floor((y0 - M.gy0) / M.gch) - 1), j1 = std::min(MAP_CELLS - 1, (int)std::floor((y1 - M.gy0) / M.gch) + 1);
                 // Notstufe 1 (ernst heiss): ohne feine Strassen
-                for (int cl = lv >= 1 ? MC_NORMAL : 0; cl < MC_N && i0 <= i1; cl++) for (int j = j0; j <= j1; j++) {
+                for (int cl = 0; cl < MC_N && i0 <= i1; cl++) for (int j = j0; j <= j1; j++) {
+                    if (cl == MC_FINE && lv >= 1) break;
                     size_t b0 = M.cell[(size_t)cl * NC + j * MAP_CELLS + i0];
                     size_t b1 = M.cell[(size_t)cl * NC + j * MAP_CELLS + i1 + 1];      // Zeilenende = Anfang der naechsten Zelle
                     if (b1 > b0) c.drawTriangles(&M.xy[b0 * 2], &tmap.roadArgb[b0], (int)(b1 - b0));

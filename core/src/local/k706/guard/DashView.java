@@ -463,7 +463,8 @@ public class DashView extends View implements DashSurface {
             DoorSignal ds=Car.doorSignal();
             c.save();c.scale(1.25f,1.25f);
             if(ds.open!=0||ds.stale()){
-                fill.setColor(surface);c.drawCircle(cx-96,176,36,fill);
+                fill.setColor(t.accent);c.drawRect(cx-131.5f,140.5f,cx-60.5f,211.5f,fill);
+                fill.setColor(surface);c.drawRect(cx-130,142,cx-62,210,fill);
                 c.save();c.translate(cx-96-32-368,176-32-10);
                 doorGlyph.draw(c,ink,alpha(ink,.7f),surface,t.hint,ds.open,ds.stale());c.restore();
             }
@@ -476,13 +477,13 @@ public class DashView extends View implements DashSurface {
             float volt=Car.displayVolt();
             if(volt>0&&(volt<11.8f||volt>15)&&Car.g2show()&&Car.rpm>=500)hint.add("Bordspannung "+fmt1(volt)+" V");
             float a=UpdateToast.alpha(now);String msg="";int color=ink;
-            if(!crit.isEmpty()){msg=crit.get(0)+(crit.size()>1?" · +1":"");color=t.crit;}
+            if(!crit.isEmpty()){msg=crit.get(0)+(crit.size()>1?" · +1":"");color=0xffffffff;}
             else if(a>=0){msg=UpdateToast.dashText;homeNext=Math.min(homeNext,33);}
             else if(!hint.isEmpty())msg=hint.get(0)+(hint.size()>1?" · +1":"");
             if(!msg.isEmpty()){
                 txt.setTypeface(face(CockpitTypeData.INTER_B));txt.setTextSize(20);
                 float w=Math.min(490,txt.measureText(msg)+32);
-                fill.setColor(surface);r.set(cx-w/2,87,cx+w/2,123);c.drawRoundRect(r,18,18,fill);
+                fill.setColor(crit.isEmpty()?surface:0xffd92832);r.set(cx-w/2,87,cx+w/2,123);c.drawRoundRect(r,18,18,fill);
                 text(c,msg,cx,113,20,color,face(CockpitTypeData.INTER_B),Paint.Align.CENTER);
             }
             c.restore();

@@ -130,9 +130,13 @@ Bild bild(int look,bool dark,int w,int h){
  if(look<0||look>2)return no("3D-Profil fehlt");
  // Source positions are only interpolated, never additionally displaced using speed.
  if(!pose.gueltig){pose={true,hp.lon,hp.lat,hp.course,0};target=from=pose;seq=hp.seq;lastFix=hp.at;}
- if(hp.seq!=seq){seq=hp.seq;from=pose;target={true,hp.lon,hp.lat,hp.course,std::max(0.f,car.g2show(now)?car.speed:hp.kmh)};poseStart=now;poseDuration=std::clamp<int64_t>(hp.at-lastFix,100,1000);lastFix=hp.at;}
  bool stationary=car.g2show(now)&&car.speed==0;
- if(!stationary){double t=poseDuration?std::clamp(double(now-poseStart)/poseDuration,0.0,1.0):1;pose.lat=from.lat+(target.lat-from.lat)*t;pose.lon=from.lon+(target.lon-from.lon)*t;float d=std::remainder(target.kurs_grad-from.kurs_grad,360.f);pose.kurs_grad=from.kurs_grad+d*t;pose.kmh=target.kmh;moving=moving||(t<1);}
+ auto advance=[&](){double t=poseDuration?std::clamp(double(now-poseStart)/poseDuration,0.0,1.0):1;pose.lat=from.lat+(target.lat-from.lat)*t;pose.lon=from.lon+(target.lon-from.lon)*t;float d=std::remainder(target.kurs_grad-from.kurs_grad,360.f);pose.kurs_grad=from.kurs_grad+d*t;return t;};
+ // Finish the elapsed part of the old interpolation BEFORE accepting a new sample.
+ // Otherwise a fresh sample on every render frame could keep restarting at t=0 forever.
+ if(!stationary)advance();
+ if(hp.seq!=seq){seq=hp.seq;from=pose;target={true,hp.lon,hp.lat,hp.course,std::max(0.f,car.g2show(now)?car.speed:hp.kmh)};poseStart=now;poseDuration=std::clamp<int64_t>(hp.at-lastFix,100,1000);lastFix=hp.at;}
+ if(!stationary){moving=moving||(advance()<1);}
  else {pose.kmh=0;from=target=pose;poseDuration=0;}
  pose.kmh=stationary?0:std::max(0.f,car.g2show(now)?car.speed:hp.kmh);
  netAllowed=moving;

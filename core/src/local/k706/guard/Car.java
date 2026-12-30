@@ -137,7 +137,7 @@ final class Car {
         HandlerThread t = new HandlerThread("car");
         t.start();
         h = new Handler(t.getLooper());
-        h.post(Car::connect);
+        h.post(() -> { DriveProfile.start(app); connect(); });
         h.post(poll);
         h.postDelayed(fast, 500);
         h.post(Car::startGps);

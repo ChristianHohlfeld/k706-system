@@ -420,16 +420,20 @@ public class NativeJniTest {
         return ok;
     }
 
-    /** RenderWatch wie GlDashView (alle 20 ms) bis OK/FALLBACK; Rueckgabe {Ergebnis, Dauer ms}. */
+    /**
+     * RenderWatch wie GlDashView (alle 20 ms) bis OK/FALLBACK; Rueckgabe {Ergebnis, Dauer ms, Uhrzeit des
+     * entscheidenden step-Aufrufs} – die Uhrzeit ist genau der now-Wert, mit dem RenderWatch entschieden hat.
+     */
     static long[] watchUntil(RenderWatch w, long maxMs, Runnable during) {
-        long t0 = now(); int r;
+        long t0 = now(), at; int r;
         do {
-            r = w.step(now(), true);
+            at = now();
+            r = w.step(at, true);
             if (r != RenderWatch.WAIT) break;
             if (during != null) during.run();
             sleep(20);
         } while (now() - t0 < maxMs);
-        return new long[]{r, now() - t0};
+        return new long[]{r, now() - t0, at};
     }
 
     static void glOk(Context c, File nd) {
@@ -741,11 +745,18 @@ public class NativeJniTest {
         check(!new File(nd, "glpending").exists(), "verborgen: glpending zurueckgenommen (Prozessende im Hintergrund sperrt nicht)");
         sleep(RenderWatch.FIRST_FRAME_MS + 300);
         Native.setVisible(true);
-        long t0 = now();
+        long t0 = now();                                         // Wiederanzeigen: ab hier muss die Frist neu laufen
         int r = w.step(t0, true);
         check(r == RenderWatch.WAIT && Native.active && new File(nd, "glpending").exists(), "Wiederanzeigen nach " + (RenderWatch.FIRST_FRAME_MS + 600) + " ms: keine Fehlsperre, Frist neu, glpending neu");
+        // Gemessen wird ab t0 (= Zeitpunkt des Wiederanzeigens und Uhrzeit des ersten step), nicht ab dem Start der
+        // Pruefschleife: haengt der erste step unter fremder Last (Dateischreiben in renderPending), beginnt die
+        // Schleife spaeter, die Frist von RenderWatch aber nicht. Geprueft wird ohne Abschlag die volle Frist, und
+        // zwar an der Uhrzeit, mit der RenderWatch selbst entschieden hat (Last kann sie nur spaeter machen); der Grund
+        // nennt now - armedAt und muss genau fristMs sein, d. h. die Frist beginnt exakt beim Wiederanzeigen.
         long[] rr = watchUntil(w, RenderWatch.FIRST_FRAME_MS + 2000, null);
-        check(rr[0] == RenderWatch.FALLBACK && rr[1] >= RenderWatch.FIRST_FRAME_MS - 100, "Frist laeuft ab dem Wiederanzeigen: Rueckfall erst nach " + rr[1] + " ms");
+        long fristMs = rr[2] - t0, wallMs = now() - t0;
+        check(rr[0] == RenderWatch.FALLBACK && w.why.equals("kein Bild nach " + fristMs + " ms bei sichtbarer Surface") && fristMs >= RenderWatch.FIRST_FRAME_MS && wallMs >= RenderWatch.FIRST_FRAME_MS,
+                "Frist laeuft ab dem Wiederanzeigen: Rueckfall bei " + fristMs + " ms (Frist " + RenderWatch.FIRST_FRAME_MS + " ms, Uhr " + wallMs + " ms): " + w.why);
     }
 
     // ------------------------------------------------------------------ v2.6.2 FBO-Pruefung

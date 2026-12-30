@@ -28,7 +28,7 @@ LIBS="-Wl,--gc-sections -l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl -lz"
 . ../kern/third_party/musl_math/flags.sh
 MF=$(kern_math_flags g++)
 python3 -I "$C/../ops/build-fahrt.py" --cxx g++ --cc gcc --ar ar --out "$W/fahrt" \
-  --flags="-O2 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -DUSE_OZONE -I$W/inc -ffp-contract=off $MF"
+  --flags="-O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -DUSE_OZONE -I$W/inc -ffp-contract=off $MF"
 CXX="$CXX -DK706_FAHRT"
 FAHRT="$W/fahrt/libfahrt.a"
 
@@ -79,5 +79,17 @@ run gate-install "$W/s-gi2"; run gate-install-again "$W/s-gi2"
 run gate-install "$W/s-gi3"; run gate-install-newgen "$W/s-gi3"
 echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
 (cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)
-(cd "$C/.." && bash "$T/astra-v2.6.1-hosttests.sh" "$NDK")
+# Historical, hash-pinned script requests xargs -P 3. Preserve its bytes but cap this invocation at two compilers.
+mkdir -p "$W/limited"
+cat > "$W/limited/xargs" <<'LIMIT_XARGS'
+#!/bin/bash
+args=()
+while (($#)); do
+  if [[ "$1" = -P && "${2:-}" = 3 ]]; then args+=(-P 2); shift 2
+  else args+=("$1"); shift; fi
+done
+exec /usr/bin/xargs "${args[@]}"
+LIMIT_XARGS
+chmod +x "$W/limited/xargs"
+(cd "$C/.." && PATH="$W/limited:$PATH" bash "$T/astra-v2.6.1-hosttests.sh" "$NDK")
 echo "Native Tests OK"

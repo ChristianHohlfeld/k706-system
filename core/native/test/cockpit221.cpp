@@ -65,6 +65,20 @@ int main(int argc,char** argv){
      save(std::string(argv[2])+"/extreme-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(extreme)+".ppm",target.get());
    }
    v.fuel=41;v.outTemp=6.5;v.rpm=2380;p.previewDrive.hand=DS_UNK;
+   p.previewDrive.gearAt=elapsed();
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(p.astraHud.values.shift);}
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(!p.astraHud.values.shift);}
+   p.hidden();p.previewDrive.gearAt=elapsed();
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(!p.astraHud.values.shift);}
+   p.mode=Painter::SETTINGS;{Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);}
+   p.mode=Painter::HOME;p.previewDrive.gearAt=elapsed();
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(!p.astraHud.values.shift);}
+   p.previewLimit=50;p.prefs.overStyle=1;v.speed=68;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);
+   {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
+     assert(p.astraHud.values.limit==50&&p.astraHud.values.excess==18&&p.astraHud.values.speedColor);
+     assert(c.drawCalls<=5&&c.triangles<=1100);}
+   save(std::string(argv[2])+"/warning-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
+   p.previewLimit=0;
    double total=0;int calls=0,tris=0;
    for(int i=0;i<20;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
    printf("family=%d dark=%d calls=%d triangles=%d hostWallMean=%.4f ms (20 frames, excludes GPU finish)\n",f,dark,calls,tris,total/20);

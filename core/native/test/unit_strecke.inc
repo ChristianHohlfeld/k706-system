@@ -213,8 +213,9 @@ static void streckeTests(const std::string& tmp) {
         check(acc0 > 0 && p.tmap.fast, "Strecke v2: Akzent beim ersten Fix, 30 Bilder/s nur waehrend des Impulses");
         check(p.tmap.legendActive == 1, "Strecke v2: aktive Zelle 30–59 bei 59 km/h (" + std::to_string(p.tmap.legendActive) + ")");
         float minD = 1e9f; int drawn = 0; bool roads = false, osmOk = false;
+        int64_t lastFeed=uptime();
         for (int i = 0; i < 90; i++) {
-            if (i % 25 == 0) feed(i < 50 ? 60 : 100);
+            if (i % 25 == 0 || uptime()-lastFeed>=400) {feed(i < 50 ? 60 : 100);lastFeed=uptime();} // host rendering may be slower than 30 Hz
             frame(p);
             if (p.tmap.chvDrawn > 0) { drawn++; minD = std::min(minD, p.tmap.chvMinDist); }
             if (!p.tmap.osmText.empty()) {

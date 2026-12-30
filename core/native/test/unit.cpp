@@ -670,6 +670,7 @@ static void flowTests() {
                 Painter p(g, F);
                 p.prefs.cockpitDay = p.prefs.cockpitNight = st; p.prefs.theme = night ? 2 : 1;
                 p.prefs.flow = k ? FLOW_VIVID : FLOW_OFF; p.previewFlow = k ? 1 : 0; p.previewLimit = lim;
+                p.hasPreviewDrive=true;
                 d.lastGroup2=elapsed();car().testInject(d,nullptr,nullptr,0);
                 p.prefs.garage = p.prefs.garageSeen = MS_ALL;
                 p.setPreviewClock("06:27");

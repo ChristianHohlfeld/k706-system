@@ -545,6 +545,14 @@ public class NativeJniTest {
         final boolean[] run = {true};
         Thread feed = new Thread(() -> { int k = 0; while (run[0]) { Native.onMcu(g2(1500 + (k++ % 3000), 40 + (k % 80), 14f, 9f, 1, 38)); sleep(4); } });
         feed.start();
+        // Cold atlas upload is a first-frame case (the real RenderWatch deadline),
+        // not one of the repeated surface-abandonment timings below.
+        check(show(800, 480), "Kaltstart-Surface uebernommen");
+        long cold = now();
+        while (winFrames() < 2 && now() - cold < RenderWatch.FIRST_FRAME_MS) sleep(2);
+        check(winFrames() >= 2, "Kaltstart vor Abbau-Serie: zwei Bilder nach " + (now() - cold) + " ms");
+        check(Native.setSurface(null) && NativeTestHooks.openRefs() == 0, "Kaltstart-Surface synchron freigegeben");
+        NativeTestHooks.destroyWindow();
         long maxWait = 0, sumWait = 0; int cycles = 40, ok = 0, refsOk = 0, drew = 0;
         for (int i = 0; i < cycles; i++) {
             NativeTestHooks.newWindow(800 + i * 8, 480);

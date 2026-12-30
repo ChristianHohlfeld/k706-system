@@ -22,7 +22,7 @@ SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
 mkdir -p "$W/inc"
 for d in EGL GLES2 GLES3 KHR; do cp -r "$SYS/$d" "$W/inc/"; done
 # USE_OZONE: NDK-eglplatform.h mit zeigergrossen Typen ohne X11-Header (Runner ohne libx11-dev)
-CXX="g++ -std=c++17 -O1 -g -fPIC -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
+CXX="g++ -std=c++17 -O1 -g -fPIC -fvisibility=hidden -DUSE_OZONE -Wall -Wno-unused-parameter -Wno-misleading-indentation -I $T/host -I $W/inc -I $J/include -I $J/include/linux"
 LIBS="-l:libEGL.so.1 -l:libGLESv2.so.2 -lpthread -ldl"
 echo "== Host-Build libk706 (Test; Host-Fenster/EGL-Fehlerinjektion nur hier: host_egl.cpp, host_jni.cpp)"
 # Compile production sources once for the shared library and unit executable.
@@ -47,6 +47,7 @@ javac -encoding UTF-8 -d "$W/cls" $(find "$C/test/stubs" -name '*.java') $S/Nati
 echo "== Nativ: Paritaet + Einheiten"
 java -cp "$W/cls" local.k706.guard.NativeVectors | "$W/unit" "$W"
 echo "== JNI auf der Host-JVM"
+run_id=$(date +%s%N)
 run() {   # run <szenario> <ordner> [erwarteter Absturz]
   local sc=$1 dir=$2
   mkdir -p "$dir"
@@ -63,20 +64,20 @@ run() {   # run <szenario> <ordner> [erwarteter Absturz]
 }
 # Aufwaermen (ohne Frist): auf frischen CI-Runnern dauert das erste Laden von Mesa/LLVM (llvmpipe) sonst gelegentlich
 # laenger als die 2,5-s-Startfrist, die die folgenden Szenarien pruefen.
-run gl-warmup "$W/s-warmup"
-for sc in fresh gate-fft gate-loading gate-switch gate-off data render; do run $sc "$W/s-$sc"; done
-run gate-render "$W/s-gr"; run gate-render-again "$W/s-gr"
-run crash-data "$W/s-crash" crash; run after-crash "$W/s-crash"
+run gl-warmup "$W/$run_id-s-warmup"
+for sc in fresh gate-fft gate-loading gate-switch gate-off data render; do run $sc "$W/$run_id-s-$sc"; done
+run gate-render "$W/$run_id-s-gr"; run gate-render-again "$W/$run_id-s-gr"
+run crash-data "$W/$run_id-s-crash" crash; run after-crash "$W/$run_id-s-crash"
 echo "== v2.6.1 Absturz ausserhalb zugeordneter Threads, GL-Rueckfall (Blocker 1), Surface-Abbau (Blocker 3)"
-run crash-unbound "$W/s-cu" crash; run after-crash-unbound "$W/s-cu"
-for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/s-$sc"; done
-run gl-pending-dies "$W/s-gpd"; run gl-pending-after "$W/s-gpd"
+run crash-unbound "$W/$run_id-s-cu" crash; run after-crash-unbound "$W/$run_id-s-cu"
+for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/$run_id-s-$sc"; done
+run gl-pending-dies "$W/$run_id-s-gpd"; run gl-pending-after "$W/$run_id-s-gpd"
 echo "== v2.6.2 Astra-Full-Review: Surface-Zugriff nach Zerstoerung (Blocker A), eingefrorenes Cockpit (Blocker B), gelbe Befunde"
-for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/s-$sc"; done
-run gate-bans-unwritable "$W/s-bu"; run gate-bans-after "$W/s-bu"
+for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/$run_id-s-$sc"; done
+run gate-bans-unwritable "$W/$run_id-s-bu"; run gate-bans-after "$W/$run_id-s-bu"
 echo "== v2.11 Gegencheck 11: hoechstens eine entschuldigte Startunterbrechung je Installationsgeneration"
-run gate-install "$W/s-gi2"; run gate-install-again "$W/s-gi2"
-run gate-install "$W/s-gi3"; run gate-install-newgen "$W/s-gi3"
+run gate-install "$W/$run_id-s-gi2"; run gate-install-again "$W/$run_id-s-gi2"
+run gate-install "$W/$run_id-s-gi3"; run gate-install-newgen "$W/$run_id-s-gi3"
 echo "== v2.6.2 Astras Regressionsskript (unveraendert, SHA-256 geprueft): query + late"
 (cd "$T" && sha256sum --quiet --check astra-v2.6.1-hosttests.sha256)
 (cd "$C/.." && bash "$T/astra-v2.6.1-hosttests.sh" "$NDK")

@@ -32,19 +32,30 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     if(deadline!=INT64_MAX)famNext=std::min(famNext,std::max<int64_t>(1,deadline));
     bool g2=cd.g2show(nowE)&&!cd.kombiOff;
     v.speed=cd.displaySpeed(nowE);v.rpm=g2?cd.rpm:-1;v.fuel=g2?cd.fuel:-1;v.temp=g2?cd.outTemp:NAN;v.capacity=prefs.tankCap;
+    v.limit=0;v.excess=0;v.speedColor=v.limitRing=0;v.limitHeld=v.limitZone=v.limitKept=false;
+    if(!demo){
+        const auto ls=limitState();const auto& fr=ls.frame;
+        int sign=fr.warning?fr.limit:ls.sign;
+        if(signVisible(fr.warning,prefs.limitSign==1,sign)&&!(cd.kombiOff&&!fr.warning))v.limit=sign;
+        v.excess=fr.warning?fr.excess:0;v.limitHeld=!fr.warning&&ls.signHeld;v.limitZone=ls.zone;v.limitKept=fr.kept(sign);
+        v.limitRing=OVER_COLORS[clampv(prefs.overColor,0,2)][t.night?0:1];
+        if(fr.warning&&prefs.overStyle==1)v.speedColor=v.limitRing;
+        if(fr.warning&&fr.speed!=MISSING)v.speed=fr.speed;
+        if(ls.until>nowE)famNext=std::min(famNext,ls.until-nowE+5);
+    }
     if(cd.lastGroup2 && cd.lastGroup2+3000>nowE)famNext=std::min(famNext,cd.lastGroup2+3000-nowE);
     if(cd.fixTime && cd.fixTime+2000>nowE)famNext=std::min(famNext,cd.fixTime+2000-nowE);
-    v.dt=A.at?double(nowE-A.at)/1000:1;A.at=nowE;
-    v.shift=A.seenShift && v.drive.gearAt>A.seenShift && nowE>=v.drive.gearAt && nowE-v.drive.gearAt<=200;
-    // Initial value and resume never replay an old impulse; seenShift also tracks zero.
-    if(dvInit && v.drive.gearAt>0 && v.drive.gearAt!=A.seenShift && nowE>=v.drive.gearAt && nowE-v.drive.gearAt<=200)v.shift=true;
-    if(!dvInit){dvInit=true;v.shift=false;}
+    const bool hadFrame=A.at!=0;
+    v.dt=hadFrame?double(nowE-A.at)/1000:1;A.at=nowE;
+    // One impulse per fresh event. First frame, page return and resume never replay it.
+    v.shift=hadFrame&&v.drive.gearAt>0&&v.drive.gearAt!=A.seenShift&&nowE>=v.drive.gearAt&&nowE-v.drive.gearAt<=200;
+    dvInit=true;
     A.seenShift=v.drive.gearAt;
     v.ax=g2?flowAccel().value(nowE):NAN;
     v.ay=cd.fixFresh(1000,nowE)&&nowE-cd.latAt<=1000&&cd.gpsSpeed>=15?cd.latAcc:NAN;
     if(mini.courseOk&&mini.hasPos&&nowE-mini.fixAt<=3000)v.heading=mini.course;
     int64_t minute=wallMs()/60000;
-    if(clockMin!=minute){clockMin=minute;clockText=clockNow3();}
+    if(clockMin!=INT64_MAX&&clockMin!=minute){clockMin=minute;clockText=clockNow3();}
     v.clock=clockText;
     const char* sources=world.da?welt3d::quellen():"";
     v.credits=sources?sources:"";

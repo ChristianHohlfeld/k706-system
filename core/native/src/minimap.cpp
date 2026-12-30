@@ -576,7 +576,7 @@ void Painter::mapPage(Canvas& c) {
     int64_t min = wallMs() / 60000;
     if (min != clockMin) { clockText = clockNow3(); clockMin = min; }
     float rx = 990 * S;
-    const char* brand = fam == FAM_MAXIM ? "MAXIM" : fam == FAM_NITRO ? "NITRO" : "APEX";
+    const char* brand = fam == FAM_MAXIM ? "VEKTOR" : fam == FAM_NITRO ? "FLUTLICHT" : "VIOLETT-NEON";
     float bw = measure(c, brand, fam == FAM_APEX ? FB : BI, fam == FAM_APEX ? 22.f : 30.f, 3);
     text(c, brand, rx, 43 * S, fam == FAM_APEX ? FB : BI, fam == FAM_APEX ? 22.f : 30.f, fam == FAM_MAXIM ? L.ink : L.ink, AL_RIGHT, 3);
     rx -= bw + 40;

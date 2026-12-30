@@ -159,7 +159,7 @@ bool AstraCockpit::instruments(const AstraValues& v){
     }
     if(fam==1){float l=.54f*(17+68*f.accent);line(82-l,196,82,196,1.5f,co.accent);line(158,196,158+l,196,1.5f,co.accent);}
     std::string speed=v.speed<0?"—":std::to_string(jround(v.speed));
-    text(0,speed,fam==0?145:fam==1?120:speed.size()<3?128:16,fam==0?134:fam==1?174:123,fam==2&&speed.size()>=3?0:1,fam==0?0xffffffff:co.ink,fam==0?169:fam==1?204:239);
+    text(0,speed,fam==0?145:fam==1?120:speed.size()<3?128:16,fam==0?134:fam==1?174:123,fam==2&&speed.size()>=3?0:1,v.speedColor?v.speedColor:fam==0?0xffffffff:co.ink,fam==0?169:fam==1?204:239);
     if(gear[0]=='R'||(gear[0]>='1'&&gear[0]<='5'))text(1,gear,p.gearX,p.gearY,1,co.gear);
     else rect(p.dash.x,p.dash.y,p.dash.w-(fam==1?0:1),p.dash.h,co.gear,fam==1?0:1);
     text(2,v.rpm<0?"—":fmtGroup(jround(v.rpm)),fam==0?40:fam==1?384:412,fam==0?347:fam==1?402:45,0,co.ink,fam==0?102:fam==1?118:115);
@@ -174,7 +174,18 @@ bool AstraCockpit::instruments(const AstraValues& v){
         if(std::isfinite(v.heading)){int start=int(std::floor(v.heading/5))*5;for(int d=start-30;d<=start+30;d+=5){float x=668+(d-v.heading)*3.2f;float alpha=std::clamp(std::min(x-572,764-x)/22,0.f,1.f);uint32_t col=(uint32_t(alpha*255)<<24)|(co.accent&0xffffff);if(x<572||x>764)continue;line(x,13,x,d%15==0?22:18,1,col);if(d%90==0){int k=(d%360+360)%360/90;text(7,std::string(1,"NOSW"[k]),x,37,1,co.ink);}}}
         tri(663,0,673,0,668,7,co.accent,co.accent,co.accent);
     }
-    if(!v.reason.empty())text(7,v.reason,p.view.x+p.view.w/2,fam==1?300:250,1,co.ink,p.view.w-50);
+    // Keep the existing LimitGate semantics. Conditional sign in the free world
+    // area; it does not change the approved plate or cover an instrument.
+    if(v.limit>0){
+        float cx=fam==1?668:512,cy=176;
+        auto disc=[&](float radius,uint32_t color){for(int i=0;i<64;++i){float a=i*6.2831853f/64,b=(i+1)*6.2831853f/64;tri(cx,cy,cx+radius*std::cos(a),cy+radius*std::sin(a),cx+radius*std::cos(b),cy+radius*std::sin(b),color,color,color);}};
+        if(v.excess>0||v.limitKept)disc(42,v.excess>0?v.limitRing:(night?0xff61dc99:0xff087d45));
+        disc(39,co.surface);disc(35.2f,0xffd92832);disc(28.8f,0xffffffff);
+        text(2,std::to_string(v.limit),cx,cy+10,1,0xff151515,53);
+        text(7,v.excess>0?"+"+std::to_string(v.excess):v.limitHeld?"OSM ·":"OSM",cx,cy+58,1,v.excess>0?v.limitRing:co.ink);
+        if(v.limitZone)text(7,"Zone",cx,cy+75,1,co.ink);
+    }
+    if(!v.reason.empty())text(7,v.reason,p.view.x+p.view.w/2,fam==1?300:v.limit>0?286:250,1,co.ink,p.view.w-50);
     if(!v.credits.empty()){
         if(sourceRaw!=v.credits){sourceRaw=v.credits;sourceFirst=v.credits;sourceSecond.clear();
             auto split=sourceFirst.find('\n');

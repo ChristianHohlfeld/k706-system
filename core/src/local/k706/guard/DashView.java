@@ -448,9 +448,11 @@ public class DashView extends View implements DashSurface {
             boolean valid=Car.g2() && !Car.kombiOff;
             String gear="—";
             if(Native.active)try { gear=Native.driveGlyph(); } catch(Throwable ignored) {}
-            astra.draw(c,fam,t.night,Car.bestSpeed(),valid?Car.rpm:-1,valid?Car.fuel:-1,
-                valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff);
             homeNext=251; // same native freshness deadline also while GLES has failed
+            frame(SystemClock.elapsedRealtime());
+            astra.draw(c,fam,t.night,v==Integer.MIN_VALUE?-1:v,valid?Car.rpm:-1,valid?Car.fuel:-1,
+                valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff,strong?warn:0,showSign);
+            if(showSign)sign(c,(fam==1?668:512)*1.25f,176*1.25f);
             for(int i=0;i<4;i++) {
                 final int action=i;float[] a=AstraFallback.APPS[fam][i];
                 hit(a[0]*1.25f,a[1]*1.25f,(a[0]+a[2])*1.25f,(a[1]+a[3])*1.25f,()->openTile(action));

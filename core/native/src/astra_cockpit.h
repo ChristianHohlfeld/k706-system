@@ -20,6 +20,9 @@ struct AstraValues {
     DriveView drive;
     std::string clock,credits,reason;
     bool shift=false;
+    int limit=0,excess=0;
+    bool limitHeld=false,limitZone=false,limitKept=false;
+    uint32_t speedColor=0,limitRing=0;
     double dt=0;
 };
 class AstraCockpit {
@@ -44,7 +47,7 @@ private:
     const AstraAtlas* meta=nullptr;
     std::vector<GfxVertex> mesh;
     struct Run { std::string value; std::vector<const AstraGlyph*> glyph; std::vector<float> x; float width=0; };
-    std::array<Run,16> runs;
+    std::array<Run,24> runs;
     int runIndex=0;
     std::string sourceRaw,sourceFirst,sourceSecond;
     void quad(float l,float t,float r,float b,const AstraRect& uv,uint32_t color,float shear=0);

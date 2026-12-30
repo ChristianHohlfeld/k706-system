@@ -23,7 +23,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Release measurement and transport. No coordinates, URLs or response bodies are logged/exported. */
 final class Fahrt3d {
-    static final String PREF = "fahrt3d_enabled";
+    static final String PREF = FahrtOption.KEY;
     private static Fahrt3d instance;
     private final Context app;
     private final File dir;
@@ -37,14 +37,14 @@ final class Fahrt3d {
         dir = new File(app.createDeviceProtectedStorageContext().getFilesDir(), "fahrt3d");
         HandlerThread thread = new HandlerThread("fahrt-messung", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         thread.start(); worker = new Handler(thread.getLooper());
-        enabled = Prefs.get(app).getBoolean(PREF, true);
+        enabled = FahrtOption.enabled(Prefs.get(app));
         Native.fahrtInit(new File(dir, "cache").getPath(), this);
         Native.fahrtEnabled(enabled);
         worker.post(sample);
     }
     static synchronized void init(Context c) { if (instance == null && Native.active) instance = new Fahrt3d(c); }
     static void visible(boolean value) { Fahrt3d f=instance;if(f!=null){f.visible=value;if(!value){f.cancel();f.worker.post(f::save);}} }
-    static void prefs() { Fahrt3d f=instance;if(f!=null){f.enabled=Prefs.get(f.app).getBoolean(PREF,true);Native.fahrtEnabled(f.enabled);if(!f.enabled)f.cancel();} }
+    static void prefs() { Fahrt3d f=instance;if(f!=null){f.enabled=FahrtOption.enabled(Prefs.get(f.app));Native.fahrtEnabled(f.enabled);if(!f.enabled)f.cancel();} }
     private void cancel(){HttpsURLConnection h=connection;if(h!=null)h.disconnect();}
     private boolean allowed(){
         if(!enabled||!visible||!Native.fahrtNetAllowed())return false;
@@ -113,7 +113,7 @@ final class Fahrt3d {
     static String raw(){Fahrt3d f=instance;if(f==null)return "";synchronized(f){return FahrtRing.read(new File(f.dir,"messung.jsonl"));}}
     static void show(Context c){
         init(c);LinearLayout box=new LinearLayout(c);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(24,16,24,16);
-        CheckBox on=new CheckBox(c);on.setText("3D-Fahrt (lädt Kartenausschnitte von OpenFreeMap)");on.setChecked(Prefs.get(c).getBoolean(PREF,true));
+        CheckBox on=new CheckBox(c);on.setText("3D-Fahrt (lädt Kartenausschnitte von OpenFreeMap)");on.setChecked(FahrtOption.enabled(Prefs.get(c)));
         on.setOnCheckedChangeListener((b,v)->{Prefs.get(c).edit().putBoolean(PREF,v).apply();prefs();});box.addView(on);
         TextView info=new TextView(c);info.setText("Kachelabrufe teilen OpenFreeMap die ungefähre Gegend mit (z14). Standard: an; hier jederzeit abschaltbar. Cache: höchstens 64 MiB im App-Speicher.\n\n"+describe()+"\n\nMessung lokal ohne Positionen: höchstens 1 MiB. Export über den vorhandenen geschützten Diagnosedienst: /fahrt3d/messung.jsonl.\nWärmeschutz pausiert die volle 3D-Ansicht ab 85 °C bis 78 °C (vorläufige Schwellen).\n\nOpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0");box.addView(info);
         ScrollView scroll=new ScrollView(c);scroll.addView(box);

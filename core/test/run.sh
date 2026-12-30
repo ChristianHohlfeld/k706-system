@@ -46,8 +46,9 @@ javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Fa
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
 # v2.15 (Astra Rev. 3): drei Familien Apex/Maxim/Nitro – 25 Altpaare x drei Helligkeitsmodi, Neuinstallation, defekte Werte,
 # eigener Akzent, wiederholte Migration, unberuehrte Warn-/Logo-/Flow-/Garage-Schluessel, Paletten, Tankmasken
-javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Family.java $S/CockpitStyle.java FamilyTest.java
+javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Family.java $S/CockpitStyle.java $S/FahrtOption.java FamilyTest.java FahrtOptionTest.java
 java -cp "$O" local.k706.guard.FamilyTest
+java -cp "$O" local.k706.guard.FahrtOptionTest
 javac -encoding UTF-8 -d "$O" $S/DoorSignal.java DoorSignalTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.DoorSignalTest
 # v2.11 (Gegencheck 04): CAN nur lesend – einzige Sende-Stelle CanTx (Allowlist, passiver Modus = null Sendungen)

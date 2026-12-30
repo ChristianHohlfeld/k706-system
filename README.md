@@ -48,3 +48,7 @@ Der feste Signaturschlüssel liegt als GitHub-Actions-Secret `K706_KEYSTORE_BASE
 mag installiert nichts automatisch und hat keinen Update-Timer.
 
 Für jede Version, die das Radio übernehmen soll, `versionCode` in `core/AndroidManifest.xml` erhöhen.
+
+## 3D-Fahrt und Datenschutz (2.21)
+
+Die 3D-Fahrt ist nach dem Update eingeschaltet; ausdrücklich gespeichertes AUS bleibt erhalten. Unter Datenquellen lässt sie sich abschalten. Bei gültigem GPS und verfügbarem Netz lädt sie automatisch Kartenausschnitte von OpenFreeMap, auch im Stand bis die Sicht geladen ist. Der Dienst kann daraus die ungefähre Gegend erkennen. Fahrzeugkennung, Rohpositionen, Fahrtrouten und Diagnosewerte werden nicht übertragen. Der private Kachelcache ist auf 64 MiB begrenzt. Details und Quellen: [3D-Fahrt](docs/v2.21-3d-fahrt.md).

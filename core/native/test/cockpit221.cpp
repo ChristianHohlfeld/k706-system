@@ -11,14 +11,9 @@
 using namespace k706;
 // Test-only colour surfaces. They never enter src/ or an Android artifact.
 static Texture* background=nullptr;
-namespace welt3d {
-Bild bild(int,bool,int w,int h){return background?Bild{background->id,w,h,true,true}:Bild{};}
-bool bewegt(){return false;}
-const char* grund(){return "Keine 3D-Kartendaten";}
-const char* quellen(){return "";}
-void gl_verloren(){}
-void pause(bool){}
-}
+// Nach dem Zusammenfuehren liefert src/welt3d.cpp die Naht; die Testflaeche kommt ueber deren Testhaken.
+#include "../src/welt3d_app.h"
+static struct WeltFlaeche { WeltFlaeche& operator=(Texture* t){welt3d_app::test_textur(t?t->id:0);return *this;} } weltFlaeche;
 
 static void save(const std::string& path,Texture* t){
  glBindFramebuffer(GL_FRAMEBUFFER,t->fbo);std::vector<unsigned char> data(t->w*t->h*4);glReadPixels(0,0,t->w,t->h,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
@@ -54,9 +49,9 @@ int main(int argc,char** argv){
    for(int bg=0;bg<3;++bg){
      const auto& l=astraLayout(f);std::vector<uint32_t> px(l.fw*l.fh);
      for(int y=0;y<l.fh;++y)for(int x=0;x<l.fw;++x)px[y*l.fw+x]=bg==0?0xffffffff:bg==1?0xff000000:((x^y)&1)?0xffffffff:0xff000000;
-     auto surface=g.makeTexture(l.fw,l.fh,px.data(),false,true);background=surface.get();
+     auto surface=g.makeTexture(l.fw,l.fh,px.data(),false,true);background=surface.get();weltFlaeche=background;
      v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
-     save(std::string(argv[2])+"/background-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(bg)+".ppm",target.get());background=nullptr;
+     save(std::string(argv[2])+"/background-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(bg)+".ppm",target.get());background=nullptr;weltFlaeche=nullptr;
    }
    for(int extreme=0;extreme<3;++extreme){
      v.rpm=extreme==0?-1:extreme==1?9999:12000;v.fuel=extreme==0?-1:99;v.outTemp=extreme==0?NAN:-28.5f;

@@ -12,6 +12,21 @@ void aktiviert(bool an);
 // Keine neuen Abrufe nach Verbergen, Sperre oder Wärmepause; threadsicher.
 bool netz_erlaubt();
 bool ist_aktiviert();
+// Cockpit ganz verborgen (App im Hintergrund), GL-Thread mit aktuellem Kontext: Netz aus, Lader anhalten und – sobald die
+// Engine fahrt_freigeben() kennt – GL-Objekte und Zellnetze sofort freigeben. Blockiert nie.
+void verborgen();
+// Mehrfachabtastung des Weltziels je Look (0 Violett, 1 Vektor, 2 Flutlicht): 0 = aus, sonst Proben (Standard Vektor 4).
+// Die Auflösung (ein Blit je neuem Bild) zählt die Selbstmessung als Draw und in world_resolves.
+void msaa(int look, int proben);
+// true, wenn diese Temperatur den Wärmeschutz umschalten würde (nur dann braucht es ein Bild).
+bool waerme_wechsel(float temp_c);
+// Nur Tests: ersetzt Uhr, CAN-Tempo und Standort-Fix durch eine eigene Quelle (virtuelle Zeit, wiederholbare Fahrten).
+// Die gesamte Produktlogik (Fortschreibung zwischen den Fixen, Stand, 30-Hz-Grenze, Ladefenster) läuft unverändert darauf.
+struct Eingang { int64_t now_ms = 0; bool can = false; float can_kmh = 0; int64_t fix_ms = 0; double lat = 0, lon = 0;
+                 float kmh = -1, kurs = -1, acc = -1; uint64_t seq = 0; };
+void test_quelle(std::function<bool(Eingang&)> quelle);
+// Nur Tests: bild() liefert diese GL-Textur als Weltbild (0 = aus) – fuer Cockpit-Bildtests ohne Engine.
+void test_textur(unsigned gl_textur);
 // GL-Kontext ist noch aktuell: geordnet freigeben. gl_verloren verwirft Namen ohne GL-Zugriff.
 void beenden();
 }

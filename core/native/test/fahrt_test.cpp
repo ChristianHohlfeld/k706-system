@@ -33,7 +33,7 @@ static void cacheTest(const std::string& root){
  p2::Kachelcache offline;offline.init(root,nullptr);assert(offline.lade(14,2,2,b)==0);assert(offline.lade(14,2,3,b)==-1);
  uint64_t bytes=0;for(int i=1;i<=5;i++){std::ifstream f(root+"/omt/14/1/"+std::to_string(i)+".mvt",std::ios::binary|std::ios::ate);if(f)bytes+=f.tellg();}assert(bytes<64*1024*1024);std::cout<<"OK cache: 64 MiB bound, eviction, 204 reuse, offline, coordinate validation\n";
 }
-int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);
+int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);
  assert(fahrt_gl::query_plausible(15,100));assert(!fahrt_gl::query_plausible(1000,50));assert(!fahrt_gl::query_plausible(NAN,50));assert(!fahrt_gl::query_plausible(-1,50));
  messung::zuruecksetzen();messung::geraet(-5,-10,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);messung::bild(1000000000,1);
  auto cold=messung::abschluss("2.21.0");assert(cold.find("\"soc_c\":{\"n\":1,\"mean\":-5.000,\"max\":-5.000}")!=std::string::npos);assert(cold.find("\"battery_c\":{\"n\":1,\"mean\":-10.000,\"max\":-10.000}")!=std::string::npos);
@@ -63,7 +63,25 @@ int main(int argc,char** argv){assert(argc==2);std::string root=argv[1];std::str
     for(int angle=3;angle>=0;angle--){signal(30,angle,angle*40.0);b=welt3d::bild(look,dark,640,360);std::this_thread::sleep_for(std::chrono::milliseconds(1100));b=welt3d::bild(look,dark,640,360);wait();b=welt3d::bild(look,dark,640,360);auto reverse=pixels(b);if(reverse!=turn[angle]){size_t count=0;int maxdiff=0;for(size_t k=0;k<reverse.size();k++){int diff=std::abs(int(reverse[k])-int(turn[angle][k]));if(diff)++count;maxdiff=std::max(maxdiff,diff);}std::cerr<<"POSE-DIFF look="<<look<<" dark="<<dark<<" angle="<<angle<<" channels="<<count<<" max="<<maxdiff<<"\n";std::ofstream(root+"/forward.rgba",std::ios::binary).write((const char*)turn[angle].data(),turn[angle].size());std::ofstream(root+"/reverse.rgba",std::ios::binary).write((const char*)reverse.data(),reverse.size());assert(false);}}
     assert(glGetError()==GL_NO_ERROR);std::cout<<"OK look "<<look<<" dark "<<dark<<": world, stand pixels, GL state\n";
  }
- messung::geraet(86,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);assert(!welt3d::bild(0,true,640,360).da);assert(std::strstr(welt3d::grund(),"warm"));
+ // 2.21 (Lauf 5): geparktes Auto nach kaltem Start, GPS-Fix ohne Kurs. Die Welt erscheint aus dem Zwischenspeicher
+ // (Regel W-Kurs: Blick nach Norden), danach ist Stand = keine Arbeit, kein Netz, kein neues Bild.
+ { welt3d_app::beenden();bool da=false;auto t0=k706::elapsed();int calls=0;
+   while(k706::elapsed()-t0<30000){signal(0,-1);auto b=welt3d::bild(0,true,640,360);++calls;da=b.da;if(da&&!welt3d::bewegt())break;wait();}
+   assert(da&&!welt3d::bewegt()&&!welt3d_app::netz_erlaubt());
+   int before=gets;for(int i=0;i<10;i++){signal(0,-1);auto b=welt3d::bild(0,true,640,360);assert(b.da&&!b.neu);wait();}assert(gets==before);
+   std::cout<<"OK stand: Welt ohne Bewegung und ohne Kurs nach "<<(k706::elapsed()-t0)<<" ms / "<<calls<<" Aufrufen, danach keine Arbeit\n"; }
+ // 4x-MSAA-Ziel mit einem Resolve je neuem Bild (Vektor-Vorgabe), hier am vorhandenen Violett-Profil erprobt.
+ { messung::zuruecksetzen();welt3d_app::msaa(0,4);welt3d::Bild b;
+   for(int i=0;i<12;i++){signal(30,i*.2f,i*2.0);b=welt3d::bild(0,true,436,216);messung::bild(k706::nanoTime(),1);wait();}
+   for(int i=0;i<40&&(welt3d::bewegt()||i<6);i++){signal(0);b=welt3d::bild(0,true,436,216);wait();}
+   assert(b.da&&b.w==436&&b.h==216);auto ms=pixels(b);assert(glGetError()==GL_NO_ERROR);
+   messung::bild(1000000000,1);auto j=messung::abschluss("2.21.0");assert(j.find("\"world_msaa\":4")!=std::string::npos);long resolves=0;for(size_t at=0;(at=j.find("\"world_resolves\":",at))!=std::string::npos;at+=17)resolves+=std::atol(j.c_str()+at+17);assert(resolves>0);
+   welt3d_app::msaa(0,0);for(int i=0;i<40&&(welt3d::bewegt()||i<6);i++){signal(0);b=welt3d::bild(0,true,436,216);wait();}
+   assert(b.da);auto plain=pixels(b);assert(ms.size()==plain.size());size_t klein=0,sichtbar=0,far=0;
+   for(size_t i=0;i<ms.size();i+=4){int d=0;for(int c=0;c<3;c++)d=std::max(d,std::abs(int(ms[i+c])-int(plain[i+c])));if(d>0&&d<=8)++klein;if(d>8)++sichtbar;if(d>96)++far;}
+   std::cout<<"OK msaa: 4 Proben, "<<resolves<<" Resolves gezaehlt; gegen ohne MSAA bei gleicher Lage von "<<ms.size()/4<<" Pixeln "<<klein<<" um hoechstens 8 Stufen, "<<sichtbar<<" um mehr (Kanten), davon "<<far<<" um mehr als 96\n";
+   assert(sichtbar>0&&sichtbar<ms.size()/4/4); }
+ messung::geraet(86,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);signal(30);assert(!welt3d::bild(0,true,640,360).da);assert(std::strstr(welt3d::grund(),"warm"));
  messung::geraet(80,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);assert(!welt3d::bild(0,true,640,360).da);
  messung::geraet(77,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);signal(30);assert(welt3d::bild(0,true,640,360).tex);
  welt3d::pause(true);assert(!welt3d::bild(0,true,640,360).da);assert(!welt3d_app::netz_erlaubt());welt3d::pause(false);

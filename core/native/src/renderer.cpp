@@ -179,6 +179,7 @@ void Renderer::setVisible(bool v) {
     post([this, v](Painter& p) {
         visible = v;
         welt3d::pause(!v); // 3D-Fahrt (2.21)
+        if (!v) welt3d_app::verborgen(); // 3D-Fahrt (2.21): App im Hintergrund -> Speicher der Welt frei
         if (!v) { messung::variante(-1, false); messung::zustand(false, false); }
         if (!v) { p.release(false); p.clearFade(); p.hidden(); }
         else lastDrawStartNs = 0;

@@ -50,5 +50,7 @@ void zuruecksetzen();
 void gpu_probe(double ms, bool verworfen);
 void cache_bytes(uint64_t bytes);
 void thermal_status(int status);
+// Weltziel mit Mehrfachabtastung: ein Aufloesen (Blit) je neuem Weltbild, proben = Zahl der Proben.
+void welt_resolve(int proben);
 
 }  // namespace messung

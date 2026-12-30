@@ -20,7 +20,7 @@ struct H {
 };
 struct S {
     int look=-1, thermal=-1; bool dark=false, moving=false, on=false;
-    int64_t first=0, last=0, prev=0; uint64_t frames=0, missed=0, gpuUnavailable=0, gpuDiscarded=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
+    int64_t first=0, last=0, prev=0; uint64_t frames=0, resolves=0, msaa=0, missed=0, gpuUnavailable=0, gpuDiscarded=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
     H gap, frame, worldCpu, cockpitCpu, mapCpu, gpu, worldDraw, worldTri, cockpitDraw, cockpitTri, temp, batteryTemp, freq, maxFreq, volts, power;
     double currentSum=0; uint64_t currentN=0;
 };
@@ -40,7 +40,7 @@ std::string json(const S& a,const std::string& version,uint64_t dropped) {
     std::ostringstream o; o.imbue(std::locale::classic()); o<<std::fixed<<std::setprecision(3);
     o<<"{\"schema\":1,\"app\":\""<<version<<"\",\"look\":"<<a.look<<",\"dark\":"<<a.dark<<",\"moving\":"<<a.moving<<",\"world\":"<<a.on
      <<",\"android_thermal_status_max\":";num(o,a.thermal);o<<",\"duration_ms\":"<<(a.last-a.first)/1000000<<",\"frames\":"<<a.frames<<",\"missed_30hz\":"<<a.missed
-     <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat
+     <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat<<",\"world_resolves\":"<<a.resolves<<",\"world_msaa\":"<<a.msaa
      <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":"<<a.cacheBytes<<",\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
      <<",\"dropped_segments\":"<<dropped<<",\"hist_upper_ms\":[";
     for(size_t i=0;i<17;i++){if(i)o<<',';o<<grenzen[i];} o<<",null]";
@@ -62,6 +62,7 @@ void daten(uint64_t n,uint32_t t,uint32_t c){std::lock_guard<std::mutex> g(mu);s
 void thermal_status(int status){std::lock_guard<std::mutex> g(mu);if(status>=0&&status<=6)s.thermal=std::max(s.thermal,status);}
 void gpu_probe(double ms,bool discarded){std::lock_guard<std::mutex> g(mu);if(discarded)++s.gpuDiscarded;else s.gpu.add(ms);}
 void cache_bytes(uint64_t bytes){std::lock_guard<std::mutex> g(mu);s.cacheBytes+=bytes;}
+void welt_resolve(int n){std::lock_guard<std::mutex> g(mu);++s.resolves;if(n>0)s.msaa=std::max<uint64_t>(s.msaa,uint64_t(n));}
 void schutz_ausgeloest(){std::lock_guard<std::mutex> g(mu);++s.heat;}
 void geraet(float t,float b,int32_t i,int32_t v,int32_t f,int32_t fm){std::lock_guard<std::mutex> g(mu);lastTemp=t;s.temp.signedAdd(t);s.batteryTemp.signedAdd(b);if(i!=INT32_MIN){s.currentSum+=i;++s.currentN;}if(v!=INT32_MIN)s.volts.add(v);if(f!=INT32_MIN)s.freq.add(f);if(fm!=INT32_MIN)s.maxFreq.add(fm);if(i!=INT32_MIN&&v!=INT32_MIN)s.power.add(std::abs(double(i)*v/1000));}
 float temperatur(){std::lock_guard<std::mutex> g(mu);return lastTemp;}

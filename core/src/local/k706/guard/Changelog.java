@@ -17,6 +17,14 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.19.0 | 60 | 2026-12-30 | Streckenkarte im Fahrtenbuch",
+        "- Jede Fahrt zeigt ihre Strecke jetzt auf einer echten Straßenkarte aus dem Offline-Kartenstand, ganz ohne Internet.",
+        "- Bei der laufenden Fahrt fährt die Karte mit: Blick nach vorn, Maßstab passt sich dem Tempo und der Gegend an.",
+        "- Die Spur ist nach Tempo eingefärbt; Lücken ohne GPS bleiben sichtbar und werden nicht erfunden.",
+        "- Antippen vergrößert die Karte, Preis und Status wandern dann in die Kopfzeile.",
+        "- Regen und Schnee im Cockpit sind bei Tag und Nacht deutlicher zu sehen.",
+        "- Meine Garage zeigt nur noch, was es wirklich gibt; die Spritseite ist in Maxim und Nitro aufgeräumt.",
+
         "@ 2.18.0 | 59 | 2026-12-29 | Was ist neu",
         "- Neue Seite Was ist neu (Einstellungen, oben rechts): die installierte Version und was sich mit jedem Update geändert hat.",
         "- Jede neue Version bringt ab jetzt ihren eigenen Eintrag mit – ohne Eintrag wird kein Update gebaut.",

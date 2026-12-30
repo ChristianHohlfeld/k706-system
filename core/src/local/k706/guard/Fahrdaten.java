@@ -219,6 +219,7 @@ final class Fahrdaten {
         readSettings(false);
         FuelPrice.tick(app);                                      // v2.17: Preislogik (eigener Thread, postet nur bei Wechsel, wirft nie)
         long now = SystemClock.elapsedRealtime();
+        String fixId = null; long fixRel = 0; boolean fixGps = false;     // v2.19 Live-Punkt (nach dem Schloss gemeldet)
         synchronized (lock) {
             if (suspendedUntil != 0) { if (now < suspendedUntil) return; unsuspend(now, "Installation nicht abgeschlossen"); }
             if (pending != null) {
@@ -231,6 +232,32 @@ final class Fahrdaten {
             if (why != null) { finish(now, why, grenze.endAt); return; }
             mrow(now);
             if (now - lastFlush >= FLUSH_MS || buf.length() > 48 * 1024) flush(now, null);
+            fixId = tripId; fixRel = now - t0E; fixGps = gpsOn && sum != null && sum.gps;
+        }
+        liveFix(fixId, fixRel, now, fixGps);                      // v2.19: ausserhalb des Schlosses
+    }
+
+    /**
+     * v2.19 Streckenkarte: dieselbe 1-Hz-Messung als Live-Punkt an den nativen RAM-Ring (nur bei Aufzeichnung mit GPS; GPS aus
+     * verwirft den Ring sofort). Ungenau (> 50 m) oder alt (> 2 s) = kein Positionspunkt. Keine Datei, kein Log.
+     */
+    private static void liveFix(String id, long rel, long now, boolean gps) {
+        if (id == null || !Native.loaded || rel < 0 || rel > Integer.MAX_VALUE) return;
+        long ft = Car.fixTime;
+        double la = Car.gpsLat, lo = Car.gpsLon;
+        float acc = Car.gpsAcc, kmh = Car.gpsSpeed, crs = Car.gpsBearing;
+        boolean fresh = gps && ft != 0 && now - ft <= 2_000 && now >= ft && !Double.isNaN(la) && !Double.isNaN(lo) && acc >= 0 && acc <= 50;
+        try {
+            Native.tripFix(id, (int) rel, fresh ? la : Double.NaN, fresh ? lo : Double.NaN, fresh && kmh >= 0 ? kmh : -1,
+                    fresh && crs >= 0 ? crs : -1, fresh ? acc : -1, fresh ? now - ft : -1, gps);
+        } catch (Throwable t) { /* Renderer nicht geladen: Karte bleibt beim Archivstand */ }
+    }
+
+    /** v2.19: Zwischenstand der laufenden Fahrt fuer die Fahrtenbuch-Ansicht (Zusammenfassung wie offen.json, ohne Datei-I/O). */
+    static String liveState(String id) {
+        synchronized (lock) {
+            if (tripId == null || sum == null || !tripId.equals(id)) return null;
+            return snapshot(SystemClock.elapsedRealtime());
         }
     }
 

@@ -344,7 +344,8 @@ final class Native {
     static final int CMD_PREFS = 1, CMD_TILE = 2, CMD_LAUNCH = 3, CMD_LOAD_APPS = 4, CMD_PICK_SET = 5, CMD_ANDROID_SETTINGS = 6, CMD_PAGE = 7,
             CMD_DESIGN = 8,   // v2.9 Meine Designs: arg = Aktion * 1000 + Index (MyDesigns.SAVE ...)
             CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12, CMD_TRIP_DELETE = 13,
-            CMD_SPRIT_KEY = 14;   // v2.17 Tankerkoenig-Schluessel von USB importieren (Dateiauswahl)   // v2.15 Fahrtenbuch (TripBridge)
+            CMD_SPRIT_KEY = 14,   // v2.17 Tankerkoenig-Schluessel von USB importieren (Dateiauswahl)   // v2.15 Fahrtenbuch (TripBridge)
+            CMD_TRIP_LIVE = 15;   // v2.19 Streckenkarte: Zwischenstand der laufenden Fahrt (arg = Anfrage, s = Fahrt-ID), hoechstens 1 Hz
 
     /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa,
      *  skipped} – skipped (v2.15): bitgleiche Bilder ohne GPU-Arbeit und Swap. */
@@ -388,6 +389,12 @@ final class Native {
     static native void setToast(String text, long startUptime);
     static native void setTargets(String[] pkgs, String[] labels);
     static native void setLines(int kind, String[] lines);
+    /** v2.19 Streckenkarte (nur lokal, keine Positionen im Log): Archivpositionen der geoeffneten Fahrt, 1-Hz-Messung der laufenden
+     *  Fahrt, vorhandener Offline-Index. Flags siehe TripBridge.TG_*, GI_* je Zeile (1 = Unterbrechung davor, 2 = Fortsetzung). */
+    static native void tripGeo(int req, String id, int flags, long durMs, double totalKm, int[] ms, double[] lat, double[] lon, float[] kmh,
+                               float[] course, byte[] flags2);
+    static native void tripFix(String id, int relMs, double lat, double lon, float kmh, float course, float acc, long fixAgeMs, boolean gpsOn);
+    static native void mapIndex(String root, long stamp, String datenstand);
     /** v2.15: kalibrierte Neigungsprobe (TiltSensor) – Fahrzeugachsen in m/s², source 1 Beschleunigung, 2 Schwerkraft, 0 Rueckfall. */
     static native void onTilt(long tNanos, float sR, float sF, float sU, int source);
     static native void setApps(String[] labels, String[] keys, String[] pkgs, int[] icons, boolean[] has, int size);

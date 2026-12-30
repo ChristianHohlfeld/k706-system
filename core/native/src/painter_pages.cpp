@@ -167,42 +167,48 @@ bool Painter::garage(Canvas& c) {
     subHeader(c, "Meine Garage", [this] { mode = SETTINGS; });
     uint32_t have = (uint32_t)prefs.garage;
     int n = progressCount(have);
-    // Fortschritt links neben dem Titel (rechts liegen Uhr-/Statussymbole der Kopfzeile)
-    text(c, std::to_string(n) + " von " + std::to_string(MS_COUNT) + " eingerichtet" + (n == MS_COUNT ? " · komplett" : ""), 340, 44, F.regular, 21,
-         n == MS_COUNT ? t.accent : t.text2, AL_LEFT);
-    rrect(c, 340, 56, 600, 63, 3.5f, t.track);
-    if (n > 0) rrect(c, 340, 56, 340 + 260.f * n / MS_COUNT, 63, 3.5f, t.accent);
-    bool on = standOk;
-    // ---- Flow
-    group(c, 40, 108, 632, 452, "Flow · Bewegung im Cockpit");
+    // v2.19 (9.1): Titel ab x 89 (Display), Fortschritt ab max(348, Titelende + 24) bis hoechstens 694, 17 px, Grundlinie 33,
+    // Balken 208 × 6 bei y 44 – Displaypixel × 1,25. Nie unter dem Titel, rechts bleibt Platz fuer Uhr und Status.
+    {
+        const float D = 1.25f;
+        float titleEnd = 112 + measure(c, "Meine Garage", F.face[F_INTER_B], 36);
+        float px = std::max(348 * D, titleEnd + 24 * D), maxX = 694 * D;
+        std::string pg = std::to_string(n) + " von " + std::to_string(MS_COUNT) + " eingerichtet";
+        float z = 17 * D;
+        while (z > 13 * D && px + measure(c, pg, F.regular, z) > maxX) z -= 0.5f;
+        text(c, pg, px, 33 * D, F.regular, z, n == MS_COUNT ? t.accent : t.text2, AL_LEFT);
+        float bw = std::min(208 * D, maxX - px);
+        rrect(c, px, 44 * D, px + bw, 50 * D, 3 * D, t.track);
+        if (n > 0) rrect(c, px, 44 * D, px + bw * n / MS_COUNT, 50 * D, 3 * D, t.accent);
+    }
+    // ---- Bewegung im Cockpit (direkte Einstellung, keine Stand-Sperre; thermische Begrenzung bleibt)
+    group(c, 40, 108, 632, 452, "Bewegung im Cockpit");
     static const char* const LV[3] = {"Aus", "Dezent", "Lebendig"};
-    static const char* const LVD[3] = {"Cockpit wie bisher, keine zusätzliche Bewegung", "Start, Herzschlag, Echo, Wert-Deltas, Flow-Kette",
-                                       "Zusätzlich Partikel an Band, Last und Deltas"};
+    static const char* const FT[3][3] = {
+        {"Fahrspuren aus", "Dezente Fahrspuren", "Kr\xC3\xA4" "ftigere Fahrspuren"},
+        {"Ruhige Streckenr\xC3\xA4nder", "Dezente Bewegung am Streckenrand", "Kr\xC3\xA4" "ftigere Bewegung am Streckenrand"},
+        {"Keine Blitzspuren", "Dezente Blitzspuren", "Kr\xC3\xA4" "ftigere Blitzspuren"}};
+    const int fi = clampI(fam, 0, 2);
     int lv = clampI(prefs.flow, 0, 2);
-    // v2.11 (Befund 08): beim Loslassen erneut pruefen (standEdit), nicht nur beim Zeichnen
-    segmented(c, 64, 160, 608, 224, LV, 3, lv, on, [this](int i) { standEdit("i:flow=" + std::to_string(i)); });
-    text(c, LVD[lv], 64, 260, F.regular, 20, t.text2, AL_LEFT);
-    toggle(c, 64, 284, 608, 348, "Bewegung reduzieren", prefs.flowCalm != 0, on,
-           [this] { standEdit(std::string("i:flow_calm=") + (prefs.flowCalm ? "0" : "1")); });
+    segmented(c, 64, 160, 608, 224, LV, 3, lv, true, [this](int i) { edit("i:flow=" + std::to_string(i)); });
+    text(c, FT[fi][lv], 64, 260, F.regular, 20, t.text2, AL_LEFT);
+    toggle(c, 64, 284, 608, 348, "Bewegung reduzieren", prefs.flowCalm != 0, true,
+           [this] { edit(std::string("i:flow_calm=") + (prefs.flowCalm ? "0" : "1")); });
     FlowCaps cp = flowCaps(prefs.flow, prefs.flowCalm != 0, flowGovernor().thermal, flowGovernor().perfCap);
-    std::string eff = std::string("Wirksam: ") + LV[cp.level];
-    if (flowGovernor().thermal >= 2) eff += " · Wärme: Effekte gedrosselt";
-    else if (flowGovernor().thermal < 0) eff += " · Wärme unbekannt: höchstens Dezent";   // v2.11
-    else if (cp.level < lv) eff += " · Bildzeit: Effekte gedrosselt";
-    else eff += " · höchstens 30 Effektbilder/s";
-    text(c, eff, 64, 392, F.regular, 20, t.text2, AL_LEFT);
-    int sg = clampI(style, 0, FLOW_SIG_COUNT - 1);   // v2.10: Signatur des aktuellen Designs
-    text(c, std::string("Signatur ") + STYLE_NAMES[sg] + ": „" + FLOW_SIG_NAME[sg] + "“ · Tempo-Farben unverändert", 64, 424, F.regular, 20,
-         t.accent, AL_LEFT);
+    std::string eff = std::string("Wirksam: ") + FT[fi][cp.level];
+    if (prefs.flowCalm && lv > 0) eff += " \xC2\xB7 Bewegung reduziert";
+    else if (flowGovernor().thermal >= 2) eff += " \xC2\xB7 W\xC3\xA4rme: gedrosselt";
+    else if (flowGovernor().thermal < 0 && lv > 1) eff += " \xC2\xB7 W\xC3\xA4rme unbekannt: h\xC3\xB6" "chstens dezent";
+    else if (cp.level < lv) eff += " \xC2\xB7 Bildzeit: gedrosselt";
+    text(c, cut(c, eff, 548, F.regular, 20), 64, 392, F.regular, 20, cp.level < lv ? t.hint : t.text2, AL_LEFT);
     group(c, 40, 468, 632, 620, "Fortschritt");
-    text(c, "Zählt nur Einrichten und Entdecken, je einmal.", 64, 544, F.regular, 20, t.text, AL_LEFT);
-    text(c, "Keine Punkte für Tempo, Drehmoment oder Strecke.", 64, 576, F.regular, 20, t.text2, AL_LEFT);
-    // ---- Abzeichen
-    group(c, 648, 108, 1240, 620, "Abzeichen · Freischaltungen");
+    text(c, "Z\xC3\xA4hlt nur Einrichten und Entdecken, je einmal.", 64, 544, F.regular, 20, t.text, AL_LEFT);
+    text(c, "Keine Punkte f\xC3\xBCr Tempo, Drehmoment oder Strecke.", 64, 576, F.regular, 20, t.text2, AL_LEFT);
+    // ---- Abzeichen: je Zeile Name, echte Bedingung, Haken oder Schloss (keine versprochenen Effekte)
+    group(c, 648, 108, 1240, 620, "Abzeichen");
     bool anim = false;
     float ru = garageOpen ? (nowU - garageOpen - 120) / 900.f : 1.f;
     bool animated = fx.caps.ripple;            // Bewegung reduzieren / Aus: ohne Aufploppen
-    // v2.8: sechs Abzeichen (76 px je Zeile), Titel + "wie · Belohnung"
     for (int i = 0; i < MS_COUNT; i++) {
         const MilestoneInfo& m = MILESTONES[i];
         float y = 150 + i * 76.f, cy = y + 32;
@@ -210,24 +216,27 @@ bool Painter::garage(Canvas& c) {
         float rv = animated && (garageReveal & m.bit) ? clampv(ru, 0.f, 1.f) : 1.f;
         if (rv < 1) anim = true;
         badge(c, 704, cy, 26, i, h, rv);
-        text(c, m.title, 748, y + 26, F.bold, 22, h ? t.text : t.text2, AL_LEFT);
-        text(c, cut(c, m.how, 360, F.regular, 18), 748, y + 50, F.regular, 18, t.text2, AL_LEFT);
-        text(c, cut(c, m.reward, 360, F.regular, 18), 748, y + 70, F.regular, 18, h ? t.accent : t.text2, AL_LEFT);
-        if (h) {
+        // Tippring: der einzige im aktiven Renderer wirksame Schalter (Flow::drawRipple), nur wenn Tipp-Rueckmeldung laeuft
+        bool ringSwitch = h && m.bit == MS_TARGETS && fx.caps.ripple;
+        float textW = ringSwitch ? 250.f : 400.f;
+        text(c, m.title, 748, y + 28, F.bold, 22, h ? t.text : t.text2, AL_LEFT);
+        text(c, cut(c, m.how, textW, F.regular, 18), 748, y + 54, F.regular, 18, t.text2, AL_LEFT);
+        if (ringSwitch) {
             bool act = (prefs.flowCosOff & m.bit) == 0;
             float x0 = 1124, x1 = 1216;
-            bool pr = on && pressed == (int)hits.size();
-            rrect(c, x0, cy - 18, x1, cy + 18, 18, act ? (on ? t.accent : t.text2) : pr ? t.pressed : t.track);
+            bool pr = pressed == (int)hits.size();
+            text(c, "Tippring", x0 - 14, cy + 7, F.regular, 19, t.text2, AL_RIGHT);
+            rrect(c, x0, cy - 18, x1, cy + 18, 18, act ? t.accent : pr ? t.pressed : t.track);
             text(c, act ? "An" : "Aus", (x0 + x1) / 2, cy + 8, F.regular, 22, act ? t.bg : t.text, AL_CENTER);
             int bit = m.bit;
-            if (on) hit(x0 - 16, cy - 36, x1 + 16, cy + 36, [this, bit] { standEdit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });
-        }
+            hit(x0 - 120, cy - 36, x1 + 16, cy + 36, [this, bit] { edit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });
+        } else if (h) {
+            Paint ck = Paint::strokeP(t.accent, 3.2f, CAP_ROUND, JOIN_ROUND);
+            Path q; q.moveTo(1180, cy + 1); q.lineTo(1190, cy + 11); q.lineTo(1210, cy - 10);
+            c.drawPath(q, ck);
+        } else lock(c, 1196, cy - 2, t.text2);
     }
-    if (on) text(c, "Gilt sofort · Designs und Funktionen bleiben alle frei verfügbar.", 40, 684, F.regular, 20, t.text2, AL_LEFT);
-    else {
-        lock(c, 56, 674, t.hint);
-        text(c, "Auswahl im Stand: CAN meldet 0 km/h seit 3 s.", 80, 684, F.regular, 22, t.hint, AL_LEFT);
-    }
+    text(c, "Gilt sofort \xC2\xB7 Designs und Funktionen bleiben alle frei verf\xC3\xBCgbar.", 40, 684, F.regular, 20, t.text2, AL_LEFT);
     button(c, 856, 636, 1236, 712, "Fertig", 26, [this] { mode = SETTINGS; });
     return anim;
 }

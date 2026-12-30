@@ -32,7 +32,7 @@ int progressCosmetics(uint32_t have, uint32_t seen, uint32_t off);
 /** Ungesehene Freischaltungen (Markierung am Garagen-Zugang). */
 inline uint32_t progressUnseen(uint32_t have, uint32_t seen) { return have & ~seen & MS_ALL; }
 
-struct MilestoneInfo { int bit; const char* title; const char* how; const char* reward; };
+struct MilestoneInfo { int bit; const char* title; const char* how; };   // v2.19 (9.1): keine Belohnungstexte mehr
 extern const MilestoneInfo MILESTONES[MS_COUNT];
 
 /**

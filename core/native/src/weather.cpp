@@ -1,5 +1,6 @@
 #include "weather.h"
 #include <algorithm>
+#include "family.h"
 #include "k706.h"
 
 namespace k706 {
@@ -191,8 +192,38 @@ int64_t Weather::nextMs() const {
     return WX_SLOW_MS;
 }
 
+/** v2.19 (9.5): Strich mit runden Enden (Kapsel), ein konvexer Pfad je Tropfen wie bisher. */
+static void capsule(Canvas& c, Path& pt, float x0, float y0, float x1, float y1, float w, uint32_t col) {
+    float dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
+    if (l < 0.01f) { dx = 0; dy = 1; l = 1; }
+    float a = std::atan2(dy, dx), r = w * 0.5f;
+    pt.reset();
+    const int K = 4;                                          // je Ende ein Halbkreis aus 4 Abschnitten
+    for (int i = 0; i <= K; i++) { float t = a + (float)M_PI / 2 - (float)M_PI * i / K; float x = x1 + r * std::cos(t), y = y1 + r * std::sin(t); if (i == 0) pt.moveTo(x, y); else pt.lineTo(x, y); }
+    for (int i = 0; i <= K; i++) { float t = a - (float)M_PI / 2 - (float)M_PI * i / K; pt.lineTo(x0 + r * std::cos(t), y0 + r * std::sin(t)); }
+    pt.close();
+    c.drawPath(pt, Paint(col), true);
+}
+
+namespace {
+/** Tabellenwerte 9.5 in Displaypixeln bei 1024 × 576 (hinten -> vorne ueber u). */
+struct RainStyle { bool on; uint32_t col; float w0, w1, l0, l1, a0, a1; };
+RainStyle rainStyle(int fam, bool night) {
+    if (night) {
+        if (fam == FAM_APEX) return {true, 0xFFB8E4FF, 1.8f, 2.5f, 10, 17, 0.54f, 0.72f};
+        if (fam == FAM_MAXIM) return {true, 0xFFFFD7DF, 1.9f, 2.6f, 10, 17, 0.56f, 0.74f};
+        if (fam == FAM_NITRO) return {true, 0xFFC4F6FF, 2.2f, 3.0f, 11, 18, 0.66f, 0.86f};
+    } else {
+        if (fam == FAM_APEX) return {true, 0xFF173E56, 1.6f, 2.2f, 9, 16, 0.58f, 0.78f};
+        if (fam == FAM_NITRO) return {true, 0xFF253471, 1.6f, 2.2f, 9, 16, 0.58f, 0.78f};
+    }
+    return {false, 0, 0, 0, 0, 0, 0, 0};                     // Maxim hell: unveraendert
+}
+constexpr float DISP = 1.25f;                                  // Displaypixel -> logische Einheiten (Abschnitt 3)
+}
+
 // ================================================================== Zeichnen
-bool Weather::draw(Canvas& c) {
+bool Weather::draw(Canvas& c, int fam) {
     if (!on) return false;
     const int f = mix.flags;
     c.save();
@@ -251,15 +282,44 @@ bool Weather::draw(Canvas& c) {
     }
     // ---- Niederschlag
     uint32_t rainC = night ? 0xFFB8E4FF : 0xFF4E6C80, snowC = night ? 0xFFFFFFFF : 0xFF8FA3B0, hailC = night ? 0xFFF4FAFF : 0xFF7E929E;
+    const RainStyle rs = rainStyle(fam, night);
+    // v2.19 (9.5): Schnee bei Tag in Apex und Nitro mit dunkler Kante und hellem Kern, zwei gebuendelte Lagen
+    const bool snowEdge = !night && (fam == FAM_APEX || fam == FAM_NITRO);
+    const uint32_t snowEdgeC = fam == FAM_NITRO ? 0xFF45428C : 0xFF31536A;
+    auto snowShape = [&](const P& q, float r, uint32_t col) {
+        if (speedF > 0.25f) capsule(c, tmp, q.x, q.y, q.x - q.vx * 0.028f, q.y - q.vy * 0.028f, r * 2, col);   // kurze Kapsel
+        else c.drawCircle(q.x, q.y, r, Paint(col));
+    };
+    if (snowEdge) {
+        for (const auto& q : p) if (q.on && q.type == PT_SNOW) {
+            float u = clampv((q.z - 0.35f) / 0.65f, 0.f, 1.f);
+            snowShape(q, (2.5f + 1.5f * u) * DISP, wxA(snowEdgeC, 0.82f));
+        }
+        for (const auto& q : p) if (q.on && q.type == PT_SNOW) {
+            float u = clampv((q.z - 0.35f) / 0.65f, 0.f, 1.f);
+            float R = 2.5f + 1.5f * u, e = 1.3f + 0.5f * u;
+            snowShape(q, std::max(0.6f, R - e) * DISP, wxA(0xFFFFFFFF, 0.95f));
+        }
+    }
     for (const auto& q : p) {
         if (!q.on) continue;
         switch (q.type) {
             case PT_RAIN: {
+                if (rs.on) {                                              // Tabellenwerte ersetzen Breite, Laenge und alte Tiefendaempfung
+                    float u = clampv((q.z - 0.35f) / 0.65f, 0.f, 1.f);
+                    float w = (rs.w0 + (rs.w1 - rs.w0) * u) * DISP, len = (rs.l0 + (rs.l1 - rs.l0) * u) * DISP, a = rs.a0 + (rs.a1 - rs.a0) * u;
+                    float v = std::sqrt(q.vx * q.vx + q.vy * q.vy);
+                    float dx = v > 1 ? q.vx / v : 0, dy = v > 1 ? q.vy / v : 1;
+                    float core = std::max(0.f, len - w);                  // Gesamtlaenge einschliesslich runder Enden
+                    capsule(c, tmp, q.x, q.y, q.x - dx * core, q.y - dy * core, w, wxA(rs.col, a));
+                    break;
+                }
                 float l = 0.020f + 0.012f * speedF;
                 seg(c, tmp, q.x, q.y, q.x - q.vx * l, q.y - q.vy * l, 1.1f + 0.7f * q.z, wxA(rainC, (night ? 0.30f : 0.38f) * (0.4f + 0.6f * q.z)));
                 break;
             }
             case PT_SNOW: {
+                if (snowEdge) break;                                      // oben in zwei Lagen gezeichnet
                 float r = 1.6f + 3.0f * q.z, a = (night ? 0.8f : 0.85f) * (0.4f + 0.6f * q.z);
                 if (speedF > 0.25f) seg(c, tmp, q.x, q.y, q.x - q.vx * 0.028f, q.y - q.vy * 0.028f, r * 1.2f, wxA(snowC, a));
                 else c.drawCircle(q.x, q.y, r, Paint(wxA(snowC, a)));

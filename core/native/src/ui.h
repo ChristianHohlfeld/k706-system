@@ -82,6 +82,7 @@ enum Cmd {
     CMD_TRIP_CANCEL = 12,
     CMD_TRIP_DELETE = 13, // v2.16: s = Fahrt-ID (zweistufig bestaetigt; Java schuetzt die laufende Fahrt)
     CMD_SPRIT_KEY = 14,   // v2.17: Tankerkoenig-Schluessel von USB importieren (Android-Dateiauswahl)
+    CMD_TRIP_LIVE = 15,   // v2.19: arg = Anfrage-Nr., s = Fahrt-ID – Zwischenstand der laufenden Fahrt (hoechstens 1 Hz, ohne Archivlesen)
 };
 
 using CommandSink = std::function<void(int, int, const std::string&)>;

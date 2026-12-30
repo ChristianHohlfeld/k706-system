@@ -152,6 +152,7 @@ final class TripReader {
         int eTotal;
         List<Ev> raw = new ArrayList<>(), named = new ArrayList<>();
         int brkN; int[] brk = new int[8];
+        int resN; int[] res = new int[4];              // v2.19: Zeitpunkte "fortgesetzt" (neuer Kartenabschnitt)
         long gpsUtcAt = -1, gpsUtcVal = -1, endeMs = -1, motorAusMs = -1;
         String endeText;
         int resumeEvents; long resumeGapMs;
@@ -476,7 +477,11 @@ final class TripReader {
             if (d.named.size() < MAX_NAMED) d.named.add(e);
             switch (name) {
                 case "unterbrochen": addBrk(t); break;
-                case "fortgesetzt": addBrk(t); d.resumeEvents++; d.resumeGapMs += lead(value); break;
+                case "fortgesetzt":
+                    addBrk(t); d.resumeEvents++; d.resumeGapMs += lead(value);
+                    if (d.resN == d.res.length) d.res = Arrays.copyOf(d.res, d.resN * 2);
+                    d.res[d.resN++] = t;
+                    break;
                 case "gpsUtc": if (d.gpsUtcAt < 0) { long v = lead(value); if (v > 0) { d.gpsUtcAt = t; d.gpsUtcVal = v; } } break;
                 case "ende": {
                     d.endeMs = t;
@@ -534,6 +539,9 @@ final class TripReader {
         int points, validPoints;
         boolean gpsOff;
         int firstI = -1, lastI = -1;
+        /** v2.19: groesste Ausdehnung in Metern (Massstab der Listenminiatur); partial = Luecke, fehlender Anfang/Schluss. */
+        double extM;
+        boolean partial;
     }
 
     /**
@@ -581,6 +589,8 @@ final class TripReader {
             minX = Math.min(minX, x[k]); maxX = Math.max(maxX, x[k]); minY = Math.min(minY, y[k]); maxY = Math.max(maxY, y[k]);
         }
         double w = maxX - minX, h = maxY - minY, ext = Math.max(w, h);
+        r.extM = ext * Math.PI / 180 * 6_371_000.0;
+        r.partial = bounds.size() > 1 || (d.mN > 0 && (d.mMs[r.firstI] - d.mMs[0] > GAP_MS || d.mMs[d.mN - 1] - d.mMs[r.lastI] > GAP_MS));
         double s = ext > 1e-12 ? 10000 / ext : 0;
         double ox = (10000 - w * s) / 2, oy = (10000 - h * s) / 2;
         for (int k = 0; k < cnt; k++) {
@@ -657,6 +667,77 @@ final class TripReader {
             o[k++] = px; o[k++] = py; lx = px; ly = py;
         }
         return Arrays.copyOf(o, k);
+    }
+
+    /** v2.19 Listenminiatur: "m<Ausdehnung m>;p<0|1>;" + encode (Massstab ohne Ort, keine Koordinaten). Leer ohne Spur. */
+    static String thumb(Route r) {
+        String e = encode(r);
+        if (e.isEmpty()) return "";
+        return "m" + Math.round(Math.max(0, r.extM)) + ";p" + (r.partial ? 1 : 0) + ";" + e;
+    }
+
+    // ------------------------------------------------------------------ v2.19 Karte: Positionen fuer den nativen Aufbau
+    static final byte GI_BREAK = 1, GI_RESUME = 2, GI_CONT = 4;
+    /** Hoechstens so viele Positionen ungekuerzt (12 h bei 1 Hz); laengere Archive gleichmaessig ausgeduennt, Luecken bleiben. */
+    static final int GEO_MAX = 43_200;
+
+    static final class Geo {
+        int n; int[] ms = new int[0]; double[] lat = new double[0], lon = new double[0]; float[] kmh = new float[0], course = new float[0];
+        byte[] flags = new byte[0];
+        boolean endpoints;
+    }
+
+    private static boolean resumeBetween(Detail d, int a, int b) {
+        for (int i = 0; i < d.resN; i++) if (d.res[i] > a && d.res[i] <= b) return true;
+        return false;
+    }
+
+    /**
+     * Gueltige Positionen mit Tempo/Kurs je Zeile; GI_BREAK nach ungueltigen Zeilen und Unterbrechungen, GI_RESUME nach
+     * "fortgesetzt". gps=aus -> leer. Ohne Positionen, aber mit Start- und Zielpunkt der Zusammenfassung: zwei getrennte
+     * Endpunkte (endpoints). Nur im Speicher, nie geloggt.
+     */
+    static Geo geo(Detail d, Map<String, String> sum, long durMs) { return geo(d, sum, durMs, GEO_MAX); }
+
+    static Geo geo(Detail d, Map<String, String> sum, long durMs, int max) {
+        Geo g = new Geo();
+        if (d == null || d.gpsOff) return g;
+        int cnt = 0;
+        for (int i = 0; i < d.mN; i++) if (d.validPos(i)) cnt++;
+        if (cnt == 0) {
+            double a = FahrdatenStore.dbl(sum, "startLat", Double.NaN), b = FahrdatenStore.dbl(sum, "startLon", Double.NaN);
+            double c = FahrdatenStore.dbl(sum, "zielLat", Double.NaN), e = FahrdatenStore.dbl(sum, "zielLon", Double.NaN);
+            if (sum == null || "false".equals(sum.get("gps")) || !FuelFetch.validPos(a, b) || !FuelFetch.validPos(c, e)) return g;
+            g.n = 2; g.endpoints = true;
+            g.ms = new int[]{0, (int) Math.max(1, Math.min(Integer.MAX_VALUE, durMs))};
+            g.lat = new double[]{a, c}; g.lon = new double[]{b, e};
+            g.kmh = new float[]{-1, -1}; g.course = new float[]{-1, -1}; g.flags = new byte[]{0, GI_BREAK};
+            return g;
+        }
+        int step = Math.max(1, (cnt + max - 1) / Math.max(1, max));
+        int cap = cnt / step + 2;
+        g.ms = new int[cap]; g.lat = new double[cap]; g.lon = new double[cap]; g.kmh = new float[cap]; g.course = new float[cap]; g.flags = new byte[cap];
+        float[] vk = d.mHas[GPSKMH] && d.mv[GPSKMH].length >= d.mN ? d.mv[GPSKMH] : null;
+        float[] vc = d.mHas[KURS] && d.mv[KURS].length >= d.mN ? d.mv[KURS] : null;
+        int prev = -1, kept = -1, k = 0, since = 0;
+        boolean invalid = false, brk = false, res = false;
+        for (int i = 0; i < d.mN; i++) {
+            if (!d.validPos(i)) { if (prev >= 0) invalid = true; continue; }
+            boolean b = prev >= 0 && (invalid || d.mMs[i] - d.mMs[prev] > GAP_MS || d.breakBetween(d.mMs[prev], d.mMs[i]));
+            boolean r = prev >= 0 && resumeBetween(d, d.mMs[prev], d.mMs[i]);
+            brk |= b; res |= r;
+            prev = i; invalid = false;
+            boolean last = i == d.mN - 1;
+            if (!(kept < 0 || brk || res || ++since >= step || last || k == 0)) continue;
+            if (k >= cap) break;
+            g.ms[k] = d.mMs[i]; g.lat[k] = d.lat[i]; g.lon[k] = d.lon[i];
+            float v = vk == null ? Float.NaN : vk[i], c = vc == null ? Float.NaN : vc[i];
+            g.kmh[k] = Float.isNaN(v) ? -1 : v; g.course[k] = Float.isNaN(c) ? -1 : c;
+            g.flags[k] = (byte) ((brk ? GI_BREAK : 0) | (res ? GI_RESUME : 0) | (!brk && !res && kept >= 0 && step > 1 ? GI_CONT : 0));
+            k++; kept = i; since = 0; brk = false; res = false;
+        }
+        g.n = k;
+        return g;
     }
 
     /** Segmente durch '|', Punkte "x,y" durch ' '. */

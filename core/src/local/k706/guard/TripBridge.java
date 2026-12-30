@@ -22,7 +22,9 @@ import java.util.*;
  *  - Keine Koordinaten im Log.
  */
 final class TripBridge {
-    static final int CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12, CMD_TRIP_DELETE = 13;
+    static final int CMD_TRIP_LIST = 9, CMD_TRIP_OPEN = 10, CMD_TRIP_WINDOW = 11, CMD_TRIP_CANCEL = 12, CMD_TRIP_DELETE = 13, CMD_TRIP_LIVE = 15;
+    /** v2.19 Streckenkarte: Flags fuer Native.tripGeo (wie TG_* in tripmap.h). */
+    static final int TG_LIVE = 1, TG_PAUSED = 2, TG_DAMAGED = 4, TG_GPSOFF = 8, TG_ENDPOINTS = 16;
     static final int KIND_LIST = 5, KIND_TRIP = 6, KIND_WINDOW = 7;
     static final String TAG = "K706Trip";
     static final long THUMB_MAX_BYTES = 2L << 20, THUMB_MAX_PLAIN = 4L << 20, LOADING_MS = 250, READY_WAIT_MS = 15_000;
@@ -31,8 +33,10 @@ final class TripBridge {
     private static final Object lk = new Object();
     private static volatile Context app;
     private static Thread worker;
-    private static Job nList, nOpen, nWin, nDel;
+    private static Job nList, nOpen, nWin, nDel, nLive;
     private static int gList, gOpen, gWin, gDel;
+    /** v2.19: zuletzt an den Renderer gemeldeter Kartenindex (Pfad + meta.txt-Stand). */
+    private static String mapKey;
     /** v2.16: Hinweis nach dem Loeschen fuer die naechste Liste (einmalig). */
     private static String notice;
     /** v2.16: Tankabgleich (Schluessel = Anzahl/letzte Aenderung der Zusammenfassungen) und Modellwerte alter Fahrten. */
@@ -72,6 +76,10 @@ final class TripBridge {
                 case CMD_TRIP_CANCEL:
                     cancelLocked();
                     return;
+                case CMD_TRIP_LIVE:                                          // v2.19: Zwischenstand der laufenden Fahrt (<= 1 Hz)
+                    if (!FahrdatenStore.validId(s == null ? null : s.trim())) return;
+                    nLive = new Job(cmd, arg, s.trim(), gOpen);
+                    break;
                 case CMD_TRIP_DELETE:
                     if (!FahrdatenStore.validId(s == null ? null : s.trim())) return;
                     nDel = new Job(cmd, arg, s.trim(), ++gDel);
@@ -102,7 +110,7 @@ final class TripBridge {
 
     private static void cancelLocked() {
         ++gList; ++gOpen; ++gWin;
-        nList = nOpen = nWin = null;
+        nList = nOpen = nWin = nLive = null;
         cur = null;                                                         // Speicher freigeben
     }
 
@@ -117,6 +125,7 @@ final class TripBridge {
                 if (j.cmd == CMD_TRIP_LIST) list(j);
                 else if (j.cmd == CMD_TRIP_DELETE) delete(j);
                 else if (j.cmd == CMD_TRIP_OPEN) open(j);
+                else if (j.cmd == CMD_TRIP_LIVE) liveUpdate(j);
                 else window(j);
             } catch (Throwable t) {
                 Log.w(TAG, "Auftrag " + j.cmd + ": " + t.getClass().getSimpleName());
@@ -130,6 +139,7 @@ final class TripBridge {
         Job j;
         if (nDel != null) { j = nDel; nDel = null; return j; }           // vor der Liste, die der Renderer gleich danach anfordert
         if (nOpen != null) { j = nOpen; nOpen = null; return j; }
+        if (nLive != null) { j = nLive; nLive = null; return j; }
         if (nWin != null) { j = nWin; nWin = null; return j; }
         if (nList != null) { j = nList; nList = null; return j; }
         return null;
@@ -139,7 +149,7 @@ final class TripBridge {
         synchronized (lk) {
             switch (j.cmd) {
                 case CMD_TRIP_LIST: return j.gen == gList;
-                case CMD_TRIP_OPEN: return j.gen == gOpen;
+                case CMD_TRIP_OPEN: case CMD_TRIP_LIVE: return j.gen == gOpen;
                 case CMD_TRIP_DELETE: return true;                              // nie verwerfen
                 default: return j.gen == gWin;
             }
@@ -226,7 +236,7 @@ final class TripBridge {
             try {
                 TripReader.Detail td = TripReader.read(d, it.id, live, () -> !current(j), o);
                 if (td == null) { if (!current(j)) return; }
-                else if (!td.truncatedByLimit) enc = TripReader.encode(TripReader.route(td, TripReader.THUMB_PTS, TripText.THUMB_TOL));
+                else if (!td.truncatedByLimit) enc = TripReader.thumb(TripReader.route(td, TripReader.THUMB_PTS, TripText.THUMB_TOL));
             } catch (IOException e) { enc = ""; }
             thumb[i] = enc;
             synchronized (lk) { thumbs.put(key(it), enc); }
@@ -305,6 +315,78 @@ final class TripBridge {
         if (m != null && !det.item.run && FuelModel.summaryUL(det.item.sum) < 0) synchronized (lk) { models.put(key(det.item), m); }
         FuelCalc.Result fr = TripText.fuel(det.item.sum, v, rec, fc, m);
         publish(KIND_TRIP, TripText.detail(req, det, v, fr, rec, fc), j);
+        mapIndex();
+        geo(req, det, v, j);
+    }
+
+    // ------------------------------------------------------------------ v2.19 Streckenkarte
+    /** Positionen der geoeffneten Fahrt an den nativen Kartenaufbau (nur lokal; laufende Fahrt fuehrt der Renderer mit dem Ring zusammen). */
+    private static void geo(int req, TripReader.Detail det, TripText.View v, Job j) {
+        if (!current(j) || !Native.loaded) return;
+        TripReader.Geo g = TripReader.geo(det, det.item == null ? null : det.item.sum, v.durMs);
+        int flags = 0;
+        if (det.item != null && det.item.run) flags |= TG_LIVE;
+        if (det.item != null && det.item.pause) flags |= TG_PAUSED;
+        if (det.tailBad) flags |= TG_DAMAGED;
+        if (det.gpsOff || !v.gps) flags |= TG_GPSOFF;
+        if (g.endpoints) flags |= TG_ENDPOINTS;
+        int n = g.n;
+        try {
+            Native.tripGeo(req, v.id, flags, v.durMs, Double.isNaN(v.km) ? -1 : v.km, Arrays.copyOf(g.ms, n), Arrays.copyOf(g.lat, n),
+                    Arrays.copyOf(g.lon, n), Arrays.copyOf(g.kmh, n), Arrays.copyOf(g.course, n), Arrays.copyOf(g.flags, n));
+        } catch (Throwable t) { Log.w(TAG, "tripGeo: " + t.getClass().getSimpleName()); }
+    }
+
+    /** Zwischenstand der laufenden Fahrt aus dem Speicher von Fahrdaten (keine Archiv-I/O), nur fuer die geoeffnete Fahrt. */
+    private static void liveUpdate(Job j) {
+        String state = Fahrdaten.liveState(j.s);
+        File d = Fahrdaten.dir();
+        if (d == null || !current(j)) return;
+        if (state == null) {
+            // Fahrt beendet oder pausiert: einmal die gesicherte Fahrt neu oeffnen (Gesamtansicht, Groesse bleibt) – erst wenn
+            // ihre Zusammenfassung geschrieben ist bzw. sie als fortsetzbar gilt; bis dahin fragt der Renderer weiter (<= 1 Hz)
+            Fahrdaten.Snap sn = Fahrdaten.snap();
+            if (j.s.equals(sn.tripId)) return;
+            if (j.s.equals(sn.pendingId) || new File(d, j.s + FahrdatenStore.JSON).isFile()) open(new Job(CMD_TRIP_OPEN, j.arg, j.s, j.gen));
+            return;
+        }
+        Map<String, String> sum = FahrdatenStore.parseFlat(state);
+        if (sum == null || !j.s.equals(sum.get("id"))) return;
+        TripReader.Item it = new TripReader.Item();
+        it.id = j.s; it.sum = sum; it.run = true; it.fromOpen = true; it.csvExists = true;
+        TripReader.Detail det;
+        FuelModel.Cal fc;
+        synchronized (lk) { det = cur != null && j.s.equals(cur.id) ? cur : null; fc = cal; }
+        TripText.View v = TripText.view(it, live(), det);
+        FuelStore.Rec rec = FuelStore.read(d, j.s);
+        FuelCalc.Result fr = TripText.fuel(sum, v, rec, fc, null);
+        publish(KIND_TRIP, TripText.live(j.arg, v, fr, rec, fc), j);
+        mapIndex();
+    }
+
+    /** Vorhandenen Offline-Index (wie SpeedLimit: <extern>/osm, meta.txt mit OpenStreetMap-Quelle) dem Kartendienst melden. */
+    private static long mapCheckAt;
+
+    private static void mapIndex() {
+        Context c = app;
+        if (c == null || !Native.loaded) return;
+        long now = SystemClock.elapsedRealtime();
+        synchronized (lk) { if (mapKey != null && now - mapCheckAt < 60_000) return; mapCheckAt = now; }   // wie SpeedLimit: 60 s
+        File base = c.getExternalFilesDir(null);
+        File root = base == null ? null : new File(base, "osm"), m = root == null ? null : new File(root, "meta.txt");
+        String path = "", stand = ""; long stamp = 0;
+        if (m != null && m.isFile() && new File(root, "tiles").isDirectory() && m.length() < 64 * 1024) {
+            try {
+                String meta = new String(FahrdatenStore.readAll(m), java.nio.charset.StandardCharsets.UTF_8);
+                if (meta.contains("OpenStreetMap")) {
+                    path = root.getAbsolutePath(); stamp = m.lastModified();
+                    for (String line : meta.split("\n")) if (line.startsWith("datenstand=")) stand = line.substring(11).trim();
+                }
+            } catch (IOException e) { path = ""; }
+        }
+        String key = path + "|" + stamp + "|" + stand;
+        synchronized (lk) { if (key.equals(mapKey)) return; mapKey = key; }
+        try { Native.mapIndex(path, stamp, stand); } catch (Throwable t) { Log.w(TAG, "mapIndex: " + t.getClass().getSimpleName()); }
     }
 
     // ------------------------------------------------------------------ v2.16 Loeschen

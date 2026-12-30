@@ -18,6 +18,7 @@
 #include "fluid.h"
 #include "renderer.h"
 #include "torque.h"
+#include "tripmap.h"
 
 using namespace k706;
 
@@ -362,6 +363,48 @@ FN(void, setLines)(JNIEnv* e, jclass, jint kind, jobjectArray lines) {
        : kind == 0 ? Renderer::get().mode() == Painter::DIAG
        : kind == 1 ? Renderer::get().mode() == Painter::SETTINGS
                    : Renderer::get().mode() == Painter::MYDESIGNS || Renderer::get().mode() == Painter::DESIGNS || Renderer::get().mode() == Painter::THEME);
+}
+
+// ------------------------------------------------------------------ v2.19 Streckenkarte
+/** Archivpositionen der geoeffneten Fahrt (TripBridge-Worker): Paket hier bauen, nie im Zeichenpfad. Keine Positionen im Log. */
+FN(void, tripGeo)(JNIEnv* e, jclass, jint req, jstring jid, jint flags, jlong durMs, jdouble totalKm, jintArray jms, jdoubleArray jlat,
+                  jdoubleArray jlon, jfloatArray jkmh, jfloatArray jcrs, jbyteArray jfl) {
+    DomainScope ds(DOM_DATA);
+    std::string id = str(e, jid);
+    jsize n = jms ? e->GetArrayLength(jms) : 0;
+    auto len = [e](jarray a) { return a ? e->GetArrayLength(a) : 0; };
+    if (len(jlat) < n || len(jlon) < n || len(jkmh) < n || len(jcrs) < n || len(jfl) < n) n = 0;
+    std::vector<GeoIn> in((size_t)std::max<jsize>(0, n));
+    if (n > 0) {
+        std::vector<jint> ms(n); std::vector<jdouble> la(n), lo(n); std::vector<jfloat> v(n), c(n); std::vector<jbyte> f(n);
+        e->GetIntArrayRegion(jms, 0, n, ms.data()); e->GetDoubleArrayRegion(jlat, 0, n, la.data()); e->GetDoubleArrayRegion(jlon, 0, n, lo.data());
+        e->GetFloatArrayRegion(jkmh, 0, n, v.data()); e->GetFloatArrayRegion(jcrs, 0, n, c.data()); e->GetByteArrayRegion(jfl, 0, n, f.data());
+        for (jsize i = 0; i < n; i++) in[i] = GeoIn{ms[i], la[i], lo[i], v[i], c[i], -1.f, (uint8_t)f[i]};
+    }
+    auto g = TripLive::get().open(req, id, flags, durMs, totalKm, std::move(in));
+    std::shared_ptr<const TripGeo> cg = g;
+    Renderer::get().post([cg](Painter& p) { p.tripGeoIn(cg); }, Renderer::get().mode() == Painter::TRIP);
+}
+
+/** 1 Hz aus Fahrdaten (nur bei Aufzeichnung mit GPS): Messung der laufenden Fahrt in den RAM-Ring; lat NaN = kein frischer Fix.
+ *  fixAgeMs = Alter des Fixes (< 0 = keiner). Neues Paket nur, wenn genau diese Fahrt im Fahrtenbuch offen ist. */
+FN(void, tripFix)(JNIEnv* e, jclass, jstring jid, jint relMs, jdouble lat, jdouble lon, jfloat kmh, jfloat course, jfloat acc, jlong fixAgeMs,
+                  jboolean gpsOn) {
+    DomainScope ds(DOM_DATA);
+    GeoIn f{relMs, lat, lon, kmh, course, acc, 0};
+    int64_t at = fixAgeMs >= 0 && std::isfinite(lat) ? uptime() - fixAgeMs : 0;
+    auto g = TripLive::get().fix(str(e, jid), f, at, gpsOn);
+    if (!g) return;
+    std::shared_ptr<const TripGeo> cg = g;
+    Renderer::get().post([cg](Painter& p) { p.tripGeoIn(cg); }, Renderer::get().mode() == Painter::TRIP);
+}
+
+/** Vorhandener Offline-Index (root leer = keiner); stamp/datenstand aus meta.txt. Lesend, kein Netz. */
+FN(void, mapIndex)(JNIEnv* e, jclass, jstring root, jlong stamp, jstring stand) {
+    DomainScope ds(DOM_DATA);
+    MapService& m = MapService::get();
+    m.setOnReady([] { Renderer::get().post([](Painter&) {}, Renderer::get().mode() == Painter::TRIP); });
+    m.setIndex(str(e, root), stamp, str(e, stand));
 }
 
 /** Icons: je App size*size ARGB in icons (hat[i] = false -> kein Icon). */

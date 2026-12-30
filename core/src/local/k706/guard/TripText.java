@@ -239,8 +239,32 @@ final class TripText {
     // ------------------------------------------------------------------ Detail (setLines 6)
     static List<String> detail(int req, TripReader.Detail d, View v, FuelCalc.Result fr, FuelStore.Rec rec, FuelModel.Cal cal) {
         List<String> o = new ArrayList<>(600);
-        String[] st = status(v, d);
         o.add("D\t" + req + "\t" + v.id + "\tok");
+        head(o, v, d, fr);
+        route(o, d, v);
+        for (TripReader.Series s : TripReader.series(d)) o.add(plot(s));
+        for (TripReader.Row r : TripReader.events(d, EVENTS_MAX))
+            o.add("E\t" + TripFmt.rel(r.ms) + "\t" + TripFmt.clockS(v.start + r.ms) + "\t" + TripFmt.f(r.text) + "\t" + r.origin + "\t" + r.kind);
+        for (TripReader.Ev e : d.raw) o.add("X\t" + e.ms + "\t" + TripFmt.f(e.name) + "\t" + TripFmt.f(e.value));
+        fuelLines(o, v, fr, rec, cal);
+        quality(o, d, v);
+        return o;
+    }
+
+    /**
+     * v2.19 Zwischenstand der laufenden Fahrt (hoechstens 1 Hz, ohne Datei-I/O gebaut): nur Kopf, Status, Werte, Strecke und
+     * Sprit – der Renderer fuehrt sie in die geoeffnete Fahrt zusammen ("live"), Verlauf/Ereignisse bleiben vom Oeffnen.
+     */
+    static List<String> live(int req, View v, FuelCalc.Result fr, FuelStore.Rec rec, FuelModel.Cal cal) {
+        List<String> o = new ArrayList<>(48);
+        o.add("D\t" + req + "\t" + v.id + "\tlive");
+        head(o, v, null, fr);
+        fuelLines(o, v, fr, rec, cal);
+        return o;
+    }
+
+    private static void head(List<String> o, View v, TripReader.Detail d, FuelCalc.Result fr) {
+        String[] st = status(v, d);
         o.add("H\t" + TripFmt.date(v.start) + " / " + span(v));
         o.add("S\t" + st[1] + "\t" + st[3] + "\t" + TripFmt.f(st[2]));
         o.add("O\tDatum\t" + TripFmt.date(v.start));
@@ -253,14 +277,6 @@ final class TripText {
         o.add("O\tKosten\t" + fr.amountText);
         if (fr.q.litersUL > 0) o.add("O\tLiter\t" + fr.litersText);
         o.add("K\t" + kmText(v) + "\t" + kmSource(v));
-        route(o, d, v);
-        for (TripReader.Series s : TripReader.series(d)) o.add(plot(s));
-        for (TripReader.Row r : TripReader.events(d, EVENTS_MAX))
-            o.add("E\t" + TripFmt.rel(r.ms) + "\t" + TripFmt.clockS(v.start + r.ms) + "\t" + TripFmt.f(r.text) + "\t" + r.origin + "\t" + r.kind);
-        for (TripReader.Ev e : d.raw) o.add("X\t" + e.ms + "\t" + TripFmt.f(e.name) + "\t" + TripFmt.f(e.value));
-        fuelLines(o, v, fr, rec, cal);
-        quality(o, d, v);
-        return o;
     }
 
     private static void route(List<String> o, TripReader.Detail d, View v) {
@@ -279,9 +295,8 @@ final class TripText {
             return;
         }
         o.add("R\t" + TripReader.encode(r));
-        int f = r.firstI, l = r.lastI;
-        o.add("RF\t" + TripFmt.clockS(v.start + d.mMs[f]) + " · " + TripFmt.pos(d.lat[f], d.lon[f]) + "\t"
-                + TripFmt.clockS(v.start + d.mMs[l]) + " · " + TripFmt.pos(d.lat[l], d.lon[l]));
+        // v2.19: nur Uhrzeiten des ersten und letzten Fixes, keine Koordinaten mehr in der Detailansicht (Karte kommt aus tripGeo)
+        o.add("RT\t" + TripFmt.clockS(v.start + d.mMs[r.firstI]) + "\t" + TripFmt.clockS(v.start + d.mMs[r.lastI]));
     }
 
     static String plot(TripReader.Series s) {

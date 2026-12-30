@@ -20,6 +20,7 @@
 #include "progress.h"
 #include "ui.h"
 #include "weather.h"
+#include "tripmap.h"
 
 namespace k706 {
 
@@ -176,7 +177,7 @@ class Painter {
     TripDetail trip;
     int64_t tripCursorMs = -1, tripWinAsked = -1, tripWinAt = 0; int tripWinReq = 0;
     std::string tripWinRel, tripWinClock; std::vector<TripKV> tripWin;
-    float tripScroll = 0, tripEvScroll = 0, tripMwScroll = 0;
+    float tripScroll = 0, tripEvScroll = 0, tripMwScroll = 0, tripSheetScroll = 0, tripSheetMax = 0;
     bool tripRaw = false, tripBig = false;
     /** v2.16 Fahrt loeschen in zwei Schritten (an die Fahrt-ID gebunden, beim Loslassen verbraucht, 4 s). */
     std::string tripDelId; int64_t tripDelT = 0;
@@ -191,8 +192,7 @@ class Painter {
     void tripPage(Canvas& c);
     void tripParse();
     void tripBg(Canvas& c);
-    void tripHeader(Canvas& c, const std::string& title, std::function<void()> back, float right = -1);
-    void tripRoute(Canvas& c, const std::string& enc, float l, float tp, float w, float h, float lw, uint32_t col, uint32_t halo);
+    void tripHeader(Canvas& c, const std::string& title, std::function<void()> back, float right = -1, const std::string& sub = "", bool stacked = false);
     void tripNoGps(Canvas& c, float cx, float cy, float s, uint32_t col);
     void tripTabs(Canvas& c);
     void tripOverview(Canvas& c);
@@ -202,6 +202,24 @@ class Painter {
     void tripFuel(Canvas& c);
     void tripAskWindow(int64_t ms);
     float tripB() const { return fam == FAM_MAXIM ? 1005.f : 1160.f; }
+    // ---- v2.19 Streckenkarte (Astra-Vorgabe Stufe 1): gemeinsamer Kartenrenderer in Displaypixeln (tripmap.cpp)
+  public:
+    /** Geometriepaket (JNI tripGeo / Live-Ring); fremde Fahrt oder Anfrage wird verworfen. */
+    void tripGeoIn(std::shared_ptr<const TripGeo> g);
+    TripMapState tmap;
+  private:
+    struct MapBox { float x, y, w, h, legend; bool big; };
+    bool tripMap(Canvas& c, const MapBox& b);
+    void tripMapSources(Canvas& c);
+    void tripData(Canvas& c, bool live);
+    void tripBigHead(Canvas& c, float l, float tp, float w, float h);
+    void tripThumb(Canvas& c, const std::string& enc, float l, float tp, float w, float h, uint32_t col, uint32_t halo);
+    float tripRowH() const { return fam == FAM_APEX ? 166.f : 182.5f; }
+    bool tripIsLive() const;
+    int64_t tripNext = 1000, tripLiveAsk = 0;
+    // Trefferflaechen in einem verkleinerten Seitenbehaelter (Systemleiste) und in Displaypixeln
+    float hs = 1, hox = 0, hoy = 0;
+    void hitD(float l, float tp, float r, float b, std::function<void()> a) { hit(l * 1.25f, tp * 1.25f, r * 1.25f, b * 1.25f, std::move(a)); }
     std::string styleName(int i) const;
   public:
     /** v2.11 (Gegencheck 10): Loeschbestaetigung an Zeile + Listenrevision gebunden, beim Loslassen sofort verbraucht. */

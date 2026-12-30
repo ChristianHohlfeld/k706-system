@@ -76,7 +76,7 @@ void Painter::ring(Canvas& c, float x, float y, float r, uint32_t col, float w) 
 
 void Painter::hit(float l, float tp, float r, float b, std::function<void()> a) {
     if (!interactive) return;
-    hits.push_back({l, tp, r, b, std::move(a)});
+    hits.push_back({hox + l * hs, hoy + tp * hs, hox + r * hs, hoy + b * hs, std::move(a)});
 }
 
 int Painter::hitIndex(float x, float y) const {
@@ -180,6 +180,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     c.scale(k, k);
     c.translate(0, -ly0);
     hits.clear();
+    hs = 1; hox = 0; hoy = 0;                                  // v2.19: Seitenbehaelter setzt nur das Fahrtenbuch
+    if (mode != TRIP && (tmap.geo || tmap.mesh)) { tmap.reset(); MapService::get().cancel(); TripLive::get().close(); }
     int64_t next = 1000 - wallMs() % 1000 + 5;
     bool anim = false, fxAnim = false;
     wxAnim = false;
@@ -212,6 +214,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (mode == DESIGNS && effectStart != 0) next = std::min<int64_t>(next, 33);   // v2.15 "Effekt testen" (7 s)
         if (mode == MYDESIGNS && delArm >= 0) next = std::min<int64_t>(next, std::max<int64_t>(1, delArmT + DEL_ARM_MS - nowU + 1));
         if (mode == TRIP && !tripDelId.empty()) next = std::min<int64_t>(next, std::max<int64_t>(1, tripDelT + DEL_ARM_MS - nowU + 1));   // v2.16
+        if (mode == TRIP) next = std::min<int64_t>(next, std::max<int64_t>(1, tripNext));   // v2.19 Karte: Bewegung 20 Bilder/s, Statusfristen
     }
     fxAnim |= fx.drawRipple(c);
     if (mode == HOME && !headless) fxAnim |= doorStatus(c, animate, next);
@@ -980,7 +983,7 @@ bool Painter::weatherBack(Canvas& c, bool animate) {
     if (preview) wx.reset();
     wx.step(preview ? nowU : nowU, w, dens, kmh, heading, temp, t.night);
     if (preview) wx.prewarm(1.6f, nowU);
-    return wx.draw(c);
+    return wx.draw(c, fam);                              // v2.19 (9.5): Partikelstil je Familie
 }
 
 void Painter::standEdit(const std::string& spec) {
@@ -995,8 +998,11 @@ void Painter::down(float x, float y) {
     tapX = x; tapY = y;
     // v2.15 Fahrtenbuch: Scrollen ab 12 px (Liste, Ereignisse, Messwerte), Cursor im Verlauf
     dragKind = 0; dragY0 = y;
+    // v2.19: Fahrtenbuch im verkleinerten Seitenbehaelter (Systemleiste) – Beruehrung in Seitenkoordinaten
+    if (mode == TRIPS || mode == TRIP) { x = (x - hox) / hs; y = (y - hoy) / hs; dragY0 = y; }
     if (mode == TRIPS) dragS0 = tripScroll;
     else if (mode == VERSIONS) dragS0 = verScroll;
+    else if (mode == TRIP && tripSheet) dragS0 = tripSheetScroll;
     else if (mode == TRIP && tripTab == 2) dragS0 = tripEvScroll;
     else if (mode == TRIP && tripTab == 3) dragS0 = tripMwScroll;
     if (mode == TRIP && tripTab == 1 && !trip.P.empty() && x >= 72 && x <= 82 + tripB() - 52 + 10 && y >= 191 && y <= 444) {
@@ -1009,6 +1015,7 @@ void Painter::down(float x, float y) {
         dragKind = 3;
         tripCursorMs = (int64_t)(std::max(0.f, std::min(1.f, (x - 640) / (80 + tripB() - 640))) * trip.P[0].dur);
     }
+    if (mode == TRIPS || mode == TRIP) { x = hox + x * hs; y = hoy + y * hs; }
     pressed = hitIndex(x, y);
     if (pressed >= 0) { const Hit& h = hits[pressed]; fx.press(h.l, h.t, h.r, h.b, x, y, uptime()); }
     dragSlider = mode == THEME ? sliderAt(x, y) : -1;
@@ -1018,6 +1025,12 @@ void Painter::down(float x, float y) {
 }
 
 bool Painter::drag(float x, float y) {
+    if (mode == TRIPS || mode == TRIP) { x = (x - hox) / hs; y = (y - hoy) / hs; }
+    if (mode == TRIP && tripSheet && (dragKind == 1 || std::fabs(y - dragY0) > 12)) {   // v2.19 Quellenblatt scrollt, schliesst nie
+        dragKind = 1; pressed = -1;
+        tripSheetScroll = std::max(0.f, std::min(tripSheetMax, dragS0 - (y - dragY0)));
+        return true;
+    }
     if (dragKind == 2 && mode == TRIP && !trip.P.empty()) {
         const TripSeries& s = trip.P[clampv(tripSeries, 0, (int)trip.P.size() - 1)];
         tripCursorMs = (int64_t)(std::max(0.f, std::min(1.f, (x - 82) / (tripB() - 52))) * s.dur);
@@ -1045,7 +1058,7 @@ bool Painter::drag(float x, float y) {
 void Painter::release(bool fire) {
     dragSlider = -1;
     if (dragKind == 1 && mode == TRIPS) {                          // auf ganze Zeilen einrasten
-        float rowH = fam == FAM_APEX ? 166.f : 189.f;
+        float rowH = tripRowH();
         tripScroll = std::max(0.f, std::round(tripScroll / rowH) * rowH);
     }
     dragKind = 0;

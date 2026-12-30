@@ -43,8 +43,9 @@ class Weather {
     static constexpr float L = 0, T = 78, R = 1280, B = 566;
     /** density 0 = aus, 0,5 = gedrosselt, 1 = voll. kmh < 0 unbekannt, heading < 0 unbekannt. */
     void step(int64_t nowU, const WeatherInfo& w, float density, float kmh, float heading, float outTemp, bool night);
-    /** @return true = bewegt sich (naechstes Bild nach nextMs()). */
-    bool draw(Canvas& c);
+    /** @return true = bewegt sich (naechstes Bild nach nextMs()). fam = aktive Familie (v2.19 Abschnitt 9.5: Partikelstil),
+     *  -1 = bisheriger Stil. */
+    bool draw(Canvas& c, int fam = -1);
     int64_t nextMs() const;
     int flags() const { return mix.flags; }
     int active() const;

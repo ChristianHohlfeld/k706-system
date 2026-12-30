@@ -37,6 +37,7 @@ public class TripReaderTest {
             route(sub(d, "spur"));
             seriesAndWindow(sub(d, "verlauf"));
             events(sub(d, "ereignisse"));
+            geoMap(sub(d, "karte"));
         } finally { rm(d); }
         if (fails > 0) { System.out.println("TripReaderTest: " + fails + " Fehler von " + checks); System.exit(1); }
         System.out.println("TripReaderTest OK — " + checks + " checks");
@@ -144,8 +145,13 @@ public class TripReaderTest {
         eq(dl.get(1), "H\t28.12.2026 / 16:12 – 16:13", "Kopfzeile");
         ok(find(dl, "O\tDatum\t28.12.2026") != null && find(dl, "O\tSpitze\t103 km/h") != null, "Uebersicht");
         ok(find(dl, "R\t") != null && find(dl, "R\t").length() > 3, "Spur vorhanden");
-        String rf = find(dl, "RF\t");
-        ok(rf != null && rf.contains("16:12:00 · 1,00000° N, 2,00000° O"), "erster Fix mit Zeit und 5 Stellen: " + rf);
+        // v2.19: erster/letzter Fix nur noch als Uhrzeit, keine Koordinaten mehr im Detailprotokoll (Karte ueber Native.tripGeo)
+        String rt = find(dl, "RT\t");
+        ok(rt != null && rt.startsWith("RT\t16:12:00\t"), "erster Fix mit Uhrzeit: " + rt);
+        ok(find(dl, "RF\t") == null, "keine Koordinatenzeile mehr");
+        boolean noPos = true;
+        for (String l : dl) if (l.contains("° N") || l.contains("° O")) noPos = false;
+        ok(noPos, "keine Position im Detailprotokoll");
         ok(count(dl, "P\t") >= 9, "Verlaufsgroessen mit Daten");
         ok(find(dl, "Q\tDatei\t" + three + ".csv.gz") != null, "Datei & Qualitaet");
         // v2.16: Liter aus den Motordaten des Archivs (Fahrt vor 2.16 ohne Modellwert), unabhaengig nachgerechnet:
@@ -317,6 +323,46 @@ public class TripReaderTest {
         eq(det.appVersion, "9.9.9", "Version aus dem Dateikopf");
     }
 
+    /** v2.19 Streckenkarte: Positionen fuer den nativen Aufbau (Unterbrechung, Fortsetzung, Endpunkte, Ausduennung), Miniatur. */
+    static void geoMap(File d) throws Exception {
+        long w = wall(2026, 12, 28, 10, 0, 0);
+        String id = FahrdatenStore.newTrip(d, w, new Random(77));
+        StringBuilder b = new StringBuilder(head(w, false));
+        for (int t = 0; t < 30; t++) {
+            boolean gap = t >= 10 && t < 13;
+            b.append(m(t * 1000, w, gap ? Double.NaN : 1.0 + t * 0.0001, 2.0, 0, 0, 0));
+            if (t == 20) b.append("E,20000,fortgesetzt,5000\n");
+        }
+        put(d, id, b.toString());
+        json(d, id, summary(id, w, 30_000, 0.3, true, 1, 5000));
+        TripReader.Detail det = TripReader.read(d, id, null, null, null);
+        TripReader.Geo g = TripReader.geo(det, det.item.sum, 30_000);
+        eq(g.n, 27, "alle gueltigen Positionen, ungueltige Zeilen fehlen");
+        ok(g.flags[0] == 0 && g.flags[1] == 0, "Anfang ohne Trennung");
+        ok(g.flags[10] == TripReader.GI_BREAK && g.ms[10] == 13_000, "nach ungueltigen Zeilen getrennt");
+        ok(g.flags[17] == (TripReader.GI_BREAK | TripReader.GI_RESUME) && g.ms[17] == 20_000, "Fortsetzung beginnt neuen Abschnitt");
+        ok(g.kmh[0] == 48f && g.course[0] == 90f, "GPS-Tempo und Kurs je Zeile");
+        ok(!g.endpoints, "echte Spur, keine Endpunkte");
+        TripReader.Route r = TripReader.route(det, TripReader.THUMB_PTS, TripText.THUMB_TOL);
+        String th = TripReader.thumb(r);
+        ok(th.startsWith("m322;p1;") && !th.contains("°"), "Miniatur mit Meterausdehnung und Teilspur-Kennung: " + th.substring(0, Math.min(12, th.length())));
+        // Ausduennung langer Archive: Abschnittsgrenzen bleiben, durchgehende Punkte tragen GI_CONT
+        TripReader.Geo t = TripReader.geo(det, det.item.sum, 30_000, 10);
+        boolean cont = false, brk = false, res = false;
+        for (int i = 0; i < t.n; i++) { cont |= (t.flags[i] & TripReader.GI_CONT) != 0; brk |= t.ms[i] == 13_000 && (t.flags[i] & TripReader.GI_BREAK) != 0; res |= t.ms[i] == 20_000 && (t.flags[i] & TripReader.GI_RESUME) != 0; }
+        ok(t.n < 27 && t.n >= 10 && cont && brk && res && t.ms[t.n - 1] == 29_000, "ausgeduennt mit Trennungen und letztem Punkt (" + t.n + ")");
+        // ohne Positionen, aber mit Start-/Zielpunkt der Zusammenfassung: zwei getrennte Endpunkte
+        String id2 = FahrdatenStore.newTrip(d, w + 60_000, new Random(78));
+        StringBuilder b2 = new StringBuilder(head(w + 60_000, false));
+        for (int t2 = 0; t2 < 5; t2++) b2.append(m(t2 * 1000, w + 60_000, Double.NaN, 0, 0, 0, 0));
+        put(d, id2, b2.toString());
+        json(d, id2, summary(id2, w + 60_000, 5_000, 0.1, true, 0, 0));
+        TripReader.Detail d2 = TripReader.read(d, id2, null, null, null);
+        TripReader.Geo e = TripReader.geo(d2, d2.item.sum, 5_000);
+        ok(e.endpoints && e.n == 2 && e.flags[1] == TripReader.GI_BREAK, "nur Endpunkte, ohne erfundene Verbindung");
+        eq(TripReader.thumb(TripReader.route(d2, TripReader.THUMB_PTS, TripText.THUMB_TOL)), "", "ohne Spur keine Miniatur");
+    }
+
     static void gpsOff(File d) throws Exception {
         long w = wall(2026, 12, 25, 9, 0, 0);
         String id = FahrdatenStore.newTrip(d, w, new Random(51));
@@ -326,12 +372,13 @@ public class TripReaderTest {
         json(d, id, summary(id, w, 20_000, 0.1, true, 0, 0));
         TripReader.Detail det = TripReader.read(d, id, null, null, null);
         ok(det.gpsOff, "gps=aus aus dem Dateikopf");
+        eq(TripReader.geo(det, det.item.sum, 20_000).n, 0, "gps=aus: keine Positionen an die Karte (v2.19)");
         TripReader.Route r = TripReader.route(det, TripReader.DETAIL_PTS, 15);
         ok(r.gpsOff && r.segs.isEmpty(), "gps=aus: keine Spur, auch wenn Positionen in der Datei stehen");
         List<String> dl = detail(d, id, null);
         eq(find(dl, "R\t"), "R\t", "keine Spur im Protokoll");
         eq(find(dl, "RN\t"), "RN\tKeine Positionen erfasst", "Hinweis ohne Positionen");
-        ok(find(dl, "RF\t") == null, "keine Fixe");
+        ok(find(dl, "RF\t") == null && find(dl, "RT\t") == null, "keine Fixe");
         TripText.View v = TripText.view(det.item, null, det);
         ok(find(TripText.window(1, det, v, 5000), "V\tPosition") == null, "keine Position am Cursor");
         ok(TripReader.firstFix(d, id, 60_000) == null, "kein Fix fuer den Preisabruf");

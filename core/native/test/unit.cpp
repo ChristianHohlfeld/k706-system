@@ -106,6 +106,8 @@ static int diffRegion(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
     return n;
 }
 
+#include "unit_map.inc"
+
 static void flowTests() {
     flowAccel().reset();
     // Beschleunigung ausschliesslich aus zeitgestempelten CAN-Proben
@@ -905,7 +907,8 @@ static void flowTests() {
             check(deletes() == 0 && p.mode == Painter::TRIP && p.tripDelId.empty(), "Fahrt loeschen (" + nm + "): laufende Fahrt ohne Loeschen");
             // Sprit-Reiter: keine Profil-Eingabe mehr (kein CMD_PREFS), Verbrauchsquelle oeffnet die Details
             cmds.clear(); p.openTrip(id); feed("GPS-Spur"); p.tripTab = 4; frame();
-            float lx = fam == FAM_MAXIM ? 40.f : 60.f, qx = lx + (fam == FAM_NITRO ? 60.f : 0.f) + 100, qy = (fam == FAM_NITRO ? 470.f : 420.f) + 20;
+            // v2.19 (9.2/9.4): Maxim-Text ab x 40 Displaypixel, Verbrauchsquelle oberhalb des Quellenfusses
+            float lx = fam == FAM_MAXIM ? 50.f : 60.f, qx = lx + (fam == FAM_NITRO ? 60.f : 0.f) + 100, qy = (fam == FAM_NITRO ? 408.5f : fam == FAM_MAXIM ? 430.f : 400.f) + 20;
             for (float bx : {qx + 250 - 100 + 32, qx + 250 - 100 + 108}) { tap(bx, qy - 2); frame(); p.tripSheet = 0; }
             bool prefs = false; for (auto& c : cmds) if (c.first == CMD_PREFS) prefs = true;
             check(!prefs, "Sprit (" + nm + "): kein Verbrauchsprofil mehr einstellbar");
@@ -1247,6 +1250,8 @@ int main(int argc, char** argv) {
     }
     carTests();
     flowTests();
+    mapTests();
+    mapServiceTests(tmp);
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;
 }

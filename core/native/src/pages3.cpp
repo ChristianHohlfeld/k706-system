@@ -76,6 +76,8 @@ void Painter::settings(Canvas& c) {
         hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:dim_follow=") + (v ? "0" : "1")); });
     }
     group(c, 648, 376, 1240, 620, "Datenquellen");
+    // 3D-Fahrt (2.21): native Android sheet, also contains privacy switch and measurement.
+    button(c, 1000, 384, 1224, 432, "3D & Messung", 20, [this] { if (sink) sink(31, 0, ""); });
     line(c, 672, 456, "Karte", "\xC2\xA9 OpenStreetMap contributors");
     line(c, 672, 496, "Stand", host.setStand);
     {

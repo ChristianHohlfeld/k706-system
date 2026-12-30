@@ -422,4 +422,11 @@ final class Native {
     static native void setThermal(int status);
     /** Flow-Stufe (eingestellt/wirksam), Thermik, Bildzeit-Absenkungen, Abzeichen – fuer /state und Diagnose. */
     static native String flowState();
+    // 3D-Fahrt (2.21)
+    static native void fahrtInit(String cache, Object bridge);
+    static native void fahrtEnabled(boolean enabled);
+    static native boolean fahrtNetAllowed();
+    static native void fahrtDevice(float temp, float battery, int current, int voltage, int freq, int maxFreq);
+    static native String fahrtFinish();
+    static native String fahrtSummary();
 }

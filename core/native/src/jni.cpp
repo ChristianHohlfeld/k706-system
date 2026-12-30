@@ -513,3 +513,48 @@ FN(jstring, frameStats)(JNIEnv* e, jclass, jfloatArray out) {
     if (out && e->GetArrayLength(out) >= 13) { jfloat sk = (float)s.skipped; e->SetFloatArrayRegion(out, 12, 1, &sk); }
     return jstr(e, s.gl);
 }
+
+// 3D-Fahrt (2.21): transport is called exclusively by P2's loader thread.
+#include "welt3d_app.h"
+#include "messung.h"
+namespace {
+jobject fahrtBridge = nullptr;
+jmethodID fahrtAsset = nullptr, fahrtGet = nullptr;
+struct FahrtEnv {
+    JNIEnv* e=nullptr; bool attached=false;
+    FahrtEnv() { if (g_vm && g_vm->GetEnv((void**)&e,JNI_VERSION_1_6)!=JNI_OK) {
+#ifdef __ANDROID__
+        attached=g_vm->AttachCurrentThread(&e,nullptr)==JNI_OK;
+#else
+        attached=g_vm->AttachCurrentThread((void**)&e,nullptr)==JNI_OK;
+#endif
+    }}
+    ~FahrtEnv(){if(attached)g_vm->DetachCurrentThread();}
+};
+std::vector<uint8_t> fahrtCall(jmethodID method,const std::string& name) {
+    FahrtEnv env; if(!env.e||!fahrtBridge||!method)return {};
+    JNIEnv* e=env.e; jstring n=e->NewStringUTF(name.c_str());
+    auto b=(jbyteArray)e->CallObjectMethod(fahrtBridge,method,n);e->DeleteLocalRef(n);
+    if(e->ExceptionCheck()){e->ExceptionClear();if(b)e->DeleteLocalRef(b);return {};}
+    std::vector<uint8_t> data;
+    if(b){jsize size=e->GetArrayLength(b);if(size>=0&&size<=16*1024*1024+12){data.resize(size);e->GetByteArrayRegion(b,0,size,(jbyte*)data.data());}e->DeleteLocalRef(b);}
+    if(e->ExceptionCheck()){e->ExceptionClear();data.clear();}return data;
+}
+}
+FN(void, fahrtInit)(JNIEnv* e,jclass,jstring cache,jobject bridge){
+    if(fahrtBridge||!bridge)return;
+    jclass c=e->GetObjectClass(bridge);
+    fahrtAsset=e->GetMethodID(c,"asset","(Ljava/lang/String;)[B");
+    fahrtGet=e->GetMethodID(c,"get","(Ljava/lang/String;)[B");e->DeleteLocalRef(c);
+    if(e->ExceptionCheck()){e->ExceptionClear();return;}
+    fahrtBridge=e->NewGlobalRef(bridge);
+    welt3d_app::einrichten(str(e,cache),[](const std::string& name,std::vector<uint8_t>& b){b=fahrtCall(fahrtAsset,name);return !b.empty();},
+        [](const std::string& url,std::vector<uint8_t>& b,uint64_t& bytes){auto r=fahrtCall(fahrtGet,url);if(r.size()<12)return -1;
+            uint32_t status=0;bytes=0;for(int i=0;i<4;i++)status|=uint32_t(r[i])<<(8*i);for(int i=0;i<8;i++)bytes|=uint64_t(r[i+4])<<(8*i);
+            b.assign(r.begin()+12,r.end());return int32_t(status);});
+}
+FN(void, fahrtEnabled)(JNIEnv*,jclass,jboolean an){welt3d_app::aktiviert(an);Renderer::get().dataChanged();}
+FN(jboolean, fahrtNetAllowed)(JNIEnv*,jclass){return welt3d_app::netz_erlaubt();}
+FN(void, fahrtDevice)(JNIEnv*,jclass,jfloat t,jfloat b,jint i,jint v,jint f,jint fm){messung::geraet(t,b,i,v,f,fm);Renderer::get().dataChanged();}
+FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.21.0"));}
+FN(jstring, fahrtSummary)(JNIEnv* e,jclass){return jstr(e,messung::anzeige());}

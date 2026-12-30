@@ -14,6 +14,9 @@ base = root / "core/native"
 out = Path(a.out).resolve()
 out.mkdir(parents=True, exist_ok=True)
 sources = sorted([* (base / "kern").rglob("*.cpp"), * (base / "kern").rglob("*.c"), * (base / "fahrt").glob("*.cpp")])
+# App cache is a reviewed replacement for the prototype's unbounded cache. Imported source stays intact.
+sources = [s for s in sources if s.name != "p2_daten.cpp"]
+sources += sorted((base / "app-fahrt").glob("*.cpp"))
 flags = shlex.split(a.flags)
 inc = ["-I" + str(base / x) for x in ("kern/include", "kern/games/spawncity/src", "fahrt")]
 def compile(src):

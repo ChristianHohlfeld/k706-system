@@ -61,6 +61,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     private int page = DashView.Painter.HOME, sysTop;
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> {
         pushPrefs();
+        Fahrt3d.prefs(); // 3D-Fahrt (2.21)
         if (MyDesigns.KEY.equals(key) || MyDesigns.NAMES_KEY.equals(key)) pushDesigns();   // v2.9
     };
     private final Runnable tick = new Runnable() {
@@ -89,6 +90,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         pushTargets();
         pushStatus();
         loadFonts();
+        Fahrt3d.init(c); // 3D-Fahrt (2.21)
     }
 
     /** DashActivity: Ansicht gegen den Canvas-Renderer tauschen (UI-Thread). */
@@ -140,6 +142,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         pushPrefs();
         ui.removeCallbacks(tick);
         tick.run();
+        Fahrt3d.visible(true); // 3D-Fahrt (2.21)
         Native.setVisible(true);
         watchTick.run();
     }
@@ -154,6 +157,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         ui.removeCallbacks(watchTick);
         watch.reset();
         Native.touch(3, 0, 0);
+        Fahrt3d.visible(false); // 3D-Fahrt (2.21)
         Native.setVisible(false);
         TiltSensor.stop();                       // v2.15
         TripBridge.cancelAll();                  // v2.15: grosse Lesauftraege beim Verbergen abbrechen
@@ -373,6 +377,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     @Override public void command(int cmd, int arg, String s) {
         try {
             switch (cmd) {
+                case 31: Fahrt3d.show(getContext()); break; // 3D-Fahrt (2.21)
                 case Native.CMD_PREFS: applyPrefs(prefs, s); break;
                 case Native.CMD_TILE: openTile(arg, s); break;
                 case Native.CMD_LAUNCH: {

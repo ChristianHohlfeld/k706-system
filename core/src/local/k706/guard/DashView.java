@@ -1632,6 +1632,10 @@ public class DashView extends View implements DashSurface {
                 hit(660, by - 34, 1232, by + 14, () -> prefs.edit().putBoolean(Brightness.PREF, !vv).apply());
             }
             group(c, 648, 376, 1240, 620, "Datenquellen");
+            // 3D-Fahrt (2.21): settings remain reachable in the Canvas fallback.
+            txt.setTextSize(20); txt.setTextAlign(Paint.Align.RIGHT); txt.setColor(t.text);
+            c.drawText("3D & Messung", 1216, 418, txt);
+            hit(1000, 384, 1224, 432, () -> Fahrt3d.show(ctx));
             line(c, 672, 464, "Karte", "© OpenStreetMap contributors");
             line(c, 672, 512, "Stand", sl[2]);
             txt.setTextSize(20); txt.setTextAlign(Paint.Align.LEFT); txt.setColor(t.text2);
@@ -1962,6 +1966,7 @@ public class DashView extends View implements DashSurface {
             } else l.add(String.format(Locale.GERMANY, "Render Canvas: p50 %.2f · p95 %.2f · p99 %.2f ms · Abstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %.1f B/s · %d Bilder",
                     workP50, workP95, workP99, gapP50, gapP95, missedPct, fps, framesDrawn));
             l.add("Takt-Sparprofil (nur Cockpit vorn, ohne Video): " + CpuCap.describe());   // v2.15.1
+            l.add(Fahrt3d.describe()); // 3D-Fahrt (2.21)
             l.addAll(Energie.diag());                                                         // v2.16 Energie-Audit
             l.add("NDK-Kern: " + Native.why + (Native.fft ? " · FFT nativ" : " · FFT Java") + (Native.bans().isEmpty() ? "" : " · Sperren " + Native.bans()));
             l.add("Motorgeräusch (FFT): " + EngineSound.state + (EngineSound.result.isEmpty() ? "" : " · " + EngineSound.result));

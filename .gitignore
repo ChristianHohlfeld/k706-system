@@ -33,3 +33,6 @@ fahrdaten.key
 # v2.11: neue Fahrt-ID JJJJMMTT-hhmmss-xxxx und laufende Snapshots
 [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.json
 *.laufend.csv.gz
+
+# 2.21 local comparison/integration builds
+core/build-*/

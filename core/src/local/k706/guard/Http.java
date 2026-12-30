@@ -81,6 +81,11 @@ final class Http {
             o.flush();
             return;
         }
+        // 3D-Fahrt (2.21): same key and firewall as the energy export above.
+        if (route.equals("fahrt3d")) {
+            send(o, "application/x-ndjson; charset=utf-8", Fahrt3d.raw().getBytes(StandardCharsets.UTF_8));
+            o.flush(); return;
+        }
         if (route.equals("state")) {
             byte[] j = json(path.contains("diag=1")).getBytes(StandardCharsets.UTF_8);
             head(o, "application/json; charset=utf-8", j.length);
@@ -144,6 +149,7 @@ final class Http {
     /** v2.11: bekannte Pfade -> Route; alles andere (auch "/") ist unbekannt -> 404. */
     static String route(String path) {
         String p = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+        if (p.equals("/fahrt3d/messung.jsonl")) return "fahrt3d"; // 3D-Fahrt (2.21)
         if (p.equals("/state")) return "state";
         if (p.equals("/dash.png")) return "dash";
         if (p.equals("/fft-bench")) return "fft-bench";

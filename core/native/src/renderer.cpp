@@ -1,4 +1,8 @@
 #include "renderer.h"
+// 3D-Fahrt (2.21)
+#include "welt3d.h"
+#include "welt3d_app.h"
+#include "messung.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -174,6 +178,7 @@ void Renderer::setVisible(bool v) {
     reqNs.store(v ? nanoTime() : 0);
     post([this, v](Painter& p) {
         visible = v;
+        welt3d::pause(!v); // 3D-Fahrt (2.21)
         if (!v) { p.release(false); p.clearFade(); p.hidden(); }
         else lastDrawStartNs = 0;
         if (g) g->shownValid = false;               // v2.15: nach dem Wiederanzeigen nie ein Bild auslassen
@@ -323,6 +328,7 @@ void Renderer::onFrame(long, void* data) {
 
 /** EGL_CONTEXT_LOST: Kontext, GL-Objekte und Fenster-Surface neu anlegen. false = nicht wiederherstellbar. */
 bool Renderer::recoverContext() {
+    welt3d::gl_verloren(); // 3D-Fahrt (2.21), before a replacement context exists
     painter->dropGl(); if (offPainter) offPainter->dropGl();
     g->destroy();
     destroySurface();
@@ -386,7 +392,11 @@ void Renderer::frame() {
         // oder Aufgaben (Tipp, Seite, Einstellung) werden immer praesentiert – selten, und die Antwort bleibt sichtbar frisch.
         c.skippable = !forcePresent;
         forcePresent = false;
+        // 3D-Fahrt (2.21): page visibility and independent 30 Hz ceiling for the world.
+        welt3d::pause(painter->mode != Painter::HOME);
+        if (painter->mode != Painter::HOME) messung::variante(-1, false);
         next = painter->draw(c, w, h, true, painter->host.sysTop);
+        if (welt3d::bewegt()) next = next <= 0 ? 34 : std::min<int64_t>(next, 34);
         skipped = c.skipped; fhash = c.frameHash;
     }
     float drawMs = (nanoTime() - d0) / 1e6f;        // v2.7: Zeichenzeit ohne Swap (Flow-Waechter)
@@ -414,6 +424,7 @@ void Renderer::frame() {
         presented = true;
         g->shownHash = fhash; g->shownValid = fhash != 0;   // v2.15: Vergleichsbasis fuer das naechste Bild
         painter->frameCost(drawMs);
+        messung::bild(nanoTime(), drawMs); // 3D-Fahrt (2.21), successful presentation only
         flowGovernor().swap((nanoTime() - s0) / 1e6f);   // v2.11: Bufferwechsel getrennt von der Zeichenzeit (nur Statistik)
     } else {
         EGLint e = eglGetError();

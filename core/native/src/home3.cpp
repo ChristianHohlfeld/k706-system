@@ -543,6 +543,8 @@ bool Painter::tiles3(Canvas& c) {
 }
 
 bool Painter::famHome(Canvas& c, bool animate, bool headless) {
+    return astraHome(c,animate,headless);
+#if 0 // 2.20 HOME retired; helpers remain for non-HOME pages.
     const FamPal& p = P3; bool light = !t.night;
     const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI];
     famNext = INT64_MAX;
@@ -814,6 +816,9 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
     driveFields(c, animate, demo);       // 2.20 Gang und Bremse: ueber den Instrumenten, vor den Kacheln
     anim |= tiles3(c);
     return anim;
+}
+
+#endif
 }
 
 void Painter::fluidDraw(Canvas& c, const H3& d, bool animate, int level) {

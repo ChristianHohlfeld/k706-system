@@ -51,23 +51,16 @@ MiniFrame miniFrame(int fam, bool big) {
     auto N = [&](float x, float y, float r) { f.nx = x * S; f.ny = y * S; f.nr = r * S; };
     auto O = [&](float r, float b, float w, float h, float fs) { f.oR = r * S; f.oB = b * S; f.oL = (r - w) * S; f.oT = (b - h) * S; f.osm = fs * S; };
     if (!big) {
-        f.mk = fam == FAM_NITRO ? 0.635f : 0.68f;
-        if (fam == FAM_MAXIM) {
-            R(432, 128, 455, 276); P(685, 252); T(856, 158, 44); N(570, 154, 17); O(887 - 8, 404 - 36, 199, 21, 12.25f);
-            const float pts[] = {554, 128, 887, 128, 887, 376, 493, 376, 434, 404, 432, 404, 546, 142};
-            f.clip.moveTo(pts[0] * S, pts[1] * S);
-            for (int i = 1; i < 7; i++) f.clip.lineTo(pts[2 * i] * S, pts[2 * i + 1] * S);
-            f.clip.close();
-        } else if (fam == FAM_NITRO) {
-            R(754, 153, 246, 178); P(877, 242); T(968, 183, 44); N(780, 179, 17); O(992, 323, 199, 21, 12.25f);
-            const float k = 12 * S;
-            f.clip.moveTo(f.l + k, f.t); f.clip.lineTo(f.r - k, f.t); f.clip.lineTo(f.r, f.t + k); f.clip.lineTo(f.r, f.b - k);
-            f.clip.lineTo(f.r - k, f.b); f.clip.lineTo(f.l + k, f.b); f.clip.lineTo(f.l, f.b - k); f.clip.lineTo(f.l, f.t + k); f.clip.close();
-        } else {
-            R(736, 154, 264, 254); P(868, 281); T(970, 184, 42); N(762, 180, 17); O(992, 400, 199, 21, 12.25f);
-            f.clip.addRoundRect(f.l, f.t, f.r, f.b, 14 * S, 14 * S);
-        }
-        f.inset = 22 * S;
+        const auto& a=astraLayout(fam);
+        R(a.map.x,a.map.y,a.map.w,a.map.h);
+        P(a.map.x+a.map.w*.5f,a.map.y+a.map.h*.6f);
+        T(a.expandX,a.expandY,38);N(a.map.x+27,a.map.y+27,15);
+        if(fam==0) {
+            const float pts[]={750,22,987,22,1000,34,1000,179,989,189,731,189,737,36};
+            f.clip.moveTo(pts[0]*S,pts[1]*S);for(int i=1;i<7;++i)f.clip.lineTo(pts[i*2]*S,pts[i*2+1]*S);f.clip.close();
+        } else if(fam==1) f.clip.addRect(f.l,f.t,f.r,f.b);
+        else {f.clip.moveTo(21*S,350*S);f.clip.lineTo(319*S,350*S);f.clip.lineTo(293*S,533*S);f.clip.lineTo(21*S,533*S);f.clip.close();}
+        f.inset=40*S;f.mk=.68f;
     } else {
         f.mk = 0.94f;
         T(43, 33, fam == FAM_APEX ? 42.f : 44.f);
@@ -95,13 +88,15 @@ MiniFrame miniFrame(int fam, bool big) {
 
 bool miniInside(const MiniFrame& f, float x, float y) {
     if (x < f.l || x > f.r || y < f.t || y > f.b) return false;
-    if (f.fam == FAM_MAXIM && !f.big) {                            // schraege Frontscheibe: links der Kante (546,142)-(432,404) draussen
-        const float S = 1.25f;
-        float ax = 546 * S, ay = 142 * S, bx = 432 * S, by = 404 * S;
-        float side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
-        if (side > 0) return false;
-        if (y > 376 * S && x > 493 * S) return false;
-        if (y < 142 * S && x < 554 * S - (y - 128 * S) * (8.f / 14.f)) return false;
+    if(!f.big) {
+        x/=1.25f;y/=1.25f;
+        if(f.fam==2 && x>319-(y-350)*26/183)return false;
+        if(f.fam==0){
+            if(y<34 && x>987+(y-22)*13/12)return false;
+            if(y>179 && x>1000-(y-179)*11/10)return false;
+            if(y<36 && x<750-(y-22)*13/14)return false;
+            if(y>=36 && x<737-(y-36)*6/153)return false;
+        }
     }
     return true;
 }
@@ -186,9 +181,10 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
     }
     if (M.mesh && !(M.mesh->plane.lat0 == M.cam.plane.lat0 && M.mesh->plane.lon0 == M.cam.plane.lon0)) M.mesh.reset();
     if (M.mesh) {
-        uint32_t key = (uint32_t)fam * 7919u + (t.night ? 1u : 0u);
+        uint32_t key = (uint32_t)fam * 7919u + (t.night ? 1u : 0u)+(f.big?2u:0u);
         if (M.argbFor != M.mesh.get() || M.argbKey != key) {
             uint32_t col[MC_N]; mapRoadColors(mapLook(fam, t.night), col);
+            if(!f.big){const auto& ac=astraColors(fam,t.night);for(int i=0;i<MC_N;++i)col[i]=i==MC_FINE?ac.minor:ac.major;}
             M.argb.resize(M.mesh->cls.size());
             for (size_t i = 0; i < M.mesh->cls.size(); i++) M.argb[i] = col[M.mesh->cls[i] < MC_N ? M.mesh->cls[i] : MC_FINE];
             M.argbFor = M.mesh.get(); M.argbKey = key;
@@ -234,7 +230,7 @@ void Painter::miniRoadsDraw(Canvas& c, const MiniFrame& f) {
     c.restore();
 }
 
-int Painter::mapLoadLevel() const { MapLoad l; l.thermal = flowGovernor().thermal; return l.eff(); }
+int Painter::mapLoadLevel() const { return 0; } // P3.2: no silent street/detail removal
 
 /** Ruhebild: Grund, Raster, Strassen, Rahmen, N, Umschalter, Quellenzeile, Status (ohne Fahrzeug). */
 void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
@@ -243,6 +239,18 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
     const MiniState& M = mini;
     const std::string st = miniStatus(demo);
     const bool roads = M.mesh && M.mesh->roads() && st.empty() && !demo && M.mapLv < 2;
+    if(!f.big) {
+        const auto& p=astraColors(fam,t.night);
+        c.save();c.clipPath(f.clip);
+        c.drawRect(f.l,f.t,f.r,f.b,Paint(p.map));
+        if(roads) miniRoadsDraw(c,f);
+        else {
+            for(float x=f.l+30;x<f.r;x+=50)c.drawLine(x,f.t,x,f.b,Paint::strokeP(mapAlpha(p.minor,.4f),1));
+            for(float y=f.t+30;y<f.b;y+=50)c.drawLine(f.l,y,f.r,y,Paint::strokeP(mapAlpha(p.minor,.4f),1));
+            text(c,st.empty()?"Keine Kartendaten":st,(f.l+f.r)/2,(f.t+f.b)/2+18,FB,17,p.ink,AL_CENTER);
+        }
+        c.restore();return;
+    }
     // ---- Karte
     c.save();
     c.clipPath(f.clip);
@@ -447,11 +455,11 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
     } else {
         // Randmarke: hohler Winkel mit „Auto“ an der Seite Richtung Fahrzeug (keine angebliche Position am Rand)
         float cx = (f.l + f.r) / 2, cy = (f.t + f.b) / 2;
-        if (fam == FAM_MAXIM && !f.big) cx = 720 * 1.25f;
+        
         float dx = x - cx, dy = y - cy;
         float hw = 47 * 1.25f, hh = 20 * 1.25f;
         float ex0 = f.l + hw + 10, ex1 = f.r - hw - 10, ey0 = f.t + hh + 10, ey1 = f.b - hh - 10;
-        if (fam == FAM_MAXIM && !f.big) ex0 = 560 * 1.25f + hw;
+        
         float sx = dx != 0 ? ((dx > 0 ? ex1 : ex0) - cx) / dx : 1e9f, sy = dy != 0 ? ((dy > 0 ? ey1 : ey0) - cy) / dy : 1e9f;
         float s = std::max(0.f, std::min(sx, sy));
         float qx = cx + dx * s, qy = cy + dy * s;
@@ -460,7 +468,7 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
         for (int it = 0; it < 6; it++) {
             bool moved = false;
             if (hitsBox(f.nx - f.nr - 6, f.ny - f.nr - 6, f.nx + f.nr + 6, f.ny + f.nr + 6)) { if (qy - cy < 0) { qx = std::max(qx, f.nx + f.nr + hw + 8); } else qy = f.ny + f.nr + hh + 8; moved = true; }
-            if (!f.big && hitsBox(f.tx - 35, f.ty - 35, f.tx + 35, f.ty + 35)) { qy = f.ty + 35 + hh + 4; moved = true; }
+            if (!f.big && hitsBox(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f)) { qy = f.ty + 35 + hh + 4; moved = true; }
             if (hitsBox(f.oL - 4, f.oT - 4, f.oR + 4, f.oB + 4)) { qy = f.oT - hh - 6; moved = true; }
             if (!moved) break;
         }
@@ -512,10 +520,10 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix(M.cam.rev); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
     mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
     const bool gesture = M.pinch.on || M.panning;
-    if (animate && !gesture && miniTex(f, key, demo)) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
+    if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
     else miniPaint(c, f, demo);                                        // Geste / offscreen: direkt (vorhandene Geometrie sofort transformiert)
-    int64_t next = miniMarker(c, f, demo);
-    if (!f.big) hit(f.tx - 35, f.ty - 35, f.tx + 35, f.ty + 35, [this] { if (miniTapOk()) openMap(); });
+    int64_t next = f.big ? miniMarker(c, f, demo) : INT64_MAX;
+    if (!f.big) hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) openMap(); });
     return next;
 }
 
@@ -558,7 +566,7 @@ void Painter::mapPage(Canvas& c) {
     // Kopf: Verkleinern-Taste (vier innere Ecken), Titel, Tempo, Uhr, Marke
     MiniFrame f = miniFrame(fam, true);
     miniToggleIcon(c, f.tx, f.ty, f.tw, true);
-    hit(f.tx - 35, f.ty - 35, f.tx + 35, f.ty + 35, [this] { if (miniTapOk()) closeMap(); });
+    hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) closeMap(); });
     const Face& TF = fam == FAM_APEX ? FB : BI;
     text(c, "Karte", 98 * S, 43 * S, TF, fam == FAM_APEX ? 26 * S : 31 * S, L.ink, AL_LEFT);
     int64_t min = wallMs() / 60000;

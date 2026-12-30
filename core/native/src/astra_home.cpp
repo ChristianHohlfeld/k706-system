@@ -1,0 +1,103 @@
+// P3.2 HOME adapter. World implementation belongs to strand d; no camera integration here.
+#include "painter.h"
+#include "welt3d.h"
+#include "torque.h"
+#include <chrono>
+namespace k706 {
+bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
+    (void)headless;
+    auto started=std::chrono::steady_clock::now();
+    famNext=INT64_MAX;
+    const bool demo=demoRender;
+    const auto& L=astraLayout(fam);const auto& C=astraColors(fam,t.night);
+    if(!astraHud.load(g,fam,t.night)) {
+        c.drawColor(C.surface);text(c,"Cockpit konnte nicht geladen werden",640,360,F.regular,28,C.ink,AL_CENTER);
+        famNext=1000;return false;
+    }
+    auto& A=astraHud;
+    // The engine owns pose, stable geometry and cache generations. No synthetic town.
+    if(animate)welt3d::pause(demo);
+    auto world=(!demo && animate)?welt3d::bild(fam,t.night,L.fw,L.fh):welt3d::Bild{};
+    if(world.neu)++A.worldGen;
+    c.drawColor(C.world);
+    if(world.da && world.tex) {
+        Texture borrowed;borrowed.id=world.tex;borrowed.w=world.w;borrowed.h=world.h;borrowed.flipY=true;borrowed.gen=A.worldGen;
+        c.drawTexture(&borrowed,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f);
+        borrowed.id=0; // external ownership; recorded command holds GL id, not this pointer
+    }
+    miniHome(c,animate,demo);
+    c.drawTexture(A.plate.get(),0,0,1280,720);
+    AstraValues v;
+    int64_t deadline=INT64_MAX;
+    v.drive=hasPreviewDrive?previewDrive:drive().view(nowE,&deadline);
+    if(deadline!=INT64_MAX)famNext=std::min(famNext,std::max<int64_t>(1,deadline));
+    bool g2=cd.g2show(nowE)&&!cd.kombiOff;
+    v.speed=cd.displaySpeed(nowE);v.rpm=g2?cd.rpm:-1;v.fuel=g2?cd.fuel:-1;v.temp=g2?cd.outTemp:NAN;v.capacity=prefs.tankCap;
+    if(cd.lastGroup2 && cd.lastGroup2+3000>nowE)famNext=std::min(famNext,cd.lastGroup2+3000-nowE);
+    if(cd.fixTime && cd.fixTime+2000>nowE)famNext=std::min(famNext,cd.fixTime+2000-nowE);
+    v.dt=A.at?double(nowE-A.at)/1000:1;A.at=nowE;
+    v.shift=A.seenShift && v.drive.gearAt>A.seenShift && nowE>=v.drive.gearAt && nowE-v.drive.gearAt<=200;
+    // Initial value and resume never replay an old impulse; seenShift also tracks zero.
+    if(dvInit && v.drive.gearAt>0 && v.drive.gearAt!=A.seenShift && nowE>=v.drive.gearAt && nowE-v.drive.gearAt<=200)v.shift=true;
+    if(!dvInit){dvInit=true;v.shift=false;}
+    A.seenShift=v.drive.gearAt;
+    v.ax=g2?flowAccel().value(nowE):NAN;
+    v.ay=cd.fixFresh(1000,nowE)&&nowE-cd.latAt<=1000&&cd.gpsSpeed>=15?cd.latAcc:NAN;
+    if(mini.courseOk&&mini.hasPos&&nowE-mini.fixAt<=3000)v.heading=mini.course;
+    int64_t minute=wallMs()/60000;
+    if(clockMin!=minute){clockMin=minute;clockText=clockNow3();}
+    v.clock=clockText;
+    const char* sources=world.da?welt3d::quellen():"";
+    v.credits=sources?sources:"";
+    if(mini.mesh&&mini.mesh->roads()&&miniStatus(demo).empty()&&v.credits.find("OpenStreetMap")==std::string::npos){
+        if(!v.credits.empty())v.credits+='\n';v.credits+="© OpenStreetMap contributors · ODbL 1.0";
+    }
+    if(!world.da&&!demo)v.reason=welt3d::grund();
+    if(demo){v.speed=108;v.rpm=3390;v.fuel=41;v.temp=6.5;v.clock="06:27";v.capacity=55;v.drive.gearKind=GK_GEAR;v.drive.gear=5;v.drive.stable=true;}
+    A.begin();
+    // The map stays north-up; only this sprite uses bearing. A stale position is a ring.
+    mini.edgeShown=false;
+    if(mini.hasPos&&mini.cam.set){
+        const auto m=miniFrame(fam,false);double xx,yy;
+        float u=mini.moveDur>0?std::clamp(float(nowE-mini.moveT0)/mini.moveDur,0.f,1.f):1;
+        mini.cam.toView(mini.fromE+(mini.toE-mini.fromE)*u,mini.fromN+(mini.toN-mini.fromN)*u,m.px/1.25,m.py/1.25,xx,yy);
+        bool lost=nowE-mini.fixAt>3000;
+        // 40 includes the transparent sprite fringe; preserve N and Expand areas.
+        float x=xx,y=yy;bool inside=x>=L.map.x+40&&x<=L.map.x+L.map.w-40&&y>=L.map.y+55&&y<=L.map.y+L.map.h-40;
+        inside=inside&&miniInside(m,(x-24)*1.25f,(y+24)*1.25f)&&miniInside(m,(x+24)*1.25f,(y+24)*1.25f);
+        if(inside)A.marker(x,y,mini.courseOk?mini.course:0,lost||!mini.courseOk);
+        else{
+            float cx=L.map.x+L.map.w/2,cy=L.map.y+L.map.h/2,dx=x-cx,dy=y-cy;
+            float f=std::min((L.map.w/2-48)/std::max(.01f,std::abs(dx)),(L.map.h/2-55)/std::max(.01f,std::abs(dy)));
+            x=cx+dx*f;y=cy+dy*f;float a=std::atan2(dy,dx),co=std::cos(a),si=std::sin(a);
+            mini.edgeShown=true;mini.edgeX=x*1.25f;mini.edgeY=y*1.25f;
+            hitD(x-24,y-24,x+24,y+24,[this]{if(miniTapOk())miniRecenter();});
+            A.text(7,"Auto",x,y+20,1,C.ink);
+            A.line(x-12*co-8*si,y-12*si+8*co,x,y,2,C.accent);A.line(x,y,x-12*co+8*si,y-12*si-8*co,2,C.accent);
+        }
+        if(lost)A.text(7,"GPS —",L.map.x+L.map.w/2,L.map.y+L.map.h-12,1,C.ink);
+        else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+3001-nowE));
+        if(u<1 || (mini.courseOk&&std::abs(std::remainder(mini.courseTarget-mini.course,360.f))>.5f))famNext=std::min<int64_t>(famNext,33);
+    }
+    bool moving=A.instruments(v);
+    // All four actions remain those of the existing launcher. Hit testing on the
+    // real slanted shape is repeated at release (see painter.cpp).
+    for(int i=0;i<4;++i){const auto& a=L.apps[i];
+        if(pressed==int(hits.size())&&nowU-touchDownAt<90){
+            uint32_t col=0x2effffff;float x=a.x+3,y=a.y+3,w=a.w-6,h=a.h-6,s=fam==2?10:0;
+            A.line(x+s,y,x+w+s,y,1.5,col);A.line(x+w+s,y,x+w,y+h,1.5,col);A.line(x+w,y+h,x,y+h,1.5,col);A.line(x,y+h,x+s,y,1.5,col);
+            famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,touchDownAt+90-nowU));
+        }
+        hitD(a.x,a.y,a.x+a.w+(fam==2?10:0),a.y+a.h,[this,i]{
+            if(astraAppAt(fam,touchDownX/1.25f,touchDownY/1.25f)==i&&astraAppAt(fam,touchUpX/1.25f,touchUpY/1.25f)==i)openTile(i);
+        });
+    }
+    // Status field opens the existing settings; no new visible design element.
+    hitD(fam==0?322:fam==1?0:680,0,fam==0?712:fam==1?292:1024,76,[this]{mode=SETTINGS;});
+    c.save();c.scale(1.25f,1.25f);A.finish(c);c.restore();
+    if((moving||welt3d::bewegt())&&animate)famNext=std::min<int64_t>(famNext,33);
+    A.draws=c.drawCalls+1;A.cpuMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    // MESSUNG: draws, dreiecke, cpu_ms hier (world and map cache rebuilds measured separately).
+    return false;
+}
+}

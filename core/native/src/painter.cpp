@@ -1,4 +1,5 @@
 #include "painter.h"
+#include "welt3d.h"
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -45,6 +46,7 @@ Painter::Painter(Gfx& gg, Fonts& f) : g(gg), F(f) { t = PAL_NIGHT; buildBand(); 
 Painter::~Painter() {}
 
 void Painter::dropGl() {
+    astraHud.reset(); welt3d::gl_verloren();
     staticLayer.reset(); accentLayer.reset(); layerValid = false;
     psStatic.reset(); psAccent.reset(); psKey = -1;
     for (auto& th : thumbs) th.reset();
@@ -164,13 +166,13 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     }
     if (mode != reportedMode) { reportedMode = mode; if (sink) sink(CMD_PAGE, mode, ""); }
     if (mode != DESIGNS && mode != MYDESIGNS && mode != THEME && thumb3Key != 0) { for (auto& th : thumbs3) th.reset(); thumb3Key = 0; }
-    ly0 = headless ? 80.f : 0.f;
+    ly0 = headless && mode != HOME ? 80.f : 0.f;
     float availH = (float)(h - sysTop), logH = 720 - ly0;
     k = std::min(w / 1280.f, availH / logH);
     ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
     // Offscreen-Teile vor dem eigentlichen Bild (eigene Ziele)
     bool thumbsPending = false;
-    if (mode == HOME && animate) ensureFamLayer(w, h, headless);
+    if (mode != HOME) { astraHud.reset(); welt3d::pause(true); }
     if (mode != HOME && famLayer) { famLayer.reset(); famKey = 0; }
     // v2.19: Fahrtenbuch-Hintergrund nur als Ebene, solange Liste/Fahrt sichtbar sind (Fenster ohne Systemleiste)
     tripLayerOk = animate && !headless && (mode == TRIPS || mode == TRIP);
@@ -195,7 +197,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != TRIP && (tmap.geo || tmap.mesh)) { tmap.reset(); MapService::get().cancel(); TripLive::get().close(); }
     if (liveOwner && mode != TRIP) { TripLive::get().setShown(false); tmap.mapWas = false; }
     if (liveOwner && mode != TRIP && mode != TRIPS && tmap.cacheHeld) { MapService::get().trim(); tmap.cacheHeld = false; }   // K4
-    int64_t next = 1000 - wallMs() % 1000 + 5;
+    int64_t next = mode == HOME ? 60000 - wallMs() % 60000 + 5 : 1000 - wallMs() % 1000 + 5;
     bool anim = false, fxAnim = false;
     wxAnim = false;
     if (mode != HOME) wx.reset();
@@ -231,10 +233,10 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (mode == TRIP) next = std::min<int64_t>(next, std::max<int64_t>(1, tripNext));   // v2.19 Karte: Bewegung 20 Bilder/s, Statusfristen
         if (mode == MAP && mapNext != INT64_MAX) next = std::min<int64_t>(next, std::max<int64_t>(1, mapNext));   // 2.21: Pfeil 20 Bilder/s, Fristen
     }
-    fxAnim |= fx.drawRipple(c);
-    if (mode == HOME && !headless) fxAnim |= doorStatus(c, animate, next);
+    if (mode != HOME) fxAnim |= fx.drawRipple(c);
+    if (false) fxAnim |= doorStatus(c, animate, next); // P3.2 plate owns HOME layout
     else doorLive = false;               // Rueckkehr zu HOME: Zustand sofort, ohne Wiederholung
-    if (mode == HOME && !headless && progressUnseen(prefs.garage, prefs.garageSeen)) unseenDot(c, 1236, 24);
+    // P3.2 has no garage notification overlay.
     c.restore();
     c.end();
     flowDrew = (fx.caps.any() && (fxAnim || mode == HOME)) || wxAnim;

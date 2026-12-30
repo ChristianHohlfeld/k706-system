@@ -31,19 +31,13 @@ static void miniCamTests() {
     MiniCam c2; c2.cE = 0; c2.cN = 0; c2.k = 2;
     double x, y; c2.toView(200, 100, px, py, x, y);
     check(std::fabs(x - (px + 100)) < 1e-9 && std::fabs(y - (py - 50)) < 1e-9, "Minimap: Projektion Norden oben (Osten rechts, Norden hoch)");
-    // Rahmen je Theme aus der Vorgabe (RP × 1,25)
-    MiniFrame a = miniFrame(FAM_APEX, false), m = miniFrame(FAM_MAXIM, false), n = miniFrame(FAM_NITRO, false);
-    check(std::fabs(a.l - 920) < 0.01f && std::fabs(a.t - 192.5f) < 0.01f && std::fabs(a.r - 1250) < 0.01f && std::fabs(a.b - 510) < 0.01f, "Minimap Apex: Rahmen 736,154,264,254 RP");
-    check(std::fabs(n.b - 413.75f) < 0.01f && std::fabs(n.l - 942.5f) < 0.01f, "Minimap Nitro: Karte endet bei y331 RP");
-    check(std::fabs(m.px - 856.25f) < 0.01f && std::fabs(m.py - 315) < 0.01f, "Minimap Maxim: Projektionsmitte (685,252) RP");
-    check(miniInside(m, 1000, 300) && !miniInside(m, 560, 200) && !miniInside(m, 1000, 480), "Minimap Maxim: Treffer folgt der schraegen Kontur");
-    bool limitFree = true;
-    const float LR[3][4] = {{465, 365, 559, 493}, {368, 167, 462, 295}, {660, 251, 755, 379}};
-    for (int f = 0; f < 3; f++) {
-        MiniFrame q = miniFrame(f, false);
-        for (float yy = LR[f][1]; yy <= LR[f][3]; yy += 4) for (float xx = LR[f][0]; xx <= LR[f][2]; xx += 4) limitFree &= !miniInside(q, xx * 1.25f, yy * 1.25f);
+    // P3.2 replaces all three HOME masks; the same camera and gestures remain.
+    for(int f=0;f<3;++f){MiniFrame m=miniFrame(f,false);const auto& a=astraLayout(f);
+        check(std::abs(m.l-a.map.x*1.25f)<.01f&&std::abs(m.b-(a.map.y+a.map.h)*1.25f)<.01f,"P3.2 map rectangle");
+        check(miniInside(m,m.px,m.py)&&!miniInside(m,m.l-1,m.py),"P3.2 map interior/exterior");
     }
-    check(limitFree, "Minimap: Tempolimit-Reserven aller drei Themes bleiben frei");
+    check(!miniInside(miniFrame(2,false),318*1.25f,532*1.25f),"P3.2 trapezoid excludes right lower corner");
+
 }
 
 static void miniPainterTests(const std::string& tmp) {

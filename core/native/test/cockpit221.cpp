@@ -1,0 +1,45 @@
+// Actual app painter on llvmpipe; test inputs are entirely synthetic.
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include "../src/painter.h"
+#include <fstream>
+#include <iterator>
+#include <cstdio>
+#include <cassert>
+#include <chrono>
+using namespace k706;
+static void save(const std::string& path,Texture* t){
+ glBindFramebuffer(GL_FRAMEBUFFER,t->fbo);std::vector<unsigned char> data(t->w*t->h*4);glReadPixels(0,0,t->w,t->h,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
+ FILE* f=fopen(path.c_str(),"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",t->w,t->h);for(int y=t->h-1;y>=0;--y)for(int x=0;x<t->w;++x)fwrite(&data[(y*t->w+x)*4],1,3,f);fclose(f);
+}
+int main(int argc,char** argv){
+ if(argc<3)return 2;
+ EGLDisplay d=eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,EGL_DEFAULT_DISPLAY,nullptr);assert(eglInitialize(d,nullptr,nullptr));eglBindAPI(EGL_OPENGL_ES_API);
+ EGLint att[]={EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_NONE};EGLConfig cfg;EGLint n;assert(eglChooseConfig(d,att,&cfg,1,&n)&&n);
+ EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx));
+ printf("Renderer: %s\n",glGetString(GL_RENDERER));assert(std::string((const char*)glGetString(GL_RENDERER)).find("llvmpipe")!=std::string::npos);
+ Gfx g;assert(g.init());Fonts fonts;
+ for(int id:{F_INTER,F_INTER_B}){std::ifstream f(std::string(argv[1])+"/Fonts/inter/Inter_700Bold.ttf",std::ios::binary);fonts.setEmbedded(id,std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),{}));}
+ fonts.rebuild();
+ auto target=g.makeTarget(1280,720,4);assert(target);
+ for(int f=0;f<3;++f)for(int dark=0;dark<2;++dark){
+   Painter p(g,fonts);p.prefs.family=f;p.prefs.theme=dark?2:1;p.prefs.flow=0;
+   p.hasPreviewDrive=true;p.previewDrive.gearKind=GK_GEAR;p.previewDrive.gear=5;p.previewDrive.stable=true;
+   CarData v;int64_t now=elapsed();v.speed=108;v.rpm=3390;v.fuel=41;v.outTemp=6.5;v.lastGroup2=now;car().testInject(v,nullptr,nullptr,0);
+   // Warm both caches; static references use neutral world, real production fallback.
+   for(int i=0;i<2;++i){Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);}
+   for(int sp:{0,8,68,108,188,888,-1}){
+     v.speed=sp;v.lastGroup2=elapsed();v.rpm=sp==888?12000:3390;car().testInject(v,nullptr,nullptr,0);
+     Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
+     save(std::string(argv[2])+"/cockpit-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(sp)+".ppm",target.get());
+   }
+   double total=0;int calls=0,tris=0;
+   for(int i=0;i<60;++i){v.speed=54;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());auto a=std::chrono::steady_clock::now();p.draw(c,1280,720,true,0);total+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();calls=c.drawCalls;tris=c.triangles;}
+   printf("family=%d dark=%d calls=%d triangles=%d hostCPUmean=%.4f ms (60 frames, excludes GPU finish)\n",f,dark,calls,tris,total/60);
+   assert(glGetError()==GL_NO_ERROR);
+   const auto& l=astraLayout(f);for(int i=0;i<4;++i){auto a=l.apps[i];assert(astraAppAt(f,a.x+a.w/2,a.y+a.h/2)==i);}
+   MiniFrame m=miniFrame(f,false);assert(miniInside(m,m.px,m.py));assert(!miniInside(m,m.l-1,m.py));
+ }
+ puts("OK cockpit221: six variants, seven speed cases, actual GLES, hit centers, clipping, GL errors");
+}

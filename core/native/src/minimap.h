@@ -28,10 +28,10 @@ void homePosReset();                         // Tests
 /** Feste Nordkamera. Einheiten: Bild in RP (1024er Raster), Welt in m der lokalen Ebene. */
 struct MiniCam {
     LocalPlane plane;
-    double cE = 0, cN = 0, k = 1.5;          // Stadtstart 1,5 m je RP (Vorgabe)
+    double cE = 0, cN = 0, k = 2.0;          // Stadtstart 1,5 m je RP (Vorgabe)
     bool set = false, user = false;
     uint32_t rev = 1;
-    static constexpr double KMIN = 0.6, KMAX = 6.0;          // 0,6 … 6 m je RP (Stadt bis Ueberland)
+    static constexpr double KMIN = 0.4, KMAX = 32.0;          // 0,6 … 6 m je RP (Stadt bis Ueberland)
     /** Welt -> Bild (RP) mit Projektionsmitte (px, py) in RP. */
     void toView(double e, double n, double px, double py, double& x, double& y) const { x = px + (e - cE) / k; y = py - (n - cN) / k; }
     void toWorld(double x, double y, double px, double py, double& e, double& n) const { e = cE + (x - px) * k; n = cN - (y - py) * k; }

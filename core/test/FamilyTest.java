@@ -77,6 +77,8 @@ public final class FamilyTest {
         t(Family.id(Family.APEX).equals("apex") && Family.id(Family.MAXIM).equals("maxim") && Family.id(Family.NITRO).equals("nitro"), "ids");
         t(Family.name(0).equals("Apex") && Family.name(1).equals("Maxim") && Family.name(2).equals("Nitro"), "namen");
         t(Family.colorKey(Family.NITRO).equals("fam_color_nitro") && Family.colorOnKey(Family.APEX).equals("fam_color_on_apex"), "farbschluessel");
+        t(Family.name(0).equals("Violett-Neon") && Family.name(1).equals("Vektor") && Family.name(2).equals("Flutlicht"), "P3.2 slot migration");
+        t(Family.parse("vektor")==1 && Family.parse("peilstation")==1 && Family.parse("violett")==0 && Family.parse("flutlicht")==2, "P3.2 aliases");
         t(Family.parse("apex") == 0 && Family.parse("maxim") == 1 && Family.parse("nitro") == 2, "parse");
         t(Family.parse(null) == -1 && Family.parse("") == -1 && Family.parse("Apex") == -1 && Family.parse("eigen") == -1 && Family.parse("4") == -1 && Family.parse(" nitro") == -1, "parse ungueltig");
         t(Family.KEY.equals("cockpit_family_v1") && Family.MIGRATED.equals("cockpit_family_migrated_v1") && Family.BACKUP.equals("cockpit_legacy_backup_v1"), "keys");

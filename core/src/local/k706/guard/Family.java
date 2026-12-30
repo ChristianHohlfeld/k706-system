@@ -22,9 +22,9 @@ final class Family {
     static final String THEME_KEY = "theme";
 
     private static final String[] ID = {"apex", "maxim", "nitro"};
-    private static final String[] NAME = {"Apex", "Maxim", "Nitro"};
+    private static final String[] NAME = {"Violett-Neon", "Vektor", "Flutlicht"};
     /** Einzeilige Signatur der Vorschaukarten (Abschnitt 1). */
-    static final String[] SIGNATURE = {"Präzise Impulse", "Rennstrecke & Wasser", "Blitze & Sternkonfetti"};
+    static final String[] SIGNATURE = {"Violett und Neon", "Grüne Linien", "Klar im Flutlicht"};
 
     /** Alte Eigen-Akzentauswahl "Eigene" (DashView v2.5.7, accent == 7) und ihr Farbwert. */
     static final int LEGACY_ACCENT_CUSTOM = 7;
@@ -46,6 +46,9 @@ final class Family {
     /** Strikter Leser des neuen Formats: nur exakt "apex", "maxim", "nitro"; sonst -1. */
     static int parse(String s) {
         if (s == null) return -1;
+        if ("violett".equals(s)) return APEX;
+        if ("vektor".equals(s) || "peilstation".equals(s)) return MAXIM;
+        if ("flutlicht".equals(s)) return NITRO;
         for (int i = 0; i < COUNT; i++) if (ID[i].equals(s)) return i;
         return -1;
     }

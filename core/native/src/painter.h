@@ -2,6 +2,8 @@
 // Laeuft ausschliesslich im Render-Thread. Daten kommen aus den nativen Quellen (car(), live(), limitWarn(),
 // torque()) bzw. als von Java geschobene Werte (Prefs, HostInfo). Keine Datenlogik ausser der Darstellung.
 #pragma once
+#include "astra_cockpit.h"
+#include "welt3d.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -78,7 +80,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { mini.pinch.on = false; mini.panning = false; multiTouch = true; fx.hidden(); fxMode = -1; dvInit = false; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; multiTouch = true; fx.hidden(); fxMode = -1; dvInit = false; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -269,6 +271,10 @@ class Painter {
     void famStatic(Canvas& c, bool headless);
     void ensureFamLayer(int w, int h, bool headless);
     bool famHome(Canvas& c, bool animate, bool headless);
+    bool astraHome(Canvas& c, bool animate, bool headless);
+  public:
+    AstraCockpit astraHud;
+  private:
     bool header3(Canvas& c, const H3& d);
     bool tiles3(Canvas& c);
     void chart3(Canvas& c, bool demo, float x, float y, float w, float h, float lw);

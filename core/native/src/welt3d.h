@@ -1,0 +1,33 @@
+// welt3d.h – Naht zwischen Cockpit (Astras drei Cockpits) und 3D-Fahrt (Kern-Engine) in libk706.
+// Besitzer der Umsetzung (welt3d.cpp): Strang d. Das Cockpit (Strang e) ruft nur auf.
+// Diese Datei ist in beiden Worktrees gleich; Änderungen nur additiv und nur über den Koordinator.
+#pragma once
+namespace welt3d {
+
+// Ergebnis für die Komposition: GL-Textur mit dem Bild der Fahrt (RGBA8, linear gefiltert,
+// Ursprung unten links, Größe w x h in Bildpunkten = FBO-Größe aus Astras Profile.json).
+// da == false: es gibt (noch) kein Weltbild (kein Fix, keine Kartendaten, 3D aus, Schutz aktiv, kein GLES3)
+//              -> das Cockpit zeigt Astras Zustand ohne Welt (Grundfläche + Text aus grund()), nie ein erfundenes Bild.
+struct Bild { unsigned tex = 0; int w = 0, h = 0; bool da = false; bool neu = false; };
+
+// Im GL-Thread, einmal je Cockpit-Bild, VOR der Komposition. look: 0 Violett, 1 Peilstation, 2 Flutlicht.
+// fbo_w/fbo_h: 640x360 (Violett, Flutlicht) bzw. 368x260 (Peilstation). Zeichnet nur, wenn sich die Welt
+// geändert hat (Stand: nichts). neu == true: Texturinhalt hat sich seit dem letzten Aufruf geändert.
+// Danach ist der GL-Zustand (FBO-Bindung, Viewport, Blend, Depth, Scissor, Programm, Texturen) wie vor dem Aufruf.
+Bild bild(int look, bool dunkel, int fbo_w, int fbo_h);
+
+// true, solange die Welt sich bewegt oder nachlädt -> das Cockpit soll weiter Bilder anfordern (30 Hz);
+// false: Stand, kein neues Bild nötig (Energie).
+bool bewegt();
+
+// Kurzer deutscher Grund, wenn da == false (z. B. "Kein GPS", "Keine Kartendaten", "3D pausiert: Gerät warm"); sonst "".
+const char* grund();
+
+// Quellenzeile(n) der aktiven Datenpakete für Astras Fußzeile, UTF-8, Läufe mit '\n' getrennt (höchstens 2).
+const char* quellen();
+
+// Kontextverlust / Cockpit verlassen: GL-Namen verwerfen bzw. Welt anhalten (Speicher frei, kein Netz).
+void gl_verloren();
+void pause(bool an);
+
+}  // namespace welt3d

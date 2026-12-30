@@ -18,7 +18,9 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     if(animate)welt3d::pause(demo);
     auto world=(!demo && animate)?welt3d::bild(fam,t.night,L.fw,L.fh):welt3d::Bild{};
     if(world.neu)++A.worldGen;
-    c.drawColor(C.world);
+    // Opaque full-target base: clearing is pixel-equivalent to the old solid
+    // quad, and avoids shading/blending the full panel a second time.
+    c.clear(C.world);
     if(world.da && world.tex) {
         Texture borrowed;borrowed.id=world.tex;borrowed.w=world.w;borrowed.h=world.h;borrowed.flipY=true;borrowed.gen=A.worldGen;
         c.drawTexture(&borrowed,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f);

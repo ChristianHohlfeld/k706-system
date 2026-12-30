@@ -54,7 +54,7 @@ int main(int argc,char** argv){
    for(int bg=0;bg<3;++bg){
      const auto& l=astraLayout(f);std::vector<uint32_t> px(l.fw*l.fh);
      for(int y=0;y<l.fh;++y)for(int x=0;x<l.fw;++x)px[y*l.fw+x]=bg==0?0xffffffff:bg==1?0xff000000:((x^y)&1)?0xffffffff:0xff000000;
-     auto surface=g.makeTexture(l.fw,l.fh,px.data(),true);background=surface.get();
+     auto surface=g.makeTexture(l.fw,l.fh,px.data(),false,true);background=surface.get();
      v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
      save(std::string(argv[2])+"/background-"+std::to_string(f)+(dark?"-d-":"-h-")+std::to_string(bg)+".ppm",target.get());background=nullptr;
    }

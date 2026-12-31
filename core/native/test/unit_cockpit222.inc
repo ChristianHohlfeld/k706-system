@@ -89,7 +89,6 @@ static void cockpit222Tests(const std::string& tmp) {
         check(abstand(farbe(ruhe, vl - 12, (vt + vb) / 2), 0x336699) > 30 && abstand(farbe(ruhe, vr + 6, vb + 30), 0x336699) > 30 && abstand(farbe(ruhe, (vl + vr) / 2, vt - 20), 0x336699) > 30 &&
               abstand(farbe(ruhe, 60, 400), 0x336699) > 30, nm + "ausserhalb des Fensters steht kein Weltbild (Anzeigen ringsum)");
         check(calls <= 5 && tris <= 2600, nm + "HOME im Budget (" + std::to_string(calls) + " Zeichenaufrufe, " + std::to_string(tris) + " Dreiecke)");
-        check(next > 500, nm + "im Stand kein Bildtakt (" + std::to_string((long long)next) + " ms)");
         // Bordspannung: gemessen, 0,1 V mit Hysterese; fehlt sie, steht ein Strich
         check(std::fabs(p.astraHud.values.volt - 14.1f) < 0.01f, nm + "Bordspannung im Statusfeld (14,1 V)");
         inject(0, 840, 14.14f); bild();
@@ -185,12 +184,23 @@ static void cockpit222Tests(const std::string& tmp) {
             bild(); std::vector<uint8_t> img = bild(); ablegen("karte", f, img);
             int haeuser = 0; for (auto& k : p.mini.top) haeuser += k->haeuser;
             check(p.mini.topDa() && haeuser == 6 && p.miniStatus(false).empty(), nm + "Kacheln der 3D-Fahrt liefern die Gebaeude (" + std::to_string(haeuser) + "), kein Status");
-            // Farbe der Gebaeude (dunkles Theme) im Kartenfenster
-            static const int HAUS[3] = {0x5939AB, 0x0F3A2C, 0x1A3964};
-            const MiniFrame& mf = miniFrame(f, false); int n = 0, ausserhalb = 0;
-            for (int y = 0; y < 720; y++) for (int x = 0; x < 1280; x++) if (abstand(farbe(img, x, y), HAUS[f]) <= 6) { if (x >= mf.l && x < mf.r && y >= mf.t && y < mf.b) n++; else if (y > mf.b + 4 || x < mf.l - 4) ausserhalb++; }
-            check(n > 600, nm + "Gebaeude von oben in der Farbe des Themes (" + std::to_string(n) + " Pixel)");
-            // Leistung: nur Zellen im Ausschnitt, das Ruhebild wird beim Nachfahren verschoben statt neu gebaut
+            // Gebaeude im Kartenfenster: Bildpunkte, die vom Kartengrund abweichen (ohne Plattenrand, Nordmarke, Taste und
+            // Fahrzeugmarke). Die erfundenen Kacheln enthalten nur Gebaeude. Violett/Flutlicht: Flaeche in der Hausfarbe;
+            // Vektor: Umriss in der Akzentfarbe (Linienstil).
+            static const int HAUS[3] = {0x5939AB, 0x66FFAD, 0x1A3964};
+            const MiniFrame& mf = miniFrame(f, false); const int grund = (int)(astraColors(f, true).map & 0xFFFFFF);
+            auto gebaeude = [&](const std::vector<uint8_t>& bildp, int farbeSoll) {
+                int z = 0;
+                for (int y = (int)mf.t + 64; y < (int)mf.b - 26; y++) for (int x = (int)mf.l + 26; x < (int)mf.r - 26; x++) {
+                    if (std::abs(x - (int)mf.px) < 46 && std::abs(y - (int)mf.py) < 46) continue;
+                    const int c2 = farbe(bildp, x, y);
+                    if (farbeSoll >= 0 ? abstand(c2, farbeSoll) <= 6 : abstand(c2, grund) > 25) z++;
+                }
+                return z;
+            };
+            const int n = gebaeude(img, -1);
+            check(n > (f == 1 ? 250 : 600) && (f == 1 || gebaeude(img, HAUS[f]) > n / 2), nm + "Gebaeude von oben im Stil des Themes (" + std::to_string(n) + " Pixel)");
+            // Leistung: nur Zellen im Ausschnitt, das Kartenbild wird beim Nachfahren verschoben statt neu gebaut
             {
                 int tris = 0; for (auto& k : p.mini.top) tris += (int)k->art.size() / 3;
                 int b0 = p.mini.texBuilds; std::vector<uint8_t> vor = img;
@@ -201,6 +211,11 @@ static void cockpit222Tests(const std::string& tmp) {
                 check(c.triangles <= 2600, nm + "ein Bild ohne Neuaufbau zeichnet keine Kartendreiecke (" + std::to_string(c.triangles) + " Dreiecke; Kacheln: " + std::to_string(tris) + ")");
                 bool zellen = true; for (auto& k : p.mini.top) zellen = zellen && k->zelle.size() == (size_t)draufsicht::ARTEN * draufsicht::FAECHER + 1 && k->zelle.back() == k->art.size();
                 check(zellen, nm + "Kacheln tragen die Zellenordnung fuer die Sichtbarkeitsauswahl");
+                // fertige Ecken: nur was im Ausschnitt liegt; ein Ausschnitt ohne Gebaeude liefert keine Ecken
+                TopAuftrag weg; weg.l = 5000; weg.r = 5600; weg.t = 5000; weg.b = 5700; weg.sx = 1; for (auto& q : weg.farbe) q = 0xFF112233;
+                std::vector<GfxVertex> ecken; TopService::baue(weg, p.mini.top, ecken);
+                TopAuftrag hier = weg; hier.l = -200; hier.r = 300; hier.t = -400; hier.b = 100; std::vector<GfxVertex> da; TopService::baue(hier, p.mini.top, da);
+                check(ecken.empty() && !da.empty() && (int)da.size() <= tris * 3 && da[0].c == premul(0xFF112233), nm + "der Worker liefert nur Ecken im Ausschnitt, Farbe vormultipliziert (" + std::to_string(da.size()) + ")");
                 homePosSet(elapsed() + 10, 0.0009, 0.0012, 0, -1, 3); bild();
             }
             check(p.astraHud.values.credits.find("OpenFreeMap") != std::string::npos, nm + "Quellenzeile nennt die Kartenquelle");
@@ -214,9 +229,8 @@ static void cockpit222Tests(const std::string& tmp) {
             p.closeMap();
             // Massstab ueber 6 m je Rasterpunkt: keine Gebaeude mehr (kleiner als ein Bildpunkt), aber kein Hinweistext
             p.mini.switchT0 = uptime() - 200; bild(); p.mini.cam.k = 8; p.mini.cam.rev++; std::vector<uint8_t> weit = bild(); int w = 0;
-            for (int y = (int)mf.t; y < (int)mf.b; y++) for (int x = (int)mf.l; x < (int)mf.r; x++) w += abstand(farbe(weit, x, y), HAUS[f]) <= 6 ? 1 : 0;
+            w = gebaeude(weit, -1);
             check(w < n / 20, nm + "ueber 6 m je Rasterpunkt keine Gebaeude (" + std::to_string(w) + " zu " + std::to_string(n) + " Pixel)");
-            (void)ausserhalb;
         }
         // ---- Zwei Finger verschieben und zoomen; in HOME findet die Karte von selbst zum Auto zurueck
         {

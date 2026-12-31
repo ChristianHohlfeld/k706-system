@@ -22,7 +22,7 @@ struct Bau {
         for (size_t i = 0; i < m && n >= 2; ++i) {
             kern::Vec2 u = p[i], v = p[(i + 1) % n];
             float dx = v.x - u.x, dy = v.y - u.y, len = std::hypot(dx, dy);
-            if (len < .05f) continue;
+            if (len < (a == KANTE ? 1.0f : .05f)) continue;               // Kanten unter 1 m sind im Stadtmassstab kleiner als ein Bildpunkt
             float ex = dx / len * w * .5f, ey = dy / len * w * .5f, nx = -ey, ny = ex;
             kern::Vec2 a0{u.x - ex + nx, u.y - ey + ny}, a1{u.x - ex - nx, u.y - ey - ny}, b0{v.x + ex + nx, v.y + ey + ny}, b1{v.x + ex - nx, v.y + ey - ny};
             dreieck(a, a0, a1, b1); dreieck(a, a0, b1, b0);

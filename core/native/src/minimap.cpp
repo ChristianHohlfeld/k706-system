@@ -263,8 +263,8 @@ void Painter::miniTop(const MiniFrame& f, bool live) {
     if (M.topMissing > 0 && !miniSync) M.stepNext = std::min<int64_t>(M.stepNext, 1000);
 }
 
-/** Auftrag fuer das Kartenbild: Farben des Themes, Gebaeude nur im Stadtmassstab. Die schmalen Hauskanten zeichnet nur
- *  Vektor (Linienstil) und nur nah; in den anderen Themes traegt die Flaeche. */
+/** Auftrag fuer das Kartenbild: Farben des Themes, Gebaeude nur im Stadtmassstab. In der Minimap von Vektor stehen sie nah
+ *  als Umriss (Linienstil wie die 3D-Welt), sonst als Flaeche. */
 void Painter::miniAuftrag(TopAuftrag& a, bool big) const {
     uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, big, own);
     for (int i = 0; i < draufsicht::ARTEN; i++) a.farbe[i] = col[i];
@@ -786,7 +786,7 @@ void Painter::mapPage(Canvas& c) {
     int64_t min = wallMs() / 60000;
     if (min != clockMin) { clockText = clockNow3(); clockMin = min; }
     float rx = 990 * S;
-    const char* brand = kartenStil(fam) == FAM_MAXIM ? "VEKTOR" : kartenStil(fam) == FAM_NITRO ? "FLUTLICHT" : "VIOLETT-NEON";
+    const char* brand = fam == 1 ? "VEKTOR" : fam == 2 ? "FLUTLICHT" : "VIOLETT-NEON";   // Name des Themes, nicht der Formfamilie
     float bw = measure(c, brand, kartenStil(fam) == FAM_APEX ? FB : BI, kartenStil(fam) == FAM_APEX ? 22.f : 30.f, 3);
     text(c, brand, rx, 43 * S, kartenStil(fam) == FAM_APEX ? FB : BI, kartenStil(fam) == FAM_APEX ? 22.f : 30.f, kartenStil(fam) == FAM_MAXIM ? L.ink : L.ink, AL_RIGHT, 3);
     rx -= bw + 40;

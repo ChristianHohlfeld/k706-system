@@ -23,12 +23,14 @@ Drei Anpassungen an die echte Fahrt, jede benannt:
      sein Gegenstueck - das ist Verdeckung, kein Sprung. Grenze: verlaesst ein gemustertes Nahobjekt das Bild in
      einem einzigen Bildwechsel, schlagen beide Richtungen aus; solche Meldungen sind einzeln anzusehen.
  2.22 Fenster: Die Welt steht seit 2.22 als Fenster in der Bildmitte (Violett/Flutlicht 640 x 360 unskaliert, Vektor 436 x 216
-     1,468-fach) statt im ganzen Bild (2-fach bzw. 2,04-fach). Die Zonen liegen deshalb im Fenster (linke und rechte
-     Haelfte ohne den Fluchtpunkt, ohne Himmel); die alten Zonen laegen heute auf Instrumenten. Das Verfahren bleibt in
+     1,468-fach) statt im ganzen Bild (2-fach bzw. 2,04-fach). Die Zonen liegen deshalb im Fenster und decken dieselben
+     Anteile des Weltbilds wie bisher; die alten Zonen laegen heute auf Instrumenten. Das Verfahren bleibt in
      Weltbildpunkten dasselbe: Die Schwelle "rueckwaerts" war -0,4 Bildschirmpunkte bei 2-facher Darstellung, also -0,2
      Weltbildpunkte je Bildwechsel - sie gilt jetzt als -0,2 x Darstellungsmassstab. F-3 rechnete im halbierten Bild
      (= Weltaufloesung) und rechnet jetzt im auf Weltaufloesung gebrachten Bild (Violett/Flutlicht unveraendert, Vektor
      durch 1,468), mit unveraendertem Suchfenster +-48/+-4 Weltbildpunkten und Bloecken 8 x 8.
+     Vergleich mit 2.21: K706_FLOW_VOLLBILD=1 wertet Bilder aus, in denen die Welt noch das ganze Bild fuellt (Stand bis
+     2.21.1), mit den Zonen und dem Massstab von damals – dieselbe Rechnung wie die Fassung bis 2.21.1.
 Gegenprobe (Aufruf mit --gegenprobe [n], Vorgabe n=2): In 41 Bilder aus der Mitte der Fahrt wird ein Sprung gesetzt
 (ein Bild durch das Bild n Bildwechsel spaeter ersetzt, die Welt springt vor und zurueck). Der Test muss genau dort
 melden, sonst ist er blind und die Gegenprobe scheitert. Gemessen am 31.12.2026: n=2 (etwa 1 m Fahrt) wird in allen
@@ -50,17 +52,22 @@ except ImportError:
 cv2.setNumThreads(1)
 BACK_WELT, PEAK, MIN_N = -.2, 3.0, 8   # rueckwaerts in Weltbildpunkten je Bildwechsel (bis 2.21: -0,4 Bildschirmpunkte bei 2-fach)
 DX, DY, BLOCK = 48, 4, 8     # in Weltaufloesung: +-48/+-4 Weltbildpunkte, Bloecke 8 x 8
+import os
+VOLLBILD = os.environ.get("K706_FLOW_VOLLBILD") == "1"     # Bilder bis 2.21.1: Welt im ganzen Bild
 out = Path(sys.argv[1])
 GEGENPROBE = len(sys.argv) > 2 and sys.argv[2] == "--gegenprobe"
 SPRUNG = int(sys.argv[3]) if len(sys.argv) > 3 else 2
 
 
 def zonen(name):
-    # Zonen im 3D-Fenster des fertigen 1280x720-Cockpits (2.22: x 320..960, y 85..445, Vektor bis 402), ohne Fluchtpunkt
-    # (Mitte) und ohne Himmel. Dritter Wert je Thema: Darstellungsmassstab Bildschirm- je Weltbildpunkt.
+    # Zonen im 3D-Fenster des fertigen 1280x720-Cockpits (2.22: x 320..960, y 85..445, Vektor bis 402). Es sind dieselben
+    # Anteile des Weltbilds wie bis 2.21 (links 1..44 %, rechts 56..99 % der Breite; Violett/Flutlicht 33..61 % der Hoehe,
+    # also Gebaeude ohne Himmel und ohne Fahrbahn; Vektor 34..98 %). Zweiter Wert: Bildschirm- je Weltbildpunkt.
+    if VOLLBILD:
+        return ([(400, 150, 790, 430, -1), (880, 150, 1270, 430, 1)], 890 / 436) if name.startswith("vektor") else ([(20, 240, 560, 440, -1), (740, 245, 1270, 440, 1)], 2.0)
     if name.startswith("vektor"):
-        return [(326, 150, 600, 398, -1), (680, 150, 954, 398, 1)], 640 / 436
-    return [(326, 200, 600, 441, -1), (680, 200, 954, 441, 1)], 1.0      # Violett, Flutlicht
+        return [(327, 193, 608, 396, -1), (672, 193, 954, 396, 1)], 640 / 436
+    return [(326, 204, 600, 305, -1), (680, 204, 954, 305, 1)], 1.0      # Violett, Flutlicht
 
 
 def pruefe(name, grays):

@@ -1,6 +1,7 @@
 // 2.22: Bilder des fertigen Cockpits mit echter 3D-Welt (gleicher Painter, gleiche Engine, private Offline-Kacheln und
 // Pruefroute wie feste-welt.cpp). Je Variante: stand.ppm (nach dem Start im Stand, Handbremse), fahrt.ppm (in der Fahrt),
-// start.ppm (erstes Bild nach einem Neustart ohne neuen Fix: letzter bekannter Standort). Keine Abnahme, nur Ansicht;
+// start.ppm (erstes Bild nach einem Neustart ohne neuen Fix: letzter bekannter Standort), karte.ppm (Vollbildkarte).
+// Dazu je Variante eine Zeile KARTE mit den Kosten eines Neuaufbaus des Kartenbilds. Keine Abnahme, nur Ansicht;
 // die Pruefung "nie leer, nie Text" steht in unit_cockpit222.inc und feste-welt.cpp.
 #include "../src/painter.h"
 #include "gl-count.h"
@@ -70,6 +71,13 @@ int main(int argc,char** argv){
   auto warte=[&](const Pose& at){welt3d_app::lage_neu();for(int k=0;k<500;++k){signal(at,0,34);draw();if(k>=2&&b.da&&!welt3d::bewegt())return true;std::this_thread::sleep_for(std::chrono::milliseconds(10));}return false;};
   auto bild=[&](const char* name){int calls=draw();save(out+"/"+theme+"-"+name+".ppm",pixels(target->id,1280,720),1280,720);std::cout<<"BILD "<<theme<<"-"<<name<<" welt="<<(b.da?"da":"FEHLT")<<" zeichenaufrufe="<<calls<<"\n";if(!b.da)++bad;};
   homePosReset();flowAccel().reset();fahrzeug(0,840,0,true,300);
+  // start.ppm: erstes Bild nach einem Neustart, bevor der Empfaenger einen Fix hat. Die App meldet nur den gemerkten letzten
+  // Standort (Messzeit 1 = nie frisch, mit dem letzten Fahrkurs): Fenster und Karte zeigen ihn als stehende Szene.
+  {source.now_ms+=34;source.can=true;source.can_kmh=0;source.fix_ms=1;source.lat=poses[0].lat;source.lon=poses[0].lon;source.kurs=poses[0].course;source.kmh=-1;source.acc=-1;++source.seq;
+   homePosSet(1,poses[0].lat,poses[0].lon,-1,poses[0].course,-1);
+   bool da=false;for(int k=0;k<500&&!da;++k){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();da=k>=2&&b.da&&!welt3d::bewegt()&&p.mini.topDa()&&p.mini.tex&&p.mini.texTop;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+   if(!da){std::cout<<"FEHLER "<<theme<<" Start ohne Fix: Welt oder Karte fehlt ("<<welt3d::grund()<<")\n";++bad;}
+   fahrzeug(0,840,0,true,300);bild("start");source.acc=2;}
   homePosSet(elapsed(),poses[0].lat,poses[0].lon,0,-1,3);
   if(!warte(poses[0])){std::cout<<"FEHLER "<<theme<<" Welt laedt nicht: "<<welt3d::grund()<<"\n";++bad;continue;}
   fahrzeug(0,840,0,true,300);homePosSet(elapsed(),poses[0].lat,poses[0].lon,0,-1,3);
@@ -95,6 +103,11 @@ int main(int argc,char** argv){
    for(int i=0;i<12;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);if(ms>maxMs)maxMs=ms;if(tri>maxTri){maxTri=tri;maxDr=dr;}std::this_thread::sleep_for(std::chrono::milliseconds(34));}
    std::cout<<"KARTE "<<theme<<" neuaufbau="<<(p.mini.texBuilds-b0)<<" kacheln="<<kacheln<<" dreiecke_in_kacheln="<<ecken/3<<" teuerstes_bild: dreiecke="<<maxTri<<" zeichenaufrufe="<<maxDr<<" cpu_ms="<<maxMs<<" (ohne Neuaufbau "<<ruheMs<<" ms); davon Kartenbild: Ecken="<<p.mini.bildEcken<<" App_Kopie_ms="<<p.mini.bildKopieMs<<" GL_Aufrufe_ms="<<p.mini.bildGlMs<<" (llvmpipe rastert im Aufrufer)\n";
    if(p.mini.texBuilds==b0){std::cout<<"FEHLER "<<theme<<" Kartenbild kam nicht\n";++bad;}}
+  // karte.ppm: Vollbildkarte (Umschalter der Minimap), gleiche Kamera, Gebaeude von oben
+  {p.openMap();for(int i=0;i<12;++i){fahrzeug(can,1100+can*24,3,false,0);Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);std::this_thread::sleep_for(std::chrono::milliseconds(34));}
+   Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);save(out+"/"+theme+"-karte.ppm",pixels(target->id,1280,720),1280,720);
+   std::cout<<"BILD "<<theme<<"-karte vollbild="<<(p.mode==Painter::MAP&&!p.mapSwitching?"ja":"NEIN")<<" kacheln="<<p.mini.top.size()<<"\n";if(p.mode!=Painter::MAP||p.mini.top.empty())++bad;
+   p.closeMap();}
  }
  welt3d_app::beenden();welt3d_app::test_quelle({});std::cout<<"RESULT fehlend="<<bad<<"\n";return bad?1:0;
 }

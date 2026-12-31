@@ -20,10 +20,28 @@ sources = [s for s in sources if s.name not in ("p2_daten.cpp", "gl_gles3.cpp")]
 sources += sorted((base / "app-fahrt").glob("*.cpp"))
 flags = shlex.split(a.flags)
 inc = ["-I" + str(base / x) for x in ("kern/include", "kern/games/spawncity/src", "fahrt")]
+# GCC nennt den Pass, der pow(x, 2) zu x * x macht, je nach Version anders: "powcabs" (13, 14), "pow" (ab 15); bis 12
+# steckt er in "sincos". kern/third_party/musl_math/flags.sh (bytegleiche Kern-Kopie) kennt nur "powcabs"; ein GCC ohne
+# diesen Namen bricht mit "unknown pass" ab (CI-Runner ubuntu-26.04). Deshalb eine Probe je Compiler: Der Schalter bleibt
+# unveraendert, wo der Compiler ihn kennt (NDK-Bau ohne ihn, Host mit GCC 13/14: gleiche Objekte wie bisher). Sonst gilt
+# derselbe Pass unter seinem anderen Namen; kennt der Compiler keinen davon, entfaellt der Schalter mit Hinweis.
+POW_PASS = "-fdisable-tree-powcabs"
+POW_NAMEN = (POW_PASS, "-fdisable-tree-pow", "-fdisable-tree-sincos")
+def kennt(compiler, schalter, cc):
+    return subprocess.run([compiler, schalter, "-x", "c" if cc else "c++", "-fsyntax-only", "-"], input=b"",
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+def flags_fuer(compiler, cc):
+    if POW_PASS not in flags:
+        return flags
+    name = next((s for s in POW_NAMEN if kennt(compiler, s, cc)), None)
+    if name != POW_PASS:
+        print("Fahrt:", compiler, "kennt", POW_PASS, "nicht ->", name or "Schalter entfaellt (pow(x, 2) kann x * x werden)", flush=True)
+    return [name if f == POW_PASS else f for f in flags if f != POW_PASS or name]
+flags_c, flags_cxx = flags_fuer(a.cc, True), flags_fuer(a.cxx, False)
 def compile(src):
     obj = out / (str(src.relative_to(base)).replace("/", "_") + ".o")
     cc = src.suffix == ".c"
-    subprocess.run([a.cc if cc else a.cxx, *flags, "-std=c17" if cc else "-std=c++20", *([] if cc else ["-fno-exceptions", "-fno-rtti", "-include", str(base / "app-fahrt/context.h")]), *inc, "-c", str(src), "-o", str(obj)], check=True)
+    subprocess.run([a.cc if cc else a.cxx, *(flags_c if cc else flags_cxx), "-std=c17" if cc else "-std=c++20", *([] if cc else ["-fno-exceptions", "-fno-rtti", "-include", str(base / "app-fahrt/context.h")]), *inc, "-c", str(src), "-o", str(obj)], check=True)
     return str(obj)
 with ThreadPoolExecutor(max_workers=2) as pool:
     objects = list(pool.map(compile, sources))

@@ -1,0 +1,4 @@
+# Nicht Teil von Kern (nicht in core/native/kern-sync.sha256): flags.sh ist eine bytegleiche Kern-Kopie ohne Shebang,
+# die nur eingebunden wird (source). Ohne Angabe des Dialekts meldet shellcheck dort SC2148 (CI-Job hygiene).
+# Gilt nur fuer dieses Verzeichnis.
+shell=bash

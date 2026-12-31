@@ -112,6 +112,7 @@ static int diffRegion(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 
 #include "unit_map.inc"
 #include "unit_strecke.inc"
+#include "unit_lage.inc"
 
 static void flowTests() {
     flowAccel().reset();
@@ -1276,6 +1277,7 @@ int main(int argc, char** argv) {
     driveGeometryTests();
     miniCamTests();
     miniPainterTests(tmp);
+    lageTests();
     cockpit221Tests();
     gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);

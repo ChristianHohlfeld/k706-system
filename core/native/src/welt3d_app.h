@@ -23,8 +23,13 @@ bool waerme_wechsel(float temp_c);
 // Nur Tests: ersetzt Uhr, CAN-Tempo und Standort-Fix durch eine eigene Quelle (virtuelle Zeit, wiederholbare Fahrten).
 // Die gesamte Produktlogik (Fortschreibung zwischen den Fixen, Stand, 30-Hz-Grenze, Ladefenster) läuft unverändert darauf.
 struct Eingang { int64_t now_ms = 0; bool can = false; float can_kmh = 0; int64_t fix_ms = 0; double lat = 0, lon = 0;
-                 float kmh = -1, kurs = -1, acc = -1; uint64_t seq = 0; };
+                 float kmh = -1, kurs = -1, acc = -1; uint64_t seq = 0; bool rueck = false; };
 void test_quelle(std::function<bool(Eingang&)> quelle);
+// Die Kamera setzt mit der naechsten Standortprobe genau dort neu auf (wie nach einer Pause). Tests nutzen das,
+// um eine Lage ohne Vorgeschichte der Kamerafahrt anzufahren; die Welt selbst behaelt ihre Vorgeschichte.
+void lage_neu();
+// Nur Tests und Diagnose: die aktuelle Kameralage (false, solange es keine gibt).
+bool lage(double& lat, double& lon, float& kurs);
 // Nur Tests: bild() liefert diese GL-Textur als Weltbild (0 = aus) – fuer Cockpit-Bildtests ohne Engine.
 void test_textur(unsigned gl_textur);
 // GL-Kontext ist noch aktuell: geordnet freigeben. gl_verloren verwirft Namen ohne GL-Zugriff.

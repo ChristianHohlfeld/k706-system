@@ -1,6 +1,8 @@
 // 3D-Fahrt (2.21): owns an isolated target; the engine knows no application/UI state.
 #include "welt3d.h"
 #include "welt3d_app.h"
+#include "welt3d_lage.h"
+#include "drive.h"
 #include "messung.h"
 #include "minimap.h"
 #include "car.h"
@@ -34,6 +36,8 @@ constexpr int64_t STAND_LADEN_MS=20000, STAND_LADEN_MAX_MS=90000;
 bool standLaden=false; int64_t standBis=0, standSeit=0;
 int msaaWunsch[3]={0,4,0};
 std::function<bool(welt3d_app::Eingang&)> testQuelle;
+welt3d_lage::Folger folger;   // Kamerafahrt zwischen den Standortproben, Regeln L-1 bis L-6 in welt3d_lage.h
+welt3d_lage::Lage gezeichnet, standOrt;   // Lage des letzten Weltbilds; Lage, fuer die das Ladefenster im Stand laeuft
 unsigned testTextur=0;   // je Look: 0 = ohne; Vektor 4x nach Astras P3.2 §3 (Silhouetten der Linien)
 std::string attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
 #ifdef K706_FAHRT
@@ -75,7 +79,7 @@ struct State {
 };
 GLuint fb=0,tex=0,depth=0,msFb=0,msColor=0,msDepth=0; int width=0,height=0,samples=0,samplesWant=-1,oldLook=-1;bool oldDark=false,started=false,valid=false;
 int64_t lastRender=0; EGLContext owner=EGL_NO_CONTEXT;
-p2::FahrtLage pose,from,target; uint64_t seq=0; int64_t poseStart=0,poseDuration=0,lastFix=0;
+p2::FahrtLage pose; uint64_t seq=0;
 float lastCourse=-1; uint32_t offen=0, geladen=0;
 void dropTarget(bool erase){
  if(erase){glDeleteFramebuffers(1,&fb);glDeleteTextures(1,&tex);glDeleteRenderbuffers(1,&depth);
@@ -132,6 +136,8 @@ bool ist_aktiviert(){return enabled.load();}
 bool netz_erlaubt(){return netAllowed.load()&&enabled.load();}
 void test_quelle(std::function<bool(Eingang&)> q){testQuelle=std::move(q);}
 void test_textur(unsigned t){testTextur=t;}
+void lage_neu(){folger.zuruecksetzen();}
+bool lage(double& lat,double& lon,float& kurs){const auto l=folger.lage();if(!l.gueltig)return false;lat=l.lat;lon=l.lon;kurs=l.kurs;return true;}
 void msaa(int look,int n){if(look>=0&&look<3)msaaWunsch[look]=n<2?0:n;}
 bool waerme_wechsel(float t){return std::isfinite(t)&&enabled.load()&&(warm.load()?t<=78:t>=85);}
 void verborgen(){
@@ -142,7 +148,7 @@ void verborgen(){
 }
 void beenden(){netAllowed=false;
 #ifdef K706_FAHRT
- if(started)p2::fahrt_stop();started=false;dropTarget(true);oldLook=-1;pose={};seq=0;lastRender=0;lastCourse=-1;offen=geladen=0;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=0;owner=EGL_NO_CONTEXT;
 #endif
  standLaden=false;standBis=standSeit=0;
 }
@@ -157,7 +163,7 @@ void pause(bool an){
     abbrechen();
 #endif
  }
- if(!an&&paused){standBis=0;}          // Rueckkehr: Stand darf die Sicht einmal vervollstaendigen
+ if(!an&&paused){standBis=0;folger.zuruecksetzen();}   // Rueckkehr: Stand darf die Sicht einmal vervollstaendigen; die Kamera setzt am aktuellen Standort neu auf (kein Flug)
  paused=an;
  if(an){netAllowed=false;moving=false;standLaden=false;
 #ifdef K706_FAHRT
@@ -171,7 +177,7 @@ void gl_verloren(){
 #ifdef K706_FAHRT
  // Discard engine names without deleting objects in a replacement context.
  fahrt_gl::lost=true;
- if(started)p2::fahrt_stop();started=false;dropTarget(false);oldLook=-1;pose={};seq=0;lastRender=0;offen=geladen=0;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=0;owner=EGL_NO_CONTEXT;
  fahrt_gl::lost=false;
 #endif
  reason="3D wird vorbereitet";
@@ -181,7 +187,8 @@ Bild bild(int look,bool dark,int w,int h){
  messung::variante(look,dark);
  const auto carNow=k706::car().snapshot(); int64_t now=k706::elapsed();
  bool g2=carNow.g2show(now); float canSpeed=carNow.speed; auto hp=k706::homePos();
- if(testQuelle){welt3d_app::Eingang e;if(testQuelle(e)){now=e.now_ms;g2=e.can;canSpeed=e.can_kmh;hp={e.fix_ms,e.lat,e.lon,e.kmh,e.kurs,e.acc,e.seq};}}
+ bool rueckSignal=!testQuelle&&k706::drive().view(now).reverse==k706::DS_ON;   // echtes Rueckwaertssignal (MCU), nie aus GPS
+ if(testQuelle){welt3d_app::Eingang e;if(testQuelle(e)){now=e.now_ms;g2=e.can;canSpeed=e.can_kmh;hp={e.fix_ms,e.lat,e.lon,e.kmh,e.kurs,e.acc,e.seq};rueckSignal=e.rueck;}}
  moving=g2&&canSpeed>0;
  auto no=[&](const char* why){reason=why;netAllowed=false;standLaden=false;messung::zustand(moving,false);return Bild{};};
  if(!enabled){
@@ -213,22 +220,24 @@ Bild bild(int look,bool dark,int w,int h){
  // Kamera nach Norden, bis der erste echte Kurs kommt. Die Position ist immer die echte.
  if(hp.course>=0&&hp.course<=360)lastCourse=hp.course;
  const float course=lastCourse>=0?lastCourse:0;
- // Source positions are only interpolated, never additionally displaced using speed.
- if(!pose.gueltig){pose={true,hp.lon,hp.lat,course,0};target=from=pose;seq=hp.seq;lastFix=hp.at;}
  // Stand: CAN meldet 0 km/h; ohne CAN gilt GPS-Tempo unter 3 km/h als Stand (GPS-Rauschen bewegt die Welt nicht).
- bool stationary=g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3);
- auto advance=[&](){double t=poseDuration?std::clamp(double(now-poseStart)/poseDuration,0.0,1.0):1;pose.lat=from.lat+(target.lat-from.lat)*t;pose.lon=from.lon+(target.lon-from.lon)*t;float d=std::remainder(target.kurs_grad-from.kurs_grad,360.f);pose.kurs_grad=from.kurs_grad+d*t;return t;};
- // Finish the elapsed part of the old interpolation BEFORE accepting a new sample.
- // Otherwise a fresh sample on every render frame could keep restarting at t=0 forever.
- if(!stationary)advance();
- if(hp.seq!=seq){seq=hp.seq;from=pose;target={true,hp.lon,hp.lat,course,std::max(0.f,g2?canSpeed:hp.kmh)};poseStart=now;poseDuration=std::clamp<int64_t>(hp.at-lastFix,100,1000);lastFix=hp.at;}
- if(!stationary){moving=moving||(advance()<1);}
- else {pose.kmh=0;from=target=pose;poseDuration=0;moving=false;}
- pose.kmh=stationary?0:std::max(0.f,g2?canSpeed:hp.kmh);
+ const bool stationary=g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3);
+ const float kmh=std::max(0.f,g2?canSpeed:hp.kmh), vms=kmh/3.6f;
+ // Kamerafahrt (welt3d_lage.h): Die Standortproben kommen einmal je Sekunde und legen nur den Weg fest; das Tempo
+ // auf dem Weg kommt vom Fahrzeug. Die Kamera steht in Fahrt nie und laeuft nie rueckwaerts (Abnahme B-1).
+ // Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo; darunter rauscht er.
+ if(!folger.gueltig()||hp.seq!=seq){seq=hp.seq;folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,hp.at,vms);}
+ const auto lage=folger.schritt(now,vms,stationary,rueckSignal&&kmh<25);
+ pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};
+ moving=!stationary||folger.laeuft_aus(now);
  const bool same=look==oldLook&&dark==oldDark&&w==width&&h==height&&samplesWant==msaaWunsch[look];
  // Stand: laden, bis die Sicht steht (begrenzt); danach keine Arbeit und kein Netz bis zur naechsten Bewegung.
- if(moving||!standBis||!same){standSeit=now;standBis=now+STAND_LADEN_MS;}
- standLaden=!moving&&(!valid||!same||offen>0)&&now<standBis;
+ // Setzt die Kamera im Stand neu auf (erster Standort, Rueckkehr nach HOME, Sprung), zeigt die ruhende Textur einen
+ // anderen Ort: Sie entsteht einmal neu, und das Ladefenster beginnt fuer diesen Ort von vorn.
+ auto anders=[&](const welt3d_lage::Lage& a){return a.lon!=lage.lon||a.lat!=lage.lat||a.kurs!=lage.kurs;};
+ const bool versetzt=anders(gezeichnet);
+ if(moving||!standBis||!same||anders(standOrt)){standSeit=now;standBis=now+STAND_LADEN_MS;standOrt=lage;}
+ standLaden=!moving&&(!valid||!same||offen>0||versetzt)&&now<standBis;
  const bool arbeiten=moving||standLaden;
  netAllowed=arbeiten;
  if(valid&&same&&(!arbeiten||now-lastRender<34)){reason="";messung::zustand(moving,true);return {tex,width,height,true,false};}
@@ -257,6 +266,7 @@ Bild bild(int look,bool dark,int w,int h){
  glDisable(GL_STENCIL_TEST);glDisable(GL_SCISSOR_TEST);glDisable(GL_RASTERIZER_DISCARD);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDepthMask(GL_TRUE);glActiveTexture(GL_TEXTURE0);
  const GLuint ziel=samples?msFb:fb;
  art=p2::fahrt_bild(ziel,{},pose,false,st);lastRender=now;
+ gezeichnet=lage;   // die Engine kennt jetzt diese Lage, auch wenn sie nichts neu zeichnen musste
  if(art!=p2::FahrtBild::nichts&&samples){
     // Ein Resolve je neuem Bild; danach braucht niemand mehr die Mehrfachproben (Kachel-GPU: kein Zurueckschreiben).
     glBindFramebuffer(GL_READ_FRAMEBUFFER,msFb);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fb);glDisable(GL_SCISSOR_TEST);

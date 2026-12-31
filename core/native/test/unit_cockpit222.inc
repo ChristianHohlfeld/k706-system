@@ -115,9 +115,9 @@ static void cockpit222Tests(const std::string& tmp) {
         {   // frischer Painter (der Verlaufspuffer oben traegt noch die Rampe)
             Painter r(g, F); r.prefs.family = f; r.prefs.theme = dark ? 2 : 1; r.prefs.flow = FLOW_OFF; r.prefs.tankCap = 55; r.setPreviewClock("06:27");
             r.hasPreviewDrive = true;                                    // keine Fristen der Ganglogik in dieser Messung
-            int64_t n2 = 0;
-            for (int i = 0; i < 45; i++) { c221::nap(15); inject(0, 840, 14.1f, 310, true); Canvas c(g, 1280, 720, win.get()); n2 = r.draw(c, 1280, 720, true, 0); }
-            (void)n2;
+            car().reset();                                               // testInject haengt Proben an: Rampe von oben verwerfen
+            inject(0, 840, 14.1f, 310, true);                            // einmal 31 s gleichmaessiger Leerlauf
+            for (int i = 0; i < 5; i++) { c221::nap(15); inject(0, 840, 14.1f); Canvas c(g, 1280, 720, win.get()); r.draw(c, 1280, 720, true, 0); }
             check(r.astraHud.values.histN > 290 && r.astraHud.values.histRuht, nm + "ruhende volle Linie fordert kein Bild an (kein Takt aus dem Verlauf)");
         }
         // Beschleunigung: gemessen aus dem Fahrzeugtempo, Balken rechts = Gas, links = Bremsen, im Stand leer

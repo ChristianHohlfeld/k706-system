@@ -132,6 +132,9 @@ class DriveState {
     int64_t axAt = -1;
     bool forward = false;
     bool conflict = false, quarantine = false;
+    // R bleibt bis zur echten AUS-Meldung sichtbar. Widerlegt (Vorwaertsverhaeltnis ab 18 km/h, EIN mitten in
+    // bestaetigter Vorwaertsfahrt, isolierte Dauer-1) verschwindet es bis zur naechsten echten Flanke.
+    bool rRefuted = false;
     int vetoBand = 0;
     float vetoScale = 0;
     int64_t vetoAt = -1;

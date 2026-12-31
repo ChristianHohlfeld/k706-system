@@ -97,7 +97,7 @@ void DriveState::clearMotion() {
 void DriveState::clearSignals() {
     clearMotion(); breakDir(); oCounted = -1;
     probe.discontinuity();
-    rEdge = rAt = hbAt = bAt = canAt = gAt = -1;
+    rEdge = rAt = hbAt = bAt = canAt = gAt = -1; rRefuted=false;
     reverse = hb = DS_UNK; b24 = -1;
     off = haveSession = false;
 }
@@ -194,12 +194,13 @@ void DriveState::onMcuReverse(int64_t t, int v) {
         const bool movingForward=forward && gAt>=0 && t>=gAt && t-gAt<=250;
         clearMotion(); breakDir();
         conflict=movingForward;
+        rRefuted=movingForward;
         rEdge=t;
     }
     if (next==DS_OFF && reverse==DS_ON) {
         if (hadVeto || (!quarantine && freshOn(t))) dropLock();
         hadVeto=false;
-        rEdge=-1; conflict=quarantine=false;
+        rEdge=-1; conflict=quarantine=rRefuted=false;
         vetoBand=0; vetoAt=-1;
     }
     reverse=next; rAt=t;
@@ -210,9 +211,11 @@ bool DriveState::freshOn(int64_t t) const {
 bool DriveState::blocked(int64_t t) const { return freshOn(t) && !quarantine; }
 int DriveState::reverseAt(int64_t t) const {
     if (!up || off || rAt < 0 || t < rAt) return DS_UNK;
-    // Keine dauerhafte R-Anzeige aus immer wieder gesendeter 1.
-    if (reverse==DS_ON) return blocked(t) && !conflict && rEdge>=0 &&
-        t-rEdge<1200 ? DS_ON : DS_UNK;
+    // R bleibt wie in 2.20.0 sichtbar, solange die letzte echte MCU-Meldung EIN war: auch bei reinem
+    // Aenderungssignal ohne Wiederholung und ueber einen Halt hinweg. Schutz gegen haengendes R: echte
+    // AUS-Meldung, Vorwaertsverhaeltnis (Gang 2-5) ab 18 km/h, EIN mitten in bestaetigter Vorwaertsfahrt,
+    // isolierte Dauer-1. Grenze: Geht die AUS-Meldung verloren, steht R bis zu einem dieser Ereignisse.
+    if (reverse==DS_ON) return rEdge>=0 && !rRefuted && !conflict && !quarantine ? DS_ON : DS_UNK;
     return t-rAt<1200 ? DS_OFF : DS_UNK;
 }
 
@@ -332,6 +335,7 @@ void DriveState::sample(Pt x) {
         }
     } else rLikeAt=-1;
     if (blocked(x.t) && slot>=2 && x.v>=18.f) conflict=true;
+    if (reverse==DS_ON && rEdge>=0 && slot>=2 && x.v>=18.f) rRefuted=true;
     const bool jump = prev.t >= 0 && !near(x.q,prev.q,.020f);
     // Median der sieben vorherigen Innovationsbetraege, ohne aktuelle Probe.
     float limit = std::max(21.f,.008f*prev.n);
@@ -419,7 +423,7 @@ void DriveState::sample(Pt x) {
                 vetoBand=slot; vetoAt=x.t; vetoScale=scale;
             } else if (vetoBand!=slot && x.v>=38.f && x.t-rEdge>=5000 &&
                        x.t-vetoAt>=1000 && slot>=3) {
-                quarantine=true; conflict=true; ++counters.isolated;
+                quarantine=true; conflict=true; rRefuted=true; ++counters.isolated;
                 dropLock(); return; // nächste Qualifikation beginnt von null
             }
         }
@@ -506,7 +510,7 @@ void DriveState::onG2(int64_t t, float rpm, float kmh, int s, bool kOff, int64_t
     if ((haveSession && s != session) || kOff != off) {
         clearMotion(); breakDir(); oCounted=-1; probe.discontinuity(); hbAt=bAt=gAt=-1; hb=b24=-1;
         // Neuer Kombi-Zustand bleibt getrennt von der MCU-Linkgeneration.
-        if (kOff) { rAt=rEdge=-1; reverse=DS_UNK; }
+        if (kOff) { rAt=rEdge=-1; reverse=DS_UNK; rRefuted=false; }
     }
     off = kOff; session = s; haveSession = true;
     if (off || gAt == t) return;
@@ -526,8 +530,10 @@ void DriveState::onG2(int64_t t, float rpm, float kmh, int s, bool kOff, int64_t
         clearMotion(); breakDir(); return;
     }
     if (kmh<3 || standSince>0) {
-        if (!stand && reverse==DS_ON && !freshOn(t)) {
-            reverse=DS_UNK; rAt=rEdge=-1;
+        // Ein widerlegtes altes EIN wird im Halt vergessen, damit das naechste EIN wieder als Flanke zaehlt.
+        // Ein unwiderlegtes EIN bleibt: Rangieren mit Halt zeigt weiter R.
+        if (!stand && reverse==DS_ON && !freshOn(t) && rRefuted) {
+            reverse=DS_UNK; rAt=rEdge=-1; rRefuted=false;
         }
         clearMotion(); breakDir(); oCounted=-1; stand = true; lastVote = 0; return;
     }
@@ -572,7 +578,7 @@ DriveView DriveState::view(int64_t now, int64_t* nextMs) {
         v.rConflict=conflict && freshOn(now);
         v.rQuarantine=quarantine && freshOn(now);
         if (bAt>=0 && now>=bAt && now-bAt<10000) v.body24=b24;
-        if (v.reverse == DS_ON) { v.gearKind = GK_REVERSE; v.revSrc = RS_MCU28; next=rEdge+1200-now; }
+        if (v.reverse == DS_ON) { v.gearKind = GK_REVERSE; v.revSrc = RS_MCU28; }
         else if (gAt>=0 && now>=gAt && now-gAt<=GAP_MS) {
             v.ratio = prev.t<0 ? NAN : prev.q;
             v.candidate = candidate;

@@ -174,12 +174,14 @@ int main() {
     s.d.onMcuReverse(s.t,1);
     assert(!std::strcmp(s.val().glyph(),"R"));
     s.segment(1,14);
-    assert(!s.val().gear && s.val().reverse==DS_UNK);
-    assert(s.d.view(s.t+3600).reverse==DS_UNK);
+    // R bleibt bis zur echten AUS-Meldung (Einzelheiten und Schutz gegen haengendes R: rhalt.cpp).
+    assert(!s.val().gear && s.val().reverse==DS_ON && !std::strcmp(s.val().glyph(),"R"));
+    assert(s.d.view(s.t+3600).reverse==DS_ON);
     assert(s.d.view(hb+10000).hand==DS_ON && s.d.view(hb+10001).hand==DS_UNK);
     s.t+=3700; s.segment(1,17.5f);
-    assert(!s.val().gear);
+    assert(!s.val().gear && s.val().reverse==DS_ON);
     s.d.onMcuReverse(s.t,0);
+    assert(s.val().reverse==DS_OFF && std::strcmp(s.val().glyph(),"R"));
     s.segment(1,21);
     assert(!s.val().gear); // nur ein OFF ist kein Richtungsnachweis
     s.d.link(2,true,true);

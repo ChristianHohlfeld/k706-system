@@ -185,9 +185,8 @@ static void cockpit222Tests(const std::string& tmp) {
             int haeuser = 0; for (auto& k : p.mini.top) haeuser += k->haeuser;
             check(p.mini.topDa() && haeuser == 6 && p.miniStatus(false).empty(), nm + "Kacheln der 3D-Fahrt liefern die Gebaeude (" + std::to_string(haeuser) + "), kein Status");
             // Gebaeude im Kartenfenster: Bildpunkte, die vom Kartengrund abweichen (ohne Plattenrand, Nordmarke, Taste und
-            // Fahrzeugmarke). Die erfundenen Kacheln enthalten nur Gebaeude. Violett/Flutlicht: Flaeche in der Hausfarbe;
-            // Vektor: Umriss in der Akzentfarbe (Linienstil).
-            static const int HAUS[3] = {0x5939AB, 0x66FFAD, 0x1A3964};
+            // Fahrzeugmarke). Die erfundenen Kacheln enthalten nur Gebaeude, gezeichnet als Flaeche in der Hausfarbe des Themes.
+            static const int HAUS[3] = {0x5939AB, 0x1B5C43, 0x1A3964};
             const MiniFrame& mf = miniFrame(f, false); const int grund = (int)(astraColors(f, true).map & 0xFFFFFF);
             auto gebaeude = [&](const std::vector<uint8_t>& bildp, int farbeSoll) {
                 int z = 0;
@@ -199,7 +198,7 @@ static void cockpit222Tests(const std::string& tmp) {
                 return z;
             };
             const int n = gebaeude(img, -1);
-            check(n > (f == 1 ? 250 : 600) && (f == 1 || gebaeude(img, HAUS[f]) > n / 2), nm + "Gebaeude von oben im Stil des Themes (" + std::to_string(n) + " Pixel)");
+            check(n > 600 && gebaeude(img, HAUS[f]) > n / 2, nm + "Gebaeude von oben in der Farbe des Themes (" + std::to_string(n) + " Pixel)");
             // Leistung: nur Zellen im Ausschnitt, das Kartenbild wird beim Nachfahren verschoben statt neu gebaut
             {
                 int tris = 0; for (auto& k : p.mini.top) tris += (int)k->art.size() / 3;

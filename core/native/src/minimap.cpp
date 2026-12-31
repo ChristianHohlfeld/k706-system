@@ -231,19 +231,19 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
 }
 
 // ================================================================== 2.22 Draufsicht: Gebaeude von oben
-/** Farben je Art (draufsicht::Art) im Stil des Themes: Wasser, Gruen, Weg, Strasse, Hauptstrasse, Haus, Hauskante. */
+/** Farben je Art (draufsicht::Art) im Stil des Themes: Wasser, Gruen, Weg, Strasse, Hauptstrasse, Haus. */
 static const uint32_t* topColors(int fam, bool night, bool big, uint32_t* own) {
     if (big) {   // Vollbildkarte: aus der Palette ihrer Seite (mapLook), damit Gebaeude und Navi-Rahmen zusammenpassen
         const MapLook L = kartenLook(fam, night);
         own[draufsicht::WASSER] = mapMix(L.land, 0xFF2A5CA8, 0.45f); own[draufsicht::GRUEN] = mapMix(L.land, 0xFF2E7D4F, 0.30f);
         own[draufsicht::WEG] = L.fine; own[draufsicht::STRASSE] = L.mid; own[draufsicht::HAUPT] = L.main;
-        own[draufsicht::HAUS] = mapMix(L.land2, L.mid, 0.55f); own[draufsicht::KANTE] = mapMix(L.mid, L.main, 0.5f);
+        own[draufsicht::HAUS] = mapMix(L.land2, L.mid, 0.55f);
         return own;
     }
     static const uint32_t C[3][2][draufsicht::ARTEN] = {
-        {{0xFF263B89, 0xFF24426F, 0xFF3A2F73, 0xFF6458A7, 0xFFC2AEFF, 0xFF5939AB, 0xFF9B65E8}, {0xFF7CC9DE, 0xFFBFDFCB, 0xFFDDD5F3, 0xFFB7ABDD, 0xFF62558E, 0xFFC9B8F5, 0xFF765FBA}},
-        {{0xFF0D3A4A, 0xFF0E3323, 0xFF1B4A39, 0xFF26634C, 0xFF79C49C, 0xFF0F3A2C, 0xFF66FFAD}, {0xFFB5D9E6, 0xFFC5E3CF, 0xFFB7D3C3, 0xFF83B098, 0xFF2E7052, 0xFFF2F9F4, 0xFF00673B}},
-        {{0xFF0B3A66, 0xFF0D3340, 0xFF17324D, 0xFF2B5270, 0xFFA4D9EE, 0xFF1A3964, 0xFF3F8FB0}, {0xFFA9CFE8, 0xFFC4E0CF, 0xFFC5D3E0, 0xFF94ADBF, 0xFF476988, 0xFFB9C9D9, 0xFF6F8AA3}}};
+        {{0xFF263B89, 0xFF24426F, 0xFF3A2F73, 0xFF6458A7, 0xFFC2AEFF, 0xFF5939AB}, {0xFF7CC9DE, 0xFFBFDFCB, 0xFFDDD5F3, 0xFFB7ABDD, 0xFF62558E, 0xFFC9B8F5}},
+        {{0xFF0D3A4A, 0xFF0E3323, 0xFF1B4A39, 0xFF26634C, 0xFF79C49C, 0xFF1B5C43}, {0xFFB5D9E6, 0xFFC5E3CF, 0xFFB7D3C3, 0xFF83B098, 0xFF2E7052, 0xFFF2F9F4}},
+        {{0xFF0B3A66, 0xFF0D3340, 0xFF17324D, 0xFF2B5270, 0xFFA4D9EE, 0xFF1A3964}, {0xFFA9CFE8, 0xFFC4E0CF, 0xFFC5D3E0, 0xFF94ADBF, 0xFF476988, 0xFFB9C9D9}}};
     return C[clampv(fam, 0, 2)][night ? 0 : 1];
 }
 
@@ -263,13 +263,12 @@ void Painter::miniTop(const MiniFrame& f, bool live) {
     if (M.topMissing > 0 && !miniSync) M.stepNext = std::min<int64_t>(M.stepNext, 1000);
 }
 
-/** Auftrag fuer das Kartenbild: Farben des Themes, Gebaeude nur im Stadtmassstab. In der Minimap von Vektor stehen sie nah
- *  als Umriss (Linienstil wie die 3D-Welt), sonst als Flaeche. */
+/** Auftrag fuer das Kartenbild: Farben des Themes, Gebaeude (als Flaeche) nur im Stadtmassstab. */
 void Painter::miniAuftrag(TopAuftrag& a, bool big) const {
     uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, big, own);
     for (int i = 0; i < draufsicht::ARTEN; i++) a.farbe[i] = col[i];
     a.cE = mini.cam.cE; a.cN = mini.cam.cN; a.k = mini.cam.k;
-    a.haeuser = mini.cam.k <= MiniCam::HAUS_K; a.kanten = a.haeuser && fam == 1 && !big && mini.cam.k <= MiniCam::KANTE_K;
+    a.haeuser = mini.cam.k <= MiniCam::HAUS_K; (void)big;
 }
 
 /** Draufsicht direkt zeichnen (Vollbild, Offscreen): nur die Zellen im Ausschnitt, Ecken in einem Zug gerechnet und als
@@ -702,7 +701,7 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     const bool bild = !f.big && M.topDa() && !demo && (animate || miniSync);     // kleine Karte mit Kacheln: Bild vom Worker
     if (!f.big && !bild) { uint64_t kb; double kk = M.cam.k; memcpy(&kb, &kk, 8); mix(kb); }   // ohne Kacheln baut der Massstab neu
     mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
-    mix(M.topGen); mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); mix(M.cam.k <= MiniCam::KANTE_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
+    mix(M.topGen); mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
     const bool gesture = M.pinch.on || M.panning;
     if (bild) miniBild(c, f, key);
     else if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) {

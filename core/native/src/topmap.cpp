@@ -103,8 +103,7 @@ void TopService::baue(const TopAuftrag& a, const std::vector<Tile>& kacheln, std
             // eine Zelle Rand: ein Dreieck ist hoechstens eine Zelle gross und liegt in der Zelle seines Schwerpunkts
             const int i0 = std::max(0, (int)std::floor((a.l - q.l) / zw) - 1), i1 = std::min(NZ - 1, (int)std::floor((a.r - q.l) / zw) + 1);
             const int j0 = std::max(0, (int)std::floor((a.t - q.t) / zh) - 1), j1 = std::min(NZ - 1, (int)std::floor((a.b - q.t) / zh) + 1);
-            // Gebaeude: Flaeche oder (Vektor, nah) nur der Umriss – nie beides, das haelt ein Bild mit Neuaufbau im Dreiecksbudget
-            const int a0 = pass ? (a.kanten ? draufsicht::KANTE : draufsicht::HAUS) : 0, a1 = pass ? a0 : draufsicht::HAUS - 1;
+            const int a0 = pass ? draufsicht::HAUS : 0, a1 = pass ? draufsicht::HAUS : draufsicht::HAUS - 1;
             for (int art = a0; art <= a1; art++) {
                 const uint32_t* z = &q.zelle[(size_t)art * NF];
                 for (int j = j0; j <= j1 && i0 <= i1; j++) haenge(q, z[j * NZ + i0], z[j * NZ + i1 + 1], farbe[art]);

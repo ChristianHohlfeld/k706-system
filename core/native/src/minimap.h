@@ -41,7 +41,6 @@ struct MiniCam {
     // von selbst zum Auto zurueck und gleitet dabei GLEIT_MS; im Vollbild bleibt sie bis zum Tipp auf das Fadenkreuz/„Auto“.
     static constexpr int64_t RUECK_MS = 8000, GLEIT_MS = 450;
     static constexpr double HAUS_K = 6.0;                     // Gebaeude bis zu diesem Massstab (darueber waeren sie kleiner als 1 Bildpunkt)
-    static constexpr double KANTE_K = 3.0;                    // Hauskanten (nur Vektor) bis zu diesem Massstab
     int64_t handAt = 0;                      // uptime der letzten Geste
     bool gleitet = false; int64_t gleitT0 = 0; double gleitE = 0, gleitN = 0;
     static constexpr double FOLGE_RP = 4.0;                   // 2.21.1: ab diesem Abstand zur Kartenmitte faehrt die Karte nach

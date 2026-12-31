@@ -10,7 +10,7 @@
 #include <vector>
 namespace draufsicht {
 // Art je Ecke, in Zeichenreihenfolge (unten zuerst).
-enum Art : uint8_t { WASSER = 0, GRUEN = 1, WEG = 2, STRASSE = 3, HAUPT = 4, HAUS = 5, KANTE = 6, ARTEN = 7 };
+enum Art : uint8_t { WASSER = 0, GRUEN = 1, WEG = 2, STRASSE = 3, HAUPT = 4, HAUS = 5, ARTEN = 6 };
 struct Kachel {
     int x = 0, y = 0;
     bool da = false;                 // false: Kachel liegt (noch) nicht im Zwischenspeicher

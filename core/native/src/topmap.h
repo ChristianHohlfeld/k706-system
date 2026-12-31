@@ -26,7 +26,7 @@ struct TopAuftrag {
     double l = 0, t = 0, r = 0, b = 0;         // sichtbares Weltrechteck
     double sx = 1, ox = 0, oy = 0;
     uint32_t farbe[draufsicht::ARTEN] = {};    // ARGB je Art
-    bool haeuser = true, kanten = false;       // kanten: Gebaeude als Umriss statt als Flaeche (Vektor, nah)
+    bool haeuser = true;
 };
 /** Fertige Ecken eines Kartenbilds: Zielkoordinaten, Farbe vormultipliziert (Canvas::drawRaw). */
 struct TopBild { uint64_t nr = 0, key = 0; double cE = 0, cN = 0, k = 1; std::vector<GfxVertex> v; int kacheln = 0; };

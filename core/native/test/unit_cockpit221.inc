@@ -111,17 +111,17 @@ static void cockpit221Tests() {
         // geaenderter angezeigter Wert
         inject(1, 840);
         check(present(p), std::string(FAM_NAME[f]) + ": geaendertes Tempo wird praesentiert");
-        // ohne Welt: ruhige Grundflaeche + Grund, kein erfundenes Bild
+        // ohne Welt (2.22): Himmel und Boden des Themes im Fenster, kein Hinweistext, kein erfundenes Bild
         c221::weltDa = false; inject(1, 840); present(p);
-        check(!p.astraHud.values.reason.empty(), std::string(FAM_NAME[f]) + ": ohne Weltbild steht der Grund der Engine im Weltfeld");
+        check(p.astraHud.values.backdrop, std::string(FAM_NAME[f]) + ": ohne Weltbild zeichnet das Cockpit Himmel und Boden ins Fenster");
         {
             std::vector<uint8_t> img = readTarget(win.get());
-            const AstraColors& C = astraColors(f, true);
-            int x = (int)((L.view.x + L.view.w / 2) * 1.25f), y = (int)((L.view.y + L.view.h * 0.62f) * 1.25f);
-            const uint8_t* q = &img[((size_t)y * 1280 + x) * 4];
-            // Toleranz: die Frontplatte darf das Weltfenster hauchduenn toenen (Vektor), ein Testbild (0x336699) waere weit entfernt
-            int dr = std::abs(q[0] - (int)((C.world >> 16) & 255)), dg = std::abs(q[1] - (int)((C.world >> 8) & 255)), db = std::abs(q[2] - (int)(C.world & 255));
-            check(dr <= 10 && dg <= 10 && db <= 10, std::string(FAM_NAME[f]) + ": ohne Weltbild zeigt das Weltfeld die Grundfarbe des Themes (" +
+            const uint32_t* B = astraBackdrop(f, true);
+            // unterste Zeile des Fensters = untere Bodenfarbe; Testbild (0x336699) und eine leere Flaeche in Weltgrundfarbe waeren es nicht
+            int x = (int)((L.view.x + L.view.w * 0.25f) * 1.25f), y = (int)((L.view.y + L.view.h) * 1.25f) - 3;
+            const uint8_t* q = &img[((size_t)(719 - y) * 1280 + x) * 4];   // FBO-Zeilen von unten
+            int dr = std::abs(q[0] - (int)((B[4] >> 16) & 255)), dg = std::abs(q[1] - (int)((B[4] >> 8) & 255)), db = std::abs(q[2] - (int)(B[4] & 255));
+            check(dr <= 10 && dg <= 10 && db <= 10, std::string(FAM_NAME[f]) + ": ohne Weltbild zeigt das Fenster den Boden des Themes (" +
                   std::to_string(q[0]) + "," + std::to_string(q[1]) + "," + std::to_string(q[2]) + ")");
         }
         // ---- Warnfunktionen von 2.20 auf HOME
@@ -142,17 +142,17 @@ static void cockpit221Tests() {
             { CarData z = d; z.doors = 0; for (int i = 0; i < 40; i++) { c221::nap(15); z.lastGroup2 = elapsed() - 5; car().testInject(z, nullptr, nullptr, 0); present(p); }
               closed = readTarget(win.get()); check(!p.astraHud.values.door, std::string(FAM_NAME[f]) + ": geschlossene Tueren ohne Symbol"); }
             d.lastGroup2 = elapsed() - 5; d.lastDoors = elapsed() - 5; car().testInject(d, nullptr, nullptr, 0); present(p); open = readTarget(win.get());
-            float cx = (AstraCockpit::noticeX(f) + AstraCockpit::DOOR_DX) * 1.25f, cy = AstraCockpit::DOOR_Y * 1.25f;
+            float cx = AstraCockpit::doorX(f) * 1.25f, cy = AstraCockpit::doorY(f) * 1.25f;
             int in = diffRegion(closed, open, (int)cx - 45, (int)cy - 45, (int)cx + 45, (int)cy + 45);
             int all = diffRegion(closed, open, 0, 0, 1280, 720);
             check(p.astraHud.values.door && in > 1500 && all == in, std::string(FAM_NAME[f]) + ": offene Tuer zeichnet das Symbol nur auf seiner Traegerflaeche (" +
                   std::to_string(in) + "/" + std::to_string(all) + " Pixel)");
             // Traegerflaeche liegt im Weltfeld und beruehrt weder Instrumente noch Karte noch Tasten
-            float l = cx / 1.25f - 36, r = cx / 1.25f + 36, tp = AstraCockpit::DOOR_Y - 36, bt = AstraCockpit::DOOR_Y + 36;
+            float l = cx / 1.25f - 36, r = cx / 1.25f + 36, tp = AstraCockpit::doorY(f) - 36, bt = AstraCockpit::doorY(f) + 36;
             bool freeArea = l >= L.view.x && r <= L.view.x + L.view.w && tp >= L.view.y && bt <= L.view.y + L.view.h
                          && (r < L.map.x || l > L.map.x + L.map.w || bt < L.map.y || tp > L.map.y + L.map.h);
             for (int i = 0; i < 4; i++) freeArea = freeArea && (bt < L.apps[i].y || tp > L.apps[i].y + L.apps[i].h || r < L.apps[i].x || l > L.apps[i].x + L.apps[i].w);
-            check(freeArea, std::string(FAM_NAME[f]) + ": Tuerflaeche in der freien Weltflaeche");
+            check(freeArea, std::string(FAM_NAME[f]) + ": Tuerflaeche im 3D-Fenster");
         }
         // ---- Kartenwechsel 150 ms (v5 §4): gleiche Kamera, HOME bleibt darunter stehen, danach Vollbild bzw. Minimap
         {

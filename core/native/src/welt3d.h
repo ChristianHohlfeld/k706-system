@@ -23,6 +23,10 @@ bool bewegt();
 // Kurzer deutscher Grund, wenn da == false (z. B. "Kein GPS", "Keine Kartendaten", "3D pausiert: Gerät warm"); sonst "".
 const char* grund();
 
+// 2.22 (additiv): true, solange der Waermeschutz die Welt angehalten hat. Das Cockpit meldet das im Meldungsfeld;
+// das Fenster selbst zeigt nie einen Hinweistext (grund() ist seit 2.22 nur noch Diagnose).
+bool waermepause();
+
 // Quellenzeile(n) der aktiven Datenpakete für Astras Fußzeile, UTF-8, Läufe mit '\n' getrennt (höchstens 2).
 const char* quellen();
 

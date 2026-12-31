@@ -447,19 +447,19 @@ public class DashView extends View implements DashSurface {
                 valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff,strong?warn:0,showSign);
             if(astra.loading())homeNext=50;
             homeWarnings(c,now);
-            if(showSign)sign(c,(fam==1?668:512)*1.25f,176*1.25f);
+            if(showSign)sign(c,512*1.25f,176*1.25f);   // 2.22: im Fenster (Mitte), in allen Themes
             for(int i=0;i<4;i++) {
                 final int action=i;float[] a=AstraFallback.APPS[fam][i];
                 hit(a[0]*1.25f,a[1]*1.25f,(a[0]+a[2])*1.25f,(a[1]+a[3])*1.25f,()->openTile(action));
             }
-            hit((fam==0?322:fam==1?0:680)*1.25f,0,(fam==0?712:fam==1?292:1024)*1.25f,95,()->mode=SETTINGS);
+            hit(772*1.25f,0,1280,80,()->mode=SETTINGS);   // 2.22: Statusfeld oben rechts
             return false;
         }
 
         /** HOME warning parity: critical > update toast > belt/voltage; door stays independent. */
         private void homeWarnings(Canvas c,long now){
             int ink=AstraFallback.ink(fam,t.night), surface=AstraFallback.surface(fam,t.night);
-            float cx=fam==1?668:512;
+            float cx=512;   // 2.22: Meldungen stehen im Fenster in der Bildmitte
             DoorSignal ds=Car.doorSignal();
             c.save();c.scale(1.25f,1.25f);
             if(ds.open!=0||ds.stale()){

@@ -178,7 +178,7 @@ bool AstraCockpit::instruments(const AstraValues& v){
         tri(w.x,w.y,w.x+w.w,w.y,w.x+w.w,hy,b[0],b[0],b[1]);tri(w.x,w.y,w.x+w.w,hy,w.x,hy,b[0],b[1],b[1]);
         rect(w.x,hy-1.5f,w.w,3,b[2]);
         tri(w.x,hy+1.5f,w.x+w.w,hy+1.5f,w.x+w.w,w.y+w.h,b[3],b[3],b[4]);tri(w.x,hy+1.5f,w.x+w.w,w.y+w.h,w.x,w.y+w.h,b[3],b[4],b[4]);
-        if(fam==1)for(int i=-6;i<=6;++i)line(w.x+w.w/2+i*14,hy+1.5f,w.x+w.w/2+i*74,w.y+w.h,1,(co.accent&0xffffff)|0x70000000);
+        if(fam==1)for(int i=-6;i<=6;++i)line(w.x+w.w/2+i*14,hy+1.5f,w.x+w.w/2+i*(w.w/12-.5f),w.y+w.h,1,(co.accent&0xffffff)|0x70000000);   // Fluchtlinien bleiben im Fenster
     }
     if(f.accent>0&&fam==0){
         shape(bolt,int(std::size(bolt)),(uint32_t(255*.72*f.accent)<<24)|0x00fff353);

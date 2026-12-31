@@ -61,7 +61,7 @@ final class Fahrt3d {
             if(!allowed()||!"https".equals(u.getProtocol())||!"tiles.openfreemap.org".equals(u.getHost())||u.getUserInfo()!=null||(u.getPort()!=-1&&u.getPort()!=443)||u.getQuery()!=null||u.getRef()!=null)return response(status,bytes,body);
             h=(HttpsURLConnection)u.openConnection();connection=h;
             h.setInstanceFollowRedirects(false);h.setConnectTimeout(2000);h.setReadTimeout(2000);
-            h.setRequestProperty("User-Agent","k706/2.21.0");h.setRequestProperty("Accept-Encoding","identity");
+            h.setRequestProperty("User-Agent","k706/"+BuildInfo.VERSION);h.setRequestProperty("Accept-Encoding","identity");
             if(!allowed())return response(status,bytes,body);
             status=h.getResponseCode();
             if(status==200){long end=SystemClock.elapsedRealtime()+8000;ByteArrayOutputStream out=new ByteArrayOutputStream();

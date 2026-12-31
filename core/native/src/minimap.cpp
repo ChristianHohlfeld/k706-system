@@ -213,7 +213,14 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
 
 // ================================================================== 2.22 Draufsicht: Gebaeude von oben
 /** Farben je Art (draufsicht::Art) im Stil des Themes: Wasser, Gruen, Weg, Strasse, Hauptstrasse, Haus, Hauskante. */
-static const uint32_t* topColors(int fam, bool night) {
+static const uint32_t* topColors(int fam, bool night, bool big, uint32_t* own) {
+    if (big) {   // Vollbildkarte: aus der Palette ihrer Seite (mapLook), damit Gebaeude und Navi-Rahmen zusammenpassen
+        const MapLook L = mapLook(fam, night);
+        own[draufsicht::WASSER] = mapMix(L.land, 0xFF2A5CA8, 0.45f); own[draufsicht::GRUEN] = mapMix(L.land, 0xFF2E7D4F, 0.30f);
+        own[draufsicht::WEG] = L.fine; own[draufsicht::STRASSE] = L.mid; own[draufsicht::HAUPT] = L.main;
+        own[draufsicht::HAUS] = mapMix(L.land2, L.mid, 0.55f); own[draufsicht::KANTE] = mapMix(L.mid, L.main, 0.5f);
+        return own;
+    }
     static const uint32_t C[3][2][draufsicht::ARTEN] = {
         {{0xFF263B89, 0xFF24426F, 0xFF3A2F73, 0xFF6458A7, 0xFFC2AEFF, 0xFF5939AB, 0xFF9B65E8}, {0xFF7CC9DE, 0xFFBFDFCB, 0xFFDDD5F3, 0xFFB7ABDD, 0xFF62558E, 0xFFC9B8F5, 0xFF765FBA}},
         {{0xFF0D3A4A, 0xFF0E3323, 0xFF1B4A39, 0xFF26634C, 0xFF79C49C, 0xFF0F3A2C, 0xFF66FFAD}, {0xFFB5D9E6, 0xFFC5E3CF, 0xFFB7D3C3, 0xFF83B098, 0xFF2E7052, 0xFFF2F9F4, 0xFF00673B}},
@@ -235,12 +242,12 @@ void Painter::miniTop(const MiniFrame& f, bool live) {
     M.topGen = T.gen();
     // Fehlt noch etwas, fragt die Karte jede Sekunde wieder nach (die 3D-Fahrt laedt nach, der Worker meldet sich selbst).
     if (M.topMissing > 0 && !miniSync) M.stepNext = std::min<int64_t>(M.stepNext, 1000);
-    const uint32_t key = (uint32_t)fam * 2 + (t.night ? 1u : 0u) + 1;
+    const uint32_t key = (uint32_t)fam * 4 + (t.night ? 2u : 0u) + (f.big ? 1u : 0u) + 1;
     for (size_t i = 0; i < M.topFarbe.size();) {                       // Farben nur fuer Kacheln im Ausschnitt halten
         bool used = false; for (auto& q : M.top) used |= q == M.topFarbe[i].tile;
         if (used && M.topFarbe[i].key == key) i++; else M.topFarbe.erase(M.topFarbe.begin() + i);
     }
-    const uint32_t* col = topColors(fam, t.night);
+    uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, f.big, own);
     for (auto& q : M.top) {
         bool have = false; for (auto& c2 : M.topFarbe) have |= c2.tile == q;
         if (have) continue;

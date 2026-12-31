@@ -544,6 +544,29 @@ final class Car {
         } catch (Throwable e) { Log.w(TAG, "standort rueckfall", e); }
     }
 
+    // 2.22: letzter bekannter Standort ueber Neustarts (StandortMerker): eine private Datei, nur fuer Karte und 3D-Fenster
+    private static StandortMerker.Ort gemerkt;
+    private static long gemerktAt;
+    private static float letzterKurs = -1;
+
+    /** Gemerkten Standort beim Start zeigen: Messzeit 1 = aelter als jeder echte Fix, zaehlt also nie als frisch. */
+    private static void gemerkterOrt() {
+        try {
+            gemerkt = StandortMerker.laden(app.getNoBackupFilesDir());
+            if (gemerkt != null && letzterKurs < 0) letzterKurs = gemerkt.kurs;
+            if (gemerkt != null && Native.active) Native.homeFix(1, gemerkt.lat, gemerkt.lon, -1, gemerkt.kurs, -1);
+        } catch (Throwable e) { Log.w(TAG, "standort gemerkt"); }
+    }
+
+    /** Je GPS-Fix: Standort merken, wenn sich das Auto weit genug bewegt hat (selten, kleine Datei, kein Verlauf). */
+    private static void merkeOrt(long now) {
+        if (gpsBearing >= 0 && gpsSpeed >= 5) letzterKurs = gpsBearing;
+        if (!StandortMerker.schreiben(gemerkt, gpsLat, gpsLon, gpsSpeed, gemerkt == null ? Long.MAX_VALUE : now - gemerktAt)) return;
+        StandortMerker.Ort o = new StandortMerker.Ort(gpsLat, gpsLon, letzterKurs);
+        try { if (StandortMerker.speichern(app.getNoBackupFilesDir(), o)) { gemerkt = o; gemerktAt = now; } }
+        catch (Throwable e) { Log.w(TAG, "standort merken"); }
+    }
+
     /** 2.21.1: zuletzt bekannter Standort des Systems (alle Quellen, GPS bevorzugt) sofort an Karte und 3D-Welt. */
     @SuppressWarnings("MissingPermission")
     private static void letzterOrt(LocationManager lm) {
@@ -589,6 +612,7 @@ final class Car {
         gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
         gpsLat = l.getLatitude(); gpsLon = l.getLongitude(); gpsUtc = l.getTime();
         try { FuelPrice.onFix(ft, gpsLat, gpsLon, gpsAcc); } catch (Throwable e) { Log.w(TAG, "sprit fix", e); }   // v2.17 Startort (gerundet)
+        if (gpsAcc >= 0 && gpsAcc <= 50) merkeOrt(now);   // 2.22: letzter bekannter Standort fuer den naechsten Start
         // Gierrate aus Kursaenderung -> Querbeschleunigung (fuer die Tank-Physik; kein Sensor im K706)
         if (l.hasBearing() && gpsSpeed >= 10 && prevBearing >= 0 && ft - prevBearingT < 2_500) {
             float db = ((l.getBearing() - prevBearing + 540f) % 360f) - 180f;
@@ -631,6 +655,7 @@ final class Car {
                     @Override public void onProviderDisabled(String p) {}
                 };
             }
+            if (fixTime == 0 && gemerkt == null) gemerkterOrt();   // 2.22: zuerst der gemerkte Standort (auch nach einem Kaltstart des Radios)
             if (fixTime == 0) letzterOrt(lm);       // 2.21.1: bis zum ersten Fix zeigen Karte und 3D-Welt den letzten bekannten Standort
             // Passiv: bekommt die Fixes, die das Werks-System ohnehin anfordert (der QF-Energiemanager
             // entzieht Hintergrund-Apps den aktiven GPS-Auftrag). Aktiv zusaetzlich, falls erlaubt.

@@ -140,6 +140,15 @@ grep -q 'Standort.neuAnmelden(live, satsUsed, now, lastGpsKick)' $S/Car.java && 
   && grep -q 'TripBridge.mapIndex(app);' $S/Car.java && grep -q 'if (Standort.rueckfall(now, lastFix)) zeigeOrt(l, ft);' $S/Car.java \
   && [ "$(sed -n '/private static void zeigeOrt/,/^    }/p' $S/Car.java | grep -cE 'gpsLat|gpsLon|fixTime|lastFix|SpeedLimit|Fahrdaten|FuelPrice|sendFrame')" = 0 ] \
   || { echo 'Standort: Watchdog, letzter Standort, Kartenindex oder Rueckfall nicht verdrahtet'; exit 1; }
+# 2.22: letzter bekannter Standort ueber Neustarts – ein Standort in einer privaten Datei (kein Verlauf), nur fuer Karte und
+# 3D-Fenster: kein Netz, kein Log mit Werten, kein Export, nicht im Fahrtenbuch; beim Start gezeigt, je GPS-Fix selten geschrieben
+javac -encoding UTF-8 -d "$O" $S/StandortMerker.java StandortMerkerTest.java
+java -cp "$O" local.k706.guard.StandortMerkerTest
+! grep -nE 'java\.net|Http|Log\.|sendFrame|CanTx|getExternal|Fahrdaten' $S/StandortMerker.java \
+  && [ "$(grep -l 'StandortMerker\.' $S/*.java | xargs -n1 basename | sort | tr '\n' ' ')" = "Car.java " ] \
+  && grep -q 'if (fixTime == 0 && gemerkt == null) gemerkterOrt();' $S/Car.java && grep -q 'getNoBackupFilesDir(), o)' $S/Car.java \
+  && [ "$(sed -n '/private static void gemerkterOrt/,/^    }/p;/private static void merkeOrt/,/^    }/p' $S/Car.java | grep -cE 'Log\.[a-z]\([^;]*(lat|lon|gemerkt\.|, e\))|SpeedLimit|Fahrdaten|FuelPrice|sendFrame')" = 0 ] \
+  || { echo 'StandortMerker: Netz, Log mit Werten, fremder Nutzer oder nicht verdrahtet'; exit 1; }
 javac -encoding UTF-8 -d "$O" $S/FahrtRing.java FahrtRingTest.java
 java -cp "$O" local.k706.guard.FahrtRingTest
 # v2.6: nativer Kern (Host-Build, Paritaet mit Java, JNI auf der Host-JVM) – braucht das NDK (GL-Header)

@@ -79,13 +79,14 @@ struct State {
 };
 GLuint fb=0,tex=0,depth=0,msFb=0,msColor=0,msDepth=0; int width=0,height=0,samples=0,samplesWant=-1,oldLook=-1;bool oldDark=false,started=false,valid=false;
 int64_t lastRender=0; EGLContext owner=EGL_NO_CONTEXT;
+bool gemalt=false;   // 2.22: die Textur traegt ein Weltbild des aktuellen Looks (auch ohne Gebaeude: Himmel und Boden am Standort)
 p2::FahrtLage pose; uint64_t seq=0;
 int64_t genauAt=0;   // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
 float lastCourse=-1; uint32_t offen=0, geladen=0;
 void dropTarget(bool erase){
  if(erase){glDeleteFramebuffers(1,&fb);glDeleteTextures(1,&tex);glDeleteRenderbuffers(1,&depth);
     if(msFb){glDeleteFramebuffers(1,&msFb);glDeleteRenderbuffers(1,&msColor);glDeleteRenderbuffers(1,&msDepth);}}
- fb=tex=depth=msFb=msColor=msDepth=0;width=height=samples=0;samplesWant=-1;valid=false;
+ fb=tex=depth=msFb=msColor=msDepth=0;width=height=samples=0;samplesWant=-1;valid=false;gemalt=false;
 }
 // Ziel: Textur w x h (RGBA8, linear). Ohne MSAA haengt die Tiefe (D24) am selben FBO. Mit MSAA zeichnet die Engine in
 // ein eigenes FBO aus zwei Renderbuffern (RGBA8 + D24, n-fach) und welt3d loest nach jedem neuen Bild einmal in die
@@ -162,6 +163,7 @@ void beenden(){netAllowed=false;
 }
 namespace welt3d {
 const char* grund(){return reason;}
+bool waermepause(){return enabled.load()&&warm.load();}
 const char* quellen(){return attribution.c_str();}
 bool bewegt(){return enabled.load()&&!paused&&!warm&&(moving||standLaden);}
 void pause(bool an){
@@ -260,7 +262,9 @@ Bild bild(int look,bool dark,int w,int h){
  standLaden=!moving&&(!valid||!same||offen>0||versetzt)&&now<standBis;
  const bool arbeiten=moving||standLaden;
  netAllowed=arbeiten;
- if(valid&&same&&(!arbeiten||now-lastRender<34)){reason="";messung::zustand(moving,true);return {tex,width,height,true,false};}
+ // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer. Sobald die Engine den Standort einmal gezeichnet hat, bleibt dieses
+ // Bild stehen – auch wenn (noch) keine Kachel geladen ist: dann zeigt es Himmel und Boden ohne Gebaeude, nichts Erfundenes.
+ if(gemalt&&same&&(!arbeiten||now-lastRender<34)){reason="";messung::zustand(moving,valid);return {tex,width,height,true,false};}
  if(oldLook==-2-look&&oldDark==dark){moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}
  if(!arbeiten)return no("Keine Kartendaten");
  const double cpu0=cpuMs();p2::FahrtStat st;p2::FahrtBild art=p2::FahrtBild::nichts;bool resolved=false;
@@ -279,7 +283,7 @@ Bild bild(int look,bool dark,int w,int h){
  }
  if(!targetSize(w,h,msaaWunsch[look]))return no("3D-Puffer fehlt");
  p2::fahrt_groesse(w,h);
- if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark)){oldLook=-2-look;oldDark=dark;moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}oldLook=look;oldDark=dark;valid=false;}
+ if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark)){oldLook=-2-look;oldDark=dark;moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}oldLook=look;oldDark=dark;valid=false;gemalt=false;}
 #if K706_FAHRT_ZEIT
  p2::fahrt_zeit(now/1000.0);
 #endif
@@ -296,7 +300,7 @@ Bild bild(int look,bool dark,int w,int h){
  }
  const double cpu=cpuMs()-cpu0;   // ganze Weltarbeit dieses Aufrufs einschliesslich Zustandssicherung und Resolve
  bool changed=art!=p2::FahrtBild::nichts;
- if(changed)valid=st.kacheln_cache>0||st.kacheln_netz>0||st.amtliche_gebaeude;
+ if(changed){valid=st.kacheln_cache>0||st.kacheln_netz>0||st.amtliche_gebaeude;gemalt=true;}
  // Abschnitt VOR den Zaehlwerten wechseln, sonst verliert das erste sichtbare Bild seine Weltkosten.
  messung::zustand(moving,valid);
  messung::welt(int(art),st.draws+(resolved?1:0),st.dreiecke,cpu,st.gpu_ms);messung::daten(st.netz_bytes,st.kacheln_netz,st.kacheln_cache);
@@ -311,7 +315,9 @@ Bild bild(int look,bool dark,int w,int h){
  if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}
  if(st.amtliche_gebaeude)attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0\n© LGL BW · dl-de/by-2-0 (vereinfacht)";
  else attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
- if(!valid){reason="Keine Kartendaten";return {}; }reason="";return {tex,width,height,true,changed};
+ if(!gemalt){reason="3D wird vorbereitet";return {};}
+ reason=valid?"":"Keine Kartendaten";   // nur noch Diagnose: das Bild (Himmel, Boden) steht trotzdem
+ return {tex,width,height,true,changed};
 #endif
 }
 }

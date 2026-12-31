@@ -38,7 +38,11 @@ static void miniCamTests() {
         check(std::abs(m.l-a.map.x*1.25f)<.01f&&std::abs(m.b-(a.map.y+a.map.h)*1.25f)<.01f,"P3.2 map rectangle");
         check(miniInside(m,m.px,m.py)&&!miniInside(m,m.l-1,m.py),"P3.2 map interior/exterior");
     }
-    check(!miniInside(miniFrame(2,false),318*1.25f,532*1.25f),"P3.2 trapezoid excludes right lower corner");
+    // 2.22: rechteckiges Kartenfenster rechts neben dem 3D-Fenster, in allen drei Themes
+    for(int f=0;f<3;++f){MiniFrame m=miniFrame(f,false);
+        check(miniInside(m,m.l+1,m.t+1)&&miniInside(m,m.r-1,m.b-1)&&!miniInside(m,m.r+1,m.py)&&!miniInside(m,m.px,m.b+1),"2.22 Kartenfenster ist ein Rechteck");
+        check(m.l>=(astraLayout(f).view.x+astraLayout(f).view.w)*1.25f,"2.22 Kartenfenster liegt rechts neben dem 3D-Fenster");
+    }
 
 }
 
@@ -121,7 +125,7 @@ static void miniPainterTests(const std::string& tmp) {
         frame(*p);
         check(std::fabs(p->mini.toE - (30 + 60 * 14.0 + 600)) < 0.6, "Minimap 2.21.1: ungenauer Fix zaehlt als Rueckfall, wenn 3 s kein genauer kam");
         // Von Hand verschobene Karte bleibt stehen: Randmarke „Auto“, Tipp zentriert und die Karte folgt wieder
-        p->mini.cam.frei = true;
+        p->mini.cam.frei = true; p->mini.cam.handAt = uptime();   // 2.22: eben von Hand verschoben (die Frist bis zum Zurueckfinden laeuft)
         double cF = p->mini.cam.cE;
         fixAt(P, t0 + 66000, 30 + 60 * 14.0 + 1500, 40);
         frame(*p); frame(*p);

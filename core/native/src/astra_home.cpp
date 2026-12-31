@@ -68,6 +68,8 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     DoorSignal doors;
     if(!demo){
         v.noticeKind=homeNotice(v.notice,v.noticeAlpha);
+        // 2.22: Der Waermeschutz bleibt sichtbar benannt (Meldungsfeld), ohne dass im Fenster ein Platzhaltertext steht.
+        if(!v.noticeKind&&welt3d::waermepause()){v.notice="3D pausiert: Gerät warm";v.noticeKind=2;v.noticeAlpha=1;}
         if(v.noticeKind==3)famNext=std::min<int64_t>(famNext,33);                       // Toast blendet ein/aus
         else if(host.toastStart!=0&&nowU<host.toastStart)famNext=std::min<int64_t>(famNext,host.toastStart-nowU+1);
         doors=DoorSignal::read(cd.doors,cd.lastDoors,cd.lastDoor24,nowE);
@@ -84,7 +86,11 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         // Der Verlauf rueckt in der Fahrt je Punkt weiter, im Stand einmal je Sekunde (kein Dauerzeichnen fuer eine ruhende Linie).
         const int64_t step=v.speed>0?std::max<int64_t>(40,jroundl(30000.0/L.hist.w)):1000;
         v.histNow=nowE-nowE%step;
-        if(v.histN>0)famNext=std::min<int64_t>(famNext,step-nowE%step+1);
+        // Eine volle, ruhende Linie (Motor aus oder gleichmaessiger Leerlauf) sieht nach dem Weiterruecken gleich aus: kein Bild.
+        bool ruht=v.histN>1&&hT[0]<=v.histNow-29000;
+        for(int i=1;ruht&&i<v.histN;++i)ruht=std::abs(hV[i]-hV[0])<20;
+        v.histRuht=ruht;
+        if(v.histN>0&&!ruht)famNext=std::min<int64_t>(famNext,step-nowE%step+1);
     }
     v.limit=0;v.excess=0;v.speedColor=v.limitRing=0;v.limitHeld=v.limitZone=v.limitKept=false;
     if(!demo){

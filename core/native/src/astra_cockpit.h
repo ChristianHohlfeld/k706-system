@@ -32,6 +32,7 @@ struct AstraValues {
     float volt=-1; bool wifi=false,vpn=false,gps=false;
     bool backdrop=false;             // kein Weltbild: Himmel und Boden des Themes im Fenster (nie leer, nie Text)
     const int64_t* histT=nullptr; const float* histV=nullptr; int histN=0; int64_t histNow=0; float histGap=1500;
+    bool histRuht=false;             // volle, ruhende Linie: Weiterruecken aendert das Bild nicht (kein Bildtakt)
     DriveView drive;
     std::string clock,credits;
     bool shift=false;

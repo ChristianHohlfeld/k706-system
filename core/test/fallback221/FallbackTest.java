@@ -13,12 +13,16 @@ public final class FallbackTest {
         check((int)key.get(a)==f*2+(dark?0:1)&&plate.get(a)!=null,"latest theme loaded");
     }
     public static void main(String[] args)throws Exception {
-        for(int f=0;f<3;f++)for(int role=0;role<8;role++)for(float[] g:AstraMetrics.glyphs(f,role))
+        for(int f=0;f<3;f++)for(int role=0;role<AstraMetrics.ROLES;role++)for(float[] g:AstraMetrics.glyphs(f,role))
             check(g.length==9&&g[7]>=0,"Java glyph schema: advance at 7, tracking at 8");
         AstraFallback a=new AstraFallback();
         Canvas first=draw(a,0,true);
         check(first.texts.contains("54")&&first.texts.contains("R")&&first.texts.contains("(P)")&&first.texts.contains("41 L")&&first.texts.contains("06:27"),"essential values during decoding");
         check(first.texts.contains("Browser")&&first.texts.contains("Apps"),"buttons during decoding");
+        // 2.22 (Vorgabe 31.12.): nie ein Hinweistext im Fenster oder in der Karte, auch nicht im Rueckfall
+        for(String t:first.texts)check(!t.contains("3D")&&!t.contains("Karten")&&!t.contains("GPS")&&!t.contains("geladen")&&!t.contains("verf"),"kein Hinweistext: "+t);
+        check(AstraLayout.L.length==3&&AstraLayout.L[0].length==AstraLayout.VOLT+2,"Layouttabelle 2.22 vollstaendig");
+        for(int f=0;f<3;f++){float[] l=AstraLayout.L[f];check(l[AstraLayout.VIEW]==256&&l[AstraLayout.VIEW+2]==512&&l[AstraLayout.VIEW]+l[AstraLayout.VIEW+2]<=l[AstraLayout.MAP],"3D-Fenster in der Bildmitte, Karte rechts daneben");}
         android.util.Base64.release.countDown();
         // Rapid changes and hide/reopen must not publish the abandoned plate.
         draw(a,1,false);a.release();draw(a,2,true);loaded(a,2,true);

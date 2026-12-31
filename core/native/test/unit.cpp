@@ -761,7 +761,7 @@ static void flowTests() {
     }
     {
         // v2.11 (Gegencheck 13): geschlossen -> verborgen -> geoeffnet -> sichtbar: erstes Bild zeigt die Endlage (kein Restwinkel)
-        // 2.21: Das Tuersymbol steht auf seiner Traegerflaeche im Cockpit (AstraCockpit: noticeX + DOOR_DX / DOOR_Y, Feld wie in
+        // 2.21: Das Tuersymbol steht auf seiner Traegerflaeche im Cockpit (seit 2.22 im 3D-Fenster: AstraLayout doorX/doorY, Feld wie in
         // unit_cockpit221.inc). Das fruehere Feld (530,11)-(590,65) liegt seit 2.21 auf der Uhr: "nach Verbergen" und "neue
         // Sitzung" sahen das Tuersymbol dort nicht mehr und fielen, sobald zwischen Vergleichsbild und Pruefbild die Minute
         // wechselte (CI 31.12.2026, 13:07 -> 13:08: 632 Pixel der Uhr). Deshalb: Vergleich im Feld des Tuersymbols, Uhr fest,
@@ -785,7 +785,7 @@ static void flowTests() {
         std::vector<uint8_t> resumed = doorImg(b, 1, true);       // nach dem Verbergen
         Painter r(g, F); setup(r);
         std::vector<uint8_t> ref = doorImg(r, 1, false);          // Endlage (keine Bewegung)
-        const int tx = (int)((AstraCockpit::noticeX(r.fam) + AstraCockpit::DOOR_DX) * 1.25f), ty = (int)(AstraCockpit::DOOR_Y * 1.25f);
+        const int tx = (int)(AstraCockpit::doorX(r.fam) * 1.25f), ty = (int)(AstraCockpit::doorY(r.fam) * 1.25f);
         auto tuer = [&](const std::vector<uint8_t>& img) { return diffRegion(img, ref, tx - 45, ty - 45, tx + 45, ty + 45); };
         int dl = diffRegion(live, ref, 530, 11, 590, 65), dw = tuer(live), dr = tuer(resumed);   // dl: Feld des Tuersymbols bis 2.20
         check(dl == 0, "P3.2: kein altes Tuersymbol ueber der abgenommenen Frontplatte");
@@ -1080,6 +1080,7 @@ static int g2At(int64_t now, float kmh, int rawTemp = 85) {
 #include "unit_drive.inc"
 #include "unit_mini.inc"
 #include "unit_cockpit221.inc"
+#include "unit_cockpit222.inc"
 
 static void carTests() {
     // ---- 05: Zusatzbytes 41/01 nur aus vollstaendigen Paketen
@@ -1288,6 +1289,7 @@ int main(int argc, char** argv) {
     miniPainterTests(tmp);
     lageTests();
     cockpit221Tests();
+    cockpit222Tests(tmp);
     gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;

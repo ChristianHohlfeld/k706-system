@@ -591,5 +591,5 @@ FN(void, fahrtInit)(JNIEnv* e,jclass,jstring cache,jobject bridge){
 FN(void, fahrtEnabled)(JNIEnv*,jclass,jboolean an){welt3d_app::aktiviert(an);Renderer::get().dataChanged();}
 FN(jboolean, fahrtNetAllowed)(JNIEnv*,jclass){return welt3d_app::netz_erlaubt();}
 FN(void, fahrtDevice)(JNIEnv*,jclass,jfloat t,jfloat b,jint i,jint v,jint f,jint fm,jint thermal){messung::geraet(t,b,i,v,f,fm);messung::thermal_status(thermal);if(welt3d_app::waerme_wechsel(t))Renderer::get().dataChanged();}
-FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.21.0"));}
+FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.22.0"));}
 FN(jstring, fahrtSummary)(JNIEnv* e,jclass){return jstr(e,messung::anzeige());}

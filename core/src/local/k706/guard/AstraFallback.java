@@ -6,16 +6,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** P3.2 Canvas fallback uses the same lossless plates and glyph atlas as GLES.
- * It never decodes CAN or invents a road scene. One active plate/atlas only. */
+ * It never decodes CAN or invents a road scene. One active plate/atlas only.
+ * 2.22: Layout aus AstraLayout (3D-Fenster in der Mitte). Ohne GLES gibt es keine 3D-Welt und keine Karte: Das Fenster zeigt
+ * Himmel und Boden des Themes, das Kartenfenster seinen Grund – nie einen Hinweistext, nie eine leere Flaeche. */
 final class AstraFallback {
     private int key=-1;
     private Bitmap plate,atlas;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect source=new Rect();
     private final RectF target=new RectF();
-    private final float[][][] metrics=new float[8][][];
-    private final PorterDuffColorFilter[] colors=new PorterDuffColorFilter[8];
-    private final int[] inks=new int[8];
+    private final float[][][] metrics=new float[AstraMetrics.ROLES][][];
+    private final PorterDuffColorFilter[] colors=new PorterDuffColorFilter[AstraMetrics.ROLES];
+    private final int[] inks=new int[AstraMetrics.ROLES];
     private int fam;
     // Decode away from Canvas/UI. Results are immutable; superseded jobs never publish.
     private static final ExecutorService LOADER=Executors.newSingleThreadExecutor(r->{
@@ -30,8 +32,22 @@ final class AstraFallback {
     private int requested=-1;
     private boolean loading;
     boolean loading(){return loading;}
-    private static final float[][] BARS={{152,294,73,14,9},{340,420,368,12,40},{400,60,254,12,32}};
-    private static final float[][] TANKS={{785,410,193,23},{798,412,198,21},{791,59,208,17}};
+    // Himmel oben/unten, Horizont, Boden oben/unten wie astraBackdrop (C++); Kartengrund wie astraColors().map
+    private static final int[][][] BACKDROP={
+        {{0xff241356,0xff853ed5,0xffff8656,0xff393073,0xff261d58},{0xff715bde,0xffc697ff,0xffffe4c3,0xff817ca8,0xff625987}},
+        {{0xff051913,0xff051913,0xff63ffac,0xff051913,0xff051913},{0xffebf5ee,0xffebf5ee,0xff006339,0xffebf5ee,0xffebf5ee}},
+        {{0xff041128,0xff1a3964,0xffff9569,0xff10233c,0xff07182e},{0xff416f9f,0xffadcde7,0xffffe6bb,0xff8ea6bd,0xff6f8aa3}}};
+    private static final int[][] MAPBASE={{0xff201941,0xfff2eeff},{0xff09251d,0xffdbede2},{0xff041932,0xffe0ebf6}};
+    private static int mix(int a,int b,float t){int r=0;for(int s=0;s<32;s+=8){int x=(a>>>s)&255,y=(b>>>s)&255;r|=(Math.round(x+(y-x)*t)&255)<<s;}return r;}
+    /** Fenster ohne Weltbild und Kartenfenster ohne Karte (logische Punkte). */
+    private void windows(Canvas c,int f,boolean dark){
+        float[] l=AstraLayout.L[f];int[] b=BACKDROP[f][dark?0:1];
+        float x=l[AstraLayout.VIEW],y=l[AstraLayout.VIEW+1],w=l[AstraLayout.VIEW+2],h=l[AstraLayout.VIEW+3],hy=y+h*.56f;
+        for(int i=0;i<8;i++){paint.setColor(mix(b[0],b[1],(i+.5f)/8));c.drawRect(x,y+(hy-y)*i/8,x+w,y+(hy-y)*(i+1)/8+.5f,paint);}
+        for(int i=0;i<4;i++){paint.setColor(mix(b[3],b[4],(i+.5f)/4));c.drawRect(x,hy+(y+h-hy)*i/4,x+w,hy+(y+h-hy)*(i+1)/4,paint);}
+        paint.setColor(b[2]);c.drawRect(x,hy-1.5f,x+w,hy+1.5f,paint);
+        paint.setColor(MAPBASE[f][dark?0:1]);c.drawRect(l[AstraLayout.MAP],l[AstraLayout.MAP+1],l[AstraLayout.MAP]+l[AstraLayout.MAP+2],l[AstraLayout.MAP+1]+l[AstraLayout.MAP+3],paint);
+    }
     static int surface(int f,boolean dark){return f==0?(dark?0xff5143a1:0xfffcfbff):f==1?(dark?0xff081813:0xfff4f9f5):(dark?0xff051328:0xffecf4fb);}
     static int ink(int f,boolean dark){return f==0?(dark?0xffffffff:0xff211344):f==1?(dark?0xffeffbf3:0xff102d24):(dark?0xfff9fcff:0xff081d36);}
 
@@ -53,10 +69,10 @@ final class AstraFallback {
             final long token=++generation;requested=k;ready=null;plate=atlas=null;key=-1;loading=true;
             LOADER.execute(()->{
                 if(generation!=token)return;
-                Bitmap p=null,a=null;float[][][] m=new float[8][][];
+                Bitmap p=null,a=null;float[][][] m=new float[AstraMetrics.ROLES][][];
                 try{
                     p=load(k);if(generation!=token)return;
-                    a=load(6+family);for(int i=0;i<8;i++)m[i]=AstraMetrics.glyphs(family,i);
+                    a=load(6+family);for(int i=0;i<AstraMetrics.ROLES;i++)m[i]=AstraMetrics.glyphs(family,i);
                 }catch(Exception|OutOfMemoryError ex){p=a=null;}
                 if(generation==token)ready=new Loaded(k,token,p,a,m);
             });
@@ -64,7 +80,7 @@ final class AstraFallback {
         Loaded r=ready;
         if(r!=null&&r.key==k&&r.token==generation){
             ready=null;loading=false;key=k;plate=r.plate;atlas=r.atlas;
-            for(int i=0;i<8;i++)metrics[i]=r.metrics[i];
+            for(int i=0;i<AstraMetrics.ROLES;i++)metrics[i]=r.metrics[i];
         }
     }
     private void plain(Canvas c,String s,float x,float y,float size,int color,Paint.Align align){
@@ -72,15 +88,15 @@ final class AstraFallback {
     }
     // Critical values and buttons remain readable even before decoding or if allocation fails.
     private void pending(Canvas c,int f,boolean dark,float speed,float rpm,float fuel,float temp,String clock,String gear,boolean park){
-        c.save();c.scale(1.25f,1.25f);int ink=ink(f,dark);float[] l=L[f];
-        plain(c,speed>=0?Integer.toString(Math.round(speed)):"—",f==0?145:f==1?120:128,f==0?134:f==1?174:123,90,ink,Paint.Align.CENTER);
-        plain(c,gear,l[0],l[1],45,ink,Paint.Align.CENTER);
-        plain(c,clock,l[2],l[3],26,ink,Paint.Align.LEFT);
-        plain(c,Float.isNaN(temp)?"—":String.format(java.util.Locale.GERMAN,"%.1f °C",temp),l[4],l[5],24,ink,Paint.Align.LEFT);
-        plain(c,rpm>=0?Integer.toString(Math.round(rpm)):"—",f==0?40:f==1?384:412,f==0?347:f==1?402:45,30,ink,Paint.Align.LEFT);
-        plain(c,(fuel>=0?Integer.toString(Math.round(fuel)):"—")+" L",f==0?980:f==1?997:785,f==0?404:f==1?402:77,28,ink,Paint.Align.RIGHT);
-        if(park)plain(c,"(P)",l[10],l[11]+12,32,ink,Paint.Align.CENTER);
-        plain(c,loading?"Cockpit wird geladen":"Cockpit nicht verfügbar",f==1?668:512,280,22,ink,Paint.Align.CENTER);
+        c.save();c.scale(1.25f,1.25f);int ink=ink(f,dark);float[] l=AstraLayout.L[f];
+        windows(c,f,dark);
+        plain(c,speed>=0?Integer.toString(Math.round(speed)):"—",l[AstraLayout.SPEED],l[AstraLayout.SPEED+1],78,ink,Paint.Align.CENTER);
+        plain(c,gear,l[AstraLayout.GEAR],l[AstraLayout.GEAR+1],36,ink,Paint.Align.CENTER);
+        plain(c,clock,l[AstraLayout.CLOCK],l[AstraLayout.CLOCK+1],24,ink,Paint.Align.LEFT);
+        plain(c,Float.isNaN(temp)?"—":String.format(java.util.Locale.GERMAN,"%.1f °C",temp),l[AstraLayout.TEMP],l[AstraLayout.TEMP+1],22,ink,Paint.Align.LEFT);
+        plain(c,rpm>=0?Integer.toString(Math.round(rpm)):"—",l[AstraLayout.RPMV],l[AstraLayout.RPMV+1],28,ink,l[AstraLayout.RPMV+3]==2?Paint.Align.RIGHT:Paint.Align.LEFT);
+        plain(c,(fuel>=0?Integer.toString(Math.round(fuel)):"—")+" L",l[AstraLayout.FUEL],l[AstraLayout.FUEL+1],26,ink,Paint.Align.RIGHT);
+        if(park)plain(c,"(P)",l[AstraLayout.PARK],l[AstraLayout.PARK+1]+12,32,ink,Paint.Align.CENTER);
         String[] apps={"Browser","Grokbot","YouTube","Apps"};
         for(int i=0;i<4;i++){float[] r=APPS[f][i];paint.setColor(surface(f,dark));c.drawRect(r[0],r[1],r[0]+r[2],r[1]+r[3],paint);plain(c,apps[i],r[0]+r[2]/2,r[1]+r[3]/2+8,22,ink,Paint.Align.CENTER);}
         c.restore();
@@ -101,31 +117,33 @@ final class AstraFallback {
             target.set(xx+g[5]*sx,y+g[6],xx+(g[5]+g[3]/1.25f)*sx,y+g[6]+g[4]/1.25f);c.drawBitmap(atlas,source,target,paint);xx+=g[ADVANCE]*sx;first=false;
         }paint.setColorFilter(null);
     }
-    private static final float[][] L={{240,178,398,54,577,54,106,229,158.5f,22,654,115},{262,151,51,44,192,44,103,249,129,26,984,41},{294,135,699,44,883,43,116,281.5f,115,25,983,119}};
-    static final float[][][] APPS={{{16,468,239,62},{266,468,239,62},{516,468,239,62},{766,468,239,62}},{{0,461,256,87},{256,461,256,87},{512,461,256,87},{768,461,256,87}},{{632,400,186,62},{816,400,186,62},{621,469,186,62},{805,469,186,62}}};
+    static final float[][][] APPS=new float[3][4][4];
+    static { for(int f=0;f<3;f++)for(int i=0;i<4;i++)for(int k=0;k<4;k++)APPS[f][i][k]=AstraLayout.L[f][AstraLayout.APPS+i*4+k]; }
     void draw(Canvas c,int f,boolean dark,float speed,float rpm,float fuel,float temp,float capacity,String clock,String gear,boolean park,int speedColor,boolean hasLimit){
-        ensure(f,dark);int ink=f==0?(dark?0xffffffff:0xff211344):f==1?(dark?0xffeffbf3:0xff102d24):(dark?0xfff9fcff:0xff081d36);
+        ensure(f,dark);int ink=ink(f,dark);
         int acc=f==0?(dark?0xff6bf9ff:0xff511da7):f==1?(dark?0xff66ffad:0xff00673b):(dark?0xff60edff:0xff00627b);
         int base=f==0?(dark?0xff241356:0xff715bde):f==1?(dark?0xff051913:0xffebf5ee):(dark?0xff041128:0xff416f9f);
         paint.setColor(base);c.drawRect(0,0,1280,720,paint);
         if(plate==null||atlas==null){pending(c,f,dark,speed,rpm,fuel,temp,clock,gear,park);return;}
+        float[] l=AstraLayout.L[f];
+        c.save();c.scale(1.25f,1.25f);windows(c,f,dark);c.restore();
         c.drawBitmap(plate,0,0,paint);c.save();c.scale(1.25f,1.25f);
-        float[] l=L[f];int gi=f==0?0xff100b33:f==1?(dark?0xff051811:0xffffffff):0xffffffff;
+        int gi=f==0?0xff100b33:f==1?(dark?0xff051811:0xffffffff):0xffffffff;
         String sp=speed>=0?Integer.toString(Math.round(speed)):"—";
-        text(c,0,sp,f==0?145:f==1?120:sp.length()<3?128:16,f==0?134:f==1?174:123,f==2&&sp.length()>=3?0:1,speedColor!=0?speedColor:f==0?0xffffffff:ink,f==0?169:f==1?204:239);
-        if(gear.length()==1&&("123456789R".indexOf(gear.charAt(0))>=0))text(c,1,gear,l[0],l[1],1,gi,0);else{paint.setColor(gi);c.drawRect(l[7],l[8],l[7]+l[9],l[8]+5,paint);}
+        text(c,0,sp,l[AstraLayout.SPEED],l[AstraLayout.SPEED+1],(int)l[AstraLayout.SPEED+3],speedColor!=0?speedColor:f==0?0xffffffff:ink,l[AstraLayout.SPEED+2]);
+        if(gear.length()==1&&("123456789R".indexOf(gear.charAt(0))>=0))text(c,1,gear,l[AstraLayout.GEAR],l[AstraLayout.GEAR+1],1,gi,0);
+        else{paint.setColor(gi);c.drawRect(l[AstraLayout.DASH],l[AstraLayout.DASH+1],l[AstraLayout.DASH]+l[AstraLayout.DASH+2],l[AstraLayout.DASH+1]+l[AstraLayout.DASH+3],paint);}
         String rr=rpm>=0?String.format(java.util.Locale.GERMAN,"%,d",Math.round(rpm)):"—";
-        text(c,2,rr,f==0?40:f==1?384:412,f==0?347:f==1?402:45,0,ink,f==0?102:f==1?118:115);
-        text(c,3,(fuel>=0?Integer.toString(Math.round(fuel)):"—")+" L",f==0?980:f==1?997:722,f==0?404:f==1?402:77,f==2?0:2,ink,f==0?106:f==1?112:63);
-        text(c,4,clock,l[2],l[3],0,ink,0);text(c,5,Float.isNaN(temp)?"—":String.format(java.util.Locale.GERMAN,"%.1f °C",temp).replace("-","−"),l[4],l[5],0,ink,l[6]);
-        float[] bar=BARS[f];float cell=bar[2]/bar[4];
-        for(int i=0;i<bar[4];i++){paint.setColor(rpm>=0&&i<rpm/7000*bar[4]?acc:f==2&&i>=27?0xffab3642:dark?0xff2d5444:0xff9ebcae);c.drawRect(bar[0]+i*cell,bar[1],bar[0]+(i+1)*cell-1.6f,bar[1]+bar[3],paint);}
-        float[] tank=TANKS[f];paint.setColor(base);c.drawRect(tank[0],tank[1],tank[0]+tank[2],tank[1]+tank[3],paint);
-        if(fuel>=0&&capacity>0){paint.setColor(acc);float level=Math.max(0,Math.min(1,fuel/capacity));c.drawRect(tank[0],tank[1]+tank[3]*(1-level),tank[0]+tank[2],tank[1]+tank[3],paint);}
-        // Missing native rendering must never leave the obsolete cockpit visible.
-        text(c,7,"3D nicht verfügbar",f==1?668:512,hasLimit?300:250,1,ink,400);
-        text(c,7,"Keine Kartendaten",f==0?865:f==1?156:160,f==0?115:f==1?350:450,1,ink,220);
-        if(park){paint.setColor(f==0?(dark?0xff5143a1:0xfffcfbff):f==1?(dark?0xff081813:0xfff4f9f5):(dark?0xff051328:0xffecf4fb));c.drawCircle(l[10],l[11],25,paint);int[] p=AstraMetrics.PARK[f];source.set(p[0],p[1],p[0]+p[2],p[1]+p[3]);float half=44*64f/56/2;target.set(l[10]-half,l[11]-half,l[10]+half,l[11]+half);c.drawBitmap(atlas,source,target,paint);}
+        text(c,2,rr,l[AstraLayout.RPMV],l[AstraLayout.RPMV+1],(int)l[AstraLayout.RPMV+3],ink,l[AstraLayout.RPMV+2]);
+        text(c,3,(fuel>=0?Integer.toString(Math.round(fuel)):"—")+" L",l[AstraLayout.FUEL],l[AstraLayout.FUEL+1],(int)l[AstraLayout.FUEL+3],ink,l[AstraLayout.FUEL+2]);
+        text(c,4,clock,l[AstraLayout.CLOCK],l[AstraLayout.CLOCK+1],0,ink,0);
+        text(c,5,Float.isNaN(temp)?"—":String.format(java.util.Locale.GERMAN,"%.1f °C",temp).replace("-","−"),l[AstraLayout.TEMP],l[AstraLayout.TEMP+1],0,ink,l[AstraLayout.TEMP+2]);
+        float bx=l[AstraLayout.RPM],by=l[AstraLayout.RPM+1],bw=l[AstraLayout.RPM+2],bh=l[AstraLayout.RPM+3];int seg=(int)l[AstraLayout.RPM+4];float cell=bw/seg;
+        for(int i=0;i<seg;i++){paint.setColor(rpm>=0&&i<rpm/7000*seg?acc:f==2&&i>=seg-5?0xffab3642:dark?0xff2d5444:0xff9ebcae);c.drawRect(bx+i*cell,by,bx+(i+1)*cell-1.6f,by+bh,paint);}
+        float tx=l[AstraLayout.TANK],ty=l[AstraLayout.TANK+1],tw=l[AstraLayout.TANK+2],th=l[AstraLayout.TANK+3];
+        paint.setColor(base);c.drawRect(tx,ty,tx+tw,ty+th,paint);
+        if(fuel>=0&&capacity>0){paint.setColor(acc);float level=Math.max(0,Math.min(1,fuel/capacity));c.drawRect(tx,ty+th*(1-level),tx+tw,ty+th,paint);}
+        if(park){paint.setColor(surface(f,dark));c.drawCircle(l[AstraLayout.PARK],l[AstraLayout.PARK+1],25,paint);int[] p=AstraMetrics.PARK[f];source.set(p[0],p[1],p[0]+p[2],p[1]+p[3]);float half=44*64f/56/2;target.set(l[AstraLayout.PARK]-half,l[AstraLayout.PARK+1]-half,l[AstraLayout.PARK]+half,l[AstraLayout.PARK+1]+half);c.drawBitmap(atlas,source,target,paint);}
         c.restore();
     }
 }

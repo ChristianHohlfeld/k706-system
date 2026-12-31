@@ -1,0 +1,56 @@
+{
+  "Violett-Dunkel": {
+    "width": 1280,
+    "height": 720,
+    "rgba_sha256": "56259045baa2a71962dd585e00723c4cc500347127b62a43c97779e1f865ba8b",
+    "packed": 164622
+  },
+  "Violett-Hell": {
+    "width": 1280,
+    "height": 720,
+    "rgba_sha256": "aa6c56542b657a347a34cdf3bf1e887a356bfbfafe9abfafc08d540d3aeea6dc",
+    "packed": 174180
+  },
+  "Vektor-Dunkel": {
+    "width": 1280,
+    "height": 720,
+    "rgba_sha256": "2b6bec3f6189fb904c7883ace93e317506ee94bc35ff009f946abb4fa7acc31d",
+    "packed": 63431
+  },
+  "Vektor-Hell": {
+    "width": 1280,
+    "height": 720,
+    "rgba_sha256": "04b719bcb486ac098d1b23efeaa82fa92a9fd075421d48d53f28208343e5393b",
+    "packed": 62209
+  },
+  "Flutlicht-Dunkel": {
+    "width": 1280,
+    "height": 720,
+    "rgba_sha256": "9060b9f75f8dfb0cbba7a0fa61f718406da48cb2f594885d0a14639e1daf0361",
+    "packed": 75739
+  },
+  "Flutlicht-Hell": {
+    "width": 1280,
+    "height": 720,
+    "rgba_sha256": "7733611335422771cd67a00e4f2077bf7c72183d7f23e5ed7e39b512fada0f94",
+    "packed": 76969
+  },
+  "Violett-atlas": {
+    "width": 2048,
+    "height": 476,
+    "rgba_sha256": "f26f21a7cead401fb793d796f90534848f75e0113ca4cdeb35c05c28e95104d2",
+    "packed": 246401
+  },
+  "Vektor-atlas": {
+    "width": 2048,
+    "height": 600,
+    "rgba_sha256": "1c5588f9cf1345f2cab7a12f49f1d0079d5f9c45bc551cd09c849cf603bfe26c",
+    "packed": 162950
+  },
+  "Flutlicht-atlas": {
+    "width": 2048,
+    "height": 568,
+    "rgba_sha256": "69507cdaf235416150e4476cc432182ddec478fdea567f1b7f65292564be4c40",
+    "packed": 200305
+  }
+}

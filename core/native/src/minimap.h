@@ -18,6 +18,7 @@
 #include "gfx.h"
 #include "mapstyle.h"
 #include "osmmap.h"
+#include "topmap.h"
 #include "tripgeo.h"
 
 namespace k706 {
@@ -35,7 +36,13 @@ struct MiniCam {
     bool set = false, user = false;
     bool frei = false;                       // 2.21.1: von Hand verschoben -> folgt dem Fahrzeug erst wieder nach dem Tipp auf „Auto“
     uint32_t rev = 1;
-    static constexpr double KMIN = 0.4, KMAX = 32.0;          // 0,6 … 6 m je RP (Stadt bis Ueberland)
+    static constexpr double KMIN = 0.4, KMAX = 16.0;          // m je RP (Stadt bis Ueberland); 2.22: 16 statt 32, die Karte bleibt lesbar
+    // 2.22: Nach Pinch/Verschieben bleibt der gewaehlte Ausschnitt. In HOME findet die Karte RUECK_MS nach der letzten Geste
+    // von selbst zum Auto zurueck und gleitet dabei GLEIT_MS; im Vollbild bleibt sie bis zum Tipp auf das Fadenkreuz/„Auto“.
+    static constexpr int64_t RUECK_MS = 8000, GLEIT_MS = 450;
+    static constexpr double HAUS_K = 6.0;                     // Gebaeude bis zu diesem Massstab (darueber waeren sie kleiner als 1 Bildpunkt)
+    int64_t handAt = 0;                      // uptime der letzten Geste
+    bool gleitet = false; int64_t gleitT0 = 0; double gleitE = 0, gleitN = 0;
     static constexpr double FOLGE_RP = 4.0;                   // 2.21.1: ab diesem Abstand zur Kartenmitte faehrt die Karte nach
     /** Welt -> Bild (RP) mit Projektionsmitte (px, py) in RP. */
     void toView(double e, double n, double px, double py, double& x, double& y) const { x = px + (e - cE) / k; y = py - (n - cN) / k; }
@@ -84,12 +91,17 @@ struct MiniState {
     TexRef tex; uint64_t texKey = 0; float tl = 0, tt = 0, tr = 0, tb = 0;
     TexRef grid; uint32_t gridKey = 0;
     int texBuilds = 0, meshReqs = 0;
+    // 2.22 Draufsicht: Kacheln der 3D-Fahrt im Ausschnitt (Gebaeude, Strassen, Wasser, Gruen), Farben je Theme
+    std::vector<TopService::Tile> top; int topMissing = 0; uint64_t topGen = 0; int64_t stepNext = INT64_MAX;
+    struct TopFarbe { TopService::Tile tile; uint32_t key = 0; std::vector<uint32_t> argb; };
+    std::vector<TopFarbe> topFarbe;
     // Gesten
     MiniPinch pinch; bool panning = false, panArmed = false; double panE = 0, panN = 0; float panX = 0, panY = 0;
     bool edgeShown = false, edgeLatched = false; float edgeX = 0, edgeY = 0;   // Randmarke „Auto“ (Seitenpixel)
     // Wechsel HOME <-> Vollbild (150 ms)
     int64_t switchT0 = 0; bool switchOpen = false; float switchFrom = 0;
     void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; }
+    bool topDa() const { return !top.empty(); }
 };
 
 }  // namespace k706

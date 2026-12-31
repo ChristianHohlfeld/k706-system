@@ -9,6 +9,10 @@ using Asset = std::function<bool(const std::string&,std::vector<uint8_t>&)>;
 using Get = std::function<int(const std::string&,std::vector<uint8_t>&,uint64_t&)>;
 void einrichten(const std::string& cache, Asset asset, Get get);
 void aktiviert(bool an);
+// 2.22: Die Karte (Draufsicht) nutzt denselben Zwischenspeicher und denselben Abruf wie die 3D-Fahrt. netz_get liefert -1,
+// solange kein Abruf erlaubt ist (3D-Fahrt aus, Cockpit verborgen, Waermepause, Welt ruht). Threadsicher.
+std::string cache_ordner();
+int netz_get(const std::string& url, std::vector<uint8_t>& body, uint64_t& bytes);
 // Keine neuen Abrufe nach Verbergen, Sperre oder Wärmepause; threadsicher.
 bool netz_erlaubt();
 bool ist_aktiviert();

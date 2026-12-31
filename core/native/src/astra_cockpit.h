@@ -4,15 +4,22 @@
 #include "drive.h"
 #include <array>
 namespace k706 {
+// 2.22: 3D-Fahrt als Fenster in der Bildmitte, Anzeigen ringsum. Alle Masse in logischen Punkten (1024 x 576).
+// Die Tabelle erzeugt core/tools/cockpit222-assets.py zusammen mit den Platten (astra_layout_gen.cpp).
 struct AstraLayout {
-    AstraRect view,map,tank,rpm,apps[4],dash;
-    int fw,fh,segments;
+    AstraRect view,map,tank,rpm,apps[4],dash,tape,hist,accel,settings;
+    int fw,fh,segments,speedAlign,rpmAlign,fuelAlign,dashShear;
     float expandX,expandY,parkX,parkY;
     float gearX,gearY,clockX,clockY,tempX,tempY,tempMax;
+    float speedX,speedY,speedMax,rpmX,rpmY,rpmMax,fuelX,fuelY,fuelMax;
+    float voltX,voltY,iconX[3],iconY;
+    float fxScale,fxX,fxY;                    // Lage der Originaleffekte (Blitz, Gangglanz) im verkleinerten Tempofeld
+    float limitX,limitY,noticeX,noticeY,doorX,doorY;   // Tempolimit, Meldung, Tuer: im 3D-Fenster, nur solange sie anstehen
 };
 const AstraLayout& astraLayout(int fam);
 struct AstraColors { uint32_t ink,accent,surface,footer,credit,gear,world,map,minor,major; };
 const AstraColors& astraColors(int fam,bool night);
+const uint32_t* astraBackdrop(int fam,bool night);
 int astraAppAt(int fam,float x,float y);
 struct AstraValues {
     float speed=-1,rpm=-1,fuel=-1,temp=NAN,capacity=0;
@@ -21,8 +28,12 @@ struct AstraValues {
     std::string notice; int noticeKind=0; float noticeAlpha=1;   // 0 nichts, 1 kritisch, 2 Hinweis, 3 Toast
     bool door=false;                 // Traegerflaeche fuer das Tuersymbol (offen oder Stand unbekannt)
     float ax=NAN,ay=NAN,heading=NAN;
+    // 2.22: Anzeigen des frueheren Dashboards. Nur gemessene Werte: volt < 0 = fehlt, Verlauf = Drehzahlproben der letzten 30 s.
+    float volt=-1; bool wifi=false,vpn=false,gps=false;
+    bool backdrop=false;             // kein Weltbild: Himmel und Boden des Themes im Fenster (nie leer, nie Text)
+    const int64_t* histT=nullptr; const float* histV=nullptr; int histN=0; int64_t histNow=0; float histGap=1500;
     DriveView drive;
-    std::string clock,credits,reason;
+    std::string clock,credits;
     bool shift=false;
     int limit=0,excess=0;
     bool limitHeld=false,limitZone=false,limitKept=false;
@@ -49,9 +60,16 @@ public:
     /** Breite des naechsten Textlaufs (Satz wird fuer das folgende text() mit demselben Wert wiederverwendet). */
     float width(int role,const std::string& value);
     void pill(float cx,float cy,float w,float h,uint32_t color);
-    /** Mitte des Meldungsfelds und der Tuerflaeche (logisch) – freie Weltflaeche, neben dem Tempolimit-Schild. */
-    static float noticeX(int fam) { return fam==1?668.f:512.f; }
-    static constexpr float NOTICE_Y=108, DOOR_DX=-96, DOOR_Y=176;
+    /** 2.22: Kursband, Statussymbole (WLAN, VPN, GPS, Batterie), Drehzahlverlauf und Beschleunigungsbalken im Atlas-Batch. */
+    void tape(const AstraRect& r,float heading);
+    void icon(int kind,float x,float y,uint32_t color);
+    void history(const AstraRect& r,const AstraValues& v);
+    void accel(const AstraRect& r,float ax);
+    /** Mitte des Meldungsfelds und der Tuerflaeche (logisch): im 3D-Fenster, siehe AstraLayout. */
+    static float noticeX(int fam) { return astraLayout(fam).noticeX; }
+    static float noticeY(int fam) { return astraLayout(fam).noticeY; }
+    static float doorX(int fam) { return astraLayout(fam).doorX; }
+    static float doorY(int fam) { return astraLayout(fam).doorY; }
     void finish(Canvas& c);
 private:
     const AstraAtlas* meta=nullptr;
@@ -63,6 +81,7 @@ private:
     Run& layout(int role,const std::string& value);
     void quad(float l,float t,float r,float b,const AstraRect& uv,uint32_t color,float shear=0);
     void shape(const Pt* vertices,int count,uint32_t color,float left=-10000,float top=-10000,float right=10000,float bottom=10000,float shear=0);
+    float fxS=1,fxX=0,fxY=0;                  // Abbildung der Originalformen in das Tempofeld
     void tri(float x,float y,float xx,float yy,float xxx,float yyy,uint32_t a,uint32_t b,uint32_t c);
 };
 }

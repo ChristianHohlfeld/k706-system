@@ -18,6 +18,7 @@ uint64_t astraShownKey(const CarData& c, uint32_t driveKey, int64_t now, int pbe
     mix(g2 && std::isfinite(c.outTemp) ? jround(c.outTemp * 10) : -9999);
     float volt = c.displayVolt(now);
     mix(g2 && c.rpm >= 500 && volt > 0 && (volt < 11.8f || volt > 15.0f) ? jround(volt * 10) : 0);
+    mix(volt > 0 ? jround(volt * 5) : 0);   // 2.22: Bordspannung steht im Statusfeld; 0,2-V-Stufen wecken, die Anzeige rundet mit Hysterese
     mix(g3 ? (c.oilWarn ? 1 : 0) | (c.battWarn ? 2 : 0) : 4);
     mix(g1 && c.belt);
     mix(passengerWarn(mappedBit(pbelt,c.body1Byte(pbelt >> 16,now)),mappedBit(pseat,c.body1Byte(pseat >> 16,now))));
@@ -54,7 +55,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     if(!mapSwitching)miniHome(c,animate,demo);   // im Kartenwechsel zeichnet mapSwitch die Karte (Ruhebild der Vollbildkarte bleibt)
     clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT1);messung::karte(float((mapT1.tv_sec-mapT0.tv_sec)*1000.+(mapT1.tv_nsec-mapT0.tv_nsec)/1e6));
     c.drawTexture(A.plate.get(),0,0,1280,720);
-    AstraValues& v=A.values;v.heading=NAN;v.reason.clear();
+    AstraValues& v=A.values;v.heading=NAN;
     int64_t deadline=INT64_MAX;
     v.drive=hasPreviewDrive?previewDrive:drive().view(nowE,&deadline);
     if(deadline!=INT64_MAX)famNext=std::min(famNext,std::max<int64_t>(1,deadline));
@@ -74,6 +75,17 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         if(cd.lastGroup3&&cd.lastGroup3+10000>nowE)famNext=std::min<int64_t>(famNext,cd.lastGroup3+10000-nowE+1);
         if(cd.lastGroup1&&cd.lastGroup1+10000>nowE)famNext=std::min<int64_t>(famNext,cd.lastGroup1+10000-nowE+1);
     }else noticeKey=~0ull;
+    // 2.22: Bordspannung (gemessen, 0,1 V mit Hysterese), Verbindungen, Drehzahlverlauf der letzten 30 s
+    {float volt=demo?-1:cd.displayVolt(nowE);
+        if(volt>0){if(voltKey==NONE||std::abs(volt*10-voltKey)>=.7f)voltKey=jround(volt*10);v.volt=voltKey/10.f;}else{voltKey=NONE;v.volt=-1;}
+        v.wifi=host.wifi||host.paused;v.vpn=host.vpn;v.gps=cd.fixFresh(5000,nowE);
+        if(v.gps)famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,cd.fixTime+5001-nowE));
+        v.histN=demo?0:histCopy();v.histT=hT;v.histV=hV;v.histGap=gapMaxCached;
+        // Der Verlauf rueckt in der Fahrt je Punkt weiter, im Stand einmal je Sekunde (kein Dauerzeichnen fuer eine ruhende Linie).
+        const int64_t step=v.speed>0?std::max<int64_t>(40,jroundl(30000.0/L.hist.w)):1000;
+        v.histNow=nowE-nowE%step;
+        if(v.histN>0)famNext=std::min<int64_t>(famNext,step-nowE%step+1);
+    }
     v.limit=0;v.excess=0;v.speedColor=v.limitRing=0;v.limitHeld=v.limitZone=v.limitKept=false;
     if(!demo){
         const auto ls=limitState();const auto& fr=ls.frame;
@@ -100,11 +112,14 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     v.clock=clockText;
     const char* sources=world.da?welt3d::quellen():"";
     v.credits=sources?sources:"";
-    if(mini.mesh&&mini.mesh->roads()&&miniStatus(demo).empty()&&v.credits.find("OpenStreetMap")==std::string::npos){
+    // 2.22: Die Minimap zeigt Gebaeude aus denselben Kacheln wie die 3D-Fahrt -> dieselbe Quellenzeile, auch ohne Weltbild.
+    if(!demo&&mini.topDa()&&v.credits.find("OpenFreeMap")==std::string::npos)v.credits="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
+    if(mini.mesh&&mini.mesh->roads()&&!mini.topDa()&&miniStatus(demo).empty()&&v.credits.find("OpenStreetMap")==std::string::npos){
         if(!v.credits.empty())v.credits+='\n';v.credits+="© OpenStreetMap contributors · ODbL 1.0";
     }
-    if(!world.da&&!demo)v.reason=welt3d::grund();
-    if(demo){v.speed=108;v.rpm=3390;v.fuel=41;v.temp=6.5;v.clock="06:27";v.capacity=55;v.drive.gearKind=GK_GEAR;v.drive.gear=5;v.drive.stable=true;}
+    // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer und zeigt nie einen Hinweistext. Ohne Weltbild steht dort der Himmel des Themes.
+    v.backdrop=!(world.da&&world.tex);
+    if(demo){v.speed=108;v.rpm=3390;v.fuel=41;v.temp=6.5;v.clock="06:27";v.capacity=55;v.drive.gearKind=GK_GEAR;v.drive.gear=5;v.drive.stable=true;v.volt=12.4f;v.wifi=v.gps=true;v.heading=48;}
     A.begin();
     // The map stays north-up; only this sprite uses bearing. A stale position is a ring.
     mini.edgeShown=false;
@@ -113,13 +128,14 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         float u=mini.moveDur>0?std::clamp(float(nowE-mini.moveT0)/mini.moveDur,0.f,1.f):1;
         mini.cam.toView(mini.fromE+(mini.toE-mini.fromE)*u,mini.fromN+(mini.toN-mini.fromN)*u,m.px/1.25,m.py/1.25,xx,yy);
         bool lost=nowE-mini.fixAt>3000;
-        // 40 includes the transparent sprite fringe; preserve N and Expand areas.
-        float x=xx,y=yy;bool inside=x>=L.map.x+40&&x<=L.map.x+L.map.w-40&&y>=L.map.y+55&&y<=L.map.y+L.map.h-40;
+        // 40 includes the transparent sprite fringe; preserve N and Expand areas. 2.22: Ist der Standort alt, bleibt der
+        // Streifen der Zeile „Letzter Standort“ frei (Ring und Schrift ueberdecken sich nie).
+        float x=xx,y=yy;bool inside=x>=L.map.x+40&&x<=L.map.x+L.map.w-40&&y>=L.map.y+55&&y<=L.map.y+L.map.h-(lost?54:40);
         inside=inside&&miniInside(m,(x-24)*1.25f,(y+24)*1.25f)&&miniInside(m,(x+24)*1.25f,(y+24)*1.25f);
         if(inside)A.marker(x,y,mini.courseOk?mini.course:0,lost||!mini.courseOk);
         else{
             float cx=L.map.x+L.map.w/2,cy=L.map.y+L.map.h/2,dx=x-cx,dy=y-cy;
-            float f=std::min((L.map.w/2-48)/std::max(.01f,std::abs(dx)),(L.map.h/2-55)/std::max(.01f,std::abs(dy)));
+            float f=std::min((L.map.w/2-48)/std::max(.01f,std::abs(dx)),(L.map.h/2-(lost?62:55))/std::max(.01f,std::abs(dy)));
             x=cx+dx*f;y=cy+dy*f;float a=std::atan2(dy,dx),co=std::cos(a),si=std::sin(a);
             mini.edgeShown=true;mini.edgeX=x*1.25f;mini.edgeY=y*1.25f;
             hitD(x-24,y-24,x+24,y+24,[this]{if(miniTapOk())miniRecenter();});
@@ -135,7 +151,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     // real slanted shape is repeated at release (see painter.cpp).
     for(int i=0;i<4;++i){const auto& a=L.apps[i];
         if(pressed==int(hits.size())&&nowU-touchDownAt<90){
-            uint32_t col=0x2effffff;float x=a.x+3,y=a.y+3,w=a.w-6,h=a.h-6,s=fam==2?10:0;
+            uint32_t col=0x2effffff;float x=a.x+3,y=a.y+3,w=a.w-6,h=a.h-6,s=fam==2?9.6f:0;
             A.line(x+s,y,x+w+s,y,1.5,col);A.line(x+w+s,y,x+w,y+h,1.5,col);A.line(x+w,y+h,x,y+h,1.5,col);A.line(x,y+h,x+s,y,1.5,col);
             famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,touchDownAt+90-nowU));
         }
@@ -144,13 +160,13 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         });
     }
     // Status field opens the existing settings; no new visible design element.
-    hitD(fam==0?322:fam==1?0:680,0,fam==0?712:fam==1?292:1024,76,[this]{mode=SETTINGS;});
+    hitD(L.settings.x,L.settings.y,L.settings.x+L.settings.w,L.settings.y+L.settings.h,[this]{mode=SETTINGS;});
     c.save();c.scale(1.25f,1.25f);A.finish(c);
     if(!demo){
         // Tuersymbol (Vektorzeichnung von 2.9) auf der Traegerflaeche; ohne offene Tuer zeichnet es nichts (kein Draw).
         Pal dp=t;dp.text=C.ink;dp.text2=(C.ink&0xffffff)|0xb0000000;dp.bg=C.surface;dp.hint=t.night?0xffffb23e:0xffb85c00;
         int64_t dn=INT64_MAX;
-        bool dm=doorStatus(c,animate,dn,&dp,AstraCockpit::noticeX(fam)+AstraCockpit::DOOR_DX-32,AstraCockpit::DOOR_Y-32);
+        bool dm=doorStatus(c,animate,dn,&dp,L.doorX-32,L.doorY-32);
         if(dn!=INT64_MAX)famNext=std::min(famNext,dn);
         if(dm&&animate)famNext=std::min<int64_t>(famNext,33);
     }

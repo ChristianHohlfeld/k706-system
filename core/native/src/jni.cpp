@@ -476,6 +476,7 @@ FN(void, mapIndex)(JNIEnv* e, jclass, jstring root, jlong stamp, jstring stand) 
     DomainScope ds(DOM_DATA);
     MapService& m = MapService::get();
     m.setOnReady([] { Renderer::get().post([](Painter&) {}, Renderer::get().mode() == Painter::TRIP); });
+
     m.setIndex(str(e, root), stamp, str(e, stand));
 }
 
@@ -580,6 +581,8 @@ FN(void, fahrtInit)(JNIEnv* e,jclass,jstring cache,jobject bridge){
     fahrtGet=e->GetMethodID(c,"get","(Ljava/lang/String;)[B");e->DeleteLocalRef(c);
     if(e->ExceptionCheck()){e->ExceptionClear();return;}
     fahrtBridge=e->NewGlobalRef(bridge);
+    // 2.22: neue Kachel der Draufsicht -> Karte in HOME/Vollbild einmal neu zeichnen
+    TopService::get().setOnReady([] { int md = Renderer::get().mode(); Renderer::get().post([](Painter&) {}, md == Painter::HOME || md == Painter::MAP); });
     welt3d_app::einrichten(str(e,cache),[](const std::string& name,std::vector<uint8_t>& b){b=fahrtCall(fahrtAsset,name);return !b.empty();},
         [](const std::string& url,std::vector<uint8_t>& b,uint64_t& bytes){auto r=fahrtCall(fahrtGet,url);if(r.size()<12)return -1;
             uint32_t status=0;bytes=0;for(int i=0;i<4;i++)status|=uint32_t(r[i])<<(8*i);for(int i=0;i<8;i++)bytes|=uint64_t(r[i+4])<<(8*i);

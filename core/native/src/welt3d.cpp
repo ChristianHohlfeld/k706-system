@@ -133,6 +133,12 @@ void freigeben(){
 namespace welt3d_app {
 void einrichten(const std::string& c,Asset a,Get g){std::lock_guard<std::mutex> l(configMutex);cachePath=c;assets=std::move(a);httpGet=std::move(g);}
 void aktiviert(bool an){enabled.store(an);if(!an)netAllowed.store(false);}
+std::string cache_ordner(){std::lock_guard<std::mutex> l(configMutex);return cachePath;}
+int netz_get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n){
+ if(!netz_erlaubt())return -1;
+ Get fn;{std::lock_guard<std::mutex> l(configMutex);fn=httpGet;}
+ return fn?fn(u,b,n):-1;
+}
 bool ist_aktiviert(){return enabled.load();}
 bool netz_erlaubt(){return netAllowed.load()&&enabled.load();}
 void test_quelle(std::function<bool(Eingang&)> q){testQuelle=std::move(q);}

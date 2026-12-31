@@ -36,3 +36,4 @@ fahrdaten.key
 
 # 2.21 local comparison/integration builds
 core/build-*/
+__pycache__/

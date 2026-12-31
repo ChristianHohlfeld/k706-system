@@ -53,13 +53,9 @@ static MiniFrame makeMiniFrame(int fam, bool big) {
     if (!big) {
         const auto& a=astraLayout(fam);
         R(a.map.x,a.map.y,a.map.w,a.map.h);
-        P(a.map.x+a.map.w*.5f,a.map.y+a.map.h*.6f);
-        T(a.expandX,a.expandY,38);N(a.map.x+27,a.map.y+27,15);
-        if(fam==0) {
-            const float pts[]={750,22,987,22,1000,34,1000,179,989,189,731,189,737,36};
-            f.clip.moveTo(pts[0]*S,pts[1]*S);for(int i=1;i<7;++i)f.clip.lineTo(pts[i*2]*S,pts[i*2+1]*S);f.clip.close();
-        } else if(fam==1) f.clip.addRect(f.l,f.t,f.r,f.b);
-        else {f.clip.moveTo(21*S,350*S);f.clip.lineTo(319*S,350*S);f.clip.lineTo(293*S,533*S);f.clip.lineTo(21*S,533*S);f.clip.close();}
+        P(a.map.x+a.map.w*.5f,a.map.y+a.map.h*.56f);
+        T(a.expandX,a.expandY,38);N(a.map.x+25,a.map.y+25,15);
+        f.clip.addRect(f.l,f.t,f.r,f.b);   // 2.22: rechteckiges Kartenfenster in allen drei Themes
         f.inset=40*S;f.mk=.68f;
     } else {
         f.mk = 0.94f;
@@ -94,16 +90,6 @@ const MiniFrame& miniFrame(int fam, bool big) {
 
 bool miniInside(const MiniFrame& f, float x, float y) {
     if (x < f.l || x > f.r || y < f.t || y > f.b) return false;
-    if(!f.big) {
-        x/=1.25f;y/=1.25f;
-        if(f.fam==2 && x>319-(y-350)*26/183)return false;
-        if(f.fam==0){
-            if(y<34 && x>987+(y-22)*13/12)return false;
-            if(y>179 && x>1000-(y-179)*11/10)return false;
-            if(y<36 && x<750-(y-22)*13/14)return false;
-            if(y>=36 && x<737-(y-36)*6/153)return false;
-        }
-    }
     return true;
 }
 
@@ -143,12 +129,28 @@ void Painter::miniStep(bool live) {
             }
             M.fixAt = p.at; M.kmh = p.kmh;
             // 2.21.1: Die Karte faehrt mit (nicht waehrend einer Geste, nicht nach dem Verschieben von Hand).
-            if (!M.cam.frei && !M.pinch.on && !M.panning && std::hypot(M.toE - M.cam.cE, M.toN - M.cam.cN) > MiniCam::FOLGE_RP * M.cam.k)
+            if (!M.cam.frei && !M.cam.gleitet && !M.pinch.on && !M.panning && std::hypot(M.toE - M.cam.cE, M.toN - M.cam.cN) > MiniCam::FOLGE_RP * M.cam.k)
                 M.cam.center(M.toE, M.toN);
             if (p.course >= 0 && p.kmh >= 5) {                         // Kurs nur in Fahrt; im Stand den letzten halten
                 if (!M.courseOk) { M.course = p.course; M.courseT = nowE; }
                 M.courseTarget = p.course; M.courseOk = true;
             }
+        }
+    }
+    // 2.22: Nach einer Geste in HOME findet die Karte von selbst zum Auto zurueck (weich, ohne Sprung). Im Vollbild bleibt
+    // der gewaehlte Ausschnitt bis zum Tipp auf das Fadenkreuz oder die Randmarke „Auto“.
+    M.stepNext = INT64_MAX;
+    if (live && M.cam.frei && mode == HOME && !mapSwitching && !M.pinch.on && !M.panning && M.hasPos) {
+        const int64_t rest = M.cam.handAt + MiniCam::RUECK_MS - nowU;
+        if (rest <= 0) { M.cam.frei = false; M.cam.gleitet = true; M.cam.gleitT0 = nowU; M.cam.gleitE = M.cam.cE; M.cam.gleitN = M.cam.cN; }
+        else M.stepNext = rest + 1;
+    }
+    if (M.cam.gleitet) {
+        if (!M.hasPos || M.pinch.on || M.panning) M.cam.gleitet = false;
+        else {
+            const float u = sat((nowU - M.cam.gleitT0) / (float)MiniCam::GLEIT_MS), e = u * u * (3 - 2 * u);
+            M.cam.cE = M.cam.gleitE + (M.toE - M.cam.gleitE) * e; M.cam.cN = M.cam.gleitN + (M.toN - M.cam.gleitN) * e; M.cam.rev++;
+            if (u >= 1) { M.cam.gleitet = false; M.edgeLatched = false; } else M.stepNext = 16;
         }
     }
     if (M.courseOk) {                                                  // kuerzester Winkelweg, Zielzeit 160 ms
@@ -209,11 +211,73 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
     }
 }
 
-/** Kartenstatus (ehrlich, ohne Vortaeuschung): leer = Strassen sichtbar. */
+// ================================================================== 2.22 Draufsicht: Gebaeude von oben
+/** Farben je Art (draufsicht::Art) im Stil des Themes: Wasser, Gruen, Weg, Strasse, Hauptstrasse, Haus, Hauskante. */
+static const uint32_t* topColors(int fam, bool night) {
+    static const uint32_t C[3][2][draufsicht::ARTEN] = {
+        {{0xFF263B89, 0xFF24426F, 0xFF3A2F73, 0xFF6458A7, 0xFFC2AEFF, 0xFF5939AB, 0xFF9B65E8}, {0xFF7CC9DE, 0xFFBFDFCB, 0xFFDDD5F3, 0xFFB7ABDD, 0xFF62558E, 0xFFC9B8F5, 0xFF765FBA}},
+        {{0xFF0D3A4A, 0xFF0E3323, 0xFF1B4A39, 0xFF26634C, 0xFF79C49C, 0xFF0F3A2C, 0xFF66FFAD}, {0xFFB5D9E6, 0xFFC5E3CF, 0xFFB7D3C3, 0xFF83B098, 0xFF2E7052, 0xFFF2F9F4, 0xFF00673B}},
+        {{0xFF0B3A66, 0xFF0D3340, 0xFF17324D, 0xFF2B5270, 0xFFA4D9EE, 0xFF1A3964, 0xFF3F8FB0}, {0xFFA9CFE8, 0xFFC4E0CF, 0xFFC5D3E0, 0xFF94ADBF, 0xFF476988, 0xFFB9C9D9, 0xFF6F8AA3}}};
+    return C[clampv(fam, 0, 2)][night ? 0 : 1];
+}
+
+/** Kacheln der 3D-Fahrt fuer den Ausschnitt holen (vorhandene sofort, fehlende liest der Worker). */
+void Painter::miniTop(const MiniFrame& f, bool live) {
+    MiniState& M = mini;
+    if (!live || !M.cam.set || !M.cam.plane.ok) return;
+    const double k = M.cam.k / 1.25;                                   // m je Seitenpixel
+    const double mg = 0.12 * (f.r - f.l) * k + 30;
+    const double wl = M.cam.cE + (f.l - f.px) * k - mg, wr = M.cam.cE + (f.r - f.px) * k + mg;
+    const double wt = -M.cam.cN + (f.t - f.py) * k - mg, wb = -M.cam.cN + (f.b - f.py) * k + mg;
+    TopService& T = TopService::get();
+    T.sync = miniSync;
+    M.topMissing = T.view(M.cam.plane, wl, wt, wr, wb, nowU, M.top);
+    M.topGen = T.gen();
+    // Fehlt noch etwas, fragt die Karte jede Sekunde wieder nach (die 3D-Fahrt laedt nach, der Worker meldet sich selbst).
+    if (M.topMissing > 0 && !miniSync) M.stepNext = std::min<int64_t>(M.stepNext, 1000);
+    const uint32_t key = (uint32_t)fam * 2 + (t.night ? 1u : 0u) + 1;
+    for (size_t i = 0; i < M.topFarbe.size();) {                       // Farben nur fuer Kacheln im Ausschnitt halten
+        bool used = false; for (auto& q : M.top) used |= q == M.topFarbe[i].tile;
+        if (used && M.topFarbe[i].key == key) i++; else M.topFarbe.erase(M.topFarbe.begin() + i);
+    }
+    const uint32_t* col = topColors(fam, t.night);
+    for (auto& q : M.top) {
+        bool have = false; for (auto& c2 : M.topFarbe) have |= c2.tile == q;
+        if (have) continue;
+        MiniState::TopFarbe tf; tf.tile = q; tf.key = key; tf.argb.resize(q->art.size());
+        for (size_t i = 0; i < q->art.size(); i++) tf.argb[i] = col[q->art[i] < draufsicht::ARTEN ? q->art[i] : 0];
+        M.topFarbe.push_back(std::move(tf));
+    }
+}
+
+/** Draufsicht zeichnen: je Kachel im Ausschnitt ein Aufruf; Gebaeude nur im Stadtmassstab. */
+void Painter::miniTopDraw(Canvas& c, const MiniFrame& f) {
+    const MiniState& M = mini;
+    if (M.topFarbe.empty()) return;
+    const double s = M.cam.k / 1.25;
+    const double x0 = M.cam.cE + (f.l - f.px) * s, x1 = M.cam.cE + (f.r - f.px) * s;
+    const double y0 = -M.cam.cN + (f.t - f.py) * s, y1 = -M.cam.cN + (f.b - f.py) * s;
+    const bool haeuser = M.cam.k <= MiniCam::HAUS_K;
+    c.save();
+    c.translate(f.px, f.py); c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
+    for (int pass = 0; pass < 2; pass++)                               // erst Flaechen und Strassen aller Kacheln, dann die Gebaeude
+        for (const auto& q : M.topFarbe) {
+            const draufsicht::Kachel& kq = *q.tile;
+            if (kq.r + 40 < x0 || kq.l - 40 > x1 || kq.b + 40 < y0 || kq.t - 40 > y1) continue;
+            const uint32_t a = pass ? kq.start[draufsicht::HAUS] : 0, e = pass ? kq.start[draufsicht::ARTEN] : kq.start[draufsicht::HAUS];
+            if ((pass && !haeuser) || e <= a) continue;
+            c.drawTriangles(&kq.xy[(size_t)a * 2], &q.argb[a], (int)(e - a));
+        }
+    c.restore();
+}
+
+/** Kartenstatus (ehrlich, ohne Vortaeuschung): leer = Strassen sichtbar. Seit 2.22 nur noch Diagnose (Tests, Bericht):
+ *  Die Karte zeigt keinen Hinweistext mehr, sondern immer den Ausschnitt am aktuellen oder letzten bekannten Standort. */
 std::string Painter::miniStatus(bool demo) {
     if (demo) return "";
     const MiniState& M = mini;
     if (!M.cam.set) return "GPS fehlt";
+    if (M.topDa()) return "";                                          // 2.22: Kacheln der 3D-Fahrt im Ausschnitt
     if (!MapService::get().hasIndex()) return "Keine Kartendaten";
     if (!M.mesh) return "";
     if (M.mesh->tooMany) return "Ausschnitt zu gro\xC3\x9F f\xC3\xBCr das Stra\xC3\x9F" "ennetz";
@@ -255,16 +319,19 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
     const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B];
     const MiniState& M = mini;
     const std::string st = miniStatus(demo);
-    const bool roads = M.mesh && M.mesh->roads() && st.empty() && !demo && M.mapLv < 2;
+    // 2.22: Die Draufsicht aus den Kacheln der 3D-Fahrt hat Vorrang (Gebaeude, Strassen, Wasser, Gruen). Der Offline-Index
+    // zeichnet seine Strassen nur, solange keine Kachel im Ausschnitt liegt. Nie ein Hinweistext in der Karte.
+    const bool top = M.topDa() && !demo;
+    const bool roads = M.mesh && M.mesh->roads() && !top && !demo && M.mapLv < 2 && (st.empty() || !f.big);
     if(!f.big) {
         const auto& p=astraColors(fam,t.night);
         c.save();c.clipPath(f.clip);
         c.drawRect(f.l,f.t,f.r,f.b,Paint(p.map));
-        if(roads) miniRoadsDraw(c,f);
+        if(top) miniTopDraw(c,f);
+        else if(roads) miniRoadsDraw(c,f);
         else {
             for(float x=f.l+30;x<f.r;x+=50)c.drawLine(x,f.t,x,f.b,Paint::strokeP(mapAlpha(p.minor,.4f),1));
             for(float y=f.t+30;y<f.b;y+=50)c.drawLine(f.l,y,f.r,y,Paint::strokeP(mapAlpha(p.minor,.4f),1));
-            text(c,st.empty()?"Keine Kartendaten":st,(f.l+f.r)/2,(f.t+f.b)/2+18,FB,17,p.ink,AL_CENTER);
         }
         c.restore();return;
     }
@@ -279,7 +346,8 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
         float gx = (float)(f.px - M.cam.cE / M.cam.k * 1.25), gy = (float)(f.py + M.cam.cN / M.cam.k * 1.25);
         mapGrid(c, M.grid.get(), f.l, f.t, f.r, f.b, step, gx, gy, 1);
     }
-    if (roads) miniRoadsDraw(c, f);
+    if (top) miniTopDraw(c, f);
+    else if (roads) miniRoadsDraw(c, f);
     c.restore();
     // ---- Rahmen je Theme
     const float S = 1.25f;
@@ -322,7 +390,7 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
     // ---- Umschalter in der kleinen Karte (vier Ecken nach aussen)
     if (!f.big) miniToggleIcon(c, f.tx, f.ty, f.tw, false);
     // ---- Quellenzeile (nur bei sichtbarer OSM-Geometrie; ungekuerzt)
-    if (roads) {
+    if (roads || top) {
         float tw = measure(c, OSM_TXT, FI, f.osm), w = std::max(f.oR - f.oL, tw + 16), l = f.oR - w;
         rrect(c, l, f.oT, f.oR, f.oB, 6, mapAlpha(L.plate, 0.92f));
         text(c, OSM_TXT, (l + f.oR) / 2, f.oB - (f.oB - f.oT) * 0.28f, FI, f.osm, L.ink, AL_CENTER);
@@ -347,15 +415,6 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
             ln(c, bx0, byy - 7, bx0, byy + 1, L.ink, 2, CAP_BUTT); ln(c, bx0 + bar.px, byy - 7, bx0 + bar.px, byy + 1, L.ink, 2, CAP_BUTT);
             text(c, bar.text, bx0 + bar.px + 10 * S, y1 - 8 * S, FB, 15 * S, L.ink, AL_LEFT);
         }
-    }
-    // ---- Status statt Strassen (ehrlich benannt)
-    if (!st.empty()) {
-        float cx = (f.l + f.r) / 2 + (fam == FAM_MAXIM && !f.big ? 40.f : 0.f), cy = (f.t + f.b) / 2 + (f.big ? 0.f : 20.f);
-        float fs = f.big ? 22.f : 17.f, tw = measure(c, st, FB, fs);
-        float maxW = (f.r - f.l) - 40;
-        if (tw > maxW) { fs *= maxW / tw; tw = maxW; }
-        rrect(c, cx - tw / 2 - 16, cy - fs - 6, cx + tw / 2 + 16, cy + 12, 10, mapAlpha(L.plate, 0.94f));
-        text(c, st, cx, cy, FB, fs, L.sub, AL_CENTER);
     }
 }
 
@@ -520,7 +579,7 @@ void Painter::miniRecenter() {
     MiniState& M = mini;
     if (!M.hasPos) return;
     M.cam.center(M.toE, M.toN);                                        // k bleibt
-    M.cam.frei = false;                                                // 2.21.1: die Karte folgt wieder dem Fahrzeug
+    M.cam.frei = false; M.cam.gleitet = false;                         // 2.21.1: die Karte folgt wieder dem Fahrzeug
     M.edgeLatched = false;
 }
 
@@ -530,19 +589,21 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     M.mapLv = demo ? 0 : mapLoadLevel();
     const bool live = !demo && (animate || miniSync);
     miniStep(live);
-    if (M.mapLv < 2) miniRoads(f, live);
+    miniTop(f, live);
+    if (M.mapLv < 2 && !M.topDa()) miniRoads(f, live);                 // Offline-Index nur als Rueckfall ohne Kacheln
     miniGrid();
     const std::string st = miniStatus(demo);
     uint64_t key = 1469598103934665603ull;
     auto mix = [&key](uint64_t v) { key ^= v; key *= 1099511628211ull; };
     mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix(M.cam.rev); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
     mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
+    mix(M.topGen); mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
     const bool gesture = M.pinch.on || M.panning;
     if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
     else miniPaint(c, f, demo);                                        // Geste / offscreen: direkt (vorhandene Geometrie sofort transformiert)
     int64_t next = f.big ? miniMarker(c, f, demo) : INT64_MAX;
     if (!f.big) hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) openMap(); });
-    return next;
+    return std::min(next, M.stepNext);
 }
 
 bool Painter::miniTapOk() const {
@@ -650,14 +711,14 @@ void Painter::mapPage(Canvas& c) {
     text(c, "Navigation", l, y, TF, fam == FAM_APEX ? 24 * S : 28 * S, L.ink, AL_LEFT);
     y += 34 * S;
     std::vector<std::string> lines = wrap(c, "Zielf\xC3\xBChrung, Suche und Fahrstreifen kommen mit dem Navigationspaket. "
-                                             "Diese Karte zeigt das Stra\xC3\x9F" "ennetz aus dem Offline-Index auf dem Ger\xC3\xA4t.", r - l, FI, 18);
+                                             "Diese Karte zeigt Geb\xC3\xA4ude und Stra\xC3\x9F" "en aus den Kartenausschnitten der 3D-Fahrt.", r - l, FI, 18);
     for (const std::string& s : lines) { text(c, s, l, y, FI, 18, L.sub, AL_LEFT); y += 26; }
     y += 18;
     std::string ds = MapService::get().datenstand();
     const MiniState& M = mini;
-    std::string gps = !M.hasPos ? std::string("fehlt") : nowE - M.fixAt > 3000 ? std::string("Signal fehlt") : std::string("Empfang");
+    std::string gps = !M.hasPos ? std::string("sucht") : nowE - M.fixAt > 3000 ? std::string("letzter Standort") : std::string("Empfang");
     const std::pair<std::string, std::string> rows[] = {
-        {"Kartendaten", MapService::get().hasIndex() ? std::string("Offline-Index") : std::string("nicht vorhanden")},
+        {"Kartendaten", M.topDa() ? std::string("Kacheln der 3D-Fahrt") : MapService::get().hasIndex() ? std::string("Offline-Index") : std::string("werden geladen")},
         {"Datenstand", ds.empty() ? std::string("\xE2\x80\x94") : ds},
         {"GPS", gps},
         {"Ansicht", "Norden oben \xC2\xB7 fest"},
@@ -674,8 +735,8 @@ void Painter::mapPage(Canvas& c) {
         rrect(c, 60, 110, 1220, 650, 18, mapAlpha(L.plate, 0.97f));
         text(c, "Kartendaten", 100, 170, FB, 28, L.ink, AL_LEFT);
         const std::pair<const char*, std::string> src[] = {
-            {"Quelle", OSM_TXT}, {"Lizenz", "Open Database License (ODbL) 1.0"}, {"Datenstand", ds.empty() ? std::string("\xE2\x80\x94") : ds},
-            {"Urheberrecht", "https://www.openstreetmap.org/copyright"}, {"Verwendung", "Stra\xC3\x9F" "ennetz aus dem lokalen Index, ohne Netzverbindung"}};
+            {"Quelle", M.topDa() ? "OpenFreeMap \xC2\xB7 \xC2\xA9 OpenMapTiles \xC2\xB7 \xC2\xA9 OpenStreetMap contributors" : OSM_TXT}, {"Lizenz", "Open Database License (ODbL) 1.0"}, {"Datenstand", ds.empty() ? std::string("\xE2\x80\x94") : ds},
+            {"Urheberrecht", "https://www.openstreetmap.org/copyright"}, {"Verwendung", M.topDa() ? "Geb\xC3\xA4ude und Stra\xC3\x9F" "en aus den Kartenausschnitten der 3D-Fahrt" : "Stra\xC3\x9F" "ennetz aus dem lokalen Index, ohne Netzverbindung"}};
         float yy = 240;
         for (const auto& s2 : src) { text(c, s2.first, 100, yy, FI, 20, L.sub, AL_LEFT); text(c, s2.second, 300, yy, FB, 21, L.ink, AL_LEFT); yy += 56; }
         text(c, "Schlie\xC3\x9F" "en", 1160, 170, FB, 22, L.ac, AL_RIGHT);
@@ -687,6 +748,7 @@ void Painter::miniZoom(double factor) {
     MiniState& M = mini;
     M.cam.k = std::max(MiniCam::KMIN, std::min(MiniCam::KMAX, M.cam.k * factor));   // um die Projektionsmitte, C bleibt
     M.cam.user = true; M.cam.rev++;
+    if (M.cam.frei) M.cam.handAt = uptime();
 }
 
 // ================================================================== Zwei Finger (Pinch) und Verschieben im Vollbild
@@ -700,16 +762,20 @@ void Painter::touch2(int action, float x0, float y0, float x1, float y1) {
     if (action == 4) {
         multiTouch = true;
         if (pressed >= 0) release(false);                              // zweiter Kontakt verwirft den Tipp sofort
-        M.panning = false;
+        M.panning = false; M.cam.gleitet = false;
         if ((mode == HOME || mode == MAP) && miniInside(f, x0, y0) && miniInside(f, x1, y1) && M.cam.set) {
             float d = std::hypot(x1 - x0, y1 - y0) / 1.25f;
             M.pinch.start(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, d, f.px / 1.25f, f.py / 1.25f);
         }
     } else if (action == 5) {
-        if (M.pinch.on && M.pinch.move(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, std::hypot(x1 - x0, y1 - y0) / 1.25f, f.px / 1.25f, f.py / 1.25f)
-            && mode == MAP) M.cam.frei = true;                         // 2.21.1: im Vollbild bleibt der gewaehlte Ausschnitt; die Minimap folgt weiter
+        // 2.22: Zwei Finger aendern den Massstab und verschieben die Karte in jede Richtung (Norden bleibt oben). Der
+        // Ausschnitt bleibt stehen: im Vollbild bis zum Tipp auf „Auto“, in HOME bis RUECK_MS nach der letzten Geste.
+        if (M.pinch.on && M.pinch.move(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, std::hypot(x1 - x0, y1 - y0) / 1.25f, f.px / 1.25f, f.py / 1.25f)) {
+            M.cam.frei = true; M.cam.handAt = uptime();
+        }
     } else {
-        M.pinch.on = false;                                            // nach dem Loslassen sofort stabil, keine Rueckstelluhr
+        if (M.pinch.on) M.cam.handAt = uptime();                       // die Frist bis zum Zurueckfinden beginnt beim Loslassen
+        M.pinch.on = false;                                            // nach dem Loslassen sofort stabil
         if (action == 7) { multiTouch = true; if (pressed >= 0) release(false); }
     }
 }
@@ -725,7 +791,7 @@ bool Painter::mapPan(int phase, float x, float y) {
     if (!M.panning && std::hypot(x - M.panX, y - M.panY) < 9 * 1.25f) return false;
     if (!M.panning) { M.panning = true; if (pressed >= 0) release(false); }
     M.cam.cE = M.panE - (x - M.panX) / 1.25 * M.cam.k; M.cam.cN = M.panN + (y - M.panY) / 1.25 * M.cam.k;
-    M.cam.user = true; M.cam.frei = true; M.cam.rev++;
+    M.cam.user = true; M.cam.frei = true; M.cam.gleitet = false; M.cam.handAt = uptime(); M.cam.rev++;
     return true;
 }
 

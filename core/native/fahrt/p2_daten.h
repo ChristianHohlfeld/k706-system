@@ -44,6 +44,7 @@ class Kachelcache {
   Netz* netz_ = nullptr;
   bool vorlage_versucht_ = false;
   mutable std::mutex mu_;
+  std::mutex lade_mu_;   // C: aktive und vorbereitete Welt teilen den Cache; Netz/Dateischreiben serialisieren
   KachelStat stat_;
 };
 

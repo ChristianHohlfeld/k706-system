@@ -1,214 +1,100 @@
 {
-  "astra/01-Violett-Nacht/Asphalt.rgba": {
-    "parts": [
-      "197535111e8769f859639d1f1f7d6d2bd6854366dba6fe4760662dc3f3f0c88f.0.z"
-    ],
-    "sha256": "197535111e8769f859639d1f1f7d6d2bd6854366dba6fe4760662dc3f3f0c88f",
-    "size": 262144
-  },
   "astra/01-Violett-Nacht/Fassade.rgba": {
     "parts": [
-      "a193473dc09c4e8372a438854ac14591c538bd6dfe91dad344c5b7c11c462a4c.0.z"
+      "220527164635946b945ff9ab6b603a5a55d0850d4121261877311c73857b4f61.0.z"
     ],
-    "sha256": "a193473dc09c4e8372a438854ac14591c538bd6dfe91dad344c5b7c11c462a4c",
+    "sha256": "220527164635946b945ff9ab6b603a5a55d0850d4121261877311c73857b4f61",
     "size": 262144
   },
   "astra/01-Violett-Nacht/Himmel.rgba": {
     "parts": [
-      "8f2da4b2f5f2661f747d7a3715b66e60f1859af760f256236f0867e284ece3e9.0.z"
+      "2d94899ce2bb048cb9bf88fc614984130de842369744278c025687a2eef15e2d.0.z"
     ],
-    "sha256": "8f2da4b2f5f2661f747d7a3715b66e60f1859af760f256236f0867e284ece3e9",
-    "size": 1179648
-  },
-  "astra/02-Violett-Tag/Asphalt.rgba": {
-    "parts": [
-      "197535111e8769f859639d1f1f7d6d2bd6854366dba6fe4760662dc3f3f0c88f.0.z"
-    ],
-    "sha256": "197535111e8769f859639d1f1f7d6d2bd6854366dba6fe4760662dc3f3f0c88f",
-    "size": 262144
+    "sha256": "2d94899ce2bb048cb9bf88fc614984130de842369744278c025687a2eef15e2d",
+    "size": 2359296
   },
   "astra/02-Violett-Tag/Fassade.rgba": {
     "parts": [
-      "5fda2ea8928a3553bd768a24b751080c4a52f30b96def609b9542c856843baf6.0.z"
+      "4fc23b14b133bc0aef8f45e5fc087f25fc3f6cc2f6f42b9d6fe8a5174d792ac3.0.z"
     ],
-    "sha256": "5fda2ea8928a3553bd768a24b751080c4a52f30b96def609b9542c856843baf6",
+    "sha256": "4fc23b14b133bc0aef8f45e5fc087f25fc3f6cc2f6f42b9d6fe8a5174d792ac3",
     "size": 262144
   },
   "astra/02-Violett-Tag/Himmel.rgba": {
     "parts": [
-      "9bae42fe4b040a972508c0aefcd04e5e6c3c072e8491843f6d96487667fd9e77.0.z"
+      "f0c6314c7bc46c487a59841146194d85d847e328ffe88d71102313419c7b560a.0.z"
     ],
-    "sha256": "9bae42fe4b040a972508c0aefcd04e5e6c3c072e8491843f6d96487667fd9e77",
-    "size": 1179648
-  },
-  "astra/03-Peilstation-Nacht/Asphalt.rgba": {
-    "parts": [
-      "5377fb7627d345d744984c95238968851cee1c85805c581f39299d784e23ad9f.0.z"
-    ],
-    "sha256": "5377fb7627d345d744984c95238968851cee1c85805c581f39299d784e23ad9f",
-    "size": 262144
-  },
-  "astra/03-Peilstation-Nacht/Fassade.rgba": {
-    "parts": [
-      "47af995d62e7e2b85a14f141fbd3e48e669414e0f114b295ed87f5efbd292854.0.z"
-    ],
-    "sha256": "47af995d62e7e2b85a14f141fbd3e48e669414e0f114b295ed87f5efbd292854",
-    "size": 262144
-  },
-  "astra/03-Peilstation-Nacht/Himmel.rgba": {
-    "parts": [
-      "d94a98cc1fa3baabbf696f17cbefc2ccddb90b717b587ac19b62cb39d5e23580.0.z"
-    ],
-    "sha256": "d94a98cc1fa3baabbf696f17cbefc2ccddb90b717b587ac19b62cb39d5e23580",
-    "size": 1179648
-  },
-  "astra/04-Peilstation-Tag/Asphalt.rgba": {
-    "parts": [
-      "5377fb7627d345d744984c95238968851cee1c85805c581f39299d784e23ad9f.0.z"
-    ],
-    "sha256": "5377fb7627d345d744984c95238968851cee1c85805c581f39299d784e23ad9f",
-    "size": 262144
-  },
-  "astra/04-Peilstation-Tag/Fassade.rgba": {
-    "parts": [
-      "47af995d62e7e2b85a14f141fbd3e48e669414e0f114b295ed87f5efbd292854.0.z"
-    ],
-    "sha256": "47af995d62e7e2b85a14f141fbd3e48e669414e0f114b295ed87f5efbd292854",
-    "size": 262144
-  },
-  "astra/04-Peilstation-Tag/Himmel.rgba": {
-    "parts": [
-      "498ef871e0d016beac17b5b38aeff3c7848ac5741fd8896e6dd4d57ea0c60dce.0.z"
-    ],
-    "sha256": "498ef871e0d016beac17b5b38aeff3c7848ac5741fd8896e6dd4d57ea0c60dce",
-    "size": 1179648
-  },
-  "astra/05-Flutlicht-Nacht/Asphalt.rgba": {
-    "parts": [
-      "15872512c3a763105bd3c44e24d65bbaf69c5744dc00158fe55f8f81e66d4db1.0.z",
-      "15872512c3a763105bd3c44e24d65bbaf69c5744dc00158fe55f8f81e66d4db1.1.z"
-    ],
-    "sha256": "15872512c3a763105bd3c44e24d65bbaf69c5744dc00158fe55f8f81e66d4db1",
-    "size": 262144
+    "sha256": "f0c6314c7bc46c487a59841146194d85d847e328ffe88d71102313419c7b560a",
+    "size": 2359296
   },
   "astra/05-Flutlicht-Nacht/Fassade.rgba": {
     "parts": [
-      "080eabd6e334d6f96c2b31e243fdc3a713f1a4b3e5d44a16ca44ebb196f6c92b.0.z"
+      "685e84dfc4a8c1cfe33f254769b852c0abcb87dde75a420562d8cd190340c9d1.0.z"
     ],
-    "sha256": "080eabd6e334d6f96c2b31e243fdc3a713f1a4b3e5d44a16ca44ebb196f6c92b",
+    "sha256": "685e84dfc4a8c1cfe33f254769b852c0abcb87dde75a420562d8cd190340c9d1",
     "size": 262144
   },
   "astra/05-Flutlicht-Nacht/Himmel.rgba": {
     "parts": [
-      "505b279da05a171f45dc60c38e2768637aff93d2f10b888e898e48ceda7ef0a1.0.z"
+      "eb8b74c78cbecfa927a77918853f1a07bc2aba447952daebc6731e0c61d22231.0.z"
     ],
-    "sha256": "505b279da05a171f45dc60c38e2768637aff93d2f10b888e898e48ceda7ef0a1",
-    "size": 1179648
-  },
-  "astra/06-Flutlicht-Tag/Asphalt.rgba": {
-    "parts": [
-      "15872512c3a763105bd3c44e24d65bbaf69c5744dc00158fe55f8f81e66d4db1.0.z",
-      "15872512c3a763105bd3c44e24d65bbaf69c5744dc00158fe55f8f81e66d4db1.1.z"
-    ],
-    "sha256": "15872512c3a763105bd3c44e24d65bbaf69c5744dc00158fe55f8f81e66d4db1",
-    "size": 262144
+    "sha256": "eb8b74c78cbecfa927a77918853f1a07bc2aba447952daebc6731e0c61d22231",
+    "size": 2359296
   },
   "astra/06-Flutlicht-Tag/Fassade.rgba": {
     "parts": [
-      "080eabd6e334d6f96c2b31e243fdc3a713f1a4b3e5d44a16ca44ebb196f6c92b.0.z"
+      "ce46067b66fd5052a3a4653c2058b7d39dd79cb46abb7f06dbcaf96f3fcf76e8.0.z"
     ],
-    "sha256": "080eabd6e334d6f96c2b31e243fdc3a713f1a4b3e5d44a16ca44ebb196f6c92b",
+    "sha256": "ce46067b66fd5052a3a4653c2058b7d39dd79cb46abb7f06dbcaf96f3fcf76e8",
     "size": 262144
   },
   "astra/06-Flutlicht-Tag/Himmel.rgba": {
     "parts": [
-      "285805962800fa6009619b6c8ad3e76b07af4cbefa3081bc4d6efb642b7acaba.0.z"
+      "9070a3171bfe9990e2b48ba37eb52729d2196be33ffdc255b25c6d2d95cbbdc8.0.z"
     ],
-    "sha256": "285805962800fa6009619b6c8ad3e76b07af4cbefa3081bc4d6efb642b7acaba",
-    "size": 1179648
-  },
-  "themes/amethyst-nacht.theme": {
-    "parts": [
-      "df2ebf4c3597d8f8f8bd176d056f2cd14b3b876b2c37b961974653f678312b2e.0.z"
-    ],
-    "sha256": "df2ebf4c3597d8f8f8bd176d056f2cd14b3b876b2c37b961974653f678312b2e",
-    "size": 1411
-  },
-  "themes/amethyst-tag.theme": {
-    "parts": [
-      "42457085e993e523419c9f0cac323c80f6d24d3a11442e7fb4eb76ad44552d39.0.z"
-    ],
-    "sha256": "42457085e993e523419c9f0cac323c80f6d24d3a11442e7fb4eb76ad44552d39",
-    "size": 1401
+    "sha256": "9070a3171bfe9990e2b48ba37eb52729d2196be33ffdc255b25c6d2d95cbbdc8",
+    "size": 2359296
   },
   "themes/astra-flutlicht-nacht.theme": {
     "parts": [
-      "5b145d2b1e2e18cd1813a1cffa976de8ea61e36334cf7d510cb915b64f1c0b54.0.z"
+      "c24e47f96c81f73673d33b7db110e6917ddd3b4ea9af9e693f5e0870e30bc25e.0.z"
     ],
-    "sha256": "5b145d2b1e2e18cd1813a1cffa976de8ea61e36334cf7d510cb915b64f1c0b54",
-    "size": 1381
+    "sha256": "c24e47f96c81f73673d33b7db110e6917ddd3b4ea9af9e693f5e0870e30bc25e",
+    "size": 1771
   },
   "themes/astra-flutlicht-tag.theme": {
     "parts": [
-      "56a97aed6ba2a11d54312337a317e3f7849ac0657440daffb0e900d65ab1ac47.0.z"
+      "072255b72a0f3f82dee73fbcb1e988c214958229037fa3a7ef73ab99b05a704e.0.z"
     ],
-    "sha256": "56a97aed6ba2a11d54312337a317e3f7849ac0657440daffb0e900d65ab1ac47",
-    "size": 1372
+    "sha256": "072255b72a0f3f82dee73fbcb1e988c214958229037fa3a7ef73ab99b05a704e",
+    "size": 1768
   },
-  "themes/astra-peilstation-nacht.theme": {
+  "themes/astra-vektor-nacht.theme": {
     "parts": [
-      "083c4884d217d5cb13c271f36516a2feb82dfa69764d194e73066113c83810e0.0.z"
+      "c694fbeccc82f7c25b0b24284355f9011775252b62215c107233990b74a75c7a.0.z"
     ],
-    "sha256": "083c4884d217d5cb13c271f36516a2feb82dfa69764d194e73066113c83810e0",
-    "size": 1384
+    "sha256": "c694fbeccc82f7c25b0b24284355f9011775252b62215c107233990b74a75c7a",
+    "size": 940
   },
-  "themes/astra-peilstation-tag.theme": {
+  "themes/astra-vektor-tag.theme": {
     "parts": [
-      "21e922b95fc9ca89d1a28abf6c42fe605841ebc0479e087fd9fd4a2d8eed38c4.0.z"
+      "61572c425f5cc37350b9853ef230e044144c7cb0a208a98751fdc5218ace8213.0.z"
     ],
-    "sha256": "21e922b95fc9ca89d1a28abf6c42fe605841ebc0479e087fd9fd4a2d8eed38c4",
-    "size": 1380
+    "sha256": "61572c425f5cc37350b9853ef230e044144c7cb0a208a98751fdc5218ace8213",
+    "size": 938
   },
   "themes/astra-violett-nacht.theme": {
     "parts": [
-      "8761f1db02c49b98881614feb1d5ba31dc0ab07df119b704125fb0ec68899aa5.0.z"
+      "850f9df5d202f1552c5b1fa17b698baed282e0c250cd0662e3af84eb22c46570.0.z"
     ],
-    "sha256": "8761f1db02c49b98881614feb1d5ba31dc0ab07df119b704125fb0ec68899aa5",
-    "size": 1370
+    "sha256": "850f9df5d202f1552c5b1fa17b698baed282e0c250cd0662e3af84eb22c46570",
+    "size": 1765
   },
   "themes/astra-violett-tag.theme": {
     "parts": [
-      "69baf7facbbb1c8fe6c966486960bc608ab09201ecb9533de1e1e1fe44553a07.0.z"
+      "197af27b412db59ed6ca04cfc8377689da73b2a48436c5ec8da7d9937c96707a.0.z"
     ],
-    "sha256": "69baf7facbbb1c8fe6c966486960bc608ab09201ecb9533de1e1e1fe44553a07",
-    "size": 1358
-  },
-  "themes/clubsport-nacht.theme": {
-    "parts": [
-      "65379172318b3c9010a895ac816b88431b5ca8ae104e85412e464ea9944c4479.0.z"
-    ],
-    "sha256": "65379172318b3c9010a895ac816b88431b5ca8ae104e85412e464ea9944c4479",
-    "size": 1413
-  },
-  "themes/clubsport-tag.theme": {
-    "parts": [
-      "9e17dc9d6d76c6e542527ad2d4674d4679039eb9002b21bfd13f7918b3c672de.0.z"
-    ],
-    "sha256": "9e17dc9d6d76c6e542527ad2d4674d4679039eb9002b21bfd13f7918b3c672de",
-    "size": 1403
-  },
-  "themes/porzellan-nacht.theme": {
-    "parts": [
-      "4d522e945d54993901adcfee8a5b77db54cb633b8f2df1b478cf96b63a64c141.0.z"
-    ],
-    "sha256": "4d522e945d54993901adcfee8a5b77db54cb633b8f2df1b478cf96b63a64c141",
-    "size": 1413
-  },
-  "themes/porzellan-tag.theme": {
-    "parts": [
-      "b741b954ba2783bd80e862ea0ef06afec519d1a898a1ae5dc8bba46101cdd454.0.z"
-    ],
-    "sha256": "b741b954ba2783bd80e862ea0ef06afec519d1a898a1ae5dc8bba46101cdd454",
-    "size": 1403
+    "sha256": "197af27b412db59ed6ca04cfc8377689da73b2a48436c5ec8da7d9937c96707a",
+    "size": 1761
   }
 }

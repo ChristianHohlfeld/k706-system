@@ -50,20 +50,27 @@ const float* Thema::w(const char* name, size_t n) const {
 
 bool thema_daten_laden(Thema& t, const std::function<bool(const std::string&, std::vector<uint8_t>&)>& lesen, std::string* fehler) {
   if (!t.astra) return true;
-  static const char* kDatei[3] = {"Fassade.rgba", "Asphalt.rgba", "Himmel.rgba"};
-  static const size_t kBytes[3] = {256 * 256 * 4, 256 * 256 * 4, 1536 * 192 * 4};
-  for (int i = 0; i < 3; ++i) {
+  if (t.vektor) {   // Vektor: nur Grund- und Linienfarbe, keine Tabellen
+    for (const char* n : {"Base", "Ink"})
+      if (!t.w(n, 3)) { if (fehler) *fehler = std::string("welt.") + n + " fehlt"; return false; }
+    return true;
+  }
+  if (const float* m = t.w("FassadeMass", 2)) { t.fassade_mass[0] = static_cast<int>(m[0]); t.fassade_mass[1] = static_cast<int>(m[1]); }
+  if (const float* m = t.w("HimmelMass", 2)) { t.himmel_mass[0] = static_cast<int>(m[0]); t.himmel_mass[1] = static_cast<int>(m[1]); }
+  struct Tab { int platz; const char* datei; const int* mass; };
+  const Tab tab[2] = {{0, "Fassade.rgba", t.fassade_mass}, {2, "Himmel.rgba", t.himmel_mass}};
+  for (const Tab& q : tab) {
+    if (q.mass[0] < 1 || q.mass[1] < 1 || q.mass[0] > 4096 || q.mass[1] > 4096) { if (fehler) *fehler = "Tabellenmaß ungültig"; return false; }
     auto v = std::make_shared<std::vector<uint8_t>>();
-    const std::string p = t.welt_daten + "/" + kDatei[i];
-    if (!lesen(p, *v) || v->size() != kBytes[i]) {
+    const std::string p = t.welt_daten + "/" + q.datei;
+    if (!lesen(p, *v) || v->size() != static_cast<size_t>(q.mass[0]) * q.mass[1] * 4) {
       if (fehler) *fehler = "Tabelle fehlt oder falsche Größe: " + p;
       return false;
     }
-    t.tabelle[i] = v;
+    t.tabelle[q.platz] = v;
   }
-  static const char* kNoetig[] = {"Wall", "SunWall", "Roof", "Edge", "Glass", "Lit", "Trim", "Road", "Paint", "Walk", "Ground", "Lip",
-                                  "Line", "Spec", "Red", "FogColor", "Module", "Fog", "Light", "Pane", "Rim", "Lane", "Wet", "Fx",
-                                  "Sun", "Accent", "Detail"};
+  static const char* kNoetig[] = {"Fog", "Road", "Front", "Walk", "Curb", "Rim", "Edge", "Lamp", "Paint", "Glass", "Wall", "Wall2",
+                                  "Green", "Water", "Lit", "Nebel", "Modul", "Sun"};
   for (const char* n : kNoetig)
     if (!t.welt.count(n)) { if (fehler) *fehler = std::string("welt.") + n + " fehlt"; return false; }
   return true;
@@ -137,6 +144,13 @@ bool thema_lesen(const std::string& text, Thema& t, std::string* fehler) {
     else if (k == "route.breite") N(t.route_breite);
     else if (k == "welt") { ok = w == "standard" || w == "astra"; t.astra = w == "astra"; }
     else if (k == "welt.daten") t.welt_daten = w;
+    else if (k == "welt.art") { ok = w == "flaeche" || w == "vektor"; t.vektor = w == "vektor"; }
+    else if (k == "kamera.hoehe") { N(t.kam_hoehe); ok = ok && t.kam_hoehe > 0.3f && t.kam_hoehe < 20; }
+    else if (k == "kamera.brennweite") { N(t.kam_brennweite); ok = ok && t.kam_brennweite >= 0 && t.kam_brennweite < 10; }
+    else if (k == "kamera.fluchtpunkt") { std::istringstream is(w); ok = static_cast<bool>(is >> t.kam_cx >> t.kam_cy); }
+    else if (k.rfind("p3_", 0) == 0) {
+      // Übergangsschlüssel aus Lauf 4 (Strang b): geduldet, Werte stehen jetzt unter welt.*
+    }
     else if (k == "welt.stufe") { N(f); t.welt_stufe = static_cast<int>(f); ok = ok && f >= 0 && f <= 3; }
     else if (k.rfind("welt.", 0) == 0) {
       // Farbe #RRGGBB (Displaycode / 255, keine Gammakurve, wie Astra vorgibt) oder Zahlenliste

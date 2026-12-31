@@ -69,6 +69,14 @@ class Welt {
   ~Welt();
   bool start(kern::Renderer* r, Kachelcache* cache, double lon0, double lat0, const Amtlich* amtlich);
   void stop();
+  // C: (Strang c, p2_fahrt) GL-Objekte gelten als freigegeben/verloren und der Lader soll enden: danach fasst stop()
+  // den Renderer nicht mehr an (stop() darf dann in einem Hilfs-Thread auf den Lader warten). Nicht blockierend.
+  void loslassen() { { std::lock_guard<std::mutex> l(mu_); r_ = nullptr; ende_ = true; } cv_.notify_all(); }
+  // C: Netze dieser Welt sofort aus dem Renderer nehmen (GL-Thread), ohne auf den Lader zu warten. Danach
+  // loslassen() und stop() im Hilfs-Thread. Für den Ursprungswechsel (p2_szene), nicht blockierend.
+  void netze_freigeben();
+  // C: Lader pausieren / fortsetzen (laufender Auftrag wird noch beendet). Nicht blockierend.
+  void anhalten(bool an) { { std::lock_guard<std::mutex> l(mu_); pause_ = an; } cv_.notify_all(); }
   void thema(const Thema& t);   // neues Aussehen: alle Zellen neu bauen (die alten bleiben bis zum Ersatz sichtbar)
   // Je Bild: Bedarf anmelden, fertige Zellen hochladen (Budget in ms, mindestens eine), Fernes entfernen.
   void tick(double ex, double ey, double budget_ms);
@@ -128,6 +136,7 @@ class Welt {
   int gen_ = 0;
   std::atomic<double> ax_{0}, ay_{0};
   std::atomic<bool> ende_{false};
+  bool pause_ = false;   // C: siehe anhalten()
   std::thread thread_;
   WeltStat st_;
 };

@@ -294,6 +294,21 @@ void Welt::stop() {
   st_ = {};
 }
 
+// C: siehe p2_welt.h (Ursprungswechsel ohne Warten auf den Lader)
+void Welt::netze_freigeben() {
+  std::lock_guard<std::mutex> l(mu_);
+  if (r_) {
+    for (auto& [k, z] : zellen_) {
+      if (z.haupt) r_->remove(z.id_haupt);
+      if (z.feld) AstraWelt::feld_freigeben(z.feld);
+    }
+    for (auto& [k, b] : bloecke_) if (b.da) r_->remove(b.id);
+  }
+  bloecke_.clear();
+  zellen_.clear();
+  fertig_.clear();
+}
+
 void Welt::thema(const Thema& t) {
   std::lock_guard<std::mutex> l(mu_);
   thema_ = std::make_shared<const Thema>(t);
@@ -307,7 +322,7 @@ void Welt::arbeiter() {
     Auftrag a;
     {
       std::unique_lock<std::mutex> l(mu_);
-      cv_.wait(l, [&] { return ende_ || !auftraege_.empty(); });
+      cv_.wait(l, [&] { return ende_ || (!pause_ && !auftraege_.empty()); });   // C: pause_ (anhalten)
       if (ende_) return;
       const double x = ax_, y = ay_;
       size_t best = 0;
@@ -999,7 +1014,7 @@ void Welt::zelle_bauen_astra(int ix, int iy, Ergebnis& e, const Thema& T, const 
       if (xy.size() < 6) continue;
       ec.triangulate(xy.data(), static_cast<u32>(xy.size() / 2), starts.data(), static_cast<u32>(starts.size()), tris);
       const int fi = flaeche(a.kind);
-      const float z = kZFlaeche[fi], wasser = fi == 0 ? 1.f : 0.f;
+      const float z = kZFlaeche[fi], wasser = fi == 0 ? 1.f : (fi >= 1 && fi <= 3) ? 2.f : 0.f;   // C: aInfo.x der Art 5: 0 Boden, 1 Wasser, 2 Grün (Park, Wald, Wiese)
       const u32 base = A.m.vertex_count();
       for (size_t i = 0; i < xy.size() / 2; ++i)
         A.v(static_cast<f32>(xy[i * 2]), static_cast<f32>(xy[i * 2 + 1]), z, {0, 0, 1}, 0, 0, wasser, 0, 0, kBoden);

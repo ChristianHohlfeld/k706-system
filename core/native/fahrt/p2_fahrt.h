@@ -3,8 +3,20 @@
 //
 // Voraussetzungen des Aufrufers: ein GLES-3.0-Kontext ist aktuell; alle Aufrufe kommen vom Render-Thread.
 // Die Fahrt zeichnet in den Framebuffer `fb` in das Rechteck des Fensters. Was außerhalb liegt, zeichnet der
-// Aufrufer (das Cockpit) danach selbst. Die Engine verändert GL-Zustand (Programm, VAO, Blend, Tiefe, Scissor,
-// Viewport, aktive Textur, gebundene Texturen 0-11); der Aufrufer setzt danach, was er braucht.
+// Aufrufer (das Cockpit) danach selbst. Nach fahrt_bild() ist der GL-Zustand wie davor (Framebuffer, Viewport,
+// Scissor, Programm, VAO, Array-Puffer, Blend, Tiefe, Cull, Polygon-Offset, Farbmaske, Löschwerte, aktive Textur und
+// die 2D-Texturen der Einheiten 0-11). Die Fahrt löscht ihr Rechteck zu Beginn jedes neuen Bildes selbst (Farbe und
+// Tiefe; Kachel-GPUs laden nichts zurück).
+//
+// Lauf 5 (P3.2), additiv:
+//  * Looks: "violett" | "vektor" | "flutlicht" (Alias "peilstation" -> "vektor"). Zielgrößen nach Astras
+//    Profile.json: Violett/Flutlicht 640 x 360, Vektor 436 x 216; die Projektion bezieht sich auf das Ziel.
+//  * fahrt_ziel_haelt(true): das Ziel gehört der App und behält seinen Inhalt. Bei unveränderter Welt gibt
+//    fahrt_bild `nichts` zurück und fasst weder das Ziel noch GL-Zustand an (kein Zwischenspeicher, keine Kopie).
+//  * EINZIGE Bewegungsquelle ist die übergebene FahrtLage: die Kamera steht exakt auf (lon, lat) und blickt waagerecht
+//    in Richtung kurs_grad. Die Engine schreibt nichts fort, glättet nichts und kennt keine Uhr; kmh ändert das Bild
+//    nicht. Gleiche Lage + gleicher Ladezustand = gleiches Bild (vorwärts, rückwärts, nach Neustart).
+//  * fahrt_abbrechen(), fahrt_freigeben(), fahrt_stop() blockieren nie auf den Lade-Thread oder das Netz.
 //
 // Energie: fahrt_bild() zeichnet nur, wenn es nötig ist, und sagt dem Aufrufer, ob er den Puffer tauschen muss.
 //   FahrtBild::nichts  – weder Fahrt noch Cockpit haben sich geändert: nichts gezeichnet, NICHT tauschen.
@@ -64,14 +76,19 @@ struct FahrtStat {
   uint64_t netz_bytes = 0;       // seit Start über das Netz geladene Kartenbytes (komprimiert)
   uint32_t kacheln_netz = 0, kacheln_cache = 0;
   bool amtliche_gebaeude = false;   // im Bild: amtliche Gebäude (Quellenangabe LGL nötig)
+  // Lauf 5, additiv:
+  uint32_t zellen_offen = 0;       // Kacheln/Zellen, die noch geladen, gebaut oder hochgeladen werden (0 = Welt steht)
+  uint32_t ursprung_wechsel = 0;   // Wechsel des lokalen Ursprungs seit dem Start der Welt (ohne Bildsprung)
 };
 
 // Einmal nach dem Anlegen des GL-Kontexts. w, h = Größe des Ziel-Framebuffers.
 bool fahrt_start(const FahrtStart& s, int w, int h);
-// Nach Verlust des GL-Kontexts oder beim Beenden. Danach ist fahrt_start wieder nötig.
+// Nach Verlust des GL-Kontexts oder beim Beenden. Danach ist fahrt_start wieder nötig. Blockiert nicht (der
+// Lade-Thread läuft im Hintergrund aus). Mehrfaches fahrt_start / fahrt_stop ist erlaubt.
 void fahrt_stop();
 bool fahrt_laeuft();
-// Look: "violett" | "peilstation" | "flutlicht", dunkel = Nacht-Profil. false, wenn die Assets fehlen.
+// Look: "violett" | "vektor" | "flutlicht" ("peilstation" = Alias für "vektor"), dunkel = Nacht-Profil.
+// false, wenn die Assets fehlen (der bisherige Look bleibt dann bestehen).
 bool fahrt_look(const char* look, bool dunkel);
 // Größe des Ziel-Framebuffers geändert.
 void fahrt_groesse(int w, int h);
@@ -81,6 +98,21 @@ FahrtBild fahrt_bild(uint32_t fb, const FahrtFenster& f, const FahrtLage& lage, 
 // Sichtbare Quellenangaben, die das Cockpit zeigen muss (UTF-8, eine Zeile je Eintrag).
 std::vector<std::string> fahrt_quellen();
 // Alles verwerfen, was aus dem Zwischenspeicher käme (z. B. nach eigenem Zeichnen in den Ziel-Framebuffer).
+// Mit fahrt_ziel_haelt(true): das nächste fahrt_bild zeichnet auf jeden Fall neu.
 void fahrt_ungueltig();
+
+// ---- Lauf 5, additiv ----
+// true: `fb` gehört dem Aufrufer und behält seinen Inhalt zwischen den Bildern (eigenes FBO der App). Dann gibt es nur
+// `neu` und `nichts`; cockpit_geaendert wird ignoriert. Standard false (Verhalten wie bisher: nichts/kopie/neu).
+void fahrt_ziel_haelt(bool haelt);
+// Nicht blockierend: keine neuen Netzabrufe (ein laufender Abruf wird nicht mehr ausgewertet, sobald er endet), der
+// Lader hält nach dem laufenden Auftrag an. Das nächste fahrt_bild setzt fort. Für Pause / Cockpit verdeckt.
+void fahrt_abbrechen();
+// Nicht blockierend: gibt alle GL-Objekte und Zellnetze der Fahrt sofort frei (Pause, wenig Speicher). Look, Größe
+// und letzte Lage bleiben; das nächste fahrt_bild baut die Welt neu auf. Bei verlorenem GL-Kontext stattdessen
+// fahrt_stop() + fahrt_start() (alle GL-Namen sind dann ungültig).
+void fahrt_freigeben();
+// Zahl alter Lade-Threads, die nach fahrt_stop/fahrt_freigeben noch auslaufen (Tests; 0 = alles beendet).
+int fahrt_lader_aktiv();
 
 }  // namespace p2

@@ -120,6 +120,14 @@ int Kachelcache::lade(int z, int x, int y, std::vector<uint8_t>& mvt) {
     return 0;
   }
   if (!netz_) { std::lock_guard<std::mutex> l(mu_); stat_.fehlend_offline++; return -1; }
+  // C: Zwei Ursprungswelten teilen diesen Cache. Vorlage und .tmp-Datei dürfen nicht
+  // gleichzeitig geändert werden. Statistik bleibt über mu_ unabhängig abrufbar.
+  std::lock_guard<std::mutex> laden(lade_mu_);
+  if (datei_lesen(p, mvt) && !mvt.empty()) {
+    std::lock_guard<std::mutex> l(mu_);
+    stat_.aus_cache++; stat_.bytes_cache += mvt.size();
+    return 0;
+  }
   if (!vorlage_holen()) { std::lock_guard<std::mutex> l(mu_); stat_.fehler++; return -2; }
   std::string url = vorlage_;
   auto ersetze = [&](const char* k, int v) { const size_t i = url.find(k); if (i != std::string::npos) url.replace(i, std::strlen(k), std::to_string(v)); };

@@ -57,14 +57,19 @@ struct Thema {
   bool route = true;
   Farbe route_farbe{0.2f, 0.55f, 1.0f};
   float route_leuchten = 1, route_breite = 2.4f;
-  // Weltshader: standard = Kerns PBR-Shader mit den Werten oben; astra = Astras Weltprofil (SPEZ.md) als
-  // Kern-ShaderExtension. Dann gelten die welt.*-Werte (Namen = Astras Uniforms ohne "u") und die drei Tabellen
-  // aus welt.daten (Fassade.rgba 256x256, Asphalt.rgba 256x256, Himmel.rgba 1536x192).
+  // Weltshader: standard = Kerns PBR-Shader mit den Werten oben; astra = Astras Weltprofil (v5: P3.1 / P3.2) als
+  // Kern-ShaderExtension. Dann gelten die welt.*-Werte (Profile.json world: Fog, Road, ... Lit; Nebel, Modul, Sun) und
+  // bei welt.art = flaeche die Tabellen aus welt.daten (Fassade.rgba, Himmel.rgba; tabelle[0] und [2]).
   bool astra = false;
   std::string welt_daten;
   int welt_stufe = 3;                                  // Astras Leistungsstufe 0..3 (uQuality)
   std::map<std::string, std::vector<float>> welt;      // z. B. "Wall" -> {r,g,b}, "Fog" -> {Beginn, Ende}
   std::shared_ptr<const std::vector<uint8_t>> tabelle[3];   // geladen von thema_daten_laden
+  // Lauf 5 (P3.2): Vektor = Drahtgitter nur aus Linien (Base/Ink, keine Tabellen). Kamera nach Astras Vorgabe:
+  // Augenhöhe [m], Brennweite in Bildbreiten (0 = alte Kamera mit fov), Fluchtpunkt (x, y von links oben, Anteil).
+  int fassade_mass[2] = {256, 256}, himmel_mass[2] = {1536, 384};   // Tabellenmaße (welt.FassadeMass / welt.HimmelMass)
+  bool vektor = false;
+  float kam_hoehe = 1.45f, kam_brennweite = 0, kam_cx = 0.5f, kam_cy = 0.5f;
   const float* w(const char* name, size_t n) const;    // welt-Wert mit mindestens n Zahlen, sonst nullptr
   // Anzeige (Overlay)
   Farbe hud_text{1, 1, 1}, hud_text2{0.8f, 0.8f, 0.8f}, hud_grund{0, 0, 0}, hud_akzent{1, 0.8f, 0.2f};

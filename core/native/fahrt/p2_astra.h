@@ -1,15 +1,15 @@
-// Astras Weltprofil (astra-look/SPEZ.md, Shader/Welt.vert + Welt.frag) als Kern-ShaderExtension: Kern bleibt
-// unverändert, sein Szenenpass (Sortierung, Tiefe, Draws, Zählung) zeichnet; die Extension ersetzt im
-// fragment_surface-Haken die Farbe durch Astras Displayfarbe und beendet den Shader dort (SPEZ 1: keine weitere
-// PBR-Beleuchtung, kein Kern-Nebel, kein Tonemapping, keine Farbkorrektur).
-//
-// Abweichungen vom Astra-Referenzprogramm (technisch, im ERGEBNIS-P2 benannt):
-//  * uKind kommt je Vertex (aInfo.w) statt je Draw: eine Zelle bleibt ein Draw Call (Wände, Dächer, Straßen, Boden).
+// Astras Weltprofil als Kern-ShaderExtension: Kern bleibt unverändert, sein Szenenpass (Sortierung, Tiefe, Draws,
+// Zählung) zeichnet; die Extension ersetzt im fragment_surface-Haken die Farbe durch Astras Displayfarbe und beendet
+// den Shader dort (keine weitere PBR-Beleuchtung, kein Kern-Nebel, kein Tonemapping, keine Farbkorrektur).
+// Lauf 5: Entwurf v5 (astra-cockpit/v5/K706-P32, abgenommen). Zwei Varianten (siehe p2_astra.cpp):
+//   Fläche (Violett, Flutlicht) nach P3.1 §5/§6, Vektor (grünes Drahtgitter nur aus Linien) nach P3.2 §3.
+// Technische Festlegungen (im Bericht benannt):
+//  * uKind kommt je Vertex (aInfo.w) statt je Draw: eine Zelle bleibt ein Draw Call.
 //  * Uniform-Namen mit Präfix uA (Kern hat selbst uFogColor).
-//  * Nebel-Endzone: zwischen 85 % und 100 % Nebel geht die Farbe in die Himmelsfarbe derselben Blickrichtung über.
-//    Sonst stünden ferne Silhouetten in Nebelfarbe vor einem andersfarbigen Himmel und würden beim Nachladen
-//    aufpoppen (Auftrag P2, Punkt 1). Unterhalb 85 % gilt Astras Formel unverändert.
-//  * Wasserflächen (uKind 5, aInfo.x = 1): mix(uGround, uGlass, 0.7). Astra hat Flächenklassen nicht gestaltet.
+//  * Nebel-Endzone: zwischen 1+R und R+10 m geht die Farbe in die Himmelsfarbe derselben Blickrichtung über; dahinter
+//    verwirft die CPU. Sonst stünden ferne Silhouetten in Nebelfarbe vor dem Himmel und würden aufpoppen.
+//  * Nichts im Bild hängt an Tempo, Zeit, Qualitätsstufe oder Lade-Reihenfolge (feste Welt): die Stufen (stufe())
+//    gibt es nur noch für die Prüfprogramme und sie ändern das Bild nicht.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -24,7 +24,7 @@ enum AstraArt { kHimmel = 0, kWand = 1, kDach = 2, kStrasse = 3, kGehweg = 4, kB
 
 class AstraWelt final : public kern::ShaderExtension {
  public:
-  const char* name() const override { return "astra-welt"; }
+  const char* name() const override { return vektor() ? "astra-vektor" : "astra-welt"; }
   kern::Span<const kern::ExtensionAttribute> attributes() const override;
   kern::Span<const char* const> material_keys() const override;
   const char* vertex_declarations() const override;
@@ -37,6 +37,15 @@ class AstraWelt final : public kern::ShaderExtension {
 
   // Profil setzen (lädt die drei Tabellen auf die GPU; braucht den GL-Kontext). Alte Tabellen werden freigegeben.
   bool profil(const Thema& t);
+  // Variante des Fragmentprogramms: Vektor (Drahtgitter, P3.2 §3) oder Fläche. Gilt ab profil(); muss vor
+  // Renderer::init gesetzt sein (das Programm wird dort gebaut).
+  void art(bool vektor) { vektor_ = vektor; }
+  bool vektor() const;
+  // Muster-Anker: Musterkoordinate = lokale Weltposition * (sx, sy) + (ox, oy) [m]. Global verankert (p2_szene), damit
+  // Raster und Korn nicht vom Ursprung der lokalen Koordinaten abhängen.
+  void anker(float sx, float sy, float ox, float oy) { anker_[0] = sx; anker_[1] = sy; anker_[2] = ox; anker_[3] = oy; }
+  // Zielrechteck in Pixeln (für die normierte Bildposition q der Belagsfunktion).
+  void ziel(int x, int y, int w, int h) { res_[0] = 1.f / (w > 0 ? w : 1); res_[1] = 1.f / (h > 0 ? h : 1); res_[2] = static_cast<float>(x); res_[3] = static_cast<float>(y); }
   void freigeben();
   void kamera(const kern::Vec3& eye) { cam_ = eye; }
   void tempo(float kmh) { kmh_ = kmh; }
@@ -57,6 +66,9 @@ class AstraWelt final : public kern::ShaderExtension {
   kern::Vec3 cam_{0, 0, 0};
   float kmh_ = 0;
   int stufe_ = 3;
+  bool vektor_ = false;
+  float anker_[4] = {1, 1, 0, 0}, res_[4] = {1, 1, 0, 0};
+  uint32_t l_anker_ = 0, l_res_ = 0;
   uint32_t gebunden_feld_ = ~0u;
   mutable std::string vert_decl_, frag_decl_;
   struct Loc { const char* name; uint32_t loc; };

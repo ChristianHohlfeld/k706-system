@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <atomic>
+#include <memory>
 
 #include "kern/core/base.h"
 #include "kern/gfx/renderer.h"
@@ -19,10 +21,28 @@ using namespace kern;
 namespace p2 {
 namespace {
 
+// Kompiliert mit dem bisherigen Welt-Stand und mit Strang Bs additivem Paket-Lader.
+// Das Paket ist optional: fehlt es, bleiben die Kachelstraßen erhalten.
+template<class W> auto paket_setzen(W& w, const std::string& p, int) -> decltype(w.strassen_paket(p)) {
+  if (!w.strassen_paket(p)) log(LogLevel::warn, "P2: optionales Strassenpaket nicht verfuegbar; Kachelstrassen");
+  return true;
+}
+template<class W> bool paket_setzen(W&, const std::string& p, long) { return true; }
+
 Renderer g_r;
 AstraWelt g_astra;
 ShaderExtension* g_ext[1] = {&g_astra};
-Welt g_welt;
+std::unique_ptr<Welt> g_welt = std::make_unique<Welt>();
+std::unique_ptr<Welt> g_neben;        // bereitgestellte Welt des Nachbar-Ursprungs (nur p2_fahrt), unsichtbar
+f64 g_lon0 = 0, g_lat0 = 0, g_neben_lon = 0, g_neben_lat = 0;   // Ursprünge der aktiven / bereitgestellten Welt
+bool g_fahrt = false;                 // Welt über fahrt_welt_start gestartet (Raster-Ursprung, Ursprungswechsel)
+Kachelcache* g_cache_zeiger = nullptr;
+std::shared_ptr<void> g_halter;
+u32 g_wechsel = 0;                    // Zahl der Ursprungswechsel seit Start (geht in den Bildzustand ein)
+std::atomic<int> g_alte_lader{0};
+bool g_ursprung_offen = false;       // Kamera steht in einer anderen Rasterzelle als die aktive Welt   // noch laufende Lader abgegebener Welten (stop_sofort)
+u32 g_ziel_fb = 0;
+int g_ziel_v[4] = {0, 0, 0, 0};
 Thema g_thema;
 Ort g_ort;
 bool g_running = false;
@@ -59,6 +79,19 @@ void licht_setzen() {
   sky.night = t.himmel_nacht;
   sky.clouds = t.himmel_wolken;
   g_r.set_sky(sky);
+}
+
+// Muster-Anker (feste Welt): Raster und Korn hängen an GLOBALEN Koordinaten, nicht am Ursprung der lokalen Meter.
+// Musterkoordinate X = lon * kRad * R * cos(Band), Y = lat * kRad * R, je modulo 24 m (gemeinsames Vielfaches der
+// Perioden 2, 3 und 8 m). Band = Breitengrad gerundet auf ganze Grad: innerhalb eines Bandes ist das Muster eine
+// feste Funktion von lon/lat, egal wo der lokale Ursprung liegt (Neustart, Ursprungswechsel, Fahrtrichtung).
+// Der Maßstab in x weicht dadurch um höchstens tan(lat) * 0,5° (~1 %) von echten Metern ab (3-m-Raster: 3,03 m).
+void anker_setzen(f64 lon0, f64 lat0) {
+  constexpr f64 kP = 24.0, kR = GeoProjector::kRad * GeoProjector::kEarthRadius;
+  const f64 c0 = std::max(0.01, std::cos(lat0 * GeoProjector::kRad));
+  const f64 cb = std::max(0.01, std::cos(std::round(lat0) * GeoProjector::kRad));
+  const f64 ox = std::fmod(std::fmod(lon0 * kR * cb, kP) + kP, kP), oy = std::fmod(std::fmod(lat0 * kR, kP) + kP, kP);
+  g_astra.anker(static_cast<f32>(cb / c0), 1.f, static_cast<f32>(ox), static_cast<f32>(oy));
 }
 
 // Astras Himmel (SPEZ 1, uKind 0): 96 Segmente, Naht dupliziert, V -1..2, U = Azimut / 2pi + 0,5 (Weltazimut fest).
@@ -128,6 +161,13 @@ bool boden_und_route() {
   f32 ginfo[24];
   for (int i = 0; i < 6; ++i) { ginfo[i * 4] = 0; ginfo[i * 4 + 1] = 0; ginfo[i * 4 + 2] = 0; ginfo[i * 4 + 3] = kBoden; }
   f32 boden_a[18];
+  if (g_thema.astra && g_thema.vektor) {
+    // Vektor: kein Himmelsnetz und kein ferner Boden - der Hintergrund ist die Grundfarbe (Löschfarbe), Linien
+    // laufen vor der Sichtgrenze auf null aus.
+    if (g_boden) { g_r.remove(g_boden); g_boden = 0; }
+    if (g_himmel) { g_r.remove(g_himmel); g_himmel = 0; }
+    return true;
+  }
   if (g_thema.astra) {
     for (int i = 0; i < 18; ++i) boden_a[i] = (i % 3 == 2) ? -0.02f : boden[i];
     g.positions = {boden_a, 18};
@@ -182,7 +222,7 @@ void kamera_setzen(const Camera& c, double budget_ms) {
   g_cam = c;
   g_r.set_camera(c);
   g_astra.kamera(c.eye);
-  g_welt.tick(c.eye.x, c.eye.y, budget_ms);
+  g_welt->tick(c.eye.x, c.eye.y, budget_ms);
   bool ok = false;
   const Mat4 view = Mat4::look_at(c.eye, c.target, c.up, ok);
   if (!ok || g_r.height() <= 0) return;
@@ -190,16 +230,31 @@ void kamera_setzen(const Camera& c, double budget_ms) {
   // Eigenes Verwerfen mit engen Kugeln (Kerns instanced_bounds verdreifacht den Radius, siehe P1) plus Nebelgrenze.
   Vec3 blick = c.target - c.eye;
   blick = blick * (1.f / std::max(length(blick), 1e-6f));
-  g_welt.sicht(f, c.eye, blick, grenze(), 110 + 40);   // Schattenweite 110 m (wie SpawnCity) + Schattenlänge
+  g_welt->sicht(f, c.eye, blick, grenze(), 110 + 40);   // Schattenweite 110 m (wie SpawnCity) + Schattenlänge
 }
 
 Camera grundkamera() {
   Camera c;
   c.fov = 0.8145f;   // vertikal; 75° horizontal bei 16:9 (wie P1)
-  c.near = 1.0f;     // P1: 0,4 m. Die Straße beginnt im Bild erst 3,3 m vor dem Auge: 1 m kostet nichts und
+  c.near = g_thema.vektor ? 0.42f : 1.0f;     // P1: 0,4 m. Die Straße beginnt im Bild erst 3,3 m vor dem Auge: 1 m kostet nichts und
                      // verbessert die Tiefenauflösung um den Faktor 2,5
   c.far = grenze() * 1.04f + 10;   // knapp hinter der Sichtgrenze: dort ist alles schon im Nebel
-  if (g_thema.astra) c.far = std::max(c.far, himmel_radius() + 10);   // Himmelszylinder
+  if (g_thema.vektor) c.far = 190.f;
+  if (g_thema.astra && !g_thema.vektor) c.far = std::max(c.far, himmel_radius() + 10);   // Himmelszylinder
+  if (g_thema.kam_brennweite > 0) {
+    // Astras Kamera (P3.1 §5 / P3.2 Mesh.vert): u = cx + f x/y, v = cy + f (h - z)/y, f in Bildbreiten, auf das
+    // Seitenverhältnis des Ziels bezogen. Als feste Projektion (Fluchtpunkt außerhalb der Bildmitte).
+    const f32 w = static_cast<f32>(g_ziel_v[2] > 0 ? g_ziel_v[2] : g_r.width()), h = static_cast<f32>(g_ziel_v[2] > 0 ? g_ziel_v[3] : g_r.height());
+    const f32 a = 2 * g_thema.kam_brennweite, nf = 1.0f / (c.near - c.far);
+    Mat4 m;
+    std::memset(m.m, 0, sizeof m.m);
+    m.m[0] = a; m.m[5] = a * w / std::max(h, 1.f);
+    m.m[8] = -(2 * g_thema.kam_cx - 1); m.m[9] = -(1 - 2 * g_thema.kam_cy);
+    m.m[10] = (c.far + c.near) * nf; m.m[11] = -1; m.m[14] = 2 * c.far * c.near * nf;
+    c.has_projection = true;
+    c.projection = m;
+    c.fov = 2 * std::atan(1.0f / m.m[5]);   // nur für Kern-Teile, die fov lesen
+  }
   return c;
 }
 
@@ -216,7 +271,7 @@ bool laeuft() { return g_running; }
 int astra_stufe() { return g_astra.stufe(); }
 const Thema& thema() { return g_thema; }
 double route_laenge() { return g_len; }
-WeltStat welt_stat() { return g_welt.stat(); }
+WeltStat welt_stat() { return g_welt->stat(); }
 const Ort& ort() { return g_ort; }
 void grenze_setzen(float m) { g_grenze = m; }
 
@@ -238,25 +293,24 @@ namespace {
 struct Zustand {
   f32 cam[11];
   f32 tempo;
-  i32 stufe, opt, w, h, ziel[5];
+  i32 stufe, opt, w, h, ziel[5], wechsel;
   uint64_t rev;
   bool gueltig;
 };
 Zustand g_letzter{};
-u32 g_ziel_fb = 0;
-int g_ziel_v[4] = {0, 0, 0, 0};
 Zustand zustand() {
   Zustand z{};
   const Camera& c = g_cam;
   const f32 cam[11] = {c.eye.x, c.eye.y, c.eye.z, c.target.x, c.target.y, c.target.z, c.fov, c.near, c.far, g_grenze, 0};
   std::memcpy(z.cam, cam, sizeof cam);
-  z.tempo = g_astra.tempo_wert();
+  z.tempo = 0;   // Lauf 5: das Bild hängt nicht mehr am Tempo (feste Welt; P3.1 kennt keinen Tempo-Anteil der Welt)
   z.stufe = g_astra.stufe();
   z.opt = optimierung();
   z.w = g_r.width(); z.h = g_r.height();
   z.ziel[0] = static_cast<i32>(g_ziel_fb);
   for (int i = 0; i < 4; ++i) z.ziel[1 + i] = g_ziel_v[i];
-  z.rev = g_welt.stat().revision;
+  z.wechsel = static_cast<i32>(g_wechsel);
+  z.rev = g_welt->stat().revision;
   z.gueltig = true;
   return z;
 }
@@ -291,6 +345,7 @@ bool start(int w, int h, int profil, const Thema& th, Kachelcache* cache, const 
     o.ao.enabled = false;
     o.grade = false;
   }
+  g_astra.art(th.astra && th.vektor);   // Programmvariante steht vor dem Bau des Programms fest
   if (!(th.astra ? g_r.init(o, {g_ext, 1}) : g_r.init(o))) { log(LogLevel::error, "P2: renderer init: %s", last_error()); return false; }
   if (th.astra) {
     if (!g_astra.profil(th)) { log(LogLevel::error, "P2: Astra-Profil: %s", last_error()); return false; }
@@ -302,8 +357,15 @@ bool start(int w, int h, int profil, const Thema& th, Kachelcache* cache, const 
   licht_setzen();
   g_r.set_shadow_distance(110);
   if (!boden_und_route()) { log(LogLevel::error, "P2: Boden/Route: %s", last_error()); return false; }
-  if (!g_welt.start(&g_r, cache, ort.lon, ort.lat, ort.amtlich)) return false;
-  g_welt.thema(th);
+  if (!g_welt) g_welt = std::make_unique<Welt>();
+  if (!paket_setzen(*g_welt, ort.strassen_paket, 0)) { g_astra.freigeben(); g_r.shutdown(); return false; }
+  if (!g_welt->start(&g_r, cache, ort.lon, ort.lat, ort.amtlich)) return false;
+  g_welt->thema(th);
+  g_lon0 = ort.lon; g_lat0 = ort.lat;
+  g_cache_zeiger = cache;
+  g_fahrt = false;
+  g_wechsel = 0;
+  anker_setzen(ort.lon, ort.lat);
   g_running = true;
   return true;
 }
@@ -325,6 +387,15 @@ void kamera(f64 s, f64 kmh, double budget_ms) {
   g_astra.tempo(static_cast<float>(kmh));
   c.eye = {static_cast<f32>(ex), static_cast<f32>(ey), 1.45f};
   c.target = {static_cast<f32>(tx), static_cast<f32>(ty), 1.15f};
+  if (g_thema.kam_brennweite > 0) c.eye.z = c.target.z = g_thema.kam_hoehe;   // Astra: waagerechte Kamera
+  kamera_setzen(c, budget_ms);
+}
+
+void kamera_fahrer(double ex, double ey, double tx, double ty, double budget_ms) {
+  Camera c = grundkamera();
+  const f32 h = g_thema.kam_brennweite > 0 ? g_thema.kam_hoehe : 1.45f;
+  c.eye = {static_cast<f32>(ex), static_cast<f32>(ey), h};
+  c.target = {static_cast<f32>(tx), static_cast<f32>(ty), g_thema.kam_brennweite > 0 ? h : 1.15f};
   kamera_setzen(c, budget_ms);
 }
 
@@ -342,7 +413,7 @@ bool warten_bereit(double max_ms) {
   const f64 t0 = now_ms();
   while (now_ms() - t0 < max_ms) {
     kamera_setzen(g_cam, 50);
-    if (g_welt.bereit(g_cam.eye.x, g_cam.eye.y, grenze() + 100)) { kamera_setzen(g_cam, 50); return true; }
+    if (g_welt->bereit(g_cam.eye.x, g_cam.eye.y, grenze() + 100)) { kamera_setzen(g_cam, 50); return true; }
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   return false;
@@ -368,6 +439,8 @@ bool zeichnen(Bild& b) {
   p.sky = !g_thema.himmel_flach && !g_thema.astra;
   p.clear_color = {g_thema.hintergrund.r, g_thema.hintergrund.g, g_thema.hintergrund.b, 1};
   if (std::getenv("P2_ZAEHLEN")) p.clear_color = {0, 0, 0, 1};   // Prüfstand: Fragmentzählung
+  if (g_ziel_v[2] > 0) g_astra.ziel(g_ziel_v[0], g_ziel_v[1], g_ziel_v[2], g_ziel_v[3]);
+  else g_astra.ziel(0, 0, g_r.width(), g_r.height());
   RenderStats s;
   const f64 t0 = now_ms();
   const bool ok = g_r.render(p, s);
@@ -387,13 +460,156 @@ bool zeichnen(Bild& b) {
 }
 
 void stop() {
+  if (g_neben) { g_neben->stop(); g_neben.reset(); }
   if (g_running) {
-    g_welt.stop();
+    g_welt->stop();
     g_astra.freigeben();
     g_r.shutdown();
   }
   g_running = false;
 }
+
+// Ohne Warten auf den Lade-Thread (der in einem HTTP-Abruf hängen kann): die Welt gibt den Renderer los, der
+// Renderer gibt alle GL-Objekte sofort frei; ein Hilfs-Thread wartet das Ende des Laders ab und räumt die Welt weg.
+// `halter` hält am Leben, was der Lader noch benutzt (Kachelcache, Netz-Weiche).
+namespace {
+// Welt ohne Warten abgeben: der Lader endet nach dem laufenden Auftrag, ein Hilfs-Thread räumt auf.
+void welt_abgeben(std::unique_ptr<Welt>& w, std::shared_ptr<void> halter, bool netze) {
+  if (!w) return;
+  if (netze) w->netze_freigeben();   // einzelne Welt aus dem weiterlaufenden Renderer nehmen
+  w->loslassen();
+  std::shared_ptr<Welt> alt(std::move(w));
+  ++g_alte_lader;
+  std::thread([alt, halter]() mutable { alt->stop(); alt.reset(); halter.reset(); --g_alte_lader; }).detach();
+}
+
+// ---- Fester Ursprung (feste Welt) ----
+// Der Ursprung der lokalen Meter ist eine REINE FUNKTION der Position: die Mitte der Rasterzelle (Zeile über die
+// Breite, Spalte im Maßstab der Zeilenmitte), in der die Kamera steht. Kein Bezug auf den Startpunkt, keine Hysterese:
+// dieselbe Lage ergibt immer denselben Ursprung und damit dieselben float-Koordinaten (vorwärts, rückwärts, nach
+// Neustart). Nahe einer Rastergrenze wird die Welt des Nachbar-Ursprungs unsichtbar bereitgestellt und beim
+// Überfahren der Grenze in EINEM Bild getauscht (Pose, Geometrie, Muster-Anker gemeinsam); beide Welten bleiben, bis
+// die Grenze wieder fern ist (Pendeln an der Grenze kostet keinen Neuaufbau). Ist die Welt der neuen Zelle beim
+// Überfahren noch nicht fertig (Diagonalsprung, kalter Zwischenspeicher), läuft die alte weiter, bis sie es ist.
+constexpr f64 kRm = GeoProjector::kRad * GeoProjector::kEarthRadius;
+f64 raster_m() {
+  static const f64 r = [] { const char* e = std::getenv("P2_RASTER_M"); const f64 v = e ? std::atof(e) : 0; return v >= 500 ? v : 8000.0; }();
+  return r;
+}
+f64 rand_m() { return std::min(400.0, raster_m() * 0.2); }
+void raster_ursprung(f64 lon, f64 lat, f64& lon0, f64& lat0) {
+  const f64 R = raster_m();
+  lat0 = std::clamp((std::floor(lat * kRm / R) + 0.5) * R / kRm, -84.9, 84.9);
+  const f64 c = std::max(0.01, std::cos(lat0 * GeoProjector::kRad));
+  lon0 = (std::floor(lon * kRm * c / R) + 0.5) * R / (kRm * c);
+}
+// Abstand [m] zur nächsten Rastergrenze und der Ursprung der Zelle dahinter.
+f64 nachbar(f64 lon, f64 lat, f64& nlon, f64& nlat) {
+  const f64 R = raster_m();
+  f64 lon0, lat0;
+  raster_ursprung(lon, lat, lon0, lat0);
+  const f64 c = std::max(0.01, std::cos(lat0 * GeoProjector::kRad));
+  const f64 v = lat * kRm / R - std::floor(lat * kRm / R), u = lon * kRm * c / R - std::floor(lon * kRm * c / R);
+  const f64 d[4] = {(1 - v) * R, v * R, (1 - u) * R, u * R};   // Nord, Süd, Ost, West
+  int k = 0;
+  for (int i = 1; i < 4; ++i) if (d[i] < d[k]) k = i;
+  const f64 s = d[k] + 1.0;
+  const f64 plat = lat + (k == 0 ? s : k == 1 ? -s : 0) / kRm, plon = lon + (k == 2 ? s : k == 3 ? -s : 0) / (kRm * c);
+  raster_ursprung(plon, plat, nlon, nlat);
+  return d[k];
+}
+void neben_abgeben() { welt_abgeben(g_neben, g_halter, true); }
+bool neben_sichern(f64 lon0, f64 lat0) {
+  if (g_neben && g_neben_lon == lon0 && g_neben_lat == lat0) return true;
+  neben_abgeben();
+  g_neben = std::make_unique<Welt>();
+  if (!paket_setzen(*g_neben, g_ort.strassen_paket, 0)) { g_neben.reset(); return false; }
+  if (!g_neben->start(&g_r, g_cache_zeiger, lon0, lat0, nullptr)) { g_neben.reset(); return false; }
+  g_neben->thema(g_thema);
+  g_neben_lon = lon0; g_neben_lat = lat0;
+  return true;
+}
+}  // namespace
+
+void stop_sofort(std::shared_ptr<void> halter) {
+  if (g_neben) welt_abgeben(g_neben, halter, true);
+  if (g_running) {
+    std::unique_ptr<Welt> alt = std::move(g_welt);
+    g_welt = std::make_unique<Welt>();
+    g_astra.freigeben();
+    // Netze und Schattenfeld-Texturen der Welt jetzt freigeben (GL-Thread), dann loslassen: danach fasst die Welt
+    // den Renderer nicht mehr an, auch wenn ihr Lader erst später endet.
+    welt_abgeben(alt, halter, true);
+    g_r.shutdown();
+  }
+  g_running = false;
+  g_fahrt = false;
+  g_halter.reset();
+}
+
+bool fahrt_welt_start(int w, int h, const Thema& thema, Kachelcache* cache, const Ort& ort, std::shared_ptr<void> halter) {
+  Ort o = ort;
+  raster_ursprung(ort.lon, ort.lat, o.lon, o.lat);
+  o.amtlich = nullptr;
+  if (!start(w, h, kVoll, thema, cache, o)) return false;
+  g_fahrt = true;
+  g_halter = std::move(halter);
+  return true;
+}
+
+void fahrt_kamera(double lon, double lat, double kurs_grad, double budget_ms) {
+  if (!g_running) return;
+  if (g_fahrt) {
+    f64 slon, slat;
+    raster_ursprung(lon, lat, slon, slat);
+    g_ursprung_offen = slon != g_lon0 || slat != g_lat0;
+    if (g_ursprung_offen) {
+      // Die Kamera steht in einer anderen Rasterzelle: deren Welt bereitstellen und tauschen, sobald sie steht.
+      if (neben_sichern(slon, slat)) {
+        f64 x, y;
+        g_neben->proj().project(lon, lat, x, y);
+        g_neben->tick(x, y, budget_ms);
+        if (g_neben->bereit(x, y, grenze() + 100)) {
+          // Atomarer Tausch in diesem Bild: alte Welt unsichtbar, neue aktiv, Muster-Anker und Pose im neuen Ursprung.
+          Frustum leer{};
+          g_welt->sicht(leer, {0, 0, 0}, {0, 1, 0}, -1e30f, 0);
+          std::swap(g_welt, g_neben);
+          std::swap(g_lon0, g_neben_lon);
+          std::swap(g_lat0, g_neben_lat);
+          anker_setzen(g_lon0, g_lat0);
+          ++g_wechsel;
+          g_ursprung_offen = false;
+        }
+      }
+    } else {
+      f64 nlon, nlat;
+      const f64 d = nachbar(lon, lat, nlon, nlat);
+      if (d < rand_m()) {
+        if (neben_sichern(nlon, nlat)) {
+          f64 x, y;
+          g_neben->proj().project(lon, lat, x, y);
+          g_neben->tick(x, y, budget_ms);
+        }
+      } else if (g_neben && d > rand_m() * 1.5) {
+        neben_abgeben();
+      }
+    }
+  }
+  f64 x, y;
+  g_welt->proj().project(lon, lat, x, y);
+  const f64 k = kurs_grad * GeoProjector::kRad;
+  kamera_fahrer(x, y, x + std::sin(k) * 10.0, y + std::cos(k) * 10.0, budget_ms);
+}
+u32 ursprung_wechsel() { return g_wechsel; }
+u32 welt_offen() {
+  if (!g_running) return 0;
+  const WeltStat a = g_welt->stat();
+  u32 n = a.zellen_wartend + a.kacheln_wartend + (g_ursprung_offen ? 1u : 0u);
+  if (g_neben) { const WeltStat b = g_neben->stat(); n += b.zellen_wartend + b.kacheln_wartend; }
+  return n;
+}
+int alte_lader() { return g_alte_lader.load(); }
+void lader_anhalten(bool an) { if (g_welt) g_welt->anhalten(an); if (g_neben) g_neben->anhalten(an); }
 
 bool ort_lesen(const std::string& text, Ort& o, std::string& route, std::string& amtlich) {
   size_t a = 0;

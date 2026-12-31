@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@ int astra_stufe();   // aktive Astra-Leistungsstufe (nur bei Astra-Themes)
 // Ein Ort: Ursprung (lon/lat) und Route in Metern dazu (x Ost, y Nord, Rundkurs).
 struct Ort {
   std::string kurz, name, land, gebaeude_quelle;
+  std::string strassen_paket;   // optional, auch bei Ursprungswechsel beibehalten
   double lon = 0, lat = 0;
   std::vector<float> route;
   const Amtlich* amtlich = nullptr;
@@ -41,6 +43,9 @@ void kamera(double strecke_m, double kmh, double budget_ms = 3);
 void tempo_setzen(double kmh);
 // Freie Kamera (Prüfungen, Übersicht).
 void kamera_frei(double ex, double ey, double ez, double tx, double ty, double tz, double budget_ms = 3);
+// Fahrerkamera nach dem Theme (Astra: Augenhöhe und waagerechter Blick aus kamera.*; sonst 1,45 m -> 1,15 m):
+// Auge über (ex, ey), Blick in Richtung (tx, ty). Für p2_fahrt und die Prüfungen.
+void kamera_fahrer(double ex, double ey, double tx, double ty, double budget_ms = 3);
 bool zeichnen(Bild& out);
 // Ziel für zeichnen(): Framebuffer (0 = Bildschirm) und Ausschnitt in Pixeln (vw = 0: ganze Fläche). Für die Fahrt
 // in einem Fenster des Cockpits und für den Fahrt-Zwischenspeicher (p2_cockpit).
@@ -55,6 +60,18 @@ int hoehe();
 // Warten, bis die Umgebung der aktuellen Kamera gebaut ist (für Startbilder / Prüfungen), max. ms.
 bool warten_bereit(double max_ms);
 void stop();
+// Wie stop(), aber ohne auf den Lade-Thread zu warten (GL-Objekte sind danach frei). `halter` bleibt am Leben, bis
+// der alte Lader beendet ist (Kachelcache, Netz). alte_lader(): Zahl der noch nicht beendeten alten Lader.
+void stop_sofort(std::shared_ptr<void> halter);
+int alte_lader();
+// p2_fahrt: Welt mit Ursprung auf dem festen Raster starten (reine Funktion der Position) und die Kamera aus der
+// Lage setzen (lon/lat/Kurs; waagerechter Blick). fahrt_kamera wechselt den Ursprung ohne leere Welt (siehe .cpp).
+bool fahrt_welt_start(int width, int height, const Thema& thema, Kachelcache* cache, const Ort& ort, std::shared_ptr<void> halter);
+void fahrt_kamera(double lon, double lat, double kurs_grad, double budget_ms = 2);
+uint32_t ursprung_wechsel();
+// Offene Ladearbeit (Kacheln und Zellen der aktiven und der bereitgestellten Welt, ausstehender Ursprungswechsel).
+uint32_t welt_offen();
+void lader_anhalten(bool an);   // Lade-Thread pausieren (keine neuen Kacheln/Zellen), nicht blockierend
 bool laeuft();
 const Thema& thema();
 double route_laenge();

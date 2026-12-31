@@ -224,8 +224,10 @@ Bild bild(int look,bool dark,int w,int h){
  const bool stationary=g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3);
  const float kmh=std::max(0.f,g2?canSpeed:hp.kmh), vms=kmh/3.6f;
  // Kamerafahrt (welt3d_lage.h): Die Standortproben kommen einmal je Sekunde und legen nur den Weg fest; das Tempo
- // auf dem Weg kommt vom Fahrzeug. Die Kamera laeuft nie rueckwaerts und steht in Vorwaertsfahrt nur fuer die kurze
- // Drehung nach einem Neuansatz (Abnahme B-1, B-3, B-4). Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo.
+ // auf dem Weg kommt vom Fahrzeug. Die Kamera laeuft nie rueckwaerts. Sie haelt nur mit echtem Rueckwaertssignal an;
+ // ohne Signal folgt sie der Bewegung und steht in Vorwaertsfahrt nur fuer die kurze Drehung nach einem Neuansatz
+ // (Abnahme B-1, B-3, B-4, B-5). Bleibt das Signal haengen, steht sie, bis eine Fahrprobe es widerlegt oder der
+ // Tacho 25 km/h zeigt. Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo.
  if(!folger.gueltig()||hp.seq!=seq){seq=hp.seq;folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,hp.at,stationary?0:vms);}   // im Stand zaehlt keine Probe (L-6)
  const auto lage=folger.schritt(now,vms,stationary,rueckSignal&&kmh<25);
  pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};

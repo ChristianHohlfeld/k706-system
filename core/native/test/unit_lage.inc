@@ -1,6 +1,6 @@
 // 2.21 Lagefolger der 3D-Fahrt (welt3d_lage.h): gleichmaessige Kamerafahrt bei Standortproben im Sekundentakt
 // (Abnahme B-1), Anfahren nach einem Halt mit wanderndem Standort (B-3), Kaltstart ohne Kurs und Ausparken mit
-// Lenkeinschlag (B-4). Nur erfundene Bahnen in einem fiktiven Bezugssystem (Ursprung 1°/1°); keine echten Fahrten.
+// Lenkeinschlag (B-4), Wenden und Rangieren ohne Rueckwaertssignal (B-5). Nur erfundene Bahnen in einem fiktiven Bezugssystem (Ursprung 1°/1°); keine echten Fahrten.
 // Wahre Bahn in 1-ms-Schritten, Standortprobe alle fixMs (+- Schwankung, mit Verzug und Rauschen), Fahrzeugtempo im
 // 120-ms-Takt auf 0,01 km/h gerundet, Bildschritt 34 ms. Aufruffolge und Kursregel wie in welt3d.cpp bild().
 #include "../src/welt3d_lage.h"
@@ -17,6 +17,7 @@ struct Erg {
     double blick = 0;       // groesster Blickfehler gegen die Fahrzeugrichtung, ab blickAb nach jedem Anfahren vorwaerts
     double richtig = 0;     // ms nach dem Anfahren vorwaerts, ab denen Blick (unter 25 Grad) und Ort (Nachlauf + 4 m) stimmen
     double seite = 0;       // groesster seitlicher Abstand der Kamera von der Geraden durch den Start in Richtung k0, in m
+    double zuletzt = 0;     // wie richtig, aber nur fuer die letzte Vorwaertsfahrt des Laufs
 };
 struct Lauf {
     std::function<double(double)> tempo, dreh;   // m/s und Grad/s ueber der Zeit in s
@@ -34,6 +35,7 @@ struct Lauf {
     double k0 = 20;                              // Fahrzeugrichtung am Anfang in Grad
     int blickAb = 3000;                          // ms nach dem Anfahren, ab denen der Blick stimmen muss
     uint32_t saat = 20261231u;
+    std::function<bool(double)> rueck = nullptr; // mehrere Rueckwaertsfahrten: wahr, solange es rueckwaerts geht (statt rueckAb/rueckBis)
 };
 static Erg fahre(const Lauf& L) {
     const double lat0 = 1, lon0 = 1, kx = Folger::M_GRAD * std::cos(lat0 * Folger::PI / 180), GR = Folger::PI / 180;
@@ -41,10 +43,11 @@ static Erg fahre(const Lauf& L) {
     auto rnd = [&] { seed = 1664525u * seed + 1013904223u; return double(seed >> 8) / 8388608.0 - 1.0; };
     struct W { double x, y, kurs, v; };
     const int n = int(L.dauer * 1000) + 1;
+    auto rw = [&](int ms) { return L.rueck ? L.rueck(ms / 1000.0) : ms >= L.rueckAb && ms < L.rueckBis; };
     std::vector<W> w(n);
     double x = 0, y = 0, k = L.k0;
     for (int i = 0; i < n; i++) {
-        const double t = i / 1000.0, v = L.tempo(t), sinn = i >= L.rueckAb && i < L.rueckBis ? -1 : 1;
+        const double t = i / 1000.0, v = L.tempo(t), sinn = rw(i) ? -1 : 1;
         if (i == L.sprungBei) { x += 300; y += 400; }
         w[i] = {x, y, k, v};
         k += L.dreh(t) * 0.001 * sinn;
@@ -54,10 +57,10 @@ static Erg fahre(const Lauf& L) {
     int stehtSeit = -1, faehrtSeit = -1; bool bewegtNachStart = false; double altVor = -1;
     double wx = 0, wy = 0; float letzterKurs = L.kalt ? -1.f : float(L.k0);
     int vorSeit = -1, stehFolge = 0; double richtigAb = -1;
-    auto falte = [&] { if (vorSeit >= 0) e.richtig = std::max(e.richtig, richtigAb < 0 ? 1e9 : richtigAb); };
+    auto falte = [&] { if (vorSeit >= 0) { e.zuletzt = richtigAb < 0 ? 1e9 : richtigAb; e.richtig = std::max(e.richtig, e.zuletzt); } };
     for (int t = 0; t < n; t += 34) {
         if (t % 120 < 34) can = std::round(w[t].v * 3.6 * 100) / 100 / 3.6;
-        const bool zurueck = t >= L.rueckAb && t < L.rueckBis;
+        const bool zurueck = rw(t);
         if (t >= naechste) {
             if (!(t >= L.ausfallAb && t < L.ausfallBis)) {
                 const W& g = w[std::max(0, t - L.verzug)];
@@ -239,7 +242,7 @@ static void lageTests() {
             m.stufe = std::max(m.stufe, e.stufe); m.quer = std::max(m.quer, e.quer); m.bahn = std::max(m.bahn, e.bahn); m.ende = std::max(m.ende, e.ende);
             m.nachlauf = std::max(m.nachlauf, e.nachlauf); m.dreh = std::max(m.dreh, e.dreh); m.ruck = std::max(m.ruck, e.ruck);
             m.startVerzug = std::max(m.startVerzug, e.startVerzug); m.stehMs = std::max(m.stehMs, e.stehMs); m.hub = std::max(m.hub, e.hub);
-            m.blick = std::max(m.blick, e.blick); m.richtig = std::max(m.richtig, e.richtig); m.seite = std::max(m.seite, e.seite);
+            m.blick = std::max(m.blick, e.blick); m.richtig = std::max(m.richtig, e.richtig); m.seite = std::max(m.seite, e.seite); m.zuletzt = std::max(m.zuletzt, e.zuletzt);
         }
         return m;
     };
@@ -296,6 +299,69 @@ static void lageTests() {
             check(e.hub <= 1.0 && e.spruenge == 0 && e.rueck == 0, "kein Sprung, nie rueckwaerts: " + z);
             check(e.blick <= 10 && e.richtig <= 3000, "Blick und Ort stimmen spaetestens 3 s nach dem Anfahren: " + z);
             check(e.bahn <= 6, "8 s nach dem Zuruecksetzen hoechstens 6 m neben dem Fahrweg: " + z);
+        }
+    }
+    {   // Abnahme B-5: Wenden und Rangieren OHNE Rueckwaertssignal. Die Welt darf in der Vorwaertsfahrt nie stehen
+        // bleiben: Ohne Signal haelt die Kamera nicht auf Verdacht, sie folgt der Bewegung (L-4, L-5).
+        // Ein Zug: 1 s anfahren, gleichmaessig, 1 s bremsen; weg Meter mit hoechstens vmax.
+        struct Zug { double ab, weg, vmax; bool zurueck; double radius; };   // radius in m, 0 = gerade; Bug dreht immer nach links
+        auto zugDauer = [](const Zug& z) { return z.weg / z.vmax + 1; };
+        auto zugTempo = [=](const Zug& z, double t) { const double T = zugDauer(z), u = t - z.ab; return u <= 0 || u >= T ? 0.0 : z.vmax * std::min(1.0, std::min(u, T - u)); };
+        struct Fahrt { std::vector<Zug> zuege; double anfahrt, los, ziel, bogenBis; };   // Anfahrt mit diesem Tempo, Stand, Zuege, ab los auf ziel
+        auto lauf = [=](const Fahrt& F, double dauer, bool rauh) {
+            auto v = [=](double t) {
+                if (t < 4) return F.anfahrt;
+                if (t < 7) return F.anfahrt * (7 - t) / 3;
+                if (t >= F.los) return std::min(F.ziel, (t - F.los) * 1.5);
+                double s = 0; for (const Zug& z : F.zuege) s += zugTempo(z, t);
+                return s;
+            };
+            auto d = [=](double t) {
+                if (t >= F.los) return t < F.bogenBis ? -std::min(F.ziel, (t - F.los) * 1.5) / 6 * 180 / Folger::PI : 0.0;
+                for (const Zug& z : F.zuege) if (z.radius > 0 && t > z.ab && t < z.ab + zugDauer(z)) return (z.zurueck ? 1 : -1) * zugTempo(z, t) / z.radius * 180 / Folger::PI;
+                return 0.0;
+            };
+            Lauf l = rauh ? Lauf{v, d, dauer, 1000, 70, 300, .5} : Lauf{v, d, dauer, 1000, 0, 0, 0};
+            if (rauh) l.kursRauschen = 8;
+            l.blickAb = 5000;
+            l.rueck = [=](double t) { for (const Zug& z : F.zuege) if (z.zurueck && t >= z.ab && t < z.ab + zugDauer(z)) return true; return false; };
+            l.rueckBis = int(F.los * 1000);                  // Bahn zaehlt ab 8 s nach dem letzten Zug
+            return l;
+        };
+        auto pruefe = [&](const std::string& name, const Lauf& l, bool rauh, double richtigBis) {
+            const Erg e = rauh ? schlimmster(l, 6) : fahre(l);
+            char zus[64]; snprintf(zus, sizeof zus, ", zuletzt richtig ab %.0f ms", e.zuletzt);
+            const std::string z = name + (rauh ? ", verrauscht" : ", fehlerfrei") + zahlen(e) + zus;
+            check(e.stehMs <= 1000, "kein Stehbild ueber 1 s in der Vorwaertsfahrt: " + z);
+            check(e.hub <= 1.0 && e.spruenge == 0 && e.rueck == 0, "kein Sprung, nie rueckwaerts: " + z);
+            if (richtigBis > 0) check(e.zuletzt <= richtigBis, "Blick und Ort stimmen wieder: " + z);
+        };
+        // Wenden in drei Zuegen: Anfahrt mit 30 km/h (Fahrtrichtung belegt), Halt, vor-links (Radius 5 m), zurueck-rechts,
+        // dann vorwaerts mit kurzem Linksbogen auf 40 km/h oder mit 10 km/h weiter.
+        for (const double a1 : {3.0, 4.5, 6.0, 7.5}) for (const double a2 : {2.5, 4.0, 5.5}) for (const double vr : {4.0, 6.0}) for (const int nach : {40, 10}) for (const int phase : {0, 500}) for (const bool rauh : {false, true}) {
+            Fahrt F; F.anfahrt = 8.33; F.ziel = nach / 3.6;
+            const Zug z1{9 + phase / 1000.0, a1, 6 / 3.6, false, 5}; const Zug z2{z1.ab + zugDauer(z1) + 1.5, a2, vr / 3.6, true, 5};
+            F.zuege = {z1, z2}; F.los = z2.ab + zugDauer(z2) + 1.5; F.bogenBis = F.los + 2;
+            char name[160]; snprintf(name, sizeof name, "Lage Wenden in drei Zuegen ohne Signal, vor %.1f m, zurueck %.1f m mit %.0f km/h, weiter mit %d km/h, Probenlage %d ms", a1, a2, vr, nach, phase);
+            // Fehlerfrei stimmen Blick und Ort 3 s nach dem Losfahren. Verrauscht erkennt der Folger die kurzen Zuege
+            // unter 5 km/h nicht immer; dann steht die Kamera einige Meter neben dem Auto und holt bei 10 km/h langsam auf.
+            pruefe(name, lauf(F, F.los + 16, rauh), rauh, !rauh ? 3000 : nach == 40 ? 6000 : 10000);
+        }
+        // Rangieren in sechs kurzen Zuegen (je 3,3 m zurueck und vor, Bug dreht weiter), dann Fahrt auf 30 km/h.
+        for (const double vz : {4.0, 6.0}) for (const int phase : {0, 500}) for (const bool rauh : {false, true}) {
+            Fahrt F; F.anfahrt = 5.56; F.ziel = 8.33; double t = 9 + phase / 1000.0;
+            for (int i = 0; i < 6; ++i) { const Zug z{t, 3.3, vz / 3.6, i % 2 == 0, 5}; F.zuege.push_back(z); t += zugDauer(z) + 1.5; }
+            F.los = t; F.bogenBis = t;
+            char name[128]; snprintf(name, sizeof name, "Lage Rangieren in sechs Zuegen ohne Signal mit %.0f km/h, Probenlage %d ms", vz, phase);
+            pruefe(name, lauf(F, F.los + 20, rauh), rauh, 0);
+        }
+        // 35 m rueckwaerts mit 7 km/h, 2 s Stand, dann vorwaerts auf 30 km/h.
+        for (const int phase : {0, 500}) for (const bool rauh : {false, true}) {
+            Fahrt F; F.anfahrt = 8.33; F.ziel = 8.33;
+            const Zug z{9 + phase / 1000.0, 35, 7 / 3.6, true, 0};
+            F.zuege = {z}; F.los = z.ab + zugDauer(z) + 2; F.bogenBis = F.los;
+            char name[128]; snprintf(name, sizeof name, "Lage 35 m rueckwaerts ohne Signal, dann vorwaerts, Probenlage %d ms", phase);
+            pruefe(name, lauf(F, F.los + 16, rauh), rauh, rauh ? 4000 : 3000);
         }
     }
     {   // Halt an einer Einmuendung (40 km/h, Bremsen, 3 s Stand), dann Abbiegen aus dem Stand mit Radius 6 und 10 m,

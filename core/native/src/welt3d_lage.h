@@ -24,27 +24,27 @@
 //      rund 1,3 s nach dem Auto.
 //  L-3 Blick: Lage und Blickrichtung sind das gleitende Mittel und die Sehne des Wegs um die Kamera (+-w, 1,5 bis
 //      4 m). Die Kamera bewegt sich deshalb in Blickrichtung.
-//  L-4 Rueckwaerts: Mit echtem Rueckwaertssignal haelt die Kamera an. Ohne Signal gilt eine Fahrprobe in
-//      Gegenrichtung (ueber 120 Grad) bei unter 15 km/h als Rueckwaertsfahrt und haelt die Kamera an - aber nur,
-//      wenn die Fahrtrichtung vorher durch Fahrt ueber 15 km/h belegt war. Sonst (nach dem Einschalten) ist
-//      vorwaerts und rueckwaerts nicht zu unterscheiden; dann folgt die Kamera der Bewegung (L-5). Der Halt endet,
-//      wenn die Bewegung wieder umkehrt, das Signal ausgeht, das Auto steht (ohne Signal), nach 30 m oder ab
-//      15 km/h. Am Ende setzt der Weg an der letzten Probe des Halts neu an, mit dem Bug gegen die gesehene
-//      Rueckwaertsbewegung; die naechste Fahrprobe entscheidet endgueltig. Haengt das Signal (AUS verloren),
-//      widerlegt es eine Fahrprobe in Fahrtrichtung 2,5 m vor dem Wegende oder die Umkehr der Bewegung.
+//  L-4 Rueckwaerts: Nur mit echtem Rueckwaertssignal haelt die Kamera an. Geht das Signal aus, setzt der Weg an
+//      der letzten Probe des Halts neu an, mit dem Bug gegen die gesehene Rueckwaertsbewegung; die naechste
+//      Fahrprobe entscheidet endgueltig. Haengt das Signal (AUS verloren), widerlegt es eine Fahrprobe in
+//      Fahrtrichtung 2,5 m vor dem Wegende oder die Umkehr der Bewegung. Ohne Signal haelt die Kamera nie an:
+//      Rueckwaertsfahrt ist dann von einer Wende nicht zu unterscheiden, und ein Halt auf Verdacht stuende nach
+//      dem Wenden in der Vorwaertsfahrt (Abnahme B-5). Die Kamera folgt stattdessen der Bewegung (L-5): Die Welt
+//      dreht sich beim Rueckwaertsfahren in die Bewegungsrichtung und beim Vorwaertsfahren wieder zurueck.
 //      Die Welt laeuft nie rueckwaerts.
 //  L-5 Neuansatz: Ist die Richtung noch nicht durch Fahrt bekannt (Einschalten, Rueckkehr, nach dem Rangieren),
-//      meldet eine Fahrprobe die Gegenrichtung oder liegt sie nicht vor der Kamera und zeigt ueber 45 Grad zur
-//      Seite, beginnt der Weg an dieser Probe neu, in ihrer Richtung. Die Kamera springt dabei nicht: Der Blick
-//      dreht in 1 s weich in die neue Richtung, ihr Abstand zum neuen Weg wird im Fahren mit hoechstens 30 % des
-//      Fahrwegs abgebaut. Muss der Blick ueber 90 Grad drehen, dreht die Kamera zuerst auf der Stelle (rund
-//      0,5 s). Steht die Kamera nach dem Rangieren vor dem Auto, faehrt sie mit halbem Tempo, bis das Auto sie
-//      eingeholt hat.
+//      meldet eine Fahrprobe die Gegenrichtung (ueber 120 Grad) oder liegt sie nicht vor der Kamera und zeigt
+//      ueber 45 Grad zur Seite, beginnt der Weg an dieser Probe neu, in ihrer Richtung. Eine Gegenrichtung aus
+//      einem gemeldeten Kurs unter 15 km/h zaehlt erst, wenn der Standort sie stuetzt (das Auto ist seit der
+//      letzten Fahrprobe dorthin gefahren) oder die naechste Fahrprobe sie bestaetigt: Ein einzelner falscher
+//      Kurs dreht die Welt nicht um. Die Kamera springt beim Neuansatz nicht: Der Blick dreht in 1 s weich in
+//      die neue Richtung, ihr Abstand zum neuen Weg wird im Fahren mit hoechstens 30 % des Fahrwegs abgebaut.
+//      Muss der Blick ueber 90 Grad drehen, dreht die Kamera zuerst auf der Stelle (rund 0,5 s). Steht die
+//      Kamera nach dem Rangieren vor dem Auto, faehrt sie mit halbem Tempo, bis das Auto sie eingeholt hat.
 //  L-6 Stand: Im bestaetigten Stand zaehlt keine Probe: kein Wegstueck, kein Halt, kein Nachstellen. Nach dem
 //      Anhalten faehrt die Kamera nur noch den Fahrweg von damals zu Ende (hoechstens 1,3 Probenabstaende) und
 //      steht dann. Beim Anfahren faehrt sie in der bekannten Richtung los, bis die erste Fahrprobe eine Richtung
-//      liefert (bei ueblichem Anfahren nach 1 bis 2 s, hoechstens wenige Meter). Nach einer Luecke von ueber 5 s
-//      ohne Probe gilt die Fahrtrichtung nicht mehr als belegt (L-4).
+//      liefert (bei ueblichem Anfahren nach 1 bis 2 s, hoechstens wenige Meter).
 //  L-7 Sprung: Nur wenn die Probe weiter weg liegt, als das Auto gefahren sein kann (ueber 80 m bzw. 4 s Fahrt),
 //      setzt die Kamera dort neu auf.
 // Reine Rechnung ohne GL, Uhr oder Fahrzeugzugriff; Test: core/native/test/unit_lage.inc.
@@ -63,10 +63,9 @@ public:
     static constexpr double M_GRAD = 111319.49, PI = 3.14159265358979323846;
     static constexpr double DMIN = 1.0, DMIN_SEHNE = 4.0, W_MIN = 1.5, W_MAX = 4.0, G = 1.2, LO = 0.5, HI = 2.0, K = 0.6, RAND = 0.5;
     static constexpr double R_AUTO = 3.5;       // engster Bogen des Wegs in m
-    static constexpr double V_SICHER = 4.2;     // m/s (15 km/h): darueber faehrt niemand rueckwaerts
+    static constexpr double V_SICHER = 4.2;     // m/s (15 km/h): darueber zaehlt ein Kurs sofort, auch in Gegenrichtung
     static constexpr double V_KURS = 4.0;       // m/s: ab hier zaehlt ein Kurs voll
     static constexpr double BLENDE = 1.0;       // s: Drehung in eine neue Richtung
-    static constexpr double RUECK_WEG = 30.0;   // m: laenger faehrt ohne Signal niemand rueckwaerts
 
     void zuruecksetzen() { *this = Folger(); }
     bool gueltig() const { return n > 0; }
@@ -77,7 +76,7 @@ public:
     // Echter Weg vor der Kamera in Metern (negativ: sie faehrt schon geradeaus hinter dem Wegende) und Fensterbreite.
     double vorrat() const { return n ? cum[n - 1] - s : 0; }
     double fenster() const { return w; }
-    // Zaehler fuer Tests und Diagnose: Spruenge (L-7), im Halt uebergangene Proben, Neuansaetze (L-5), Wenden (L-4 ohne Signal).
+    // Zaehler fuer Tests und Diagnose: Spruenge (L-7), im Halt uebergangene Proben, Neuansaetze (L-5), davon in Gegenrichtung.
     int spruenge = 0, verworfen = 0, neuansaetze = 0, wenden = 0;
 
     // Neue Standortprobe (einmal je neuer Probe). kurs in Grad; kursGut: echter Kurs bei ausreichendem Tempo.
@@ -85,7 +84,6 @@ public:
     void probe(double lat, double lon, float kurs, bool kursGut, int64_t at, float v) {
         if (!n) { neu(lat, lon, kurs, kursGut, at, v); return; }
         if (anyAt > 0 && at > anyAt) intervall += (std::clamp<int64_t>(at - anyAt, 100, 1000) - intervall) / 4;   // traege: Zustellschwankung zaehlt kaum
-        if (anyAt > 0 && at - anyAt > 5000) sicher = false;  // nach einer Luecke (Tunnel, Parkhaus) ist die Richtung nicht mehr belegt
         anyAt = at;
         const V p = lokal(lat, lon);
         if (dist(p, xy) > std::max(80.0, 4.0 * double(v))) { ++spruenge; neu(lat, lon, kurs, kursGut, at, v); return; }   // L-7
@@ -95,6 +93,8 @@ public:
         // sie Standortrauschen (etwa die letzte Probe vor dem Stillstand) und die Messung beginnt neu.
         V m; bool hat = false;
         const double gefahren = odo - refOdo, sehne = refDa ? dist(p, ref) : 0;
+        // Stuetzt der Standort den gemeldeten Kurs? (Das Auto ist seit der letzten Fahrprobe in dessen Richtung gefahren.)
+        const bool gestuetzt = kursGut && refDa && gefahren >= 1.0 && dot(sub(p, ref), aus_kurs(kurs)) >= .5 * gefahren;
         if (kursGut) { m = aus_kurs(kurs); hat = true; ref = p; refOdo = odo; refDa = true; }
         else if (!refDa || sehne > 1.5 * gefahren + 1.0) { ref = p; refOdo = odo; refDa = true; }
         else if (sehne >= DMIN_SEHNE && gefahren >= .75 * DMIN_SEHNE) { m = richtung(sub(p, ref), ext); hat = true; ref = p; refOdo = odo; }
@@ -111,21 +111,24 @@ public:
             } else if (dot(m, rRicht) < -.5) vorwaerts = true;
             else { rRicht = m; rOrt = p; rOrtOdo = odo; }
             if (!vorwaerts) return;
-            if (mitSignal) widerlegt = true;
+            widerlegt = true;
             rueck = false;
-            neuansatz(p, m, v, 0);
+            neuansatz(p, m, 0);
             return;
         }
-        if (rNach) {                                         // L-4: nach einem Stand im Halt ohne Signal
-            rNach = false;
-            if (dot(m, rAlt) > .5 && v < V_SICHER) { rueck = true; mitSignal = false; rRicht = m; rGut = true; rOrt = p; rOrtOdo = odo; return; }   // es geht weiter rueckwaerts
-        }
-        if (!bestaetigt) { neuansatz(p, m, v, 0); return; }  // L-5: erste Richtung aus echter Fahrt
+        if (!bestaetigt) { gegenDa = false; neuansatz(p, m, 0); return; }   // L-5: erste Richtung aus echter Fahrt
         if (dot(m, ext) < -.5) {                             // Gegenrichtung (ueber 120 Grad)
-            if (sicher && v < V_SICHER) { rueck = true; mitSignal = false; rRicht = m; rGut = true; rOrt = p; rOrtOdo = odo; rOdo = odo; ++wenden; return; }   // L-4
-            neuansatz(p, m, v, 0);
+            // Ohne Signal ist Rueckwaertsfahrt von einer Wende nicht zu unterscheiden; ein Halt auf Verdacht stuende
+            // nach dem Wenden in der Vorwaertsfahrt (Abnahme B-5). Die Kamera folgt deshalb der Bewegung (L-5). Ein
+            // gemeldeter Kurs unter 15 km/h zaehlt dafuer erst, wenn der Standort ihn stuetzt oder die naechste
+            // Fahrprobe ihn bestaetigt: Ein einzelner falscher Kurs dreht die Welt nicht um. Bis dahin faehrt die
+            // Kamera weiter.
+            if (kursGut && v < V_SICHER && !gestuetzt && !(gegenDa && dot(m, gegenRicht) > .5)) { gegenRicht = m; gegenDa = true; return; }
+            gegenDa = false; ++wenden;
+            neuansatz(p, m, 0);
             return;
         }
+        gegenDa = false;
         // L-1: Die Probe verlaengert den Weg ab dem Wegende oder, wenn die Kamera schon dahinter geradeaus faehrt, ab
         // der Kamera.
         const double front = std::max(cum[n - 1], s);
@@ -134,7 +137,7 @@ public:
         double mess = front + vor;                           // Fortschritt des Autos entlang des Wegs
         // Liegt die Probe nicht vor der Kamera und faehrt das Auto deutlich anders (ueber 45 Grad), als die Kamera
         // geradeaus weiterfuehre, darf sie nicht blind weiterfahren: Neuansatz (L-5).
-        if (vor < DMIN && dot(m, ext) < .7071) { neuansatz(p, m, v, 0); return; }
+        if (vor < DMIN && dot(m, ext) < .7071) { neuansatz(p, m, 0); return; }
         if (vor >= DMIN) {
             const double g = std::clamp(double(v) / V_KURS, .5, 1.0);
             const double phi = std::clamp(g * std::atan2(ext.y * m.x - ext.x * m.y, dot(ext, m)), -vor / R_AUTO, vor / R_AUTO);
@@ -142,7 +145,7 @@ public:
             const double len = dot(d, mitte);
             if (len >= DMIN) {
                 if (n + M + 1 > N) kuerzen();
-                if (n + M + 1 > N) { neuansatz(p, m, v, 0); return; }
+                if (n + M + 1 > N) { neuansatz(p, m, 0); return; }
                 // Beginnt der neue Bogen im Fenster der Kamera, aendert er Mittel und Sehne: Lage und Blick bleiben
                 // trotzdem stetig, der Unterschied wird wie in L-5 abgebaut.
                 const bool naht = front < s + w;
@@ -170,7 +173,6 @@ public:
                     setzen();
                 }
                 mess = cum[n - 1];
-                if (v >= V_SICHER) sicher = true;
             }
         }
         // L-2: Die Vorhersage aus dem gefahrenen Weg wird von der Probe nur nachgestellt.
@@ -195,15 +197,12 @@ public:
         // L-4: Halt mit Signal; ein widerlegtes Signal zaehlt erst wieder, wenn es einmal aus war.
         if (!rueckwaerts) widerlegt = false;
         const bool signal = rueckwaerts && !widerlegt;
-        if (signal && !(rueck && mitSignal)) { if (!rueck) { rGut = false; rOdo = odo; } rueck = true; mitSignal = true; rNach = false; }
-        else if (!signal && rueck && mitSignal) halt_ende(true, v);
-        if (rueck && !mitSignal) {
-            if (odo - rOdo > RUECK_WEG || v >= V_SICHER) halt_ende(false, v);            // das war doch Vorwaertsfahrt
-            else if (!faehrt) { rAlt = rRicht; halt_ende(true, v); rNach = true; }       // Stand: als Naechstes kann es vorwaerts gehen
-        }
+        if (signal && !rueck) { rueck = true; rGut = false; gegenDa = false; }
+        else if (!signal && rueck) halt_ende();
         if (rueck) return aus;
         if (!faehrt) {                                       // L-6: nur den Fahrweg von damals zu Ende fahren
-            if (schub > 0) { const double weiter = std::min(schub, std::max(0.0, anker + (odo - ankerOdo) - s)); s += weiter; nachziehen(weiter); setzen(); }
+            // Nicht, solange der Blick nach einem Neuansatz noch ueber 90 Grad neben dem Weg liegt: Das waere rueckwaerts.
+            if (schub > 0 && std::fabs(drehRest()) <= 90) { const double weiter = std::min(schub, std::max(0.0, anker + (odo - ankerOdo) - s)); s += weiter; nachziehen(weiter); setzen(); }
             return aus;
         }
         const double rand = std::min(w + RAND, .5 * double(v));          // Fenster bleibt auf echtem Weg
@@ -232,16 +231,17 @@ private:
     V abstand;                       // Kamera minus Weg nach einem Neuansatz (L-5); wird im Fahren abgebaut
     V ref; bool refDa = false;       // letzte Fahrprobe dieser Fahrt (fuer die Sehne)
     V rRicht; bool rGut = false;     // Bewegungsrichtung der Rueckwaertsfahrt
-    V rOrt, rAlt; bool rNach = false;   // Ort ihrer letzten Probe; Richtung vor dem Stand im Halt ohne Signal
+    V rOrt;                          // Ort ihrer letzten Probe
+    V gegenRicht; bool gegenDa = false;   // Kurs der letzten Fahrprobe in Gegenrichtung, noch unbestaetigt
     double lat0 = 0, lon0 = 0, kx = 1;
     double s = 0, w = W_MIN, anker = 0;
-    double odo = 0, ankerOdo = 0, rOdo = 0, refOdo = 0, rOrtOdo = 0;   // gefahrener Weg aus dem Fahrzeugtempo; Stand bei der letzten Probe; beim Halt; bei ref; bei rOrt
+    double odo = 0, ankerOdo = 0, refOdo = 0, rOrtOdo = 0;   // gefahrener Weg aus dem Fahrzeugtempo; Stand bei der letzten Probe; bei ref; bei rOrt
     double drehAb = 0, drehT = 1;                  // Blickversatz in Grad beim Neuansatz und Fortschritt seiner Blende
     int64_t vorNow = 0;
     int64_t ringT[R] = {}; double ringO[R] = {}; int rk = 0, rn = 0;
     int64_t anyAt = 0, lastNow = 0, intervall = 1000;
-    bool rueck = false, mitSignal = false, widerlegt = false;
-    bool bestaetigt = false, sicher = false;       // Richtung aus Fahrt bekannt; als Vorwaertsfahrt belegt (ueber 15 km/h)
+    bool rueck = false, widerlegt = false;         // Halt mit Rueckwaertssignal; Signal als haengend widerlegt
+    bool bestaetigt = false;                       // Richtung aus Fahrt bekannt
     Lage aus;
 
     static V sub(V a, V b) { return {a.x - b.x, a.y - b.y}; }
@@ -261,14 +261,14 @@ private:
         lat0 = lat; lon0 = lon; kx = M_GRAD * std::cos(lat * PI / 180.0);
         n = 1;
         ext = aus_kurs(kurs);
-        bestaetigt = kursGut && v > 0; sicher = bestaetigt && v >= V_SICHER;
+        bestaetigt = kursGut && v > 0;
         anyAt = at;
         setzen();
     }
     // L-5: Der Weg beginnt an dieser Fahrprobe neu, in ihrer Richtung. Die Kamera bleibt, wo sie ist, und blickt, wohin
     // sie blickt; Abstand und Blickversatz werden danach abgebaut.
     // seit: Weg, den das Auto seit dieser Probe in Richtung m gefahren ist.
-    void neuansatz(V p, V m, float v, double seit) {
+    void neuansatz(V p, V m, double seit) {
         const V c = xy; const float blick = aus.kurs;
         const double zurueck = std::max(30.0, dist(p, c) + 20.0);
         pts[0] = {p.x - m.x * zurueck, p.y - m.y * zurueck}; pts[1] = p; cum[0] = 0; cum[1] = zurueck; n = 2;
@@ -277,17 +277,16 @@ private:
         anker = zurueck + seit; ankerOdo = odo;              // dort ist das Auto jetzt
         abstand = sub(c, weg(s));
         drehAb = std::remainder(double(blick) - double(grad(m)), 360.0); drehT = 0;
-        bestaetigt = true; if (v >= V_SICHER) sicher = true;
+        bestaetigt = true;
         ++neuansaetze;
         setzen();
     }
-    // Ende eines Halts (L-4). gegen: Das Auto steht mit dem Bug gegen die gesehene Rueckwaertsbewegung (Signal aus oder
-    // Stand); sonst war die Bewegung doch Vorwaertsfahrt. Mit dieser Annahme setzt der Weg an der letzten Probe des
-    // Halts neu an; die Richtung bleibt offen, bis die naechste Fahrprobe sie liefert (L-5). War keine Bewegung zu
-    // sehen, gilt das Auto als an der Kamera.
-    void halt_ende(bool gegen, float v) {
+    // Ende eines Halts (L-4): Das Signal ist aus, das Auto steht mit dem Bug gegen die gesehene Rueckwaertsbewegung.
+    // Mit dieser Annahme setzt der Weg an der letzten Probe des Halts neu an; die Richtung bleibt offen, bis die
+    // naechste Fahrprobe sie liefert (L-5). War keine Bewegung zu sehen, gilt das Auto als an der Kamera.
+    void halt_ende() {
         rueck = false;
-        if (rGut) neuansatz(rOrt, gegen ? V{-rRicht.x, -rRicht.y} : rRicht, v, gegen ? rOrtOdo - odo : odo - rOrtOdo);
+        if (rGut) neuansatz(rOrt, V{-rRicht.x, -rRicht.y}, rOrtOdo - odo);
         else { anker = s; ankerOdo = odo; }
         bestaetigt = false; refDa = false; rGut = false;
     }

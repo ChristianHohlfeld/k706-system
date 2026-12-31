@@ -219,6 +219,7 @@ final class Car {
                 Fahrdaten.tick();                                 // v2.8: privates Fahrtenbuch (1 Hz)
                 Brightness.tick(app);                             // v2.8: Kombi-Dimmer -> Displayhelligkeit
                 Weather.tick(app);                                // v2.13: Wetter an der GPS-Position (eigener Thread)
+                TripBridge.mapIndex(app);                         // 2.21.1: Offline-Index fuer die Minimap ab dem Start (bisher erst nach dem Oeffnen einer Fahrt)
             } catch (Throwable t) { Log.w(TAG, "poll", t); }
             h.postDelayed(this, 1000);
         }
@@ -501,67 +502,136 @@ final class Car {
     }
 
     // ---------------------------------------------------------------- GPS
-    private static LocationListener ll;
+    private static LocationListener ll, llRueck;
     private static GnssStatus.Callback gnssCb;
     private static long lastGpsKick;
+    private static boolean rueckAn;
+    private static int gpsKicks;
 
-    /** Watchdog: der QF-Energiemanager entfernt GPS-Auftraege gelegentlich -> neu anmelden. */
+    /**
+     * Watchdog: der QF-Energiemanager entfernt GPS-Auftraege gelegentlich -> neu anmelden. 2.21.1: auch ohne gemeldete
+     * Satelliten (bis 2.21.0 blieb ein vor dem ersten Satellitenbild entfernter Auftrag fuer immer weg); dann meist ohne
+     * vorheriges Abmelden, damit die Suche des Empfaengers nicht neu beginnt. Ohne GPS-Fix liefern die uebrigen
+     * Standortquellen des Geraets den Rueckfall fuer Karte und 3D-Welt; mit GPS-Fix werden sie wieder abgemeldet.
+     */
     private static void gpsWatchdog() {
         long now = SystemClock.elapsedRealtime();
-        if (gpsLive() || satsUsed < 4 || now - lastGpsKick < 15_000) return;
+        boolean live = gpsLive();
+        rueckfall(!live && Standort.rueckfall(now, lastFix));
+        if (!Standort.neuAnmelden(live, satsUsed, now, lastGpsKick)) return;
         lastGpsKick = now;
-        try { if (ll != null) app.getSystemService(LocationManager.class).removeUpdates(ll); } catch (RuntimeException ignored) {}
+        if (Standort.erstAbmelden(satsUsed, ++gpsKicks)) {
+            try { if (ll != null) app.getSystemService(LocationManager.class).removeUpdates(ll); } catch (RuntimeException ignored) {}
+        }
         Log.i(TAG, "GPS-Auftrag neu angemeldet");
         startGps();
+    }
+
+    /** 2.21.1: uebrige Standortquellen (Netz, Fused, Werks-Anbieter) nur anfordern, solange der GPS-Empfaenger schweigt. */
+    @SuppressWarnings("MissingPermission")
+    private static void rueckfall(boolean an) {
+        if (an == rueckAn || llRueck == null) return;
+        rueckAn = an;
+        try {
+            LocationManager lm = app.getSystemService(LocationManager.class);
+            lm.removeUpdates(llRueck);
+            if (!an) return;
+            for (String p : lm.getAllProviders()) {
+                if (LocationManager.GPS_PROVIDER.equals(p) || LocationManager.PASSIVE_PROVIDER.equals(p)) continue;
+                try { lm.requestLocationUpdates(p, 5000, 0, llRueck, h.getLooper()); }
+                catch (RuntimeException e) { Log.w(TAG, "standort rueckfall", e); }
+            }
+        } catch (Throwable e) { Log.w(TAG, "standort rueckfall", e); }
+    }
+
+    /** 2.21.1: zuletzt bekannter Standort des Systems (alle Quellen, GPS bevorzugt) sofort an Karte und 3D-Welt. */
+    @SuppressWarnings("MissingPermission")
+    private static void letzterOrt(LocationManager lm) {
+        long now = SystemClock.elapsedRealtime();
+        Location best = null; long bestAt = 0; boolean bestGps = false;
+        for (String p : lm.getAllProviders()) {
+            try {
+                Location l = lm.getLastKnownLocation(p);
+                if (l == null) continue;
+                long at = Standort.zeit(l.getElapsedRealtimeNanos(), now);
+                boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
+                if (best == null || Standort.besser(at, gps, bestAt, bestGps)) { best = l; bestAt = at; bestGps = gps; }
+            } catch (RuntimeException e) { Log.w(TAG, "letzter standort", e); }
+        }
+        if (best != null) zeigeOrt(best, bestAt);
+    }
+
+    /** Standort nur fuer die Anzeige (Minimap, 3D-Welt): bleibt im RAM des nativen Kerns, kein Fahrtenbuch, kein Tempolimit. */
+    private static void zeigeOrt(Location l, long ft) {
+        if (!Native.active) return;
+        try {
+            Native.homeFix(ft, l.getLatitude(), l.getLongitude(), l.hasSpeed() ? l.getSpeed() * 3.6f : -1,
+                    l.hasBearing() ? l.getBearing() : -1, l.hasAccuracy() ? l.getAccuracy() : -1);
+        } catch (Throwable e) { Log.w(TAG, "minimap", e); }
+    }
+
+    private static void onOrt(Location l) {
+        long now = SystemClock.elapsedRealtime();
+        long ft = Standort.zeit(l.getElapsedRealtimeNanos(), now);   // 2.21.1: nie in der Zukunft (sonst verwirft die Einmal-Regel alle Fixe danach)
+        if (!LocationManager.GPS_PROVIDER.equals(l.getProvider())) {
+            // 2.21.1 Rueckfall: andere Quelle nur ohne frischen GPS-Fix und nur fuer die Anzeige
+            if (Standort.rueckfall(now, lastFix)) zeigeOrt(l, ft);
+            return;
+        }
+        if (ft <= fixTime) return;                  // je gueltigem Fix hoechstens einmal auswerten
+        lastFix = now;
+        fixTime = ft;
+        gpsSpeed = l.hasSpeed() ? l.getSpeed() * 3.6f : -1;
+        gpsAcc = l.hasAccuracy() ? l.getAccuracy() : -1;
+        gpsBearing = l.hasBearing() ? l.getBearing() : -1;
+        gpsBearingAcc = l.hasBearingAccuracy() ? l.getBearingAccuracyDegrees() : -1;
+        gpsVAcc = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : -1;
+        gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
+        gpsLat = l.getLatitude(); gpsLon = l.getLongitude(); gpsUtc = l.getTime();
+        try { FuelPrice.onFix(ft, gpsLat, gpsLon, gpsAcc); } catch (Throwable e) { Log.w(TAG, "sprit fix", e); }   // v2.17 Startort (gerundet)
+        // Gierrate aus Kursaenderung -> Querbeschleunigung (fuer die Tank-Physik; kein Sensor im K706)
+        if (l.hasBearing() && gpsSpeed >= 10 && prevBearing >= 0 && ft - prevBearingT < 2_500) {
+            float db = ((l.getBearing() - prevBearing + 540f) % 360f) - 180f;
+            float yaw = (float) Math.toRadians(db) / ((ft - prevBearingT) / 1000f);
+            latAcc = gpsSpeed / 3.6f * yaw; latAt = ft;
+        }
+        prevBearing = l.hasBearing() && gpsSpeed >= 10 ? l.getBearing() : -1; prevBearingT = ft;
+        fixLog.add(ft, gpsSpeed);
+        float spAcc = l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1;
+        if (Native.active) {
+            // v2.6: GPS bleibt in Java (LocationListener); Werte gehen an den nativen Kern
+            try { Native.torqueGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
+            try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
+            Native.onGps(ft, gpsSpeed, gpsAcc, gpsBearing, gpsBearingAcc, latAcc, latAt, spAcc);
+            try { Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
+            try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
+            return;
+        }
+        try { Torque.onGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
+        try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
+        try { LimitWarn.onGps(ft, gpsSpeed, gpsAcc, spAcc); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
+        DashView.dataChanged();
     }
 
     @SuppressWarnings("MissingPermission")
     private static void startGps() {
         try {
             LocationManager lm = app.getSystemService(LocationManager.class);
-            ll = new LocationListener() {
-                @Override public void onLocationChanged(Location l) {
-                    if (!LocationManager.GPS_PROVIDER.equals(l.getProvider())) return;
-                    long now = SystemClock.elapsedRealtime();
-                    long ft = l.getElapsedRealtimeNanos() > 0 ? l.getElapsedRealtimeNanos() / 1_000_000L : now;
-                    if (ft <= fixTime) return;                  // je gueltigem Fix hoechstens einmal auswerten
-                    lastFix = now;
-                    fixTime = ft;
-                    gpsSpeed = l.hasSpeed() ? l.getSpeed() * 3.6f : -1;
-                    gpsAcc = l.hasAccuracy() ? l.getAccuracy() : -1;
-                    gpsBearing = l.hasBearing() ? l.getBearing() : -1;
-                    gpsBearingAcc = l.hasBearingAccuracy() ? l.getBearingAccuracyDegrees() : -1;
-                    gpsVAcc = l.hasVerticalAccuracy() ? l.getVerticalAccuracyMeters() : -1;
-                    gpsAlt = l.hasAltitude() ? l.getAltitude() : Double.NaN;
-                    gpsLat = l.getLatitude(); gpsLon = l.getLongitude(); gpsUtc = l.getTime();
-                    try { FuelPrice.onFix(ft, gpsLat, gpsLon, gpsAcc); } catch (Throwable e) { Log.w(TAG, "sprit fix", e); }   // v2.17 Startort (gerundet)
-                    // Gierrate aus Kursaenderung -> Querbeschleunigung (fuer die Tank-Physik; kein Sensor im K706)
-                    if (l.hasBearing() && gpsSpeed >= 10 && prevBearing >= 0 && ft - prevBearingT < 2_500) {
-                        float db = ((l.getBearing() - prevBearing + 540f) % 360f) - 180f;
-                        float yaw = (float) Math.toRadians(db) / ((ft - prevBearingT) / 1000f);
-                        latAcc = gpsSpeed / 3.6f * yaw; latAt = ft;
-                    }
-                    prevBearing = l.hasBearing() && gpsSpeed >= 10 ? l.getBearing() : -1; prevBearingT = ft;
-                    fixLog.add(ft, gpsSpeed);
-                    float spAcc = l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1;
-                    if (Native.active) {
-                        // v2.6: GPS bleibt in Java (LocationListener); Werte gehen an den nativen Kern
-                        try { Native.torqueGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
-                        try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
-                        Native.onGps(ft, gpsSpeed, gpsAcc, gpsBearing, gpsBearingAcc, latAcc, latAt, spAcc);
-                        try { Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
-                        try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
-                        return;
-                    }
-                    try { Torque.onGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
-                    try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
-                    try { LimitWarn.onGps(ft, gpsSpeed, gpsAcc, spAcc); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
-                    DashView.dataChanged();
-                }
-                @Override public void onStatusChanged(String p, int s, Bundle e) {}
-                @Override public void onProviderEnabled(String p) {}
-                @Override public void onProviderDisabled(String p) {}
-            };
+            if (ll == null) {
+                ll = new LocationListener() {
+                    @Override public void onLocationChanged(Location l) { onOrt(l); }
+                    @Override public void onStatusChanged(String p, int s, Bundle e) {}
+                    @Override public void onProviderEnabled(String p) {}
+                    @Override public void onProviderDisabled(String p) {}
+                };
+                llRueck = new LocationListener() {
+                    @Override public void onLocationChanged(Location l) { onOrt(l); }
+                    @Override public void onStatusChanged(String p, int s, Bundle e) {}
+                    @Override public void onProviderEnabled(String p) {}
+                    @Override public void onProviderDisabled(String p) {}
+                };
+            }
+            if (fixTime == 0) letzterOrt(lm);       // 2.21.1: bis zum ersten Fix zeigen Karte und 3D-Welt den letzten bekannten Standort
             // Passiv: bekommt die Fixes, die das Werks-System ohnehin anfordert (der QF-Energiemanager
             // entzieht Hintergrund-Apps den aktiven GPS-Auftrag). Aktiv zusaetzlich, falls erlaubt.
             lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0, 0, ll, h.getLooper());

@@ -131,6 +131,15 @@ java -cp "$O" local.k706.guard.ChangelogTest
 grep -q 'Native.setLines(8, Changelog.lines())' $S/GlDashView.java && grep -q 'kind == 8' ../native/src/jni.cpp && grep -q 'mode = VERSIONS' ../native/src/pages3.cpp \
   || { echo 'Was ist neu: Protokoll nicht an den Renderer bzw. nicht aus den Einstellungen erreichbar'; exit 1; }
 # 3D-Fahrt (2.21): bounded local measurement storage.
+# 2.21.1: Standortquelle – GPS zuerst, andere Quellen als Rueckfall, Neuanmeldung auch ohne Satelliten, letzter bekannter
+# Standort beim Start, Kartenindex ab dem Start. Rueckfall-Standorte gehen nur an die Anzeige (kein Fahrtenbuch, kein Limit).
+javac -encoding UTF-8 -d "$O" $S/Standort.java StandortTest.java
+java -cp "$O" local.k706.guard.StandortTest
+grep -q 'Standort.neuAnmelden(live, satsUsed, now, lastGpsKick)' $S/Car.java && ! grep -q 'satsUsed < 4' $S/Car.java \
+  && grep -q 'if (fixTime == 0) letzterOrt(lm);' $S/Car.java && grep -q 'lm.getLastKnownLocation(p)' $S/Car.java \
+  && grep -q 'TripBridge.mapIndex(app);' $S/Car.java && grep -q 'if (Standort.rueckfall(now, lastFix)) zeigeOrt(l, ft);' $S/Car.java \
+  && [ "$(sed -n '/private static void zeigeOrt/,/^    }/p' $S/Car.java | grep -cE 'gpsLat|gpsLon|fixTime|lastFix|SpeedLimit|Fahrdaten|FuelPrice|sendFrame')" = 0 ] \
+  || { echo 'Standort: Watchdog, letzter Standort, Kartenindex oder Rueckfall nicht verdrahtet'; exit 1; }
 javac -encoding UTF-8 -d "$O" $S/FahrtRing.java FahrtRingTest.java
 java -cp "$O" local.k706.guard.FahrtRingTest
 # v2.6: nativer Kern (Host-Build, Paritaet mit Java, JNI auf der Host-JVM) – braucht das NDK (GL-Header)

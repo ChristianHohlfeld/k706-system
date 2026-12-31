@@ -367,6 +367,16 @@ final class TripBridge {
     /** Vorhandenen Offline-Index (wie SpeedLimit: <extern>/osm, meta.txt mit OpenStreetMap-Quelle) dem Kartendienst melden. */
     private static long mapCheckAt;
 
+    /**
+     * 2.21.1: Index ohne geoeffnetes Fahrtenbuch melden. Bis 2.21.0 erfuhr der Kartendienst den Index erst beim Oeffnen einer
+     * Fahrt; nach jedem Neustart der App zeigte die Minimap auf HOME deshalb "Keine Kartendaten". Car ruft das im
+     * Sekundentakt; geprueft wird wie bisher hoechstens alle 60 s.
+     */
+    static void mapIndex(Context ctx) {
+        if (ctx != null && app == null) app = ctx.getApplicationContext();
+        mapIndex();
+    }
+
     private static void mapIndex() {
         Context c = app;
         if (c == null || !Native.loaded) return;

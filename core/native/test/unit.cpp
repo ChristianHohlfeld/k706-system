@@ -761,6 +761,11 @@ static void flowTests() {
     }
     {
         // v2.11 (Gegencheck 13): geschlossen -> verborgen -> geoeffnet -> sichtbar: erstes Bild zeigt die Endlage (kein Restwinkel)
+        // 2.21: Das Tuersymbol steht auf seiner Traegerflaeche im Cockpit (AstraCockpit: noticeX + DOOR_DX / DOOR_Y, Feld wie in
+        // unit_cockpit221.inc). Das fruehere Feld (530,11)-(590,65) liegt seit 2.21 auf der Uhr: "nach Verbergen" und "neue
+        // Sitzung" sahen das Tuersymbol dort nicht mehr und fielen, sobald zwischen Vergleichsbild und Pruefbild die Minute
+        // wechselte (CI 31.12.2026, 13:07 -> 13:08: 632 Pixel der Uhr). Deshalb: Vergleich im Feld des Tuersymbols, Uhr fest,
+        // und die Gegenprobe "sichtbar" belegt, dass in diesem Feld wirklich der Restwinkel der einschwingenden Tuer liegt.
         auto doorImg = [&](Painter& p, int mask, bool animate) {
             CarData d; d.speed = 0; d.rpm = 800; d.volt = 14.2f; d.outTemp = 8.5f; d.fuel = 38; d.session = 1;
             d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = d.lastDoors = d.lastDoor24 = elapsed() - 20; d.doors = mask;
@@ -769,7 +774,8 @@ static void flowTests() {
             p.draw(c, 1280, 720, animate, 0);
             return readTarget(tex.get());
         };
-        auto setup = [](Painter& p) { p.prefs.flow = FLOW_VIVID; p.prefs.theme = 2; p.prefs.garage = p.prefs.garageSeen = MS_ALL; };
+        auto setup = [](Painter& p) { p.prefs.flow = FLOW_VIVID; p.prefs.theme = 2; p.prefs.garage = p.prefs.garageSeen = MS_ALL;
+                                      p.setPreviewClock("06:27"); };
         Painter a(g, F); setup(a);
         doorImg(a, 0, true); doorImg(a, 0, true);
         std::vector<uint8_t> live = doorImg(a, 1, true);          // ununterbrochen sichtbar: Tuer schwingt ein
@@ -779,8 +785,11 @@ static void flowTests() {
         std::vector<uint8_t> resumed = doorImg(b, 1, true);       // nach dem Verbergen
         Painter r(g, F); setup(r);
         std::vector<uint8_t> ref = doorImg(r, 1, false);          // Endlage (keine Bewegung)
-        int dl = diffRegion(live, ref, 530, 11, 590, 65), dr = diffRegion(resumed, ref, 530, 11, 590, 65);   // v2.15: 60 x 54 ab (530,11)
+        const int tx = (int)((AstraCockpit::noticeX(r.fam) + AstraCockpit::DOOR_DX) * 1.25f), ty = (int)(AstraCockpit::DOOR_Y * 1.25f);
+        auto tuer = [&](const std::vector<uint8_t>& img) { return diffRegion(img, ref, tx - 45, ty - 45, tx + 45, ty + 45); };
+        int dl = diffRegion(live, ref, 530, 11, 590, 65), dw = tuer(live), dr = tuer(resumed);   // dl: Feld des Tuersymbols bis 2.20
         check(dl == 0, "P3.2: kein altes Tuersymbol ueber der abgenommenen Frontplatte");
+        check(dw > 0, "13: sichtbar geoeffnete Tuer schwingt im Feld des Tuersymbols ein (" + std::to_string(dw) + " Pixel Restwinkel)");
         check(dr == 0, "13: nach Verbergen erstes Bild = Endlage (" + std::to_string(dr) + " Pixel Abweichung)");
         // Sitzungswechsel: ebenfalls Endlage
         Painter s2(g, F); setup(s2);
@@ -789,7 +798,7 @@ static void flowTests() {
         d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = d.lastDoors = d.lastDoor24 = elapsed() - 20;
         car().testInject(d, nullptr, nullptr, 0);
         { Canvas c(g, 1280, 720, tex.get()); s2.draw(c, 1280, 720, true, 0); }
-        int ds = diffRegion(readTarget(tex.get()), ref, 530, 11, 590, 65);
+        int ds = tuer(readTarget(tex.get()));
         check(ds == 0, "13: neue Sitzung -> Endlage (" + std::to_string(ds) + " Pixel Abweichung)");
         car().reset();
     }

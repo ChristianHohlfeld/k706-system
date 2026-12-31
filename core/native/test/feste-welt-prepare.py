@@ -63,10 +63,11 @@ def pose(distance, speed):
 
 rows = []
 distance = 0.
-for frame in range(180):
-    # 30 Hz: start, acceleration, braking and final halt; route determines the course.
-    speed = 54 * min(1., frame/35., max(0., (160-frame)/35.))
-    distance += speed/3.6/30
+for frame in range(350):
+    # Wahre Lage je Bild (34 ms): Stand, Anfahren in 4 s auf 54 km/h, Fahrt, Bremsen in 2,7 s, Halt; die Route gibt
+    # den Kurs. Die Standortproben im Sekundentakt entnimmt feste-welt.cpp dieser Bahn.
+    speed = 54 * min(1., max(0., (frame-10)/120.), max(0., (290-frame)/80.))
+    distance += speed/3.6*.034
     rows.append(pose(distance, speed))
 (out / "poses.txt").write_text("".join(" ".join(map(str, row))+"\n" for row in rows))
 checkpoints = [pose(min(1200., lengths[-1]-.01)*i/15, 30) for i in range(16)]

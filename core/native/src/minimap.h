@@ -41,6 +41,7 @@ struct MiniCam {
     // von selbst zum Auto zurueck und gleitet dabei GLEIT_MS; im Vollbild bleibt sie bis zum Tipp auf das Fadenkreuz/„Auto“.
     static constexpr int64_t RUECK_MS = 8000, GLEIT_MS = 450;
     static constexpr double HAUS_K = 6.0;                     // Gebaeude bis zu diesem Massstab (darueber waeren sie kleiner als 1 Bildpunkt)
+    static constexpr double KANTE_K = 3.0;                    // Hauskanten (nur Vektor) bis zu diesem Massstab
     int64_t handAt = 0;                      // uptime der letzten Geste
     bool gleitet = false; int64_t gleitT0 = 0; double gleitE = 0, gleitN = 0;
     static constexpr double FOLGE_RP = 4.0;                   // 2.21.1: ab diesem Abstand zur Kartenmitte faehrt die Karte nach
@@ -89,6 +90,10 @@ struct MiniState {
     std::vector<uint32_t> argb; const MapMesh* argbFor = nullptr; uint32_t argbKey = 0;
     // Ruhebild (Karte ohne Fahrzeug) als Textur
     TexRef tex; uint64_t texKey = 0; float tl = 0, tt = 0, tr = 0, tb = 0;
+    // 2.22 (Leistung): Das Ruhebild der kleinen Karte traegt ringsum RAND Seitenpixel mehr als das Kartenfenster. Faehrt die
+    // Karte dem Auto nach, wird es nur verschoben; neu gebaut wird erst, wenn der Rand aufgebraucht ist.
+    static constexpr float RAND = 64;
+    double texE = 0, texN = 0; float texDx = 0, texDy = 0;
     TexRef grid; uint32_t gridKey = 0;
     int texBuilds = 0, meshReqs = 0;
     // 2.22 Draufsicht: Kacheln der 3D-Fahrt im Ausschnitt (Gebaeude, Strassen, Wasser, Gruen), Farben je Theme

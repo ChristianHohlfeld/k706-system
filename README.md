@@ -19,6 +19,7 @@ Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, C
 | `ops/k706-state.sh` | v2.11: `/state` bzw. `/dash.png` lesen – `adb forward tcp:18706 tcp:8706`, Zugangsschlüssel im Header `X-K706-Key` (der HTTP-Dienst ist ab v2.11 standardmäßig geschlossen) |
 | `ops/privacy-check.py` | v2.11: Datenschutzprüfung des versionierten Inhalts (lokal vor dem Push und in CI) |
 | `docs/v2.13-spiel-wetter.md` | v2.13: Spiel-Ebene (Wert-Deltas mit Partikeln, Herzschlag, Echo, Flow-Kette), Wettereffekte an der GPS-Position (Open-Meteo, Schalter in den Einstellungen), Dimmer-Fix |
+| `docs/v2.22-dashboard.md` | 2.22: Dashboard mit 3D-Fenster in der Bildmitte und den Anzeigen ringsum (Bestandsaufnahme aller früheren Anzeigen, Layout je Theme), Gebäude von oben in Minimap und Vollbildkarte aus den Kacheln der 3D-Fahrt, nie ein leeres Fenster oder Hinweistext, letzter Standort über Neustarts, Gesten der Karte |
 | `docs/v2.19-karte.md` | v2.19: Streckenkarte je Theme (Astra-Vorgabe Stufe 1) – Fahrt auf Offline-Straßennetz aus dem vorhandenen Tempolimit-Index, laufende Fahrt mit mitfahrender Kamera, Großansicht, Lücken ehrlich; Garage, Maxim/Nitro-Sprit und Regen/Schnee korrigiert; keine Netzzugriffe der Karte |
 | `docs/v2.18-was-ist-neu.md` | v2.18: Was ist neu – Änderungsprotokoll je Version in den Einstellungen (oben rechts), offline im APK; ohne Eintrag für genau Manifest-versionName/-versionCode schlagen build-check und release fehl (`ops/changelog-check.py`) |
 | `docs/v2.17-spritkosten.md` | v2.17: Spritkosten automatisch – E5- und E10-Kosten je Fahrt; ohne Schlüssel Tankorakel-Tageswert (vorläufig) und Historie (fest), mit persönlichem Tankerkönig-Schlüssel + Freischaltung regional am Start; serialisierte Abruflogik, keine Wiederholungen ohne Bedarf |
@@ -52,3 +53,7 @@ Für jede Version, die das Radio übernehmen soll, `versionCode` in `core/Androi
 ## 3D-Fahrt und Datenschutz (2.21)
 
 Die 3D-Fahrt ist nach dem Update eingeschaltet; ausdrücklich gespeichertes AUS bleibt erhalten. Unter Datenquellen lässt sie sich abschalten. Bei gültigem GPS und verfügbarem Netz lädt sie automatisch Kartenausschnitte von OpenFreeMap, auch im Stand bis die Sicht geladen ist. Der Dienst kann daraus die ungefähre Gegend erkennen. Fahrzeugkennung, Rohpositionen, Fahrtrouten und Diagnosewerte werden nicht übertragen. Der private Kachelcache ist auf 64 MiB begrenzt. Details und Quellen: [3D-Fahrt](docs/v2.21-3d-fahrt.md).
+
+## Dashboard, Karte und letzter Standort (2.22)
+
+Seit 2.22 steht die 3D-Fahrt als Fenster in der Bildmitte, die Anzeigen stehen ringsum; Minimap und Vollbildkarte zeigen Gebäude von oben. Die Karte liest dafür dieselben Kartenausschnitte wie die 3D-Fahrt aus deren Zwischenspeicher und ruft fehlende Ausschnitte nur ab, solange die 3D-Fahrt eingeschaltet ist und Abrufe erlaubt. Verschiebt man die Karte, erfährt OpenFreeMap die Gegend des gewählten Ausschnitts. Damit Fenster und Karte nach dem Start nicht leer sind, merkt sich die App den letzten Standort (ein Standort, privater nicht gesicherter App-Speicher, wird überschrieben, nie exportiert oder gesendet). Details: [Dashboard 2.22](docs/v2.22-dashboard.md).

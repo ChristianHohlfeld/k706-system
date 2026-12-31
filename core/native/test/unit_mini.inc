@@ -219,7 +219,12 @@ static void miniPainterTests(const std::string& tmp) {
         fixAt(P, t0 + 2000, 6, 2); frame(*p);
         check(p->mini.texBuilds == b0 && p->mini.meshReqs == r0, "Minimap: Fixe nahe der Kartenmitte bewegen nur das Fahrzeug (kein Neuaufbau, kein Auftrag)");
         fixAt(P, t0 + 2500, 40, 6); frame(*p);
-        check(p->mini.texBuilds == b0 + 1 && std::fabs(p->mini.cam.cE - 40) < 0.6, "Minimap 2.21.1: die Karte faehrt nach, ein Neuaufbau je Schritt (" + std::to_string(p->mini.texBuilds - b0) + ")");
+        // 2.22 (Leistung): Das Ruhebild traegt einen Rand und wird beim Nachfahren nur verschoben; neu gebaut wird erst,
+        // wenn der Rand aufgebraucht ist (bis 2.21.1: ein Neuaufbau je Schritt, etwa zweimal je Sekunde in der Fahrt).
+        check(p->mini.texBuilds == b0 && std::fabs(p->mini.cam.cE - 40) < 0.6 && std::fabs(p->mini.texDx + 40 / p->mini.cam.k * 1.25f) < 1.f,
+              "Minimap 2.22: die Karte faehrt nach, das Ruhebild wird nur verschoben (" + std::to_string(p->mini.texBuilds - b0) + " Neuaufbauten, Versatz " + std::to_string(p->mini.texDx) + ")");
+        fixAt(P, t0 + 2700, 300, 6); frame(*p);
+        check(p->mini.texBuilds == b0 + 1 && std::fabs(p->mini.cam.cE - 300) < 0.6 && p->mini.texDx == 0, "Minimap 2.22: ist der Rand aufgebraucht, entsteht das Ruhebild einmal neu");
         p->miniZoom(1.6); frame(*p);
         check(p->mini.texBuilds == b0 + 2 && !p->mini.cam.frei, "Minimap: Massstabswechsel baut das Ruhebild neu, die Karte folgt weiter");
         p->mode = Painter::SETTINGS; frame(*p); frame(*p);

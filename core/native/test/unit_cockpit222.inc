@@ -190,6 +190,19 @@ static void cockpit222Tests(const std::string& tmp) {
             const MiniFrame& mf = miniFrame(f, false); int n = 0, ausserhalb = 0;
             for (int y = 0; y < 720; y++) for (int x = 0; x < 1280; x++) if (abstand(farbe(img, x, y), HAUS[f]) <= 6) { if (x >= mf.l && x < mf.r && y >= mf.t && y < mf.b) n++; else if (y > mf.b + 4 || x < mf.l - 4) ausserhalb++; }
             check(n > 600, nm + "Gebaeude von oben in der Farbe des Themes (" + std::to_string(n) + " Pixel)");
+            // Leistung: nur Zellen im Ausschnitt, das Ruhebild wird beim Nachfahren verschoben statt neu gebaut
+            {
+                int tris = 0; for (auto& k : p.mini.top) tris += (int)k->art.size() / 3;
+                int b0 = p.mini.texBuilds; std::vector<uint8_t> vor = img;
+                homePosSet(elapsed() + 5, 0.0009, 0.0012 + 0.00018, 0, -1, 3); std::vector<uint8_t> nach = bild();     // 20 m nach Osten
+                Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0);
+                check(p.mini.texBuilds == b0 && diffRegion(vor, nach, (int)mf.l + 8, (int)mf.t + 70, (int)mf.r - 8, (int)mf.b - 8) > 300,
+                      nm + "20 m Fahrt verschieben das Kartenbild ohne Neuaufbau (" + std::to_string(p.mini.texBuilds - b0) + ")");
+                check(c.triangles <= 2600, nm + "ein Bild ohne Neuaufbau zeichnet keine Kartendreiecke (" + std::to_string(c.triangles) + " Dreiecke; Kacheln: " + std::to_string(tris) + ")");
+                bool zellen = true; for (auto& k : p.mini.top) zellen = zellen && k->zelle.size() == (size_t)draufsicht::ARTEN * draufsicht::FAECHER + 1 && k->zelle.back() == k->art.size();
+                check(zellen, nm + "Kacheln tragen die Zellenordnung fuer die Sichtbarkeitsauswahl");
+                homePosSet(elapsed() + 10, 0.0009, 0.0012, 0, -1, 3); bild();
+            }
             check(p.astraHud.values.credits.find("OpenFreeMap") != std::string::npos, nm + "Quellenzeile nennt die Kartenquelle");
             // Vollbild zeigt dieselben Gebaeude
             p.openMap(); bild(); p.mini.switchT0 = uptime() - 200; std::vector<uint8_t> gross = bild(); ablegen("vollbild", f, gross);

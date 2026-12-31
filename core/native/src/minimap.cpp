@@ -257,23 +257,38 @@ void Painter::miniTop(const MiniFrame& f, bool live) {
     }
 }
 
-/** Draufsicht zeichnen: je Kachel im Ausschnitt ein Aufruf; Gebaeude nur im Stadtmassstab. */
+/** Draufsicht zeichnen: nur die Zellen im Ausschnitt (Leistung), Gebaeude nur im Stadtmassstab. Die schmalen Hauskanten
+ *  zeichnet nur Vektor (Linienstil) und nur nah; in den anderen Themes traegt die Flaeche. */
 void Painter::miniTopDraw(Canvas& c, const MiniFrame& f) {
     const MiniState& M = mini;
     if (M.topFarbe.empty()) return;
     const double s = M.cam.k / 1.25;
     const double x0 = M.cam.cE + (f.l - f.px) * s, x1 = M.cam.cE + (f.r - f.px) * s;
     const double y0 = -M.cam.cN + (f.t - f.py) * s, y1 = -M.cam.cN + (f.b - f.py) * s;
-    const bool haeuser = M.cam.k <= MiniCam::HAUS_K;
+    const bool haeuser = M.cam.k <= MiniCam::HAUS_K, kanten = haeuser && fam == FAM_MAXIM && !f.big && M.cam.k <= MiniCam::KANTE_K;
+    const int NZ = draufsicht::ZELLEN, NF = draufsicht::FAECHER;
     c.save();
     c.translate(f.px, f.py); c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
     for (int pass = 0; pass < 2; pass++)                               // erst Flaechen und Strassen aller Kacheln, dann die Gebaeude
         for (const auto& q : M.topFarbe) {
             const draufsicht::Kachel& kq = *q.tile;
-            if (kq.r + 40 < x0 || kq.l - 40 > x1 || kq.b + 40 < y0 || kq.t - 40 > y1) continue;
-            const uint32_t a = pass ? kq.start[draufsicht::HAUS] : 0, e = pass ? kq.start[draufsicht::ARTEN] : kq.start[draufsicht::HAUS];
-            if ((pass && !haeuser) || e <= a) continue;
-            c.drawTriangles(&kq.xy[(size_t)a * 2], &q.argb[a], (int)(e - a));
+            if (kq.r + 40 < x0 || kq.l - 40 > x1 || kq.b + 40 < y0 || kq.t - 40 > y1 || kq.zelle.size() != (size_t)draufsicht::ARTEN * NF + 1) continue;
+            const double zw = (kq.r - kq.l) / NZ, zh = (kq.b - kq.t) / NZ;
+            if (zw <= 0 || zh <= 0) continue;
+            // eine Zelle Rand: ein Dreieck ist hoechstens eine Zelle gross und liegt in der Zelle seines Schwerpunkts
+            const int i0 = std::max(0, (int)std::floor((x0 - kq.l) / zw) - 1), i1 = std::min(NZ - 1, (int)std::floor((x1 - kq.l) / zw) + 1);
+            const int j0 = std::max(0, (int)std::floor((y0 - kq.t) / zh) - 1), j1 = std::min(NZ - 1, (int)std::floor((y1 - kq.t) / zh) + 1);
+            const int a0 = pass ? draufsicht::HAUS : 0, a1 = pass ? (kanten ? draufsicht::KANTE : draufsicht::HAUS) : draufsicht::HAUS - 1;
+            if (pass && !haeuser) continue;
+            for (int a = a0; a <= a1; a++) {
+                const uint32_t* z = &kq.zelle[(size_t)a * NF];
+                for (int j = j0; j <= j1 && i0 <= i1; j++) {
+                    const uint32_t b0 = z[j * NZ + i0], b1 = z[j * NZ + i1 + 1];
+                    if (b1 > b0) c.drawTriangles(&kq.xy[(size_t)b0 * 2], &q.argb[b0], (int)(b1 - b0));
+                }
+                const uint32_t g0 = z[NZ * NZ], g1 = z[NZ * NZ + 1];            // grosse Dreiecke (Wasser, Gruen, lange Strassenstuecke)
+                if (g1 > g0) c.drawTriangles(&kq.xy[(size_t)g0 * 2], &q.argb[g0], (int)(g1 - g0));
+            }
         }
     c.restore();
 }
@@ -458,17 +473,28 @@ void Painter::miniToggleIcon(Canvas& c, float x, float y, float w, bool inward) 
     }
 }
 
-/** Ruhebild als Textur im ganzzahligen Pixelrechteck des Rahmens (wie 2.20 driveTex). */
+/** Ruhebild als Textur im ganzzahligen Pixelrechteck des Rahmens (wie 2.20 driveTex). Kleine Karte: mit Rand ringsum,
+ *  das Bild wird der Kamera nachgeschoben (texDx/texDy) und erst neu gebaut, wenn der Rand nicht mehr reicht. */
 bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
     MiniState& M = mini;
-    const float m = 6;                                                 // Rand fuer Kontur und Akzentkanten
+    const float rand = f.big ? 0.f : MiniState::RAND;
+    const float m = 6 + rand;                                          // Rand fuer Kontur und Akzentkanten (+ Verschieberand)
     // Seite -> Display: x * ks + X, y * ks + Y (Seitenbehaelter hs/hox/hoy nur im Vollbild mit Systemleiste)
     const float ks = k * hs, X = ox + hox * k, Y = oy + (hoy - ly0) * k;
     int px0 = (int)std::floor((f.l - m) * ks + X), py0 = (int)std::floor((f.t - m) * ks + Y);
     int px1 = (int)std::ceil((f.r + m) * ks + X), py1 = (int)std::ceil((f.b + m) * ks + Y);
     uint64_t full = key ^ ((uint64_t)(uint32_t)px0 << 20) ^ ((uint64_t)(uint32_t)py0 << 34) ^ ((uint64_t)(uint32_t)(px1 - px0) << 46) ^ ((uint64_t)F.gen << 58);
     M.tl = (px0 - X) / ks; M.tt = (py0 - Y) / ks; M.tr = (px1 - X) / ks; M.tb = (py1 - Y) / ks;
-    if (M.tex && M.texKey == full) return true;
+    M.texDx = M.texDy = 0;
+    if (M.tex && M.texKey == full) {
+        if (f.big) return true;
+        // Versatz der Kamera gegen die Bildmitte des Ruhebilds, auf ganze Displaypixel gerundet (scharf, kein Flimmern)
+        const double dx = -(M.cam.cE - M.texE) / M.cam.k * 1.25, dy = (M.cam.cN - M.texN) / M.cam.k * 1.25;
+        if (std::fabs(dx) <= rand - 2 && std::fabs(dy) <= rand - 2) {
+            M.texDx = (float)(std::round(dx * ks) / ks); M.texDy = (float)(std::round(dy * ks) / ks);
+            return true;
+        }
+    }
     int w = px1 - px0, h = py1 - py0;
     if (w <= 0 || h <= 0) return false;
     if (!M.tex || M.tex->w != w || M.tex->h != h) {
@@ -478,11 +504,20 @@ bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
     Canvas s(g, w, h, M.tex.get());
     s.begin(); s.clear(0);
     s.translate(X - px0, Y - py0); s.scale(ks, ks);
-    miniPaint(s, f, demo);
+    if (f.big) miniPaint(s, f, demo);
+    else { MiniFrame fe = miniWeit(f); miniPaint(s, fe, demo); }
     s.end();
-    M.texKey = full;
+    M.texKey = full; M.texE = M.cam.cE; M.texN = M.cam.cN;
     M.texBuilds++;
     return true;
+}
+
+/** Kartenfenster der kleinen Karte samt Verschieberand (gleiche Projektionsmitte). */
+MiniFrame Painter::miniWeit(const MiniFrame& f) {
+    MiniFrame e = f; const float r = MiniState::RAND;
+    e.l -= r; e.t -= r; e.r += r; e.b += r;
+    e.clip.reset(); e.clip.addRect(e.l, e.t, e.r, e.b);
+    return e;
 }
 
 void Painter::miniGrid() {
@@ -596,18 +631,23 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     M.mapLv = demo ? 0 : mapLoadLevel();
     const bool live = !demo && (animate || miniSync);
     miniStep(live);
-    miniTop(f, live);
-    if (M.mapLv < 2 && !M.topDa()) miniRoads(f, live);                 // Offline-Index nur als Rueckfall ohne Kacheln
+    if (f.big) { miniTop(f, live); if (M.mapLv < 2 && !M.topDa()) miniRoads(f, live); }   // Offline-Index nur als Rueckfall ohne Kacheln
+    else { const MiniFrame fe = miniWeit(f); miniTop(fe, live); if (M.mapLv < 2 && !M.topDa()) miniRoads(fe, live); }   // samt Verschieberand
     miniGrid();
     const std::string st = miniStatus(demo);
     uint64_t key = 1469598103934665603ull;
     auto mix = [&key](uint64_t v) { key ^= v; key *= 1099511628211ull; };
-    mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix(M.cam.rev); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
+    mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
+    // Vollbild: jede Kameraaenderung baut neu. Kleine Karte: nur Massstab und Ebene; die Lage gleicht der Verschieberand aus.
+    if (f.big) mix(M.cam.rev);
+    else { uint64_t kb, la, lo; double kk = M.cam.k; memcpy(&kb, &kk, 8); memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8); mix(kb); mix(la); mix(lo); mix(M.cam.set ? 1 : 0); }
     mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
     mix(M.topGen); mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
     const bool gesture = M.pinch.on || M.panning;
-    if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
-    else miniPaint(c, f, demo);                                        // Geste / offscreen: direkt (vorhandene Geometrie sofort transformiert)
+    if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) {
+        if (f.big) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
+        else { c.save(); c.clipRect(f.l, f.t, f.r, f.b); c.drawTexture(M.tex.get(), M.tl + M.texDx, M.tt + M.texDy, M.tr + M.texDx, M.tb + M.texDy, 1, false); c.restore(); }
+    } else miniPaint(c, f, demo);                                      // Geste / offscreen: direkt (vorhandene Geometrie sofort transformiert)
     int64_t next = f.big ? miniMarker(c, f, demo) : INT64_MAX;
     if (!f.big) hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) openMap(); });
     return std::min(next, M.stepNext);

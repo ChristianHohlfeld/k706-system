@@ -1,5 +1,6 @@
 // 2.22: Draufsicht aus dem Kachel-Zwischenspeicher der 3D-Fahrt. Siehe draufsicht.h. Laeuft nie im GL-Thread.
 #include "draufsicht.h"
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include "../fahrt/p2_daten.h"
@@ -62,6 +63,7 @@ void rechteck(int x, int y, double lat0, double lon0, double radius, float& l, f
 
 bool lesen(const std::string& ordner, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out) {
     out = Kachel(); out.x = x; out.y = y;
+    out.zelle.assign(static_cast<size_t>(ARTEN) * FAECHER + 1, 0);       // auch leere Kacheln (Meer) tragen eine gueltige Ordnung
     rechteck(x, y, lat0, lon0, radius, out.l, out.t, out.r, out.b);
     if (x < 0 || y < 0 || x >= (1 << ZOOM) || y >= (1 << ZOOM)) return false;
     std::vector<uint8_t> bytes;
@@ -104,12 +106,33 @@ bool lesen(const std::string& ordner, int x, int y, double lat0, double lon0, do
     }
     size_t n = 0; for (auto& v : bau.xy) n += v.size();
     out.xy.reserve(n); out.art.reserve(n / 2);
+    out.zelle.assign(static_cast<size_t>(ARTEN) * FAECHER + 1, 0);
+    const float zw = (out.r - out.l) / ZELLEN, zh = (out.b - out.t) / ZELLEN;
+    std::vector<uint32_t> fach, zahl(FAECHER);
     for (int a = 0; a < ARTEN; ++a) {
         out.start[a] = static_cast<uint32_t>(out.art.size());
-        out.xy.insert(out.xy.end(), bau.xy[a].begin(), bau.xy[a].end());
-        out.art.insert(out.art.end(), bau.xy[a].size() / 2, static_cast<uint8_t>(a));
+        const std::vector<float>& v = bau.xy[a]; const size_t tris = v.size() / 6;
+        fach.assign(tris, 0); std::fill(zahl.begin(), zahl.end(), 0u);
+        for (size_t i = 0; i < tris; ++i) {                              // Fach je Dreieck: Zelle des Schwerpunkts, grosse ins letzte Fach
+            const float* q = &v[i * 6];
+            const float x0 = std::min({q[0], q[2], q[4]}), x1 = std::max({q[0], q[2], q[4]}), y0 = std::min({q[1], q[3], q[5]}), y1 = std::max({q[1], q[3], q[5]});
+            uint32_t f = ZELLEN * ZELLEN;
+            if (zw > 0 && zh > 0 && x1 - x0 <= zw && y1 - y0 <= zh) {
+                const int ci = std::clamp(static_cast<int>(((q[0] + q[2] + q[4]) / 3 - out.l) / zw), 0, ZELLEN - 1);
+                const int cj = std::clamp(static_cast<int>(((q[1] + q[3] + q[5]) / 3 - out.t) / zh), 0, ZELLEN - 1);
+                f = static_cast<uint32_t>(cj * ZELLEN + ci);
+            }
+            fach[i] = f; ++zahl[f];
+        }
+        const size_t basis = out.xy.size(); uint32_t lauf = 0;
+        std::vector<uint32_t> ziel(FAECHER);
+        for (int f = 0; f < FAECHER; ++f) { out.zelle[static_cast<size_t>(a) * FAECHER + f] = static_cast<uint32_t>(basis / 2) + lauf * 3; ziel[f] = lauf; lauf += zahl[f]; }
+        out.xy.resize(basis + v.size());
+        for (size_t i = 0; i < tris; ++i) { const uint32_t z = ziel[fach[i]]++; for (int k = 0; k < 6; ++k) out.xy[basis + static_cast<size_t>(z) * 6 + k] = v[i * 6 + k]; }
+        out.art.insert(out.art.end(), v.size() / 2, static_cast<uint8_t>(a));
     }
     out.start[ARTEN] = static_cast<uint32_t>(out.art.size());
+    out.zelle.back() = out.start[ARTEN];
     return true;
 }
 }  // namespace draufsicht

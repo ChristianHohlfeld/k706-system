@@ -22,6 +22,13 @@ Drei Anpassungen an die echte Fahrt, jede benannt:
      schlagen aus. Zieht dagegen ein nahes Haus aus dem Bild und gibt Fassade frei, findet der alte Inhalt weiter
      sein Gegenstueck - das ist Verdeckung, kein Sprung. Grenze: verlaesst ein gemustertes Nahobjekt das Bild in
      einem einzigen Bildwechsel, schlagen beide Richtungen aus; solche Meldungen sind einzeln anzusehen.
+ 2.22 Fenster: Die Welt steht seit 2.22 als Fenster in der Bildmitte (Violett/Flutlicht 640 x 360 unskaliert, Vektor 436 x 216
+     1,468-fach) statt im ganzen Bild (2-fach bzw. 2,04-fach). Die Zonen liegen deshalb im Fenster (linke und rechte
+     Haelfte ohne den Fluchtpunkt, ohne Himmel); die alten Zonen laegen heute auf Instrumenten. Das Verfahren bleibt in
+     Weltbildpunkten dasselbe: Die Schwelle "rueckwaerts" war -0,4 Bildschirmpunkte bei 2-facher Darstellung, also -0,2
+     Weltbildpunkte je Bildwechsel - sie gilt jetzt als -0,2 x Darstellungsmassstab. F-3 rechnete im halbierten Bild
+     (= Weltaufloesung) und rechnet jetzt im auf Weltaufloesung gebrachten Bild (Violett/Flutlicht unveraendert, Vektor
+     durch 1,468), mit unveraendertem Suchfenster +-48/+-4 Weltbildpunkten und Bloecken 8 x 8.
 Gegenprobe (Aufruf mit --gegenprobe [n], Vorgabe n=2): In 41 Bilder aus der Mitte der Fahrt wird ein Sprung gesetzt
 (ein Bild durch das Bild n Bildwechsel spaeter ersetzt, die Welt springt vor und zurueck). Der Test muss genau dort
 melden, sonst ist er blind und die Gegenprobe scheitert. Gemessen am 31.12.2026: n=2 (etwa 1 m Fahrt) wird in allen
@@ -41,32 +48,36 @@ except ImportError:
     print("UNGEPRUEFT: optischer Fluss braucht cv2/numpy (offline nicht installiert)")
     raise SystemExit(4)
 cv2.setNumThreads(1)
-BACK, PEAK, MIN_N = -.4, 3.0, 8
-DX, DY, BLOCK = 48, 4, 8     # im halbierten Bild (640x360 = Aufloesung der Welt): +-96/+-8 px und 16x16 im Cockpit
+BACK_WELT, PEAK, MIN_N = -.2, 3.0, 8   # rueckwaerts in Weltbildpunkten je Bildwechsel (bis 2.21: -0,4 Bildschirmpunkte bei 2-fach)
+DX, DY, BLOCK = 48, 4, 8     # in Weltaufloesung: +-48/+-4 Weltbildpunkte, Bloecke 8 x 8
 out = Path(sys.argv[1])
 GEGENPROBE = len(sys.argv) > 2 and sys.argv[2] == "--gegenprobe"
 SPRUNG = int(sys.argv[3]) if len(sys.argv) > 3 else 2
 
 
 def zonen(name):
-    # Zonen im fertigen 1280x720-Cockpit, ohne Instrumente und Karte.
+    # Zonen im 3D-Fenster des fertigen 1280x720-Cockpits (2.22: x 320..960, y 85..445, Vektor bis 402), ohne Fluchtpunkt
+    # (Mitte) und ohne Himmel. Dritter Wert je Thema: Darstellungsmassstab Bildschirm- je Weltbildpunkt.
     if name.startswith("vektor"):
-        return [(400, 150, 790, 430, -1), (880, 150, 1270, 430, 1)]
-    if name.startswith("flutlicht"):
-        return [(20, 235, 560, 430, -1), (720, 255, 1270, 490, 1)]
-    return [(20, 240, 560, 440, -1), (740, 245, 1270, 440, 1)]              # Violett
+        return [(326, 150, 600, 398, -1), (680, 150, 954, 398, 1)], 640 / 436
+    return [(326, 200, 600, 441, -1), (680, 200, 954, 441, 1)], 1.0      # Violett, Flutlicht
 
 
 def pruefe(name, grays):
-    zones = zonen(name)
+    zones, massstab = zonen(name)
+    BACK = BACK_WELT * massstab
     lo, hi = grays[0].copy(), grays[0].copy()
     for g in grays[1:]:
         np.minimum(lo, g, out=lo); np.maximum(hi, g, out=hi)
     world = ((hi.astype(np.int16) - lo) > 6).astype(np.uint8) * 255            # F-1
-    small = [cv2.resize(g, (g.shape[1]//2, g.shape[0]//2), interpolation=cv2.INTER_AREA) for g in grays]
-    world2 = cv2.resize(world, (world.shape[1]//2, world.shape[0]//2), interpolation=cv2.INTER_AREA)
+    if massstab == 1.0:
+        small, world2 = grays, world
+    else:
+        gr = (round(grays[0].shape[1] / massstab), round(grays[0].shape[0] / massstab))
+        small = [cv2.resize(g, gr, interpolation=cv2.INTER_AREA) for g in grays]
+        world2 = cv2.resize(world, gr, interpolation=cv2.INTER_AREA)
     def aligned(prev, cur, zone):
-        x0, y0, x1, y1 = (v//2 for v in zone[:4])
+        x0, y0, x1, y1 = (int(v / massstab) for v in zone[:4])
         w, h = (x1-x0)//BLOCK*BLOCK, (y1-y0)//BLOCK*BLOCK
         c = cur[y0:y0+h, x0:x0+w].astype(np.int16)
         keep = world2[y0:y0+h, x0:x0+w].reshape(h//BLOCK, BLOCK, w//BLOCK, BLOCK).mean(axis=(1, 3)) >= 128

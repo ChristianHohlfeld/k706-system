@@ -411,6 +411,7 @@ class Painter {
     void miniPaint(Canvas& c, const MiniFrame& f, bool demo);
     void miniToggleIcon(Canvas& c, float x, float y, float w, bool inward);
     bool miniTex(const MiniFrame& f, uint64_t key, bool demo);
+    static MiniFrame miniWeit(const MiniFrame& f);        // 2.22: Kartenfenster samt Verschieberand
     void miniGrid();
     int64_t miniMarker(Canvas& c, const MiniFrame& f, bool demo);
     int64_t miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo);

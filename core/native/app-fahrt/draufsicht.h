@@ -17,10 +17,15 @@ struct Kachel {
     std::vector<float> xy;           // Dreiecke: Ost, -Nord in m der lokalen Ebene (Ursprung lat0/lon0), je Ecke 2 Werte
     std::vector<uint8_t> art;        // je Ecke eine Art
     uint32_t start[ARTEN + 1] = {};  // erste Ecke je Art (art ist sortiert), start[ARTEN] = Eckenzahl
+    // Sichtbarkeitsauswahl (Leistung: nie die ganze Kachel zeichnen): je Art ZELLEN x ZELLEN Zellen in Zeilen von Nord nach
+    // Sued, danach ein Fach fuer Dreiecke, die groesser als eine Zelle sind (immer zeichnen). zelle[art * FAECHER + fach] =
+    // erste Ecke des Fachs, das naechste Feld ist sein Ende; letzter Eintrag = Eckenzahl.
+    std::vector<uint32_t> zelle;
     int haeuser = 0, wege = 0;
     float l = 0, t = 0, r = 0, b = 0;   // Rechteck der Kachel in derselben Ebene (Ost, -Nord)
 };
 constexpr int ZOOM = 14;
+constexpr int ZELLEN = 32, FAECHER = ZELLEN * ZELLEN + 1;
 void nummer(double lat, double lon, int& x, int& y);
 /** Rechteck einer Kachel in der Ebene (Ost, -Nord), ohne Dateizugriff. */
 void rechteck(int x, int y, double lat0, double lon0, double radius, float& l, float& t, float& r, float& b);

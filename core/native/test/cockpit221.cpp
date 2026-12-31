@@ -74,7 +74,7 @@ int main(int argc,char** argv){
    p.previewLimit=50;p.prefs.overStyle=1;v.speed=68;v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);
    {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
      assert(p.astraHud.values.limit==50&&p.astraHud.values.excess==18&&p.astraHud.values.speedColor);
-     assert(c.drawCalls<=5&&c.triangles<=1100);}
+     assert(c.drawCalls<=5&&c.triangles<=2600);}
    save(std::string(argv[2])+"/warning-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    p.previewLimit=0;
    // 2.21 (P2): Warnfunktionen von 2.20 auf HOME – Meldungsfeld (kritisch vor Hinweis) und Tuerstatus, im Budget
@@ -82,14 +82,14 @@ int main(int argc,char** argv){
    p.previewLimit=50;car().testInject(v,nullptr,nullptr,0);
    {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
      assert(p.astraHud.values.noticeKind==1&&p.astraHud.values.notice.find("ldruck")!=std::string::npos&&p.astraHud.values.door);
-     assert(c.triangles<=1100);printf("meldung family=%d dark=%d calls=%d triangles=%d\n",f,dark,c.drawCalls,c.triangles);}
+     assert(c.triangles<=2600);printf("meldung family=%d dark=%d calls=%d triangles=%d\n",f,dark,c.drawCalls,c.triangles);}
    save(std::string(argv[2])+"/meldung-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    {Canvas c(g,1280,720,target.get());v.lastGroup1=v.lastGroup2=v.lastGroup3=v.lastDoors=elapsed();car().testInject(v,nullptr,nullptr,0);
     p.draw(c,1280,720,true,32);assert(p.astraHud.values.door&&p.astraHud.values.noticeKind==1);}
    save(std::string(argv[2])+"/systemleiste-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    v.oilWarn=false;v.doors=0;v.lastDoors=elapsed();v.lastGroup1=elapsed();v.lastGroup2=elapsed();v.lastGroup3=elapsed();p.previewLimit=0;car().testInject(v,nullptr,nullptr,0);
    {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);
-     assert(p.astraHud.values.noticeKind==2&&p.astraHud.values.notice=="Gurt Fahrer"&&!p.astraHud.values.door);assert(c.drawCalls<=5&&c.triangles<=1100);}
+     assert(p.astraHud.values.noticeKind==2&&p.astraHud.values.notice=="Gurt Fahrer"&&!p.astraHud.values.door);assert(c.drawCalls<=5&&c.triangles<=2600);}
    save(std::string(argv[2])+"/hinweis-"+std::to_string(f)+(dark?"-d":"-h")+".ppm",target.get());
    v.belt=false;v.lastGroup1=elapsed();v.lastGroup2=elapsed();car().testInject(v,nullptr,nullptr,0);
    {Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);assert(p.astraHud.values.noticeKind==0&&!p.astraHud.values.door);}
@@ -111,5 +111,5 @@ int main(int argc,char** argv){
    const auto& l=astraLayout(f);for(int i=0;i<4;++i){auto a=l.apps[i];assert(astraAppAt(f,a.x+a.w/2,a.y+a.h/2)==i);}
    MiniFrame m=miniFrame(f,false);assert(miniInside(m,m.px,m.py));assert(!miniInside(m,m.l-1,m.py));
  }
- puts("OK cockpit221: six variants, seven speed cases, actual GLES, hit centers, clipping, GL errors");
+ puts("OK cockpit221: six variants (layout 2.22), seven speed cases, actual GLES, hit centers, clipping, GL errors");
 }

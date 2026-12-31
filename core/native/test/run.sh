@@ -38,7 +38,7 @@ echo "== Host-Build libk706 (Test; Host-Fenster/EGL-Fehlerinjektion nur hier: ho
 objects=(); unitobjects=()
 for f in ../src/*.cpp host/host_android.cpp host/host_egl.cpp host/host_jni.cpp; do
   o="$W/$(basename "$f" .cpp).o"
-  if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || "$(cat "$W/flags")" != "$CXX" ]] || [[ -n "$(find ../src host -name '*.h' -newer "$o" -print -quit 2>/dev/null)" ]]; then
+  if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || "$(cat "$W/flags")" != "$CXX" ]] || [[ -n "$(find ../src ../app-fahrt host -name '*.h' -newer "$o" -print -quit 2>/dev/null)" ]]; then
     $CXX -c "$f" -o "$o"
   fi
   objects+=("$o")

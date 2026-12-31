@@ -27,7 +27,7 @@ objects=()
 for f in core/native/src/*.cpp core/native/test/host/host_android.cpp core/native/test/host/host_egl.cpp; do
   [[ "$f" = */jni.cpp ]] && continue
   o="$W/$(basename "$f" .cpp).o"
-  if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || $(cat "$W/flags") != "$CXX" ]] || [[ -n $(find core/native/src core/native/fahrt core/native/test/host -name "*.h" -newer "$o" -print -quit 2>/dev/null) ]]; then
+  if [[ ! -f "$o" || "$f" -nt "$o" || ! -f "$W/flags" || $(cat "$W/flags") != "$CXX" ]] || [[ -n $(find core/native/src core/native/fahrt core/native/app-fahrt core/native/test/host -name "*.h" -newer "$o" -print -quit 2>/dev/null) ]]; then
     nice -n 19 "${cxx[@]}" -c "$f" -o "$o"
   fi
   objects+=("$o")

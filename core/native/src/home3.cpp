@@ -812,8 +812,6 @@ bool Painter::famHome(Canvas& c, bool animate, bool headless) {
     if (!demo && fluid.moving() && (animate || previewFlow)) famNext = std::min<int64_t>(famNext, 33);
     if (trails && motion.bandOld(nowU) >= 0 && std::fabs(motion.bandOld(nowU) - fxU) > 0.002f && animate) famNext = std::min<int64_t>(famNext, 33);
     miniHome(c, animate, demo);          // 2.21 Minimap (Ruhebild als Textur, Fahrzeug je Bild)
-    dvSign = d.showSign;
-    driveFields(c, animate, demo);       // 2.20 Gang und Bremse: ueber den Instrumenten, vor den Kacheln
     anim |= tiles3(c);
     return anim;
 }

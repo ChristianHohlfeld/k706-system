@@ -42,7 +42,7 @@ bool MiniPinch::move(MiniCam& c, double mx, double my, double d, double px, doub
 }
 
 // ================================================================== Rahmen je Theme (Vorgabe in RP, hier × 1,25)
-MiniFrame miniFrame(int fam, bool big) {
+static MiniFrame makeMiniFrame(int fam, bool big) {
     MiniFrame f; f.fam = fam; f.big = big;
     const float S = 1.25f;
     auto R = [&](float x, float y, float w, float h) { f.l = x * S; f.t = y * S; f.r = (x + w) * S; f.b = (y + h) * S; };
@@ -84,6 +84,12 @@ MiniFrame miniFrame(int fam, bool big) {
         f.inset = 32 * S;
     }
     return f;
+}
+
+const MiniFrame& miniFrame(int fam, bool big) {
+    static const MiniFrame frames[3][2] = {{makeMiniFrame(0,false),makeMiniFrame(0,true)},
+        {makeMiniFrame(1,false),makeMiniFrame(1,true)}, {makeMiniFrame(2,false),makeMiniFrame(2,true)}};
+    return frames[clampv(fam,0,2)][big?1:0];
 }
 
 bool miniInside(const MiniFrame& f, float x, float y) {
@@ -537,23 +543,50 @@ bool Painter::miniTapOk() const {
 }
 
 void Painter::openMap() {
-    if (mode == HOME) { mode = MAP; pressed = -1; mini.switchT0 = nowU; mini.switchOpen = true; }
+    if (mode == HOME) { mode = MAP; pressed = -1; mini.switchT0 = uptime(); mini.switchOpen = true; }   // Zeit des Tipps, nicht des letzten Bildes (Stand = kein Bild)
 }
 
 void Painter::closeMap() {
-    if (mode == MAP) { mode = HOME; pressed = -1; mini.switchT0 = nowU; mini.switchOpen = false; }
+    if (mode == MAP) { mode = HOME; pressed = -1; mini.switchT0 = uptime(); mini.switchOpen = false; }
 }
 
 // ================================================================== HOME
 bool Painter::miniHome(Canvas& c, bool animate, bool demo) {
-    MiniFrame f = miniFrame(fam, false);
+    const MiniFrame& f = miniFrame(fam, false);
     int64_t nx = miniView(c, f, animate, demo);
     if (!demo && animate && nx != INT64_MAX) famNext = std::min(famNext, nx);
     return false;
 }
 
+void Painter::mapSwitchRect(int fam, float e, float out[4]) {
+    const MiniFrame &a = miniFrame(fam, false), &b = miniFrame(fam, true);
+    e = sat(e);
+    out[0] = a.l + (b.l - a.l) * e; out[1] = a.t + (b.t - a.t) * e; out[2] = a.r + (b.r - a.r) * e; out[3] = a.b + (b.b - a.b) * e;
+}
+
+/** Kartenflaeche des Wechsels: Inhalt der Vollbildkarte (gleiche Kamera C/k), die Projektionsmitte wandert von der Minimap
+ *  zur Vollbildkarte mit, die Flaeche waechst bzw. schrumpft als Rechteck. Das Ruhebild der Vollbildkarte wird einmal gebaut
+ *  und fuer alle Bilder des Wechsels wiederverwendet. Trefferflaechen der Karte gelten erst nach dem Wechsel. */
+void Painter::mapSwitch(Canvas& c, float e) {
+    const MiniFrame &a = miniFrame(fam, false), &b = miniFrame(fam, true);
+    float q[4]; mapSwitchRect(fam, e, q);
+    e = sat(e);
+    float dx = a.px + (b.px - a.px) * e - b.px, dy = a.py + (b.py - a.py) * e - b.py;
+    const MapLook L = mapLook(fam, t.night);
+    size_t keep = hits.size();
+    c.save();
+    c.clipRect(q[0], q[1], q[2], q[3]);
+    c.drawRect(q[0], q[1], q[2], q[3], Paint(L.land));
+    c.translate(dx, dy);
+    miniView(c, b, true, false);
+    c.restore();
+    hits.resize(keep);
+    c.drawRect(q[0], q[1], q[2], q[1] + 1.5f, Paint(L.line)); c.drawRect(q[0], q[3] - 1.5f, q[2], q[3], Paint(L.line));
+    c.drawRect(q[0], q[1], q[0] + 1.5f, q[3], Paint(L.line)); c.drawRect(q[2] - 1.5f, q[1], q[2], q[3], Paint(L.line));
+}
+
 void Painter::miniMotionCut(FlowMotion& m) const {
-    MiniFrame f = miniFrame(fam, false);
+    const MiniFrame& f = miniFrame(fam, false);
     if (fam == FAM_NITRO) { m.mapCut[0] = 938; m.mapCut[1] = 186; m.mapCut[2] = 1254; m.mapCut[3] = 520; }
     else { m.mapCut[0] = f.l - 4; m.mapCut[1] = f.t - 4; m.mapCut[2] = f.r + 4; m.mapCut[3] = f.b + 4; }
 }
@@ -568,7 +601,7 @@ void Painter::mapPage(Canvas& c) {
     Shader bg = Shader::linear(0, 0, 0, 720, {L.bg, mapMix(L.bg, L.land, 0.35f)});
     { Paint p(0xFF000000); p.shader = &bg; c.drawRect(0, 0, 1280, 720, p); }
     // Kopf: Verkleinern-Taste (vier innere Ecken), Titel, Tempo, Uhr, Marke
-    MiniFrame f = miniFrame(fam, true);
+    const MiniFrame& f = miniFrame(fam, true);
     miniToggleIcon(c, f.tx, f.ty, f.tw, true);
     hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) closeMap(); });
     const Face& TF = fam == FAM_APEX ? FB : BI;
@@ -650,11 +683,12 @@ void Painter::miniZoom(double factor) {
 
 // ================================================================== Zwei Finger (Pinch) und Verschieben im Vollbild
 void Painter::touch2(int action, float x0, float y0, float x1, float y1) {
+    if (mapSwitching) return;
     // action 4 = zweiter Kontakt, 5 = Bewegung mit zwei Kontakten, 6 = ein Kontakt hebt ab, 7 = dritter Finger / Abbruch
     MiniState& M = mini;
     auto page = [this](float& x, float& y) { x = (x - hox) / hs; y = (y - hoy) / hs; };
     page(x0, y0); page(x1, y1);
-    MiniFrame f = miniFrame(fam, mode == MAP);
+    const MiniFrame& f = miniFrame(fam, mode == MAP);
     if (action == 4) {
         multiTouch = true;
         if (pressed >= 0) release(false);                              // zweiter Kontakt verwirft den Tipp sofort
@@ -674,9 +708,9 @@ void Painter::touch2(int action, float x0, float y0, float x1, float y1) {
 /** Ein Finger im Vollbild verschiebt die Karte (HOME: ohne Wirkung). @return true = Geste verbraucht. */
 bool Painter::mapPan(int phase, float x, float y) {
     MiniState& M = mini;
-    if (mode != MAP || !M.cam.set) return false;
+    if (mapSwitching || mode != MAP || !M.cam.set) return false;
     x = (x - hox) / hs; y = (y - hoy) / hs;
-    MiniFrame f = miniFrame(fam, true);
+    const MiniFrame& f = miniFrame(fam, true);
     if (phase == 0) { M.panning = false; M.panX = x; M.panY = y; M.panE = M.cam.cE; M.panN = M.cam.cN; M.panArmed = miniInside(f, x, y); return false; }
     if (!M.panArmed || multiTouch) return false;
     if (!M.panning && std::hypot(x - M.panX, y - M.panY) < 9 * 1.25f) return false;

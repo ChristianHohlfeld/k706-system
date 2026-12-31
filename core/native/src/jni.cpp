@@ -125,10 +125,22 @@ FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
     uint8_t buf[4096];
     e->GetByteArrayRegion(b, 0, n, (jbyte*)buf);
     int64_t now = elapsed();
+    const bool home = Renderer::get().mode() == Painter::HOME;
+    // Compare at receipt time before refreshing timestamps: identical values after
+    // expiry must wake the display even if the previous message had the same key.
+    const uint64_t before = home ? astraShownKey(car().snapshot(), drive().view(now).key(), now, astraDataGate().pbelt.load(), astraDataGate().pseat.load()) : 0;
     int ev = car().onMcu(buf, n, now);
     // v2.11 (Gegencheck 12): byte-identische Wiederholungen ohne Fahrdaten-/Tuergruppe wecken den Renderer nicht (dedup.h)
     bool rep = mcuDedup.repeat(buf, n, now);
-    if ((ev & UI_EV) && (!rep || (ev & (EV_G1 | EV_G2 | EV_G3 | EV_DOORS)))) Renderer::get().dataChanged();
+    if ((ev & UI_EV) && (!rep || (ev & (EV_G1 | EV_G2 | EV_G3 | EV_DOORS)))) {
+        // 2.21 Stand = kein Bild: auf HOME weckt eine Meldung den Renderer nur, wenn sich ein ANGEZEIGTER Wert geaendert hat
+        if (Renderer::get().mode() != Painter::HOME) { astraDataGate().reset(); Renderer::get().dataChanged(); }
+        else {
+            uint64_t after = astraShownKey(car().snapshot(), drive().view(now).key(), now, astraDataGate().pbelt.load(), astraDataGate().pseat.load());
+            bool changed = astraDataGate().changed(after);
+            if (changed || (home && before != after)) Renderer::get().dataChanged();
+        }
+    }
     return ev;
 }
 

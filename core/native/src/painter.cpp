@@ -55,7 +55,6 @@ void Painter::dropGl() {
     thumbFor = -1;
     appIcons.clear(); appIconsGen = ~0ull;
     ck.reset();
-    dtGear = DriveTex(); dtBrake = DriveTex();     // 2.20: Ruhebilder Gang/Bremse
     tripLayer.reset(); tripLayerKey = 0;          // v2.19: Fahrtenbuch-Ebene nach Kontextverlust neu backen (kein alter GL-Name)
     mini.resetGl();                               // 2.21: Ruhebild der Karte
 }
@@ -170,12 +169,18 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != reportedMode) { reportedMode = mode; if (sink) sink(CMD_PAGE, mode, ""); }
     if (mode != DESIGNS && mode != MYDESIGNS && mode != THEME && thumb3Key != 0) { for (auto& th : thumbs3) th.reset(); thumb3Key = 0; }
     ly0 = headless && mode != HOME ? 80.f : 0.f;
+    // 2.21 (v5 §4): Wechsel Minimap <-> Vollbildkarte 150 ms. Waehrenddessen wird HOME gezeichnet (die Welt bleibt bis zur
+    // Deckung stehen, keine zweite Szene) und die Kartenflaeche darueber interpoliert; Kamera (Ausschnitt, Zoom) unveraendert.
+    mapSwitching = animate && !headless && (mode == HOME || mode == MAP) && mini.switchT0 != 0 && nowU - mini.switchT0 < MAP_SWITCH_MS && nowU >= mini.switchT0;
+    if (!mapSwitching) mini.switchT0 = 0;
+    const bool homeDraw = mode == HOME || (mapSwitching && mode == MAP);
     float availH = (float)(h - sysTop), logH = 720 - ly0;
     k = std::min(w / 1280.f, availH / logH);
     ox = (w - 1280 * k) / 2; oy = sysTop + (availH - logH * k) / 2;
     // Offscreen-Teile vor dem eigentlichen Bild (eigene Ziele)
     bool thumbsPending = false;
-    if (mode != HOME) { astraHud.reset(); welt3d::pause(true); }
+    if (!homeDraw) welt3d::pause(true);
+    if (mode != HOME && mode != MAP) astraHud.reset();   // in der Vollbildkarte bleiben Platte/Atlas geladen (Rueckweg ohne Dekodierpause)
     if (mode != HOME && famLayer) { famLayer.reset(); famKey = 0; }
     // v2.19: Fahrtenbuch-Hintergrund nur als Ebene, solange Liste/Fahrt sichtbar sind (Fenster ohne Systemleiste)
     tripLayerOk = animate && !headless && (mode == TRIPS || mode == TRIP);
@@ -186,7 +191,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != MAP) mapSources = false;
     mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();
-    flowFrame(animate);if(mode==HOME)fx.hidden();
+    flowFrame(animate);if(homeDraw)fx.hidden();
 
     c.begin();
     c.clear(t.bg);
@@ -200,13 +205,20 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     if (mode != TRIP && (tmap.geo || tmap.mesh)) { tmap.reset(); MapService::get().cancel(); TripLive::get().close(); }
     if (liveOwner && mode != TRIP) { TripLive::get().setShown(false); tmap.mapWas = false; }
     if (liveOwner && mode != TRIP && mode != TRIPS && tmap.cacheHeld) { MapService::get().trim(); tmap.cacheHeld = false; }   // K4
-    int64_t next = mode == HOME ? 60000 - wallMs() % 60000 + 5 : 1000 - wallMs() % 1000 + 5;
+    int64_t next = homeDraw ? 60000 - wallMs() % 60000 + 5 : 1000 - wallMs() % 1000 + 5;
     bool anim = false, fxAnim = false;
     wxAnim = false;
     if (mode != HOME) wx.reset();
-    if (mode == HOME) {
+    if (homeDraw) {
         anim |= famHome(c, animate, headless);
         next = std::min(next, famNext);
+        if (mapSwitching) {
+            float u = (nowU - mini.switchT0) / (float)MAP_SWITCH_MS;
+            float e = u * u * (3 - 2 * u);
+            mapSwitch(c, mini.switchOpen ? e : 1 - e);
+            hits.clear();                                  // waehrend des Wechsels keine Bedienung (150 ms)
+            next = 0;                                      // jedes Displaybild bis zur Deckung
+        }
     } else {
         fadeTile = -1;
         float shift = fx.pageShift();         // v2.7: Seitenwechsel (Touchflaechen gelten sofort, unverschoben)
@@ -237,12 +249,12 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         if (mode == MAP && mapNext != INT64_MAX) next = std::min<int64_t>(next, std::max<int64_t>(1, mapNext));   // 2.21: Pfeil 20 Bilder/s, Fristen
     }
     if (mode != HOME) fxAnim |= fx.drawRipple(c);
-    if (false) fxAnim |= doorStatus(c, animate, next); // P3.2 plate owns HOME layout
-    else doorLive = false;               // Rueckkehr zu HOME: Zustand sofort, ohne Wiederholung
+    // 2.21: Tuerstatus und Meldungsfeld zeichnet HOME selbst (astraHome, freie Weltflaeche in den Farben des Themes)
+    if (mode != HOME) doorLive = false;  // Rueckkehr zu HOME: Zustand sofort, ohne Wiederholung
     // P3.2 has no garage notification overlay.
     c.restore();
     c.end();
-    if(mode==HOME){
+    if(homeDraw){
         astraHud.draws=c.drawCalls;astraHud.triangles=c.triangles;
         timespec drawEnd{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&drawEnd);
         astraHud.cpuMs=(drawEnd.tv_sec-drawStart.tv_sec)*1000.+(drawEnd.tv_nsec-drawStart.tv_nsec)/1e6;
@@ -250,7 +262,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
         // CPU: calling thread including nested world/map work; subtract their CPU before summing.
         messung::cockpit(astraHud.draws, astraHud.triangles, (float)astraHud.cpuMs);   // 3D-Fahrt (2.21): zieht Welt/Karte selbst ab
     }
-    flowDrew = mode==HOME?astraHud.moving:((fx.caps.any()&&fxAnim)||wxAnim);
+    flowDrew = homeDraw?astraHud.moving:((fx.caps.any()&&fxAnim)||wxAnim);
     if (wxAnim && animate) next = std::min(next, wx.nextMs());   // v2.13: Niederschlag 30, Himmel 20 Bilder/s
     if (thumbsPending) return 0;
     if (anim && animate) return 0;
@@ -318,6 +330,37 @@ bool Painter::toastAllowed() const {
     if (cd.mcuReverse == 1) return false;
     if (cd.g3(nowE) && (cd.oilWarn || cd.battWarn)) return false;
     return !(cd.g2show(nowE) && cd.speed > 5);
+}
+
+/** 2.21: dieselben Meldungen und derselbe Vorrang wie slot() in 2.20 (kritisch vor Toast vor Hinweis); R und Handbremse stehen
+ *  im Gangfeld bzw. als P-Leuchte. Neu als Hinweis: Bordspannung ausserhalb 11,8..15,0 V bei laufendem Motor (2.20 faerbte
+ *  dafuer die Spannungszahl der Kopfzeile, die es in den neuen Cockpits nicht gibt). Der Text wird nur bei Wechsel neu gebaut. */
+int Painter::homeNotice(std::string& out, float& alpha) {
+    alpha = 1;
+    const bool g3 = cd.g3(nowE), g1 = cd.g1(nowE);
+    const bool oil = g3 && cd.oilWarn, batt = g3 && cd.battWarn;
+    const bool drv = g1 && cd.belt;
+    int pb = mappedBit(prefs.pbelt, cd.body1Byte(prefs.pbelt >> 16, nowE)), ps = mappedBit(prefs.pseat, cd.body1Byte(prefs.pseat >> 16, nowE));
+    const bool pas = passengerWarn(pb, ps);
+    float volt = cd.displayVolt(nowE);
+    const bool vWarn = volt > 0 && (volt < 11.8f || volt > 15.0f) && cd.g2show(nowE) && cd.rpm >= 500;
+    int vKey = vWarn ? jround(volt * 10) : 0;
+    float a = toastAlpha();
+    int kind = oil || batt ? 1 : a >= 0 ? 3 : drv || pas || vWarn ? 2 : 0;
+    uint64_t key = (uint64_t)kind | (oil ? 8u : 0u) | (batt ? 16u : 0u) | (drv ? 32u : 0u) | (pas ? 64u : 0u) | ((uint64_t)vKey << 8)
+                 | (kind == 3 ? (uint64_t)host.toastStart << 20 : 0);
+    if (kind == 3) alpha = a;
+    if (key == noticeKey) return kind;
+    noticeKey = key; out.clear();
+    if (kind == 1) { out = oil ? "Öldruck" : "Ladekontrolle"; if (oil && batt) out += "  · +1"; }
+    else if (kind == 3) out = host.toastText;
+    else if (kind == 2) {
+        int n = (drv || pas ? 1 : 0) + (vWarn ? 1 : 0);
+        if (drv && pas) out = "Gurt Fahrer + Beifahrer"; else if (drv) out = "Gurt Fahrer"; else if (pas) out = "Gurt Beifahrer";
+        else out = "Bordspannung " + fmtGerman1(vKey / 10.f) + " V";
+        if (n > 1) out += "  · +1";
+    }
+    return kind;
 }
 
 bool Painter::slot(Canvas& c, bool driveShown) {
@@ -962,7 +1005,7 @@ bool Painter::flowHome(Canvas& c, const FlowRail& r, const FlowBar& b, float u) 
 
 /** v2.9 Tuerstatus (Astra Rev. 2, Abschnitt 5): Endlage sofort; nur neu geoeffnete Seitentueren bauen einmalig einen
  *  Restwinkel ab (Dezent 4 Grad / 100 ms, Lebendig 8 Grad / 140 ms), nie bei Waerme, reduzierter Bewegung oder im Hintergrund. */
-bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
+bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next, const Pal* pal, float ox, float oy) {
     // v2.11 (Befund 13): neue Sitzung oder anderes Design/Tag-Nacht -> kein Verlauf, erstes Bild zeigt die Endlage
     if (cd.session != doorSession || fam != doorStyle || t.night != doorNight) {
         resetDoors(); doorSession = cd.session; doorStyle = fam; doorNight = t.night;
@@ -986,7 +1029,7 @@ bool Painter::doorStatus(Canvas& c, bool animate, int64_t& next) {
         angle[i] = doorAmp[i] * r * r * r;
         if (u >= 1.f) doorAmp[i] = 0; else moving = true;
     }
-    doorGlyph.draw(c, t, s.open, s.stale(), moving ? angle : nullptr);
+    doorGlyph.draw(c, pal ? *pal : t, s.open, s.stale(), moving ? angle : nullptr, ox, oy);
     if (s.nextMs > 0) next = std::min<int64_t>(next, s.nextMs + 1);
     return moving;
 }
@@ -1112,6 +1155,7 @@ void Painter::release(bool fire) {
 bool Painter::back() {
     if (mode == HOME) return false;
     if (mode == MAP && mapSources) { mapSources = false; return true; }
+    if (mode == MAP) { closeMap(); return true; }               // 2.21: Rueckweg mit demselben 150-ms-Wechsel
     if (mode == TRIP) {                                            // Zurueck schliesst Blatt/Vergroesserung, dann die Liste
         if (tripSheet) tripSheet = 0;
         else if (tripBig) tripBig = false;

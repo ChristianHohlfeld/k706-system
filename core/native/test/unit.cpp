@@ -1069,6 +1069,7 @@ static int g2At(int64_t now, float kmh, int rawTemp = 85) {
 }
 #include "unit_drive.inc"
 #include "unit_mini.inc"
+#include "unit_cockpit221.inc"
 
 static void carTests() {
     // ---- 05: Zusatzbytes 41/01 nur aus vollstaendigen Paketen
@@ -1275,6 +1276,7 @@ int main(int argc, char** argv) {
     driveGeometryTests();
     miniCamTests();
     miniPainterTests(tmp);
+    cockpit221Tests();
     gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;

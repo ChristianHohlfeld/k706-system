@@ -40,6 +40,9 @@ nice -n 19 "$W/feste-welt" "$WORLD_OUT/input" "$P32" "$WORLD_OUT"
 rc=$?
 nice -n 19 "${FLOW_PYTHON:-python3}" -I core/native/test/feste-welt-flow.py "$WORLD_OUT"
 flow_rc=$?
+# Gegenprobe: ein eingesetzter Sprung muss gemeldet werden, sonst waere der Flusstest blind.
+nice -n 19 "${FLOW_PYTHON:-python3}" -I core/native/test/feste-welt-flow.py "$WORLD_OUT" --gegenprobe
+probe_rc=$?
 set -e
-printf "WORLD_EXIT=%s FLOW_EXIT=%s\n" "$rc" "$flow_rc"
-[[ "$rc" = 0 && "$flow_rc" = 0 ]]
+printf "WORLD_EXIT=%s FLOW_EXIT=%s GEGENPROBE_EXIT=%s\n" "$rc" "$flow_rc" "$probe_rc"
+[[ "$rc" = 0 && "$flow_rc" = 0 && "$probe_rc" = 0 ]]

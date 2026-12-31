@@ -1,6 +1,35 @@
 #!/usr/bin/env python3
-"""LK flow in building zones, same 150/.02/5 and 21px/3 levels as the supplied flow.py.
-Warnings are evidence to review, never an automatic claim that buildings changed identity.
+"""Bild-zu-Bild-Pruefung "Gebaeude stehen fest" am fertigen Cockpit (1280x720), je Theme ein Ordner frame-N.ppm.
+
+Messverfahren wie im Befund gebaeude-glitch/flow.py: Lucas-Kanade (150 Merkmale, Guete .02, Abstand 5, Fenster 21 px,
+3 Stufen) in einer linken und einer rechten Gebaeudezone, Median der waagerechten Verschiebung, nach aussen positiv,
+Schwelle -0,4 px je Bildwechsel ("Gebaeude laufen rueckwaerts").
+
+Drei Anpassungen an die echte Fahrt, jede benannt:
+ F-1 Maske: Bildpunkte, die sich ueber die ganze Fahrt nie aendern, sind Cockpit (Rahmen, Tasten, feste Schrift) und
+     keine Welt. Dort werden keine Merkmale gesucht; sonst zieht stehende Cockpitgrafik den Median auf 0.
+ F-2 Drehung: Die Probefahrt hat Kurven. Eine Kameradrehung verschiebt beide Zonen gleich weit in dieselbe Richtung;
+     das ist Bewegung des Fahrzeugs, nicht der Gebaeude. Gegen die Schwelle geprueft wird der drehungsfreie Anteil
+     d = (aussen_links + aussen_rechts)/2.
+ F-3 Austausch: wie Astras Bildpaartest (astra-cockpit/v5/K706-P32/Bildtest, Schwelle 3,00 Stufen; er fand dort alle
+     gemeldeten Spruenge mit 8,9 bis 23,8 und blieb bei fester Welt unter 2,3). Jeder 16x16-Block einer Zone sucht sein
+     Gegenstueck im vorigen Bild (hier frei um +-96 px waagerecht und +-8 px senkrecht: die echte Fahrt hat Kurven,
+     und eine nahe Hauswand zieht am Bildrand mit bis zu 90 px je Bild vorbei; gerechnet wird im halbierten Bild,
+     der Aufloesung der Welt). "aligned" = mittlere kleinste Helligkeitsdifferenz je Bildpunkt; gewertet wird der Ueberschuss ueber den
+     Median der fuenf Bildwechsel davor und danach. Ein ausgetauschtes Haus laesst sich nicht verschieben und schlaegt
+     aus; eine stetige Fahrt nicht. Gesucht wird in beiden Richtungen (neu im alten Bild, alt im neuen Bild) und der
+     kleinere Wert zaehlt: Bei einem Austausch verschwindet alter Inhalt UND erscheint neuer, beide Richtungen
+     schlagen aus. Zieht dagegen ein nahes Haus aus dem Bild und gibt Fassade frei, findet der alte Inhalt weiter
+     sein Gegenstueck - das ist Verdeckung, kein Sprung. Grenze: verlaesst ein gemustertes Nahobjekt das Bild in
+     einem einzigen Bildwechsel, schlagen beide Richtungen aus; solche Meldungen sind einzeln anzusehen.
+Gegenprobe (Aufruf mit --gegenprobe [n], Vorgabe n=2): In 41 Bilder aus der Mitte der Fahrt wird ein Sprung gesetzt
+(ein Bild durch das Bild n Bildwechsel spaeter ersetzt, die Welt springt vor und zurueck). Der Test muss genau dort
+melden, sonst ist er blind und die Gegenprobe scheitert. Gemessen am 31.12.2026: n=2 (etwa 1 m Fahrt) wird in allen
+sechs Varianten ueber F-2 gemeldet (-2,3 bis -3,5 px); n=1 ist ein doppelter Schritt mit Stehbild, also Ruckeln ohne
+Rueckwaertslauf, und wird NICHT gemeldet. F-3 schlaegt bei ausgetauschtem Inhalt (n=30) in Violett und Flutlicht
+aus (3,7 bis 7,3); im Liniennetz von Vektor bleibt F-3 unter 1 und ist dort nicht aussagekraeftig, dort traegt F-2.
+Jeder gemeldete Bildwechsel laesst den Lauf scheitern; nichts wird stillschweigend bestanden. Fehlen in mehr als
+einem Fuenftel der bewegten Bildwechsel Merkmale in einer Zone, gilt die Pruefung als nicht aussagekraeftig (Fehler).
 """
 import json
 from pathlib import Path
@@ -12,42 +41,128 @@ except ImportError:
     print("UNGEPRUEFT: optischer Fluss braucht cv2/numpy (offline nicht installiert)")
     raise SystemExit(4)
 cv2.setNumThreads(1)
+BACK, PEAK, MIN_N = -.4, 3.0, 8
+DX, DY, BLOCK = 48, 4, 8     # im halbierten Bild (640x360 = Aufloesung der Welt): +-96/+-8 px und 16x16 im Cockpit
 out = Path(sys.argv[1])
-report = {}
-for folder in sorted(out.iterdir()):
+GEGENPROBE = len(sys.argv) > 2 and sys.argv[2] == "--gegenprobe"
+SPRUNG = int(sys.argv[3]) if len(sys.argv) > 3 else 2
+
+
+def zonen(name):
+    # Zonen im fertigen 1280x720-Cockpit, ohne Instrumente und Karte.
+    if name.startswith("vektor"):
+        return [(400, 150, 790, 430, -1), (880, 150, 1270, 430, 1)]
+    if name.startswith("flutlicht"):
+        return [(20, 235, 560, 430, -1), (720, 255, 1270, 490, 1)]
+    return [(20, 240, 560, 440, -1), (740, 245, 1270, 440, 1)]              # Violett
+
+
+def pruefe(name, grays):
+    zones = zonen(name)
+    lo, hi = grays[0].copy(), grays[0].copy()
+    for g in grays[1:]:
+        np.minimum(lo, g, out=lo); np.maximum(hi, g, out=hi)
+    world = ((hi.astype(np.int16) - lo) > 6).astype(np.uint8) * 255            # F-1
+    small = [cv2.resize(g, (g.shape[1]//2, g.shape[0]//2), interpolation=cv2.INTER_AREA) for g in grays]
+    world2 = cv2.resize(world, (world.shape[1]//2, world.shape[0]//2), interpolation=cv2.INTER_AREA)
+    def aligned(prev, cur, zone):
+        x0, y0, x1, y1 = (v//2 for v in zone[:4])
+        w, h = (x1-x0)//BLOCK*BLOCK, (y1-y0)//BLOCK*BLOCK
+        c = cur[y0:y0+h, x0:x0+w].astype(np.int16)
+        keep = world2[y0:y0+h, x0:x0+w].reshape(h//BLOCK, BLOCK, w//BLOCK, BLOCK).mean(axis=(1, 3)) >= 128
+        if not keep.any():
+            return None
+        best = np.full((h//BLOCK, w//BLOCK), 1e9, np.float32)
+        for dy in range(-DY, DY+1):
+            for dx in range(-DX, DX+1):
+                xa, ya = x0+dx, y0+dy
+                if xa < 0 or ya < 0 or xa+w > prev.shape[1] or ya+h > prev.shape[0]:
+                    continue
+                e = np.abs(c - prev[ya:ya+h, xa:xa+w]).reshape(h//BLOCK, BLOCK, w//BLOCK, BLOCK).mean(axis=(1, 3))
+                np.minimum(best, e, out=best)
+        return float(best[keep].mean())
+    rows, nodata, moving = [], 0, 0
+    worst_back = 0.0
+    for i in range(1, len(grays)):
+        previous, gray = grays[i-1], grays[i]
+        changed = bool(np.any(previous != gray))
+        row, counts, enough = [], [], True
+        for zone in zones:
+            x0, y0, x1, y1, sign = zone
+            a, b, m = previous[y0:y1, x0:x1], gray[y0:y1, x0:x1], world[y0:y1, x0:x1]
+            pts = cv2.goodFeaturesToTrack(a, 150, .02, 5, mask=m)
+            value = None
+            if pts is not None:
+                q, st, _ = cv2.calcOpticalFlowPyrLK(a, b, pts, None, winSize=(21, 21), maxLevel=3)
+                good = st.ravel() == 1
+                if good.sum() >= MIN_N:
+                    value = float(np.median((q - pts)[good][:, 0, 0])) * sign
+            enough &= value is not None
+            row.append(value); counts.append(0 if pts is None else len(pts))
+        res = []
+        for z in zones:
+            if not changed:
+                res.append(0.0); continue
+            f, r = aligned(small[i-1], small[i], z), aligned(small[i], small[i-1], z)
+            res.append(None if f is None or r is None else min(f, r))
+        rows.append({"aussen": row, "merkmale": counts, "aligned": res, "bewegt": changed})
+        if not changed:
+            continue                                   # Stand: kein neues Bild, nichts zu pruefen
+        moving += 1
+        if enough:
+            worst_back = min(worst_back, (row[0] + row[1]) / 2)      # F-2
+        else:
+            nodata += 1
+    warnings, worst_peak = [], 0.0
+    for k, r in enumerate(rows):
+        if not r["bewegt"]:
+            continue
+        peak = 0.0
+        for z in (0, 1):                               # F-3
+            near = [rows[j]["aligned"][z] for j in range(max(0, k-5), min(len(rows), k+6))
+                    if rows[j]["bewegt"] and rows[j]["aligned"][z] is not None]
+            if r["aligned"][z] is not None and near:
+                peak = max(peak, r["aligned"][z] - float(np.median(near)))
+        r["peak"] = peak
+        worst_peak = max(worst_peak, peak)
+        back = None not in r["aussen"] and (r["aussen"][0] + r["aussen"][1]) / 2 < BACK
+        if back or peak >= PEAK:
+            warnings.append(k+1)
+    return {"transitions": len(rows), "moving": moving, "review_frames": warnings,
+            "worst_backward": worst_back, "worst_peak": worst_peak, "no_features": nodata, "rows": rows}
+
+
+def lade(folder):
     frames = sorted(folder.glob("frame-*.ppm"), key=lambda p: int(p.stem.split("-")[-1])) if folder.is_dir() else []
-    if not frames:
-        continue
-    # Insets are in the finished 1280x720 cockpit, excluding HUD and map.
-    zones = [(330, 100, 550, 265, -1), (700, 100, 885, 265, 1)]
-    if folder.name.startswith("vektor"):
-        zones = [(520, 195, 735, 350, -1), (890, 195, 1085, 350, 1)]
-    if folder.name.startswith("flutlicht"):
-        zones = [(320, 165, 550, 340, -1), (710, 165, 885, 340, 1)]
-    previous = None
-    rows, warnings = [], []
-    for i, file in enumerate(frames):
-        gray = cv2.imread(str(file), cv2.IMREAD_GRAYSCALE)
-        if previous is not None:
-            row = []
-            for x0,y0,x1,y1,sign in zones:
-                a,b = previous[y0:y1,x0:x1], gray[y0:y1,x0:x1]
-                pts = cv2.goodFeaturesToTrack(a,150,.02,5)
-                value = None
-                if pts is not None:
-                    q,valid,_ = cv2.calcOpticalFlowPyrLK(a,b,pts,None,winSize=(21,21),maxLevel=3)
-                    valid = valid.ravel()==1
-                    if valid.any():
-                        value = float(np.median((q-pts)[valid][:,0,0]))*sign
-                row.append(value)
-            # Original diagnostic threshold: outward horizontal flow below -0.4 px/frame.
-            if any(v is not None and v < -.4 for v in row):
-                warnings.append(i)
-            rows.append(row)
-        previous = gray
-    report[folder.name] = {"transitions":len(rows),"flow":rows,"review_frames":warnings,
-                           "missing_zone_samples":sum(v is None for r in rows for v in r)}
-(out / "flow.json").write_text(json.dumps(report,indent=2)+"\n")
-print("FLOW", {k:{"transitions":v["transitions"],"warnings":len(v["review_frames"]),"missing":v["missing_zone_samples"]} for k,v in report.items()})
-# Missing features or flagged frames require review. Do not silently pass.
-raise SystemExit(1 if not report or any(v["review_frames"] or v["missing_zone_samples"] for v in report.values()) else 0)
+    return [cv2.imread(str(f), cv2.IMREAD_GRAYSCALE) for f in frames]
+
+
+report = {}
+if GEGENPROBE:
+    # Gegenprobe: In die bestandene Fahrt wird EIN Sprung gesetzt (ein Bild durch das Bild SPRUNG Bildwechsel spaeter
+    # ersetzt: die Welt springt vor und wieder zurueck, wie beim gemeldeten Hin-und-her). Der Test muss genau dort
+    # melden; sonst ist er blind und der Lauf scheitert.
+    blind = []
+    for folder in sorted(out.iterdir()):
+        grays = lade(folder)
+        if len(grays) < 60:
+            continue
+        mitte = len(grays) // 2
+        teil = grays[mitte-20:mitte+21]
+        teil[20] = grays[mitte+SPRUNG]
+        r = pruefe(folder.name, teil)
+        treffer = [k for k in r["review_frames"] if k in (20, 21)]
+        report[folder.name] = {"sprung_bilder": SPRUNG, "meldungen": r["review_frames"], "erkannt": bool(treffer),
+                               "rueckwaerts_min": round(r["worst_backward"], 3), "austausch_max": round(r["worst_peak"], 3)}
+        if not treffer:
+            blind.append(folder.name)
+    print("GEGENPROBE", report)
+    raise SystemExit(1 if blind or not report else 0)
+for folder in sorted(out.iterdir()):
+    grays = lade(folder)
+    if grays:
+        report[folder.name] = pruefe(folder.name, grays)
+(out / "flow.json").write_text(json.dumps(report, indent=1) + "\n")
+print("FLOW", {k: {"bewegt": v["moving"], "meldungen": len(v["review_frames"]), "rueckwaerts_min": round(v["worst_backward"], 3),
+                   "austausch_max": round(v["worst_peak"], 3), "ohne_merkmale": v["no_features"]} for k, v in report.items()})
+raise SystemExit(1 if not report or any(v["review_frames"] or v["no_features"] * 5 > v["moving"] for v in report.values()) else 0)

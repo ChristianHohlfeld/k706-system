@@ -39,12 +39,25 @@ for a, b in zip(pts, pts[1:]):
     lengths.append(lengths[-1] + math.dist(a, b))
 assert lengths[-1] > 1
 
-def pose(distance, speed):
-    distance = min(distance, lengths[-1] - .001)
+def punkt(distance):
+    distance = min(max(distance, 0.), lengths[-1] - .001)
     i = next(i for i in range(len(pts)-1) if lengths[i+1] > distance)
     a, b = pts[i], pts[i+1]
     t = (distance-lengths[i])/(lengths[i+1]-lengths[i])
-    x, y = a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])
+    return a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])
+
+def glatt(distance):
+    # Die Route ist ein Linienzug. Ein Auto kann an dessen Ecken nicht in einem Bild um mehrere Grad drehen
+    # (4,7 Grad in 34 ms waeren 140 Grad/s). Die Ecken werden deshalb ueber +-6 m Fahrweg gemittelt (13 Stuetzpunkte):
+    # der Kurs aendert sich stetig, wie ihn ein fahrendes Fahrzeug liefert. Die Lage weicht dabei hoechstens um
+    # Dezimeter von der Achse ab.
+    xs = [punkt(distance+d) for d in range(-6, 7)]
+    return sum(p[0] for p in xs)/13, sum(p[1] for p in xs)/13
+
+def pose(distance, speed):
+    distance = min(distance, lengths[-1] - .001)
+    x, y = glatt(distance)
+    a, b = glatt(distance-.5), glatt(distance+.5)
     return (lon+x/(111319.490793*math.cos(math.radians(lat))), lat+y/111319.490793,
             math.degrees(math.atan2(b[0]-a[0], b[1]-a[1])) % 360, speed)
 

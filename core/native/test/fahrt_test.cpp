@@ -6,6 +6,7 @@
 #include "../src/car.h"
 #include "../src/k706.h"
 #include "../fahrt/p2_daten.h"
+#include "../fahrt/p2_fahrt.h"
 #include "../app-fahrt/timing.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -55,7 +56,8 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
     std::cout<<messung::anzeige()<<"\n";
     assert(b.da&&b.tex);auto image=pixels(b);assert(!early.empty()&&early!=image);size_t varied=0;for(size_t i=4;i<image.size();i+=4)if(image[i]!=image[0])++varied;assert(varied>1000);
     // Stand holds exact pixels despite fresh noisy course, and restores caller GL state.
-    signal(0);for(int i=0;i<8;i++){b=welt3d::bild(look,dark,640,360);wait();}
+    // Stand: warten, bis das Nachladen im Stand fertig ist (unter Last dauert der Lader laenger als acht Bilder).
+    signal(0);for(int i=0;i<8||(welt3d::bewegt()&&i<600);i++){b=welt3d::bild(look,dark,640,360);wait();}
     auto still=pixels(b);glViewport(3,5,71,79);glScissor(7,9,65,66);glEnable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE,GL_ONE,GL_ZERO);glActiveTexture(GL_TEXTURE3);
     signal(0,90);b=welt3d::bild(look,dark,640,360);GLint v[4];glGetIntegerv(GL_VIEWPORT,v);assert(v[0]==3&&v[1]==5&&v[2]==71&&v[3]==79);GLint active;glGetIntegerv(GL_ACTIVE_TEXTURE,&active);assert(active==GL_TEXTURE3);assert(glIsEnabled(GL_BLEND)&&glIsEnabled(GL_SCISSOR_TEST));glDisable(GL_SCISSOR_TEST);assert(pixels(b)==still);assert(!welt3d::bewegt());
     std::vector<std::vector<uint8_t>> turn;
@@ -91,6 +93,17 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
  for(int i=0;i<20&&downloads.load()<2;i++){signal(30);welt3d::bild(0,true,640,360);wait();}assert(downloads>=2);
  welt3d::pause(true);wait();int stopped=downloads.load();wait();assert(downloads==stopped);assert(!welt3d_app::netz_erlaubt());welt3d::pause(false);
  std::cout<<"OK loader: empty cache can load while moving, pause blocks new requests\n";
+ // Ein haengender Abruf (2 s) darf weder Pause noch Beenden auf dem GL-Thread aufhalten (fahrt_abbrechen/_freigeben/_stop).
+ std::atomic<int> slow{0};auto ms=[](std::chrono::steady_clock::time_point a){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count();};
+ auto haengen=[&]{welt3d_app::beenden();std::string slowRoot=root+"/slow-XXXXXX";assert(mkdtemp(&slowRoot[0]));int before=slow.load();
+  welt3d_app::einrichten(slowRoot,[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);},[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& bytes){if(u==p2::Kachelcache::kTileJson){std::string t="{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}";b.assign(t.begin(),t.end());bytes=b.size();return 200;}++slow;std::this_thread::sleep_for(std::chrono::milliseconds(2000));b={0};bytes=1;return 200;});
+  for(int i=0;i<60&&slow.load()==before;i++){signal(30);welt3d::bild(0,true,640,360);wait();}assert(slow.load()>before);};
+ auto ausklingen=[&]{for(int i=0;i<100&&p2::fahrt_lader_aktiv()>0;i++)std::this_thread::sleep_for(std::chrono::milliseconds(50));assert(p2::fahrt_lader_aktiv()==0);};
+ haengen();auto t0=std::chrono::steady_clock::now();welt3d::pause(true);double pauseMs=ms(t0);assert(p2::fahrt_lader_aktiv()>0);ausklingen();welt3d::pause(false);
+ haengen();t0=std::chrono::steady_clock::now();welt3d_app::beenden();double endMs=ms(t0);assert(p2::fahrt_lader_aktiv()>0);ausklingen();
+ std::cout<<"stop while request hangs: pause "<<pauseMs<<" ms, shutdown "<<endMs<<" ms\n";
+ assert(pauseMs<700&&endMs<700);
+ std::cout<<"OK stop: hanging request blocks neither pause nor shutdown; old loader ends on its own\n";
  // Loss after new context exists must never delete that context's texture names.
  EGLContext ctx2=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx2));GLuint sentinel;glGenTextures(1,&sentinel);glBindTexture(GL_TEXTURE_2D,sentinel);assert(glIsTexture(sentinel));welt3d::gl_verloren();assert(glIsTexture(sentinel));assert(glGetError()==GL_NO_ERROR);
  welt3d_app::aktiviert(false);assert(!welt3d::bild(0,true,640,360).da);eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,ctx);eglDestroyContext(d,ctx2);eglTerminate(d);

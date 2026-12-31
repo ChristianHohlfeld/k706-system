@@ -101,8 +101,12 @@ struct MiniState {
     int texBuilds = 0, meshReqs = 0;
     // 2.22 Draufsicht: Kacheln der 3D-Fahrt im Ausschnitt (Gebaeude, Strassen, Wasser, Gruen), Farben je Theme
     std::vector<TopService::Tile> top; int topMissing = 0; uint64_t topGen = 0; int64_t stepNext = INT64_MAX;
-    struct TopFarbe { TopService::Tile tile; uint32_t key = 0; std::vector<uint32_t> argb; };
-    std::vector<TopFarbe> topFarbe;
+    // Kartenbild der kleinen Karte: Der Worker rechnet die Ecken, der Zeichenpfad kopiert sie nur. Bis das naechste Bild da
+    // ist, wird das vorhandene der Kamera nachgefuehrt (verschoben, bei anderem Massstab gestreckt).
+    double texK = 0; bool texTop = false; uint64_t texStil = 0, bildNr = 0;
+    uint64_t jobKey = 0; double jobE = 0, jobN = 0, jobK = 0;
+    float bildKopieMs = 0, bildGlMs = 0; int bildEcken = 0;   // Diagnose des letzten Neuaufbaus: App-Anteil (Kopie) und GL-Aufrufe (Thread-CPU)
+    std::vector<GfxVertex> roh;                           // Arbeitsspeicher fuer direkt gezeichnete Ecken (Vollbild, Tests)
     // Gesten
     MiniPinch pinch; bool panning = false, panArmed = false; double panE = 0, panN = 0; float panX = 0, panY = 0;
     bool edgeShown = false, edgeLatched = false; float edgeX = 0, edgeY = 0;   // Randmarke „Auto“ (Seitenpixel)

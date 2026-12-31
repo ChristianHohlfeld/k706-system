@@ -56,7 +56,7 @@ int main(int argc,char** argv){
  for(int look=0;look<3;++look)for(bool dark:{true,false}){
   const char* names[]={"violett","vektor","flutlicht"};std::string theme=std::string(names[look])+(dark?"-dunkel":"-hell");
   welt3d_app::beenden();welt3d::pause(false);
-  Painter p(g,fonts);p.prefs.family=look;p.prefs.theme=dark?2:1;p.prefs.flow=0;p.hasPreviewDrive=true;p.setPreviewClock("06:27");p.miniSync=true;
+  Painter p(g,fonts);p.prefs.family=look;p.prefs.theme=dark?2:1;p.prefs.flow=0;p.hasPreviewDrive=true;p.setPreviewClock("06:27");   // Karte wie in der App: Kacheln und Kartenbild vom Worker
   const auto& layout=astraLayout(look);welt3d::Bild b;
   static int64_t ht[400];static float hv[400];
   // Fahrzeugdaten wie am Radio: Tempo/Drehzahl aus der Probefahrt, Drehzahlverlauf der letzten 30 s, Bordspannung
@@ -84,6 +84,17 @@ int main(int argc,char** argv){
    if(i<ziel){draw();std::this_thread::sleep_for(std::chrono::milliseconds(34));}
   }
   bild("fahrt");
+  // Kosten eines Neuaufbaus des Kartenbilds im Zeichenpfad, wie in der App (der Worker rechnet die Ecken, der Zeichenpfad
+  // kopiert sie): Das Bild wird verworfen, danach laufen Bilder im Takt, bis das neue da ist. Gemessen wird das teuerste
+  // dieser Bilder (alle GL-Dreiecke und Zeichenaufrufe, Hauptthread-CPU) gegen ein Bild ohne Neuaufbau.
+  {int kacheln=0,ecken=0;for(auto& k:p.mini.top){++kacheln;ecken+=int(k->art.size());}
+   auto eins=[&](double& ms,int& tri,int& dr){host_count::value={};Canvas c(g,1280,720,target.get());const double t0=cpu();p.draw(c,1280,720,true,0);ms=cpu()-t0;tri=int(host_count::value.triangles);dr=int(host_count::value.draws);};
+   double ruheMs=0,ms=0,maxMs=0;int tri=0,dr=0,maxTri=0,maxDr=0;
+   for(int i=0;i<5;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);ruheMs=std::max(ruheMs,ms);std::this_thread::sleep_for(std::chrono::milliseconds(34));}
+   const int b0=p.mini.texBuilds;p.mini.texKey=0;p.mini.jobKey=0;
+   for(int i=0;i<12;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);if(ms>maxMs)maxMs=ms;if(tri>maxTri){maxTri=tri;maxDr=dr;}std::this_thread::sleep_for(std::chrono::milliseconds(34));}
+   std::cout<<"KARTE "<<theme<<" neuaufbau="<<(p.mini.texBuilds-b0)<<" kacheln="<<kacheln<<" dreiecke_in_kacheln="<<ecken/3<<" teuerstes_bild: dreiecke="<<maxTri<<" zeichenaufrufe="<<maxDr<<" cpu_ms="<<maxMs<<" (ohne Neuaufbau "<<ruheMs<<" ms); davon Kartenbild: Ecken="<<p.mini.bildEcken<<" App_Kopie_ms="<<p.mini.bildKopieMs<<" GL_Aufrufe_ms="<<p.mini.bildGlMs<<" (llvmpipe rastert im Aufrufer)\n";
+   if(p.mini.texBuilds==b0){std::cout<<"FEHLER "<<theme<<" Kartenbild kam nicht\n";++bad;}}
  }
  welt3d_app::beenden();welt3d_app::test_quelle({});std::cout<<"RESULT fehlend="<<bad<<"\n";return bad?1:0;
 }

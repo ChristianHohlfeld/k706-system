@@ -703,6 +703,15 @@ void Canvas::drawTriangles(const float* xy, const uint32_t* argb, int n) {
     }
 }
 
+void Canvas::drawRaw(const GfxVertex* v, int n) {
+    n -= n % 3;
+    if (!v || n <= 0) return;
+    setBatch(M_SOLID, nullptr, 0, XF_SRC_OVER);
+    verts.insert(verts.end(), v, v + n);
+}
+
+void Canvas::mapPoint(float x, float y, float& ox, float& oy) const { st.back().m.map(x, y, ox, oy); }
+
 void Canvas::drawFan(const float* xy, int m, uint32_t argb) {
     if (m < 3 || m > 16) return;
     const Mat& mt = st.back().m;

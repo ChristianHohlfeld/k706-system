@@ -100,7 +100,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topFarbe.clear(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -407,6 +407,8 @@ class Painter {
     void miniRoadsDraw(Canvas& c, const MiniFrame& f);
     void miniTop(const MiniFrame& f, bool live);          // 2.22 Draufsicht aus den Kacheln der 3D-Fahrt
     void miniTopDraw(Canvas& c, const MiniFrame& f);
+    void miniAuftrag(TopAuftrag& a, bool big) const;
+    void miniBild(Canvas& c, const MiniFrame& f, uint64_t key);
     int mapLoadLevel() const;
     void miniPaint(Canvas& c, const MiniFrame& f, bool demo);
     void miniToggleIcon(Canvas& c, float x, float y, float w, bool inward);

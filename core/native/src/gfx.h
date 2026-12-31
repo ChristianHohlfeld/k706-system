@@ -156,6 +156,11 @@ class Canvas {
     /** v2.15: Dreiecksliste mit Farbe je Ecke (ARGB, nicht vormultipliziert), logische Koordinaten; n = Ecken (Vielfaches von 3).
      *  Ein Stapel ohne Stencil (Ueberlappungen mischen sich) – fuer Bewegungsspuren und Partikel (ein Draw-Call). */
     void drawTriangles(const float* xy, const uint32_t* argb, int n);
+    /** 2.22 (Leistung): fertige Ecken anhaengen – Zielkoordinaten und vormultiplizierte Farbe stehen schon drin (der Karten-
+     *  Worker rechnet sie aus); hier nur eine Kopie, keine Rechnung je Ecke. Gleicher Stapel wie drawTriangles. */
+    void drawRaw(const GfxVertex* v, int n);
+    /** Logischer Punkt -> Zielkoordinate mit der aktuellen Abbildung (fuer vorab gerechnete Ecken). */
+    void mapPoint(float x, float y, float& ox, float& oy) const;
     // P3.2: shared RGBA glyph/icon atlas, positions transformed by this canvas.
     void drawAtlas(const Texture* tex, const GfxVertex* v, int n);
     int triangles = 0;

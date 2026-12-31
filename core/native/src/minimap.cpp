@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include "k706.h"
 #include "painter.h"
@@ -260,54 +261,93 @@ void Painter::miniTop(const MiniFrame& f, bool live) {
     M.topGen = T.gen();
     // Fehlt noch etwas, fragt die Karte jede Sekunde wieder nach (die 3D-Fahrt laedt nach, der Worker meldet sich selbst).
     if (M.topMissing > 0 && !miniSync) M.stepNext = std::min<int64_t>(M.stepNext, 1000);
-    const uint32_t key = (uint32_t)fam * 4 + (t.night ? 2u : 0u) + (f.big ? 1u : 0u) + 1;
-    for (size_t i = 0; i < M.topFarbe.size();) {                       // Farben nur fuer Kacheln im Ausschnitt halten
-        bool used = false; for (auto& q : M.top) used |= q == M.topFarbe[i].tile;
-        if (used && M.topFarbe[i].key == key) i++; else M.topFarbe.erase(M.topFarbe.begin() + i);
-    }
-    uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, f.big, own);
-    for (auto& q : M.top) {
-        bool have = false; for (auto& c2 : M.topFarbe) have |= c2.tile == q;
-        if (have) continue;
-        MiniState::TopFarbe tf; tf.tile = q; tf.key = key; tf.argb.resize(q->art.size());
-        for (size_t i = 0; i < q->art.size(); i++) tf.argb[i] = col[q->art[i] < draufsicht::ARTEN ? q->art[i] : 0];
-        M.topFarbe.push_back(std::move(tf));
-    }
 }
 
-/** Draufsicht zeichnen: nur die Zellen im Ausschnitt (Leistung), Gebaeude nur im Stadtmassstab. Die schmalen Hauskanten
- *  zeichnet nur Vektor (Linienstil) und nur nah; in den anderen Themes traegt die Flaeche. */
+/** Auftrag fuer das Kartenbild: Farben des Themes, Gebaeude nur im Stadtmassstab. Die schmalen Hauskanten zeichnet nur
+ *  Vektor (Linienstil) und nur nah; in den anderen Themes traegt die Flaeche. */
+void Painter::miniAuftrag(TopAuftrag& a, bool big) const {
+    uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, big, own);
+    for (int i = 0; i < draufsicht::ARTEN; i++) a.farbe[i] = col[i];
+    a.cE = mini.cam.cE; a.cN = mini.cam.cN; a.k = mini.cam.k;
+    a.haeuser = mini.cam.k <= MiniCam::HAUS_K; a.kanten = a.haeuser && fam == 1 && !big && mini.cam.k <= MiniCam::KANTE_K;
+}
+
+/** Draufsicht direkt zeichnen (Vollbild, Offscreen): nur die Zellen im Ausschnitt, Ecken in einem Zug gerechnet und als
+ *  fertige Ecken angehaengt (keine Canvas-Rechnung je Ecke). */
 void Painter::miniTopDraw(Canvas& c, const MiniFrame& f) {
-    const MiniState& M = mini;
-    if (M.topFarbe.empty()) return;
-    const double s = M.cam.k / 1.25;
-    const double x0 = M.cam.cE + (f.l - f.px) * s, x1 = M.cam.cE + (f.r - f.px) * s;
-    const double y0 = -M.cam.cN + (f.t - f.py) * s, y1 = -M.cam.cN + (f.b - f.py) * s;
-    const bool haeuser = M.cam.k <= MiniCam::HAUS_K, kanten = haeuser && fam == 1 && !f.big && M.cam.k <= MiniCam::KANTE_K;
-    const int NZ = draufsicht::ZELLEN, NF = draufsicht::FAECHER;
-    c.save();
-    c.translate(f.px, f.py); c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
-    for (int pass = 0; pass < 2; pass++)                               // erst Flaechen und Strassen aller Kacheln, dann die Gebaeude
-        for (const auto& q : M.topFarbe) {
-            const draufsicht::Kachel& kq = *q.tile;
-            if (kq.r + 40 < x0 || kq.l - 40 > x1 || kq.b + 40 < y0 || kq.t - 40 > y1 || kq.zelle.size() != (size_t)draufsicht::ARTEN * NF + 1) continue;
-            const double zw = (kq.r - kq.l) / NZ, zh = (kq.b - kq.t) / NZ;
-            if (zw <= 0 || zh <= 0) continue;
-            // eine Zelle Rand: ein Dreieck ist hoechstens eine Zelle gross und liegt in der Zelle seines Schwerpunkts
-            const int i0 = std::max(0, (int)std::floor((x0 - kq.l) / zw) - 1), i1 = std::min(NZ - 1, (int)std::floor((x1 - kq.l) / zw) + 1);
-            const int j0 = std::max(0, (int)std::floor((y0 - kq.t) / zh) - 1), j1 = std::min(NZ - 1, (int)std::floor((y1 - kq.t) / zh) + 1);
-            const int a0 = pass ? draufsicht::HAUS : 0, a1 = pass ? (kanten ? draufsicht::KANTE : draufsicht::HAUS) : draufsicht::HAUS - 1;
-            if (pass && !haeuser) continue;
-            for (int a = a0; a <= a1; a++) {
-                const uint32_t* z = &kq.zelle[(size_t)a * NF];
-                for (int j = j0; j <= j1 && i0 <= i1; j++) {
-                    const uint32_t b0 = z[j * NZ + i0], b1 = z[j * NZ + i1 + 1];
-                    if (b1 > b0) c.drawTriangles(&kq.xy[(size_t)b0 * 2], &q.argb[b0], (int)(b1 - b0));
-                }
-                const uint32_t g0 = z[NZ * NZ], g1 = z[NZ * NZ + 1];            // grosse Dreiecke (Wasser, Gruen, lange Strassenstuecke)
-                if (g1 > g0) c.drawTriangles(&kq.xy[(size_t)g0 * 2], &q.argb[g0], (int)(g1 - g0));
-            }
+    MiniState& M = mini;
+    if (M.top.empty()) return;
+    const double s = M.cam.k / 1.25;                                   // m je Seitenpixel
+    TopAuftrag a; miniAuftrag(a, f.big);
+    a.l = M.cam.cE + (f.l - f.px) * s; a.r = M.cam.cE + (f.r - f.px) * s;
+    a.t = -M.cam.cN + (f.t - f.py) * s; a.b = -M.cam.cN + (f.b - f.py) * s;
+    // Welt -> Ziel aus der aktuellen Canvas-Lage: Seitenpixel -> Zielpixel ist eine Streckung mit Versatz (keine Drehung)
+    float x0, y0, x1, y1; c.mapPoint(f.px, f.py, x0, y0); c.mapPoint(f.px + 1, f.py + 1, x1, y1);
+    a.sx = (double)(x1 - x0) / s; a.ox = x0 - M.cam.cE * a.sx; a.oy = y0 + M.cam.cN * a.sx;
+    TopService::baue(a, M.top, M.roh);
+    c.drawRaw(M.roh.data(), (int)M.roh.size());
+}
+
+/** Kleine Karte mit Kacheln (2.22, Leistung): Die Ecken des Ruhebilds rechnet der Worker; der Zeichenpfad baut das Bild mit
+ *  einer Kopie. Bis das naechste da ist, wird das vorhandene der Kamera nachgefuehrt – verschoben, bei anderem Massstab
+ *  gestreckt. So kostet weder das Nachfahren noch eine Geste Rechenzeit im Zeichenpfad. Tests (miniSync) rechnen im Aufruf. */
+void Painter::miniBild(Canvas& c, const MiniFrame& f, uint64_t key) {
+    MiniState& M = mini; TopService& T = TopService::get();
+    const AstraColors& P = astraColors(fam, t.night);
+    const float R = MiniState::RAND, m = 6 + R, ks = k * hs, X = ox + hox * k, Y = oy + (hoy - ly0) * k;
+    const int px0 = (int)std::floor((f.l - m) * ks + X), py0 = (int)std::floor((f.t - m) * ks + Y);
+    const int px1 = (int)std::ceil((f.r + m) * ks + X), py1 = (int)std::ceil((f.b + m) * ks + Y), w = px1 - px0, h = py1 - py0;
+    if (w <= 0 || h <= 0) return;
+    const uint64_t lage = ((uint64_t)(uint32_t)px0 << 20) ^ ((uint64_t)(uint32_t)py0 << 34) ^ ((uint64_t)(uint32_t)w << 46) ^ ((uint64_t)F.gen << 58);
+    uint64_t la, lo; memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8);
+    const uint64_t full = key ^ lage, stil = lage ^ la ^ (lo << 1) ^ ((uint64_t)fam << 3) ^ (t.night ? 0x40u : 0u) ^ 0x5bd1e995u;
+    M.tl = (px0 - X) / ks; M.tt = (py0 - Y) / ks; M.tr = (px1 - X) / ks; M.tb = (py1 - Y) / ks;
+    const double sm = M.cam.k / 1.25;                                   // m je Seitenpixel
+    auto auftrag = [&] {
+        TopAuftrag a; miniAuftrag(a, false); a.key = full;
+        a.l = M.cam.cE + (M.tl - f.px) * sm; a.r = M.cam.cE + (M.tr - f.px) * sm; a.t = -M.cam.cN + (M.tt - f.py) * sm; a.b = -M.cam.cN + (M.tb - f.py) * sm;
+        a.sx = ks / sm; a.ox = (X - px0) + (double)ks * f.px - M.cam.cE * a.sx; a.oy = (Y - py0) + (double)ks * f.py + M.cam.cN * a.sx;
+        return a;
+    };
+    auto bauen = [&](const TopBild& b) {
+        if (!M.tex || M.tex->w != w || M.tex->h != h) { M.tex = g.makeTarget(w, h, std::min(4, g.maxSamples)); if (!M.tex) { M.texKey = 0; return; } }
+        timespec z0{}, z1{}, z2{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &z0);
+        Canvas s(g, w, h, M.tex.get());
+        s.begin(); s.clear(P.map); s.drawRaw(b.v.data(), (int)b.v.size());
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &z1);
+        s.end();                                                       // Puffer hochladen, zeichnen, Mehrfachproben aufloesen (GL)
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &z2);
+        M.bildKopieMs = (float)((z1.tv_sec - z0.tv_sec) * 1e3 + (z1.tv_nsec - z0.tv_nsec) / 1e6); M.bildGlMs = (float)((z2.tv_sec - z1.tv_sec) * 1e3 + (z2.tv_nsec - z1.tv_nsec) / 1e6);
+        M.bildEcken = (int)b.v.size();
+        M.texKey = full; M.texStil = stil; M.texTop = true; M.texE = b.cE; M.texN = b.cN; M.texK = b.k; M.bildNr = b.nr; M.texBuilds++;
+    };
+    auto versatz = [&](double& dx, double& dy) { dx = (M.texE - M.cam.cE) / M.cam.k * 1.25; dy = -(M.texN - M.cam.cN) / M.cam.k * 1.25; };
+    auto passt = [&](double grenze) {
+        if (!(M.tex && M.texTop && M.texKey == full && M.texK == M.cam.k)) return false;
+        double dx, dy; versatz(dx, dy); return std::fabs(dx) <= grenze && std::fabs(dy) <= grenze;
+    };
+    if (miniSync) {
+        if (!passt(R - 2)) { TopBild b; TopAuftrag a = auftrag(); b.nr = M.bildNr + 1; b.key = a.key; b.cE = a.cE; b.cN = a.cN; b.k = a.k; TopService::baue(a, M.top, b.v); bauen(b); }
+    } else {
+        std::shared_ptr<const TopBild> b = T.fertig();
+        if (b && b->key == full && b->nr > M.bildNr) bauen(*b);            // fertiges Bild des Workers: nur kopieren
+        // Naechstes Bild bestellen, sobald der halbe Rand verbraucht ist oder Inhalt/Massstab nicht mehr stimmen – aber nicht
+        // erneut fuer (fast) dieselbe Lage, solange der Auftrag unterwegs ist.
+        if (!passt(R / 2) && (M.jobKey != full || M.jobK != M.cam.k || std::hypot(M.cam.cE - M.jobE, M.cam.cN - M.jobN) / M.cam.k * 1.25 > R / 4)) {
+            T.bild(auftrag(), M.top); M.jobKey = full; M.jobK = M.cam.k; M.jobE = M.cam.cE; M.jobN = M.cam.cN;
         }
+    }
+    c.save(); c.clipRect(f.l, f.t, f.r, f.b);
+    M.texDx = M.texDy = 0;
+    if (M.tex && M.texTop && M.texStil == stil && M.texK > 0) {         // gleiche Farben, gleiche Ebene: das vorhandene Bild nachfuehren
+        const double q = M.texK / M.cam.k; double dx, dy; versatz(dx, dy);
+        if (q == 1) { dx = std::round(dx * ks) / ks; dy = std::round(dy * ks) / ks; }   // ganze Displaypixel: scharf, kein Flimmern
+        const float l = (float)(f.px + dx + (M.tl - f.px) * q), r = (float)(f.px + dx + (M.tr - f.px) * q);
+        const float tp = (float)(f.py + dy + (M.tt - f.py) * q), bt = (float)(f.py + dy + (M.tb - f.py) * q);
+        if (l > f.l || r < f.r || tp > f.t || bt < f.b) c.drawRect(f.l, f.t, f.r, f.b, Paint(P.map));
+        c.drawTexture(M.tex.get(), l, tp, r, bt, 1, q != 1);
+        M.texDx = (float)dx; M.texDy = (float)dy;
+    } else c.drawRect(f.l, f.t, f.r, f.b, Paint(P.map));
     c.restore();
 }
 
@@ -504,7 +544,7 @@ bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
     uint64_t full = key ^ ((uint64_t)(uint32_t)px0 << 20) ^ ((uint64_t)(uint32_t)py0 << 34) ^ ((uint64_t)(uint32_t)(px1 - px0) << 46) ^ ((uint64_t)F.gen << 58);
     M.tl = (px0 - X) / ks; M.tt = (py0 - Y) / ks; M.tr = (px1 - X) / ks; M.tb = (py1 - Y) / ks;
     M.texDx = M.texDy = 0;
-    if (M.tex && M.texKey == full) {
+    if (M.tex && M.texKey == full && !M.texTop) {
         if (f.big) return true;
         // Versatz der Kamera gegen die Bildmitte des Ruhebilds, auf ganze Displaypixel gerundet (scharf, kein Flimmern)
         const double dx = -(M.cam.cE - M.texE) / M.cam.k * 1.25, dy = (M.cam.cN - M.texN) / M.cam.k * 1.25;
@@ -525,7 +565,7 @@ bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
     if (f.big) miniPaint(s, f, demo);
     else { MiniFrame fe = miniWeit(f); miniPaint(s, fe, demo); }
     s.end();
-    M.texKey = full; M.texE = M.cam.cE; M.texN = M.cam.cN;
+    M.texKey = full; M.texE = M.cam.cE; M.texN = M.cam.cN; M.texK = M.cam.k; M.texTop = false; M.texStil = 0;
     M.texBuilds++;
     return true;
 }
@@ -658,11 +698,14 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
     // Vollbild: jede Kameraaenderung baut neu. Kleine Karte: nur Massstab und Ebene; die Lage gleicht der Verschieberand aus.
     if (f.big) mix(M.cam.rev);
-    else { uint64_t kb, la, lo; double kk = M.cam.k; memcpy(&kb, &kk, 8); memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8); mix(kb); mix(la); mix(lo); mix(M.cam.set ? 1 : 0); }
+    else { uint64_t la, lo; memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8); mix(la); mix(lo); mix(M.cam.set ? 1 : 0); }
+    const bool bild = !f.big && M.topDa() && !demo && (animate || miniSync);     // kleine Karte mit Kacheln: Bild vom Worker
+    if (!f.big && !bild) { uint64_t kb; double kk = M.cam.k; memcpy(&kb, &kk, 8); mix(kb); }   // ohne Kacheln baut der Massstab neu
     mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
-    mix(M.topGen); mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
+    mix(M.topGen); mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); mix(M.cam.k <= MiniCam::KANTE_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
     const bool gesture = M.pinch.on || M.panning;
-    if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) {
+    if (bild) miniBild(c, f, key);
+    else if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) {
         if (f.big) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
         else { c.save(); c.clipRect(f.l, f.t, f.r, f.b); c.drawTexture(M.tex.get(), M.tl + M.texDx, M.tt + M.texDy, M.tr + M.texDx, M.tb + M.texDy, 1, false); c.restore(); }
     } else miniPaint(c, f, demo);                                      // Geste / offscreen: direkt (vorhandene Geometrie sofort transformiert)

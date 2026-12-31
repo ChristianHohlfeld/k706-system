@@ -80,12 +80,69 @@ int TopService::view(const LocalPlane& plane, double l, double t, double r, doub
 #endif
 }
 
+void TopService::baue(const TopAuftrag& a, const std::vector<Tile>& kacheln, std::vector<GfxVertex>& out) {
+    out.clear();
+    const int NZ = draufsicht::ZELLEN, NF = draufsicht::FAECHER;
+    uint32_t farbe[draufsicht::ARTEN];
+    for (int i = 0; i < draufsicht::ARTEN; i++) farbe[i] = premul(a.farbe[i]);
+    const double sx = a.sx, ox = a.ox, oy = a.oy;
+    auto haenge = [&](const draufsicht::Kachel& q, uint32_t b0, uint32_t b1, uint32_t col) {
+        if (b1 <= b0 || (size_t)b1 * 2 > q.xy.size()) return;
+        const size_t at = out.size(); out.resize(at + (b1 - b0));
+        GfxVertex* d = &out[at]; const float* p = &q.xy[(size_t)b0 * 2];
+        for (uint32_t i = b0; i < b1; i++, d++, p += 2) { d->x = (float)(ox + p[0] * sx); d->y = (float)(oy + p[1] * sx); d->u = 0; d->v = 0; d->c = col; }
+    };
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass && !a.haeuser) break;
+        for (const Tile& t : kacheln) {
+            if (!t) continue;
+            const draufsicht::Kachel& q = *t;
+            if (q.r + 40 < a.l || q.l - 40 > a.r || q.b + 40 < a.t || q.t - 40 > a.b || q.zelle.size() != (size_t)draufsicht::ARTEN * NF + 1) continue;
+            const double zw = (q.r - q.l) / NZ, zh = (q.b - q.t) / NZ;
+            if (zw <= 0 || zh <= 0) continue;
+            // eine Zelle Rand: ein Dreieck ist hoechstens eine Zelle gross und liegt in der Zelle seines Schwerpunkts
+            const int i0 = std::max(0, (int)std::floor((a.l - q.l) / zw) - 1), i1 = std::min(NZ - 1, (int)std::floor((a.r - q.l) / zw) + 1);
+            const int j0 = std::max(0, (int)std::floor((a.t - q.t) / zh) - 1), j1 = std::min(NZ - 1, (int)std::floor((a.b - q.t) / zh) + 1);
+            const int a0 = pass ? draufsicht::HAUS : 0, a1 = pass ? (a.kanten ? draufsicht::KANTE : draufsicht::HAUS) : draufsicht::HAUS - 1;
+            for (int art = a0; art <= a1; art++) {
+                const uint32_t* z = &q.zelle[(size_t)art * NF];
+                for (int j = j0; j <= j1 && i0 <= i1; j++) haenge(q, z[j * NZ + i0], z[j * NZ + i1 + 1], farbe[art]);
+                haenge(q, z[NZ * NZ], z[NZ * NZ + 1], farbe[art]);          // grosse Dreiecke (Wasser, Gruen, lange Strassenstuecke)
+            }
+        }
+    }
+}
+
+uint64_t TopService::bild(const TopAuftrag& a, const std::vector<Tile>& kacheln) {
+    uint64_t nr;
+    {
+        std::lock_guard<std::mutex> g(mu);
+        bildAuftrag = a; bildKacheln = kacheln; bildOffen = true; nr = ++bildNr;
+        if (!started) { started = true; th = std::thread([this] { loop(); }); th.detach(); }
+    }
+    cv.notify_one();
+    return nr;
+}
+
+std::shared_ptr<const TopBild> TopService::fertig() { std::lock_guard<std::mutex> g(mu); return bildFertig; }
+
 void TopService::loop() {
     for (;;) {
         uint64_t k; double la, lo; uint64_t pg;
         {
             std::unique_lock<std::mutex> g(mu);
-            cv.wait(g, [this] { return !queue.empty(); });
+            cv.wait(g, [this] { return !queue.empty() || bildOffen; });
+            if (bildOffen) {                                            // Kartenbild zuerst: reine Rechnung, haelt die Anzeige aktuell
+                TopAuftrag a = bildAuftrag; std::vector<Tile> ks; ks.swap(bildKacheln); const uint64_t nr = bildNr; bildOffen = false;
+                g.unlock();
+                auto b = std::make_shared<TopBild>();
+                b->nr = nr; b->key = a.key; b->cE = a.cE; b->cN = a.cN; b->k = a.k; b->kacheln = (int)ks.size();
+                baue(a, ks, b->v);
+                std::function<void()> ready;
+                { std::lock_guard<std::mutex> g2(mu); if (!bildFertig || bildFertig->nr < nr) bildFertig = b; ready = onReady; }
+                if (ready) ready();
+                continue;
+            }
             k = queue.back(); queue.pop_back();                         // juengste Anfrage zuerst (aktuelle Ansicht)
             auto it = tiles.find(k);
             if (it == tiles.end() || it->second.state != 0) continue;
@@ -107,7 +164,7 @@ void TopService::loop() {
 
 void TopService::trim() {
     std::lock_guard<std::mutex> g(mu);
-    tiles.clear(); queue.clear();
+    tiles.clear(); queue.clear(); bildOffen = false; bildKacheln.clear(); bildFertig.reset();
 }
 
 }  // namespace k706

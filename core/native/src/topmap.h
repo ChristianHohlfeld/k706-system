@@ -14,9 +14,22 @@
 #include <unordered_map>
 #include <vector>
 #include "../app-fahrt/draufsicht.h"
+#include "gfx.h"
 #include "tripgeo.h"
 
 namespace k706 {
+
+/** Auftrag fuer ein Kartenbild: Weltrechteck (Ost, -Nord in m der Ebene) und Abbildung Ziel = (ox + Ost * sx, oy + Sued * sx). */
+struct TopAuftrag {
+    uint64_t key = 0;                          // Inhalt (Theme, Kachelstand …), vom Aufrufer; das Ergebnis traegt ihn zurueck
+    double cE = 0, cN = 0, k = 1;              // Kamera des Auftrags (das Ergebnis traegt sie zurueck)
+    double l = 0, t = 0, r = 0, b = 0;         // sichtbares Weltrechteck
+    double sx = 1, ox = 0, oy = 0;
+    uint32_t farbe[draufsicht::ARTEN] = {};    // ARGB je Art
+    bool haeuser = true, kanten = false;
+};
+/** Fertige Ecken eines Kartenbilds: Zielkoordinaten, Farbe vormultipliziert (Canvas::drawRaw). */
+struct TopBild { uint64_t nr = 0, key = 0; double cE = 0, cN = 0, k = 1; std::vector<GfxVertex> v; int kacheln = 0; };
 
 class TopService {
   public:
@@ -28,6 +41,13 @@ class TopService {
     /** Vorhandene Kacheln, die das Rechteck (Ost, -Nord in m der Ebene) schneiden. Fehlende werden eingereiht.
      *  @return Anzahl der noch fehlenden Kacheln, -1 = Ausschnitt zu gross (nichts eingereiht). Nur Render-Thread. */
     int view(const LocalPlane& plane, double l, double t, double r, double b, int64_t now, std::vector<Tile>& out);
+    /** Ecken eines Kartenbilds aus den Kacheln rechnen: nur die Zellen im Rechteck, in Zeichenreihenfolge (Flaechen und
+     *  Strassen aller Kacheln, dann die Gebaeude). Reine Rechnung, von jedem Thread aus. */
+    static void baue(const TopAuftrag& a, const std::vector<Tile>& kacheln, std::vector<GfxVertex>& out);
+    /** Bildauftrag an den Worker (ersetzt einen noch nicht begonnenen). @return Auftragsnummer. Nur Render-Thread. */
+    uint64_t bild(const TopAuftrag& a, const std::vector<Tile>& kacheln);
+    /** Juengstes fertiges Bild (nie blockierend). */
+    std::shared_ptr<const TopBild> fertig();
     /** Waechst mit jeder fertig gelesenen Kachel (Ruhebild neu bauen). */
     uint64_t gen() const { return genA.load(); }
     void setOnReady(std::function<void()> f) { std::lock_guard<std::mutex> g(mu); onReady = std::move(f); }
@@ -53,6 +73,8 @@ class TopService {
     double lat0 = 0, lon0 = 0; bool planeOk = false; uint64_t planeGen = 0;
     std::unordered_map<uint64_t, Entry> tiles;
     std::deque<uint64_t> queue;
+    bool bildOffen = false; TopAuftrag bildAuftrag; std::vector<Tile> bildKacheln; uint64_t bildNr = 0;
+    std::shared_ptr<const TopBild> bildFertig;
     std::function<void()> onReady;
     uint64_t tick = 0;
     std::atomic<uint64_t> genA{1};

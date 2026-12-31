@@ -2,16 +2,21 @@
 // Full R2 and foreign-gearbox simulations: gang221/run.sh.
 static void driveTests() {
     DriveState d;d.configure(driveCfgParse("24:01","24:02","","1"));d.link(1,true,true);
-    bool digit=false;
-    for(int i=0;i<30;++i){float v=70+i*.2f;int64_t t=1000+i*100;d.onG2(t,v*31.25f,v,1,false,0);d.onBody24(t,7);auto a=d.view(t);
-        digit|=a.gearKind==GK_GEAR;check(a.brake==BK_NONE&&a.pedal==DS_UNK&&a.decel==DS_UNK,"2.21 legacy pedal flags never enable UI");}
-    check(digit,"2.21 digit without MCU OFF and without five learned bands");
-    int64_t next=0;auto v=d.view(3900,&next);
-    check(std::string(v.glyph())=="5"&&next==251,"2.21 glyph and refreshed deadline");
-    check(d.view(4151).gearKind==GK_UNKNOWN,"2.21 lost G2 clears digit");
-    d.onBody1(4200,true);check(d.view(4200).hand==DS_ON&&d.view(14201).hand==DS_UNK,"2.21 parking brake expiry");
-    d.onMcuReverse(15000,1);check(std::string(d.view(15000).glyph())=="R","2.21 true MCU ON gives R at standstill");
-    check(std::string(d.view(16200).glyph())=="—","2.21 missing MCU OFF cannot hold R forever");
+    bool early=false,digit=false;int64_t t=1000;
+    // 2.21 R3: a single band (5th gear) proves no gear number. The FXQ start profile is only shown after the
+    // vehicle itself confirmed it with a second forward band (here 2nd gear after a stop).
+    for(int i=0;i<30;++i){float v=70+i*.2f;t+=100;d.onG2(t,v*31.25f,v,1,false,0);d.onBody24(t,7);auto a=d.view(t);
+        early|=a.gearKind==GK_GEAR;check(a.brake==BK_NONE&&a.pedal==DS_UNK&&a.decel==DS_UNK,"2.21 legacy pedal flags never enable UI");}
+    check(!early&&d.view(t).profile==PF_OPEN,"2.21 single band shows no digit before the profile is confirmed");
+    for(int i=0;i<2;++i){t+=100;d.onG2(t,800,0,1,false,0);}
+    for(int i=0;i<30;++i){float v=25+i*.25f;t+=100;d.onG2(t,v*80.5861f,v,1,false,0);digit|=d.view(t).gearKind==GK_GEAR;}
+    check(digit&&d.view(t).profile==PF_OK,"2.21 digit without MCU OFF and without five learned bands");
+    int64_t next=0;auto v=d.view(t,&next);
+    check(std::string(v.glyph())=="2"&&next==701,"2.21 glyph and refreshed deadline");
+    check(d.view(t+701).gearKind==GK_UNKNOWN,"2.21 lost G2 clears digit");
+    d.onBody1(t+750,true);check(d.view(t+750).hand==DS_ON&&d.view(t+10751).hand==DS_UNK,"2.21 parking brake expiry");
+    d.onMcuReverse(t+11000,1);check(std::string(d.view(t+11000).glyph())=="R","2.21 true MCU ON gives R at standstill");
+    check(std::string(d.view(t+12200).glyph())=="—","2.21 missing MCU OFF cannot hold R forever");
 }
 static void driveRenderTests() {
     for(int kind:{GK_UNKNOWN,GK_STAND,GK_COAST}){DriveView v;v.gearKind=kind;check(std::string(v.glyph())=="—","2.21 no approximation, neutral or question mark");}

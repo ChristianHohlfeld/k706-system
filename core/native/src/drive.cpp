@@ -89,12 +89,13 @@ void DriveState::dropLock() {
 }
 void DriveState::clearMotion() {
     dropLock();
+    orun.count = 0;
     hadVeto=forward=conflict=quarantine=rLike=false;
     vetoBand=0; vetoAt=-1; vetoScale=0;
     rLikeAt=oneAt=axAt=-1; pendingOne=rLikeQ=0; ax=NAN;
 }
 void DriveState::clearSignals() {
-    clearMotion();
+    clearMotion(); breakDir(); oCounted = -1;
     probe.discontinuity();
     rEdge = rAt = hbAt = bAt = canAt = gAt = -1;
     reverse = hb = DS_UNK; b24 = -1;
@@ -102,12 +103,15 @@ void DriveState::clearSignals() {
 }
 void DriveState::reset() {
     std::lock_guard<std::mutex> g(mu);
+    base=totals(); totAt=-1;   // Summen ueberleben das Ruecksetzen der Prozesszaehler
     counters=GearCounters{}; clearSignals(); probe.reset(); // Lernprofil bleibt fahrzeuggebunden erhalten
 }
 void DriveState::forgetModel() {
     std::lock_guard<std::mutex> g(mu);
     model = Model{}; replacement = Model{}; lastVote = 0;
-    ++rev; refresh(); clearMotion();
+    for (Band& b : lad) b = Band{};
+    rank = Model{}; profile = PF_OPEN; kScale = 1;
+    ++rev; refresh(); clearMotion(); breakDir(); oCounted = -1;
 }
 void DriveState::configure(const DriveCfg& in) {
     std::lock_guard<std::mutex> g(mu);
@@ -129,10 +133,12 @@ void DriveState::configure(const DriveCfg& in) {
         if (ok) c.mid[i] = in.mid[i];
         changed |= c.mid[i] != cfg.mid[i];
     }
-    c.midsSet = ok; cfg = c;
+    c.midsSet = ok; c.launchOne = in.launchOne; cfg = c;
     if (changed) {
         model = Model{}; replacement = Model{}; lastVote = 0;
-        ++rev; refresh(); clearMotion();
+        for (Band& b : lad) b = Band{};
+        rank = Model{}; profile = PF_OPEN; kScale = 1;
+        ++rev; refresh(); clearMotion(); breakDir(); oCounted = -1;
     }
 }
 
@@ -148,7 +154,7 @@ void DriveState::onCan(int64_t t) {
     if (canAt >= 0 && t < canAt) { clearSignals(); return; }
     if (canAt >= 0 && t-canAt > 5000) {
         // MCU-Ereignisse sind vom CAN-Zeitstempel getrennt.
-        clearMotion(); probe.discontinuity(); hbAt=bAt=-1; hb=b24=-1;
+        clearMotion(); breakDir(); probe.discontinuity(); hbAt=bAt=-1; hb=b24=-1;
     }
     canAt = t;
 }
@@ -186,7 +192,7 @@ void DriveState::onMcuReverse(int64_t t, int v) {
     if (next==DS_ON && reverse==DS_ON && !freshOn(t)) return;
     if (next==DS_ON && reverse!=DS_ON) {
         const bool movingForward=forward && gAt>=0 && t>=gAt && t-gAt<=250;
-        clearMotion();
+        clearMotion(); breakDir();
         conflict=movingForward;
         rEdge=t;
     }
@@ -270,7 +276,7 @@ void DriveState::refresh() {
     for (int i=1;i<5;++i) ready &= model.b[i-1].q > model.b[i].q*1.12f;
 }
 void DriveState::vote(int slot, float q) {
-    if (!profileOK(slot,q)) return;
+    if (profile==PF_NO || !profileOK(slot,q)) return;
     const int i = slot-1;
     Bin& b = model.b[i];
     Bin& alt = replacement.b[i];
@@ -313,11 +319,12 @@ void DriveState::vote(int slot, float q) {
 // Frueheste Freigabe mit sechs frischen Paaren. Die Bewegungsprobe verhindert,
 // dass eine zufaellig passende konstante Leerlauf- oder Zwischengasdrehzahl reicht.
 void DriveState::sample(Pt x) {
-    int slot = slotOf(x.q);
-    if (!profileOK(slot,x.q)) slot=0;
+    const bool rankMode = profile==PF_NO;
+    const int slot = rankMode ? rankSlot(x.q) : profSlot(x.q);
     // Ein tatsächliches R-nahes Plateau sperrt auch ein anschließendes
     // kurzes Ausrollen mit freier, zufällig passender Motordrehzahl.
-    if (x.q>=104.f && x.q<=135.f) {
+    // R3: Die Zone gehoert zum FXQ-Profil. Nach Widerlegung kann dort der 1. Gang liegen.
+    if (!rankMode && x.q>=104.f && x.q<=135.f) {
         if (rLikeAt<0 || !near(x.q,rLikeQ,.035f)) { rLikeAt=x.t; rLikeQ=x.q; }
         if (x.t-rLikeAt>=400) {
             rLike=true; forward=false; oneAt=-1; shift=Shift{};
@@ -341,7 +348,7 @@ void DriveState::sample(Pt x) {
         limit=std::max(limit,std::min(58.f,3.3f*e[3]));
     }
     const float residual = std::fabs(x.n-prev.n-prev.q*(x.v-prev.v));
-    if (locked && (slot != locked || jump || residual > limit || !near(x.q,model.b[locked-1].q,.027f))) {
+    if (locked && (slot != locked || jump || residual > limit || !near(x.q,cur().b[locked-1].q,.027f))) {
         shift = {prev,locked,false};
         locked = from = 0; shiftAt = 0;
         run.count = 0;
@@ -372,7 +379,13 @@ void DriveState::sample(Pt x) {
         run.count = 0;
         if (locked) { shift = {run.p[0],locked,false}; locked = from = 0; shiftAt = 0; }
     }
-    if (!run.count) { run.slot=slot; run.voted=false; }
+    if (!run.count) {
+        run.slot=slot; run.voted=false;
+        runT0=x.t; runLo=runHi=x.q; runN=x.n; runV=x.v; runLaunch=false;
+    } else {
+        runLo=std::min(runLo,x.q); runHi=std::max(runHi,x.q);
+        runN=std::min(runN,x.n); runV=std::min(runV,x.v);
+    }
     run.p[run.count++] = x;
     const int64_t duration = x.t-run.p[0].t;
     if (run.count < 6 || duration < 500) return;
@@ -390,10 +403,10 @@ void DriveState::sample(Pt x) {
     const bool follows = dn >= 25.f && std::fabs(dn-q*dv) <= std::max(20.f,.35f*q*dv);
     const int i=slot-1;
     const bool evidence=follows && run.count>=9 && duration>=800 &&
-        dv>=std::max(1.35f,.018f*b.v) && dn>=45.f && profileOK(slot,q);
+        dv>=std::max(1.35f,.018f*b.v) && dn>=45.f && (rankMode ? rankSlot(q) : profSlot(q))==slot;
     const int sign=inertia();
     if (sign) ++counters.axWindows;
-    if (sign<0) { clearMotion(); rLike=true; return; }
+    if (sign<0) { clearMotion(); breakDir(); rLike=true; return; }
     if (sign>0 && !blocked(x.t)) { forward=true; rLike=false; }
 
     // Frisches R hat Vorrang. Defektfall: kontinuierliche 1 auch jenseits
@@ -420,14 +433,35 @@ void DriveState::sample(Pt x) {
         if (evidence && slot>=3 && x.v>=38.f && b.t>a.t && dv>=2.f) rLike=false;
         else return;
     }
+    // R3 Dauerband: Bei entschiedenem Profil genuegt ein langer ruhiger Abschnitt genau im Band (Autobahn,
+    // Neustart in Gleichfahrt). Dies ist ein Gleichlauf-Indiz, kein Kraftschlussbeweis: Ein frei drehender
+    // Motor kann bei konstantem Tempo dieselben Werte liefern (siehe release_acceptance.cpp).
+    const Bin& sb=cur().b[i];
+    const float center = sb.votes ? sb.q : cfg.mid[i]*kScale;
+    const bool steady = profile!=PF_OPEN && slot>=2 && !locked && runT0>=0 && x.t-runT0>=5000 &&
+        runN>=1500.f && runV>=30.f && (sb.votes || profile==PF_OK) &&
+        runLo>=.977f*center && runHi<=1.023f*center;
     if (slot==1 && !forward) {
-        // Keine Ziffer, keine dauerhafte Stimme. Erst ein plausibler
+        // Keine dauerhafte Stimme ohne Richtung. Erst ein plausibler
         // Anschluss an 2/3 bei ununterbrochener Fahrt bestätigt diesen Besuch.
         if (evidence) { pendingOne=q; oneAt=x.t; }
-        return;
+        // R3, im Release AUS (cfg.launchOne): 1 schon aus dem Anfahren, bei bestaetigtem Profil (R liegt dann
+        // 15,6 % daneben), wenn an genau dieser Stelle schon ein Vorwaertsgang bewiesen wurde (Wechsel 1 -> 2
+        // ohne Halt), ohne R-Plateau und bei ruhendem Verhaeltnis. Grenze: Rueckwaerts mit genau 15,6 %
+        // proportional schleifender Kupplung ueber 10 km/h liefert dieselben Messwerte. Deshalb bleibt die 1
+        // beim Anfahren ein Strich, bis das Radio eine Richtungsquelle belegt; 2 -> 1 im Rollen zeigt die 1.
+        bool launch=false;
+        if (cfg.launchOne && evidence && profile==PF_OK && !rLike && fwdNear(q)) {
+            const int third=run.count/3;
+            float head=0, tail=0;
+            for (int j=0;j<third;++j) { head+=run.p[j].q; tail+=run.p[run.count-1-j].q; }
+            launch = std::fabs(head-tail) <= .015f*tail;
+        }
+        if (!launch) return;
+        if (!runLaunch) { runLaunch=true; ++counters.launchOne; }
     }
-    if (slot>=2 && !forward && !opens) return;
-    if (!run.voted && evidence) {
+    if (slot>=2 && !forward && !opens && !steady) return;
+    if (!run.voted && (evidence || (steady && !sb.votes))) {
         if (slot>=2 && slot<=3 && oneAt>=0 && x.t-oneAt<=3000 &&
             near(pendingOne/GEAR_MID_DEFAULT[0],q/GEAR_MID_DEFAULT[i],.045f))
             vote(1,pendingOne);
@@ -435,32 +469,30 @@ void DriveState::sample(Pt x) {
         vote(slot,q); run.voted=true;
     }
     // Keine globale Sperre. Nur das tatsächlich befahrene Band zählt.
-    const auto& bin=model.b[i];
-    if (!bin.votes || replacement.b[i].votes || (bin.votes==1 && !run.voted)) {
+    const auto& bin=cur().b[i];
+    if (!bin.votes || (!rankMode && replacement.b[i].votes) || (bin.votes==1 && !run.voted && !steady && !locked)) {
         locked=from=0; shiftAt=0; return;
     }
-    if (locked) return;
+    // Ein intern passendes Einzelband ist vor der Profilentscheidung noch keine sichtbare Zahl.
+    // Es darf deshalb auch keine Quelle eines spaeteren Schaltimpulses sein.
+    if (profile==PF_OPEN || locked) return;
     // Nur der zusammenhaengende passende Schluss zaehlt. Fruehe Proben
     // waehrend des Einkuppelns blockieren nicht das ganze 1,8-s-Lernfenster.
     Pt lower=x,upper=x;
-    bool pass=false;
-    for (int j=run.count-1;j>=0;--j) {
+    bool pass=steady;
+    for (int j=run.count-1;j>=0 && !pass;--j) {
         const Pt& p=run.p[j];
-        if (!near(p.q,model.b[i].q,.023f)) break;
+        if (!near(p.q,bin.q,.023f)) break;
         if (p.v < lower.v) lower=p;
         if (p.v > upper.v) upper=p;
         if (run.count-j<6 || x.t-p.t<500) continue;
-        const float span=upper.v-lower.v, rise=upper.n-lower.n, expected=model.b[i].q*span;
+        const float span=upper.v-lower.v, rise=upper.n-lower.n, expected=bin.q*span;
         if (span>=std::max(.60f,.009f*upper.v) && rise>=25.f &&
             std::fabs(rise-expected)<=std::max(20.f,.35f*expected)) { pass=true; break; }
     }
     if (!pass) return;
+    if (steady) ++counters.steady;
     locked = slot; forward=true;
-    // Only a genuinely different qualified band starts a new bounded hypothesis.
-    // Standstill, gaps, MCU reconnect and another visit to the same band do not.
-    if (hypothesis != slot) {
-        hypothesis=slot; hypothesisAt=x.t; hypothesisExpired=false;
-    }
     if (shift.from && shift.from != locked && shift.separated) {
         from = shift.from; shiftAt = x.t;
     }
@@ -472,31 +504,40 @@ void DriveState::onG2(int64_t t, float rpm, float kmh, int s, bool kOff, int64_t
     if (!up) return;
     if (!validTime(t) || (gAt>=0 && t<gAt)) { clearSignals(); return; }
     if ((haveSession && s != session) || kOff != off) {
-        clearMotion(); probe.discontinuity(); hbAt=bAt=gAt=-1; hb=b24=-1;
+        clearMotion(); breakDir(); oCounted=-1; probe.discontinuity(); hbAt=bAt=gAt=-1; hb=b24=-1;
         // Neuer Kombi-Zustand bleibt getrennt von der MCU-Linkgeneration.
         if (kOff) { rAt=rEdge=-1; reverse=DS_UNK; }
     }
     off = kOff; session = s; haveSession = true;
     if (off || gAt == t) return;
     ++counters.g2;
-    if (gAt >= 0 && t-gAt > 250) { ++counters.gaps; clearMotion(); }
+    // Auch lange Gleichfahrt muss Summen sichern koennen; nur Revision markieren, nie hier schreiben.
+    if (totAt<0) totAt=t;
+    else if (t-totAt>=300000) { totAt=t; ++rev; }
+    // R3: Der Abfragetakt ist 100-150 ms und adaptiv (Car.java). Ein einzelner verlorener Rahmen darf die
+    // Bewegung nicht verwerfen: zaehlen ab 250 ms, verwerfen erst ab GAP_MS.
+    if (gAt >= 0 && t-gAt > 250) ++counters.gaps;
+    if (gAt >= 0 && t-gAt > GAP_MS) { ++counters.longGaps; clearMotion(); breakDir(); }
     gAt = t;
     const bool validSpeed = std::isfinite(kmh) && kmh>=0 && kmh<=250 &&
         (prev.t<0 || std::fabs(kmh-prev.v) <= .6f + .045f*float(t-prev.t));
     probe.onG2(t,validSpeed ? kmh : NAN);
     if (!validSpeed || !std::isfinite(rpm) || rpm<0 || rpm>7200) {
-        clearMotion(); return;
+        clearMotion(); breakDir(); return;
     }
     if (kmh<3 || standSince>0) {
         if (!stand && reverse==DS_ON && !freshOn(t)) {
             reverse=DS_UNK; rAt=rEdge=-1;
         }
-        clearMotion(); stand = true; lastVote = 0; return;
+        clearMotion(); breakDir(); oCounted=-1; stand = true; lastVote = 0; return;
     }
     stand = false;
+    // Die Fahrtrichtung kann nur ueber den Stand wechseln. Unter 6 km/h endet die Richtungsphase.
+    if (kmh<6) breakDir();
     if (kmh<10) { clearMotion(); return; }
     if (rpm<1100) {
         dropLock(); oneAt=rLikeAt=-1; forward=false; quarantine=false; vetoBand=0;
+        orun.count=0;
         return;
     }
     if (hadVeto && !blocked(t)) {
@@ -507,22 +548,24 @@ void DriveState::onG2(int64_t t, float rpm, float kmh, int s, bool kOff, int64_t
     ++counters.eligible;
     if (hadVeto) ++counters.veto;
     const float signedA=axAt>=0 && axAt<=t && t-axAt<=80 && axAt>prev.t ? ax : NAN;
-    sample({t,kmh,rpm,rpm/kmh,signedA});
+    const Pt pt{t,kmh,rpm,rpm/kmh,signedA};
+    sample(pt);
+    if (hadVeto) orun.count=0;
+    else observe(pt);
     if (rLike) ++counters.rBand;
     if (!forward && candidate==1) ++counters.oneDeferred;
-    if (locked && !hypothesisVisible(t) && !hypothesisExpired) {
-        hypothesisExpired=true; ++counters.profileTimeout;
-    }
-    if (locked && forward && !blocked(t) && hypothesisVisible(t)) {
+    if (locked && forward && !blocked(t) && profile!=PF_OPEN) {
         ++counters.shown[locked-1];
+        if (profile==PF_NO) ++counters.rankShown;
         if (reverseAt(t)==DS_UNK) ++counters.unknownRDigits;
-    }
+    } else ++counters.dash;
 }
 DriveView DriveState::view(int64_t now, int64_t* nextMs) {
     std::lock_guard<std::mutex> g(mu);
     DriveView v;
     int64_t next = INT64_MAX;
     v.learned = learned; v.ready = ready;
+    v.profile = profile; v.bands = fwdBands();
     if (up && !off && validTime(now)) {
         v.reverse = reverseAt(now);
         v.forwardContext=forward && gAt>=0 && now>=gAt && now-gAt<=250;
@@ -530,16 +573,16 @@ DriveView DriveState::view(int64_t now, int64_t* nextMs) {
         v.rQuarantine=quarantine && freshOn(now);
         if (bAt>=0 && now>=bAt && now-bAt<10000) v.body24=b24;
         if (v.reverse == DS_ON) { v.gearKind = GK_REVERSE; v.revSrc = RS_MCU28; next=rEdge+1200-now; }
-        else if (gAt>=0 && now>=gAt && now-gAt<=250) {
+        else if (gAt>=0 && now>=gAt && now-gAt<=GAP_MS) {
             v.ratio = prev.t<0 ? NAN : prev.q;
             v.candidate = candidate;
             if (stand) v.gearKind = GK_STAND;
-            else if (!blocked(now) && locked && forward && hypothesisVisible(now)) {
-                v.lockedVotes=model.b[locked-1].votes;
+            else if (!blocked(now) && locked && forward && profile!=PF_OPEN) {
+                v.lockedVotes=cur().b[locked-1].votes;
                 v.gearKind = GK_GEAR; v.gear=locked;
                 v.stable = v.inferred = true;
                 v.gearAt = shiftAt; v.shiftFrom=from;
-                next = std::min(gAt+251-now, hypothesisAt+HYPOTHESIS_MS-now);
+                next = gAt+GAP_MS+1-now;
             }
         }
         if (hbAt>=0 && now>=hbAt && now-hbAt<=10000) {
@@ -558,31 +601,274 @@ std::string DriveState::describe(int64_t now) {
         std::isfinite(v.ratio)?v.ratio:-1.f,v.shiftFrom,v.reverse,v.hand,v.body24,
         int(v.forwardContext),int(v.rConflict),int(v.rQuarantine),v.lockedVotes);
     const auto count=gearCounters();
-    return std::string(b)+" profilfrist="+std::to_string(count.profileTimeout)
+    const auto sum=gearTotals();
+    static const char* const state[]={"offen","bestaetigt","widerlegt"};
+    uint64_t digits=0;
+    for (uint64_t n:sum.shown) digits+=n;
+    // Summen ueber alle Fahrten: Proben mit Zahl / ohne Zahl, Profilurteile, Luecken. Keine Rohfahrten.
+    return std::string(b)+" profil="+state[v.profile]+" baender="+std::to_string(v.bands)
         +" g2="+std::to_string(count.g2)+" mcuOn="+std::to_string(count.rawOn)
-        +" mcuOff="+std::to_string(count.rawOff)+" luecken="+std::to_string(count.gaps);
+        +" mcuOff="+std::to_string(count.rawOff)+" luecken="+std::to_string(count.gaps)
+        +" | summe g2="+std::to_string(sum.g2)+" auswertbar="+std::to_string(sum.eligible)
+        +" zahl="+std::to_string(digits)+" (1:"+std::to_string(sum.shown[0])+" 2:"+std::to_string(sum.shown[1])
+        +" 3:"+std::to_string(sum.shown[2])+" 4:"+std::to_string(sum.shown[3])+" 5:"+std::to_string(sum.shown[4])
+        +") strich="+std::to_string(sum.dash)+" rang="+std::to_string(sum.rankShown)
+        +" bestaetigt="+std::to_string(sum.confirmed)+" widerlegt="+std::to_string(sum.refuted)
+        +" luecken250="+std::to_string(sum.gaps)+" luecken700="+std::to_string(sum.longGaps)
+        +" dauerband="+std::to_string(sum.steady)+" anfahr1="+std::to_string(sum.launchOne);
 }
 
-// 26 dezimale Felder, 8 Hexstellen gegen versehentliche Beschaedigung.
-// Keine ABI-abhaengigen Struct-Dumps, keine Fahrdaten oder Zeitstempel.
+// ------------------------------------------------------------------ R3: Struktur statt Profilglaube
+// Das Modell prueft die beobachtete Struktur. Es beweist weder Kraftschluss noch die mechanische Nummer:
+// gleiche Teilmengen verschiedener Getriebe bleiben ununterscheidbar (release_acceptance.cpp).
+// Jedes dynamisch qualifizierte Band kommt in eine kleine Leiter (Verhaeltnis, Besuche, vorwaerts-bewiesen,
+// direkte Schaltverbindungen). Das FXQ-Profil gilt erst, wenn mindestens zwei Vorwaertsbaender – eines davon auf
+// Platz 1 oder 2 – mit gemeinsamem Massstab auf Profilplaetzen liegen und KEIN Vorwaertsband daneben liegt.
+// Liegt eines daneben, ist das Profil widerlegt: Profilzahlen sofort weg, Nummern nur noch aus der Leiter.
+GearCounters DriveState::totals() const {
+    GearCounters s=base;
+    const GearCounters& c=counters;
+    s.g2+=c.g2; s.gaps+=c.gaps; s.eligible+=c.eligible; s.dash+=c.dash;
+    for (int i=0;i<5;++i) s.shown[i]+=c.shown[i];
+    s.confirmed+=c.confirmed; s.refuted+=c.refuted; s.longGaps+=c.longGaps;
+    s.steady+=c.steady; s.launchOne+=c.launchOne; s.rankShown+=c.rankShown;
+    return s;
+}
+int DriveState::profSlot(float q) const {
+    const int slot=slotOf(q);
+    return profileOK(slot,q) ? slot : 0;
+}
+int DriveState::rankSlot(float q) const {
+    int selected=0;
+    for (int i=0;i<5;++i) if (rank.b[i].votes && near(q,rank.b[i].q,.04f)) {
+        if (selected) return 0;
+        selected=i+1;
+    }
+    return selected;
+}
+bool DriveState::fwdNear(float q) const {
+    for (const Band& b:lad) if (b.visits && b.fwd && near(q,b.q,.04f)) return true;
+    return false;
+}
+int DriveState::fwdBands() const {
+    int n=0;
+    for (const Band& b:lad) n+=b.visits && b.fwd;
+    return n;
+}
+// Ende einer Richtungsphase (Stand, < 6 km/h, lange Luecke, ungueltige Daten, neuer Link, R-Flanke).
+void DriveState::breakDir() { oPrev=-1; oEnd=-1; orun.count=0; }
+void DriveState::removeBand(int i) {
+    lad[i]=Band{};
+    for (Band& b:lad) b.link&=~(1u<<i);
+    if (oPrev==i) oPrev=-1;
+    if (oCounted==i) oCounted=-1;
+}
+
+// Profilunabhaengiger Beobachter: derselbe Nachweis wie fuer die erste Freigabe (>= 9 Paare ueber >= 800 ms,
+// Verhaeltnis innerhalb 3 %, Drehzahl folgt dem Tempo), aber fuer JEDES Verhaeltnis.
+void DriveState::observe(const Pt& x) {
+    if (orun.count && !near(x.q,orun.p[orun.count-1].q,.020f)) orun.count=0;
+    int cut=0;
+    while (cut<orun.count && (x.t-orun.p[cut].t>1800 || orun.count-cut>=24)) ++cut;
+    if (cut) {
+        for (int i=cut;i<orun.count;++i) orun.p[i-cut]=orun.p[i];
+        orun.count-=cut;
+    }
+    float low=x.q, high=x.q;
+    for (int i=0;i<orun.count;++i) { low=std::min(low,orun.p[i].q); high=std::max(high,orun.p[i].q); }
+    if (high>1.03f*low) orun.count=0;
+    if (!orun.count) orun.voted=false;
+    orun.p[orun.count++]=x;
+    if (orun.voted) { if (oPrev>=0) oEnd=x.t; return; }
+    if (orun.count<9 || x.t-orun.p[0].t<800) return;
+    Pt a=x,b=x;
+    float sum=0;
+    for (int i=0;i<orun.count;++i) {
+        const Pt& p=orun.p[i];
+        if (p.v<a.v) a=p;
+        if (p.v>b.v) b=p;
+        sum+=p.q;
+    }
+    const float q=sum/orun.count, dv=b.v-a.v, dn=b.n-a.n;
+    if (!(dn>=45.f && dv>=std::max(1.35f,.018f*b.v) && std::fabs(dn-q*dv)<=std::max(20.f,.35f*q*dv))) return;
+    orun.voted=true;
+    visit(q,x,b.t>a.t && x.v-orun.p[0].v>=1.15f);
+}
+
+void DriveState::visit(float q, const Pt& x, bool rising) {
+    if (!(q>=15.f && q<=200.f)) return;
+    int i=-1;
+    float best=.05f;   // dasselbe Band (Messversatz beim Beschleunigen/Verzoegern eingeschlossen)
+    for (int j=0;j<NB;++j) if (lad[j].visits) {
+        const float d=std::fabs(q-lad[j].q)/lad[j].q;
+        if (d<=best) { best=d; i=j; }
+    }
+    bool changed=false;
+    // Ein ununterbrochener Besuch zaehlt einmal; Stand oder ein anderes Band erlauben den naechsten.
+    const bool counts = i<0 || i!=oCounted;
+    if (i<0) {
+        for (int j=0;j<NB && i<0;++j) if (!lad[j].visits) i=j;
+        for (int j=0;j<NB && i<0;++j) if (lad[j].visits==1 && !lad[j].fwd) i=j;
+        for (int j=0;j<NB && i<0;++j) if (lad[j].visits==1) i=j;
+        if (i<0) return;   // voll mit mehrfach belegten Baendern: nichts verdraengen
+        removeBand(i);
+        lad[i].q=lad[i].saved=q; lad[i].visits=1; changed=true;
+    } else if (counts) {
+        Band& b=lad[i];
+        if (b.visits==1) b.q=(b.q+q)*.5f;
+        else b.q+=.25f*(q-b.q);
+        if (b.visits<3) { ++b.visits; changed=true; }
+        if (std::fabs(b.q-b.saved)>.005f*b.saved) { b.saved=b.q; changed=true; }
+    }
+    if (counts) {
+        lad[i].age=0;
+        for (int j=0;j<NB;++j) if (j!=i && lad[j].visits) {
+            Band& o=lad[j];
+            const float r=o.q>lad[i].q ? o.q/lad[i].q : lad[i].q/o.q;
+            // Heuristik: bei weniger als 9 % Abstand das aeltere Band abbauen (kein allgemeines Getriebegesetz).
+            if (r<1.09f) { if (--o.visits==0) removeBand(j); changed=true; }
+            // Ein Einzelbesuch ohne Wiederkehr (Schleifplateau) verfaellt nach sechs anderen Besuchen.
+            else if (o.visits==1 && ++o.age>=6) { removeBand(j); changed=true; }
+        }
+        oCounted=i;
+    }
+    Band& b=lad[i];
+    // Vorwaertsindiz im angenommenen Getriebebereich: q<=92 mit Tempoanstieg oder >=65 km/h.
+    // Hoehere Baender brauchen ein verbundenes zweites Band. Freier Motorlauf/Schlupf oder eine
+    // abweichende R-Uebersetzung koennen dieselben Daten liefern; dies ist kein Richtungsbeweis.
+    bool fwd=b.fwd;
+    if (q<=92.f && (rising || x.v>=65.f)) fwd=true;
+    if (oPrev>=0 && oPrev!=i && lad[oPrev].visits) {
+        Band& p=lad[oPrev];
+        if (std::min(p.q,b.q)<=92.f) {
+            if (!p.fwd) { p.fwd=true; changed=true; }
+            fwd=true;
+        }
+        if (oEnd>=0 && orun.p[0].t-oEnd<=6000 && !(b.link>>oPrev&1u)) {
+            b.link|=1u<<oPrev; p.link|=1u<<i; changed=true;
+        }
+    }
+    if (fwd!=b.fwd) { b.fwd=fwd; changed=true; }
+    oPrev=i; oEnd=x.t;
+    if (changed) { ++rev; judge(); }
+}
+
+void DriveState::judge(bool quiet) {
+    unsigned mask=0;
+    float scale[6]={0};
+    bool contra=false;
+    for (const Band& b:lad) if (b.visits && b.fwd) {
+        const int slot=profSlot(b.q);
+        if (slot) { mask|=1u<<slot; scale[slot]=b.q/cfg.mid[slot-1]; }
+        // Vorwaertsband neben allen Profilplaetzen. Zwischen 130 und 136 sowie ueber 154 (schleifende
+        // Kupplung, Messversatz beim Anfahren) wird nichts geurteilt.
+        else if (b.q<=92.f || (b.q>=96.f && b.q<130.f)) contra=true;
+    }
+    float sum=0;
+    int n=0;
+    for (int i=1;i<=5;++i) if (mask>>i&1u) {
+        sum+=scale[i]; ++n;
+        // Gemeinsamer Massstab. Untere Gaenge duerfen unter Beschleunigung etwas hoeher lesen (Tempo und
+        // Drehzahl eines Rahmens sind nicht gleich alt); im 1. Gang bei kleinem Tempo am meisten.
+        for (int j=i+1;j<=5;++j) if (mask>>j&1u) {
+            const float r=scale[i]/scale[j];
+            if (r<.975f || r>(i==1 ? 1.08f : 1.045f)) contra=true;
+        }
+    }
+    // Modellkonsistent: zwei Plaetze mit einem niedrigen Profilplatz, oder drei mit gemeinsamer Skala.
+    // Die absoluten q-Zonen identifizieren einen Gang NICHT unabhaengig vom Getriebe.
+    // Ein einmal widerlegtes Profil darf durch Altern einzelner Baender nicht wieder gueltig werden.
+    const int next = (contra || profile==PF_NO) ? PF_NO : ((n>=2 && (mask&6u)) || n>=3) ? PF_OK : PF_OPEN;
+    if (next==PF_OK) kScale=sum/float(n);
+    if (next!=profile) {
+        if (!quiet && next==PF_OK) ++counters.confirmed;
+        if (!quiet && next==PF_NO) ++counters.refuted;
+        // Eine Profilzahl ueberlebt die Widerlegung nicht; eine Rangzahl nicht den Moduswechsel.
+        if (next!=PF_OK || profile==PF_NO) {
+            locked=from=0; shiftAt=0; shift=Shift{}; run.count=0;
+            rLike=false; rLikeAt=-1;
+        }
+        profile=next; ++rev;
+    }
+    if (profile==PF_NO) renumber();
+}
+
+// Heuristische Rangfolge unter angenommenen q-Zonen: 1 >=96, 2 in 63..92 oder Anschluss an 1.
+// Weitere Nummern folgen beobachteten Verbindungen und typischen Stufenspruengen, je Band zwei Besuche.
+// Das schliesst ausgelassene Gaenge NICHT aus: release_acceptance.cpp zeigt den falschen Anschluss.
+void DriveState::renumber() {
+    int idx[NB], n=0;
+    for (int j=0;j<NB;++j) if (lad[j].visits>=2 && lad[j].fwd) {
+        int k=n++;
+        for (;k>0 && lad[idx[k-1]].q<lad[j].q;--k) idx[k]=idx[k-1];
+        idx[k]=j;
+    }
+    Model next;
+    int k=0;
+    while (k<n && lad[idx[k]].q>=96.f) ++k;
+    int last=-1;
+    if (k==1) { next.b[0]={lad[idx[0]].q,2}; last=idx[0]; }
+    int label=0;
+    if (k<n) {
+        const Band& b=lad[idx[k]];
+        bool two=b.q>=63.f && b.q<=92.f;
+        if (!two && last>=0) {
+            const float r=lad[last].q/b.q;
+            two=r>=1.5f && r<=2.15f && (b.link>>last&1u);
+        }
+        if (two) { next.b[1]={b.q,2}; label=2; last=idx[k]; ++k; }
+    }
+    // Angenommene Einzelspruenge: 2->3 bis 1,70, 3->4 bis 1,48, darueber bis 1,40.
+    // Enge Doppelspruenge koennen trotzdem hineinpassen; keine allgemeine Vollstaendigkeitsgarantie.
+    static const float top[]={0,0,1.70f,1.48f,1.40f};
+    if (label==2) for (;k<n && label<5;++k) {
+        const Band& b=lad[idx[k]];
+        const float r=lad[last].q/b.q;
+        if (r<1.12f || r>top[label] || !(b.link>>last&1u)) break;
+        next.b[label++]={b.q,2}; last=idx[k];
+    }
+    bool same=true;
+    for (int i=0;i<5;++i)
+        same&=next.b[i].votes==rank.b[i].votes && std::fabs(next.b[i].q-rank.b[i].q)<=.005f*rank.b[i].q;
+    if (same) return;
+    // Umnummerierung: keine alte Zahl stehen lassen.
+    bool renamed=false;
+    for (int i=0;i<5;++i) renamed|=next.b[i].votes!=rank.b[i].votes || !near(next.b[i].q,rank.b[i].q,.04f);
+    rank=next;
+    if (renamed) { locked=from=0; shiftAt=0; shift=Shift{}; run.count=0; }
+}
+
+// Format 2213: 5 Suchmitten, 2 x 5 Profilplaetze, Leiter (8 Baender), 16 Summenzaehler, 8 Hexstellen
+// gegen versehentliche Beschaedigung. Keine ABI-abhaengigen Struct-Dumps, keine Fahrdaten, Orte oder
+// Zeitstempel. Die Widerlegung bleibt im letzten Feld (0/1) gespeichert; eine Bestaetigung wird beim
+// Laden aus der Leiter neu gebildet. Nur forgetModel/Profilwechsel darf die Widerlegung aufheben.
 static uint32_t integrity(const std::string& s) {
     uint32_t x=2166136261u;
     for (unsigned char ch:s) x=(x^ch)*16777619u;
     return x;
 }
 std::string DriveState::exportModel(uint64_t* snapshotRevision) {
-    Model a,b; DriveCfg c;
+    Model a,b; DriveCfg c; Band l[NB]; GearCounters sum; bool refuted;
     {
         std::lock_guard<std::mutex> g(mu);
-        a=model; b=replacement; c=cfg;
+        a=model; b=replacement; c=cfg; sum=totals(); refuted=profile==PF_NO;
+        for (int i=0;i<NB;++i) l[i]=lad[i];
         if (snapshotRevision) *snapshotRevision=rev;
     }
-    std::string text="2212 ";
-    auto add=[&](int k) { text.append(std::to_string(k)); text.push_back(' '); };
-    for (float q:c.mid) add(int(std::lround(q*10000.f)));
+    std::string text="2213 ";
+    auto add=[&](uint64_t k) { text.append(std::to_string(k)); text.push_back(' '); };
+    for (float q:c.mid) add(uint64_t(std::lround(q*10000.f)));
     for (const Model* m:{&a,&b}) for (const Bin& z:m->b) {
-        add(z.votes); add(int(std::lround(z.q*10000.f)));
+        add(uint64_t(z.votes)); add(uint64_t(std::lround(z.q*10000.f)));
     }
+    for (const Band& z:l) {
+        add(uint64_t(z.visits+(z.fwd ? 4 : 0))); add(uint64_t(std::lround(z.q*10000.f))); add(z.link);
+    }
+    const uint64_t cap=999999999999ull;
+    const uint64_t n[16]={sum.g2,sum.gaps,sum.eligible,sum.dash,sum.shown[0],sum.shown[1],sum.shown[2],
+        sum.shown[3],sum.shown[4],sum.confirmed,sum.refuted,sum.longGaps,sum.steady,sum.launchOne,
+        sum.rankShown,uint64_t(refuted)};
+    for (uint64_t k:n) add(std::min(k,cap));
     char tag[9]; std::snprintf(tag,sizeof tag,"%08x",unsigned(integrity(text)));
     return text+tag;
 }
@@ -592,16 +878,17 @@ bool DriveState::importModel(const std::string& blob) {
     char tag[9]; std::snprintf(tag,sizeof tag,"%08x",unsigned(integrity(text)));
     if (blob.substr(text.size())!=tag) return false;
     size_t pos=0;
-    auto read=[&]() {
-        int n=0; size_t start=pos;
+    auto readBig=[&](size_t digits) -> int64_t {
+        int64_t n=0; size_t start=pos;
         while (pos<text.size() && text[pos]>='0' && text[pos]<='9') {
-            if (pos-start>=7) return -1;
+            if (pos-start>=digits) return -1;
             n=n*10+(text[pos++]-'0');
         }
         if (pos==start || pos>=text.size() || text[pos++]!=' ') return -1;
         return n;
     };
-    if (read()!=2212) return false;
+    auto read=[&]() { return int(readBig(7)); };
+    if (read()!=2213) return false;
     std::lock_guard<std::mutex> g(mu);
     if (up) return false;
     for (float q:cfg.mid) if (read()!=int(std::lround(q*10000.f))) return false;
@@ -614,9 +901,36 @@ bool DriveState::importModel(const std::string& blob) {
         if (m==&b && count && a.b[i].votes!=2) return false;
         m->b[i]={q,count};
     }
-    if (pos!=text.size()) return false;
+    Band l[NB];
+    unsigned present=0;
+    for (int i=0;i<NB;++i) {
+        const int code=read(), raw=read(), link=read();
+        if (code<0 || code>7 || raw<0 || link<0 || link>255) return false;
+        const int visits=code&3;
+        if (!visits) { if (code || raw || link) return false; continue; }
+        const float q=raw/10000.f;
+        if (!(q>=15.f && q<=200.f) || (link>>i&1)) return false;
+        l[i].q=l[i].saved=q; l[i].visits=visits; l[i].fwd=(code&4)!=0; l[i].link=unsigned(link);
+        present|=1u<<i;
+    }
+    for (int i=0;i<NB;++i) {
+        if (l[i].link&~present) return false;
+        for (int j=0;j<NB;++j) if ((l[i].link>>j&1u)!=(l[j].link>>i&1u)) return false;
+    }
+    int64_t n[16];
+    for (int64_t& k:n) if ((k=readBig(12))<0) return false;
+    if (pos!=text.size() || n[15]>1) return false;
     model=a; replacement=b; lastVote=0; ++rev;
+    for (int i=0;i<NB;++i) lad[i]=l[i];
+    GearCounters s;
+    s.g2=uint64_t(n[0]); s.gaps=uint64_t(n[1]); s.eligible=uint64_t(n[2]); s.dash=uint64_t(n[3]);
+    for (int i=0;i<5;++i) s.shown[i]=uint64_t(n[4+i]);
+    s.confirmed=uint64_t(n[9]); s.refuted=uint64_t(n[10]); s.longGaps=uint64_t(n[11]);
+    s.steady=uint64_t(n[12]); s.launchOne=uint64_t(n[13]); s.rankShown=uint64_t(n[14]);
+    base=s; counters=GearCounters{}; totAt=-1;
+    rank=Model{}; profile=n[15] ? PF_NO : PF_OPEN; kScale=1;
     refresh(); clearSignals();
+    judge(true);
     return true;
 }
 

@@ -59,12 +59,19 @@ int main() {
     Trip cold;
     cold.start(false);
     cold.segment(3,43);
-    assert(cold.val().gear==3 && cold.val().reverse==DS_UNK && cold.d.revision()==1);
+    // R3: Ein einzelnes Band bestaetigt das Profil nicht -> Strich (R2 zeigte hier sofort die 3; genau diese
+    // Fruehfreigabe ergab bei fremdem Getriebe die falsche Zahl). Gelernt wird trotzdem.
+    assert(!cold.val().gear && cold.val().profile==PF_OPEN && cold.val().reverse==DS_UNK && cold.d.revision()>=1);
+    assert(std::strcmp(cold.val().glyph(),"\xe2\x80\x94")==0);
     cold.d.onMcuReverse(cold.t,0);
     cold.segment(3,48,.25f,80);
     assert(cold.val().learned==0); // keine zweite Stimme in derselben Fahrtphase
     cold.learn(3);
-    for(int i:{2,5,2,5}) cold.learn(i);
+    assert(!cold.val().gear && cold.val().profile==PF_OPEN);   // weiter nur das 3er-Band
+    cold.learn(2);
+    // R3: zweites Vorwaertsband auf einem Profilplatz, eines davon Platz 2, gleicher Massstab -> bestaetigt.
+    assert(cold.val().profile==PF_OK && cold.val().gear==2);
+    for(int i:{5,2,5}) cold.learn(i);
     assert(!cold.val().ready && cold.val().learned==3 && cold.val().gear==5);
     const auto partial=cold.d.exportModel();
     Trip b;
@@ -72,6 +79,8 @@ int main() {
     assert(b.val().learned==3 && b.val().gear==0);
     for(int i:{1,4,1,4}) b.learn(i);
     assert(b.val().ready && b.val().gear==4 && !b.val().gearAt);
+    // R3: Die Leiter zaehlt Besuche bis 3; danach aendert normales Fahren nichts mehr (kein Schreiben).
+    for (int i=0;i<2;++i) b.cycle();
     uint64_t saved;
     std::string blob=b.d.exportModel(&saved);
     assert(saved==b.d.revision() && !b.d.importModel(blob));
@@ -85,14 +94,21 @@ int main() {
     assert(!x.d.importModel(blob));
     x.d.configure(DriveCfg{});
     x.warm(blob);
-    for(int i=0;i<50;++i) assert(!x.pair(50,2700).gear); // keine Anregung
+    for(int i=0;i<45;++i) assert(!x.pair(50,2700).gear); // keine Anregung, noch kein Dauerband
+    // R3 Dauerband: 5 s ruhig genau im Band (>= 1500 U/min, >= 30 km/h) geben bei bestaetigtem Profil die Zahl,
+    // sonst stuende auf der Autobahn nach jedem Neustart ein Strich bis zur naechsten Tempoaenderung.
+    for(int i=0;i<10;++i) x.pair(50,2700);
+    assert(x.val().gear==3);
     x.segment(3,50);
     assert(x.val().gear==3);
+    // R3: Frische 700 ms statt 250 ms. Der Abfragetakt ist 100-150 ms und adaptiv; ein einzelner verlorener
+    // Rahmen (300 ms) darf die Zahl weder ausblenden noch die Bewegung verwerfen.
     int64_t rem=0;
-    assert(x.d.view(x.t,&rem).gear==3 && rem==251);
-    assert(x.d.view(x.t+250,&rem).gear==3 && rem==1);
-    assert(!x.d.view(x.t+251,&rem).gear && rem==INT64_MAX);
-    assert(!x.pair(54,2916,251).gear);
+    assert(x.d.view(x.t,&rem).gear==3 && rem==701);
+    assert(x.d.view(x.t+700,&rem).gear==3 && rem==1);
+    assert(!x.d.view(x.t+701,&rem).gear && rem==INT64_MAX);
+    assert(x.pair(51,2754,251).gear==3);   // kurze Luecke, gleiches Verhaeltnis: derselbe Gang
+    assert(!x.pair(54,2916,701).gear);     // lange Luecke: alles verwerfen
     for(int i=0;i<12;++i) x.d.onG2(x.t,2916,54,1,false,0);
     assert(!x.val().gear); // keine Extra-Stimmen durch Renderaufrufe und Duplikate
     x.segment(3,54);
@@ -187,11 +203,21 @@ int main() {
         z.learn(4,f); z.learn(2,f); z.learn(4,f);
         assert(!z.val().ready);
         z.cycle(f); z.cycle(f);
+        // Mixing old and shifted bands can refute the profile. A later matching subset must not silently
+        // undo that verdict. An explicit model reset permits learning the new consistent scale.
+        if (z.val().profile==PF_NO) {
+            assert(!z.val().gear);
+            z.d.forgetModel();
+            z.cycle(f); z.cycle(f);
+        }
         assert(z.val().ready && z.val().gear==5);
     }
-    // Ein Kandidat außerhalb des Filters wird nicht in die Reihe einnummeriert.
+    // Ein Kandidat außerhalb des Filters wird nicht in die FXQ-Reihe einnummeriert.
+    // R3: Ein um 13 % verschobener Satz ist ein fremdes Getriebe -> Profil widerlegt, nie eine Profilzahl.
+    // Die Rangfolge nummeriert nur, was die Struktur belegt: hier nie ein direkter Wechsel (immer Stand
+    // dazwischen), also bleibt das zuletzt gefahrene 5er-Band ohne Zahl.
     Trip exotic; exotic.start();
     for(int i=0;i<4;++i) exotic.cycle(1.13f);
-    assert(!exotic.val().ready && !exotic.val().gear);
+    assert(!exotic.val().ready && !exotic.val().gear && exotic.val().profile==PF_NO);
     std::puts("OK drive: Teilprofil, Wechsel, Datenalter, Ganggrenzen, MCU, Hand, Bremse, Persistenz, Skala");
 }

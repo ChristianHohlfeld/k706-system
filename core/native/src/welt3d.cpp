@@ -36,7 +36,7 @@ constexpr int64_t STAND_LADEN_MS=20000, STAND_LADEN_MAX_MS=90000;
 bool standLaden=false; int64_t standBis=0, standSeit=0;
 int msaaWunsch[3]={0,4,0};
 std::function<bool(welt3d_app::Eingang&)> testQuelle;
-welt3d_lage::Folger folger;   // Kamerafahrt zwischen den Standortproben, Regeln L-1 bis L-6 in welt3d_lage.h
+welt3d_lage::Folger folger;   // Kamerafahrt zwischen den Standortproben, Regeln L-1 bis L-7 in welt3d_lage.h
 welt3d_lage::Lage gezeichnet, standOrt;   // Lage des letzten Weltbilds; Lage, fuer die das Ladefenster im Stand laeuft
 unsigned testTextur=0;   // je Look: 0 = ohne; Vektor 4x nach Astras P3.2 §3 (Silhouetten der Linien)
 std::string attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
@@ -224,9 +224,9 @@ Bild bild(int look,bool dark,int w,int h){
  const bool stationary=g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3);
  const float kmh=std::max(0.f,g2?canSpeed:hp.kmh), vms=kmh/3.6f;
  // Kamerafahrt (welt3d_lage.h): Die Standortproben kommen einmal je Sekunde und legen nur den Weg fest; das Tempo
- // auf dem Weg kommt vom Fahrzeug. Die Kamera steht in Fahrt nie und laeuft nie rueckwaerts (Abnahme B-1).
- // Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo; darunter rauscht er.
- if(!folger.gueltig()||hp.seq!=seq){seq=hp.seq;folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,hp.at,vms);}
+ // auf dem Weg kommt vom Fahrzeug. Die Kamera laeuft nie rueckwaerts und steht in Vorwaertsfahrt nur fuer die kurze
+ // Drehung nach einem Neuansatz (Abnahme B-1, B-3, B-4). Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo.
+ if(!folger.gueltig()||hp.seq!=seq){seq=hp.seq;folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,hp.at,stationary?0:vms);}   // im Stand zaehlt keine Probe (L-6)
  const auto lage=folger.schritt(now,vms,stationary,rueckSignal&&kmh<25);
  pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};
  moving=!stationary||folger.laeuft_aus(now);

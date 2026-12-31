@@ -1,7 +1,8 @@
-// 2.21 Lagefolger der 3D-Fahrt (welt3d_lage.h), Abnahme B-1: gleichmaessige Kamerafahrt bei Standortproben im
-// Sekundentakt. Nur erfundene Bahnen in einem fiktiven Bezugssystem (Ursprung 1°/1°); keine echten Fahrten.
+// 2.21 Lagefolger der 3D-Fahrt (welt3d_lage.h): gleichmaessige Kamerafahrt bei Standortproben im Sekundentakt
+// (Abnahme B-1), Anfahren nach einem Halt mit wanderndem Standort (B-3), Kaltstart ohne Kurs und Ausparken mit
+// Lenkeinschlag (B-4). Nur erfundene Bahnen in einem fiktiven Bezugssystem (Ursprung 1°/1°); keine echten Fahrten.
 // Wahre Bahn in 1-ms-Schritten, Standortprobe alle fixMs (+- Schwankung, mit Verzug und Rauschen), Fahrzeugtempo im
-// 120-ms-Takt auf 0,01 km/h gerundet, Bildschritt 34 ms.
+// 120-ms-Takt auf 0,01 km/h gerundet, Bildschritt 34 ms. Aufruffolge und Kursregel wie in welt3d.cpp bild().
 #include "../src/welt3d_lage.h"
 #include <functional>
 
@@ -11,6 +12,11 @@ using welt3d_lage::Lage;
 struct Erg {
     int fahrt = 0, steh = 0, rueck = 0, spruenge = 0, verworfen = 0;
     double tempoMin = 9, tempoMax = 0, stufe = 0, quer = 0, bahn = 0, ende = 0, nachlauf = 0, dreh = 0, ruck = 0, startVerzug = 0;
+    double stehMs = 0;      // laengste Folge von Stehbildern in Vorwaertsfahrt ab 5 km/h
+    double hub = 0;         // groesster Kameraschritt eines Bilds ueber den Fahrweg des Autos hinaus, in m (ohne L-7)
+    double blick = 0;       // groesster Blickfehler gegen die Fahrzeugrichtung, ab blickAb nach jedem Anfahren vorwaerts
+    double richtig = 0;     // ms nach dem Anfahren vorwaerts, ab denen Blick (unter 25 Grad) und Ort (Nachlauf + 4 m) stimmen
+    double seite = 0;       // groesster seitlicher Abstand der Kamera von der Geraden durch den Start in Richtung k0, in m
 };
 struct Lauf {
     std::function<double(double)> tempo, dreh;   // m/s und Grad/s ueber der Zeit in s
@@ -20,15 +26,23 @@ struct Lauf {
     int haengtBis = -1;                          // ms: Signal bleibt nach der Rueckwaertsfahrt bis hierhin an (AUS verloren)
     int ausfallAb = -1, ausfallBis = -1;         // ms: keine Standortproben
     int sprungBei = -1;                          // ms: Standort springt 500 m
+    double rauschStand = 0;                      // m: Standortrauschen nur im Stand (gleichverteilt, je Probe neu)
+    double wandern = 0;                          // m: langsam wandernder Standort (Streuung, Abklingzeit 30 s)
+    double kursRauschen = 0;                     // Grad: Kursrauschen unter 11 km/h (darueber ein Viertel)
+    bool kalt = false;                           // App-Start im Stand: noch kein Kurs, der Adapter meldet Norden
+    bool ohneKurs = false;                       // Empfaenger liefert nie einen Kurs: Richtung nur aus der Sehne
+    double k0 = 20;                              // Fahrzeugrichtung am Anfang in Grad
+    int blickAb = 3000;                          // ms nach dem Anfahren, ab denen der Blick stimmen muss
+    uint32_t saat = 20261231u;
 };
 static Erg fahre(const Lauf& L) {
     const double lat0 = 1, lon0 = 1, kx = Folger::M_GRAD * std::cos(lat0 * Folger::PI / 180), GR = Folger::PI / 180;
-    uint32_t seed = 20261231u;
+    uint32_t seed = L.saat;
     auto rnd = [&] { seed = 1664525u * seed + 1013904223u; return double(seed >> 8) / 8388608.0 - 1.0; };
     struct W { double x, y, kurs, v; };
     const int n = int(L.dauer * 1000) + 1;
     std::vector<W> w(n);
-    double x = 0, y = 0, k = 20;
+    double x = 0, y = 0, k = L.k0;
     for (int i = 0; i < n; i++) {
         const double t = i / 1000.0, v = L.tempo(t), sinn = i >= L.rueckAb && i < L.rueckBis ? -1 : 1;
         if (i == L.sprungBei) { x += 300; y += 400; }
@@ -38,15 +52,25 @@ static Erg fahre(const Lauf& L) {
     }
     Folger f; Erg e; int64_t naechste = 0; double can = 0; Lage alt; bool hat = false; double altDreh = 0; bool hatDreh = false;
     int stehtSeit = -1, faehrtSeit = -1; bool bewegtNachStart = false; double altVor = -1;
+    double wx = 0, wy = 0; float letzterKurs = L.kalt ? -1.f : float(L.k0);
+    int vorSeit = -1, stehFolge = 0; double richtigAb = -1;
+    auto falte = [&] { if (vorSeit >= 0) e.richtig = std::max(e.richtig, richtigAb < 0 ? 1e9 : richtigAb); };
     for (int t = 0; t < n; t += 34) {
         if (t % 120 < 34) can = std::round(w[t].v * 3.6 * 100) / 100 / 3.6;
         const bool zurueck = t >= L.rueckAb && t < L.rueckBis;
         if (t >= naechste) {
             if (!(t >= L.ausfallAb && t < L.ausfallBis)) {
                 const W& g = w[std::max(0, t - L.verzug)];
-                // Rueckwaerts meldet der Empfaenger die Bewegungsrichtung als Kurs.
-                const double kurs = std::fmod(g.kurs + (zurueck ? 180 : 0) + 3600, 360.0);
-                f.probe(lat0 + (g.y + L.rauschen * rnd()) / Folger::M_GRAD, lon0 + (g.x + L.rauschen * rnd()) / kx, float(kurs), g.v >= 1.4, 1000000 + t, float(can));
+                if (L.wandern > 0) {
+                    const double a = std::exp(-L.fixMs / 30000.0), b = L.wandern * std::sqrt(1 - a * a);
+                    wx = wx * a + b * (rnd() + rnd() + rnd()); wy = wy * a + b * (rnd() + rnd() + rnd());
+                }
+                const double r = L.rauschen + (g.v < .3 ? L.rauschStand : 0);
+                // Der Empfaenger meldet einen Kurs nur in Bewegung, rueckwaerts die Bewegungsrichtung. Wie im Adapter
+                // gilt ohne Kurs der letzte gemeldete, vor dem ersten Norden; als Fahrtrichtung zaehlt er ab 5 km/h.
+                const bool hatKurs = !L.ohneKurs && g.v >= .3;
+                if (hatKurs) letzterKurs = float(std::fmod(g.kurs + (zurueck ? 180 : 0) + L.kursRauschen * rnd() * (g.v < 3 ? 1 : .25) + 3600, 360.0));
+                f.probe(lat0 + (g.y + wy + r * rnd()) / Folger::M_GRAD, lon0 + (g.x + wx + r * rnd()) / kx, letzterKurs >= 0 ? letzterKurs : 0.f, hatKurs && g.v >= 1.4, 1000000 + t, float(can));
             }
             naechste += L.fixMs + (L.schwankung ? int(L.schwankung * rnd()) : 0);
         }
@@ -55,17 +79,30 @@ static Erg fahre(const Lauf& L) {
             const double dx = (l.lon - alt.lon) * kx, dy = (l.lat - alt.lat) * Folger::M_GRAD, r = l.kurs * GR;
             const double vor = dx * std::sin(r) + dy * std::cos(r), qu = dx * std::cos(r) - dy * std::sin(r), soll = can * 0.034;
             const bool sprung = std::hypot(dx, dy) > 50;
+            // Anfahren vorwaerts: nach Stand oder Rueckwaertsfahrt.
+            const bool vorwaerts = w[t].v > 0 && !zurueck;
+            if (vorwaerts && vorSeit < 0) { vorSeit = t; richtigAb = -1; }
+            if (!vorwaerts && vorSeit >= 0) { falte(); vorSeit = -1; }
             if (!sprung) {
+                e.hub = std::max(e.hub, std::hypot(dx, dy) - soll);
+                e.seite = std::max(e.seite, std::fabs((l.lon - lon0) * kx * std::cos(L.k0 * GR) - (l.lat - lat0) * Folger::M_GRAD * std::sin(L.k0 * GR)));
+                if (vorwaerts) {
+                    const double lx = (l.lon - lon0) * kx, ly = (l.lat - lat0) * Folger::M_GRAD;
+                    const double bf = std::fabs(std::remainder(double(l.kurs) - w[t].kurs, 360.0));
+                    if (can >= 1.4 && t - vorSeit >= L.blickAb) e.blick = std::max(e.blick, bf);
+                    if (bf < 25 && std::hypot(lx - w[t].x, ly - w[t].y) < 2.0 * can + 4) { if (richtigAb < 0) richtigAb = t - vorSeit; } else richtigAb = -1;
+                }
                 if (can >= 1.4 && !zurueck && !(L.ausfallAb >= 0 && t >= L.ausfallAb && t < L.ausfallBis + 1500)) {
                     e.fahrt++;
-                    if (vor < 0.3 * soll) e.steh++;
+                    if (vor < 0.3 * soll) { e.steh++; e.stehMs = std::max(e.stehMs, 34.0 * ++stehFolge); } else stehFolge = 0;
                     e.tempoMin = std::min(e.tempoMin, vor / soll); e.tempoMax = std::max(e.tempoMax, vor / soll);
                     // Tempostufe: Aenderung des Kameraschritts von einem Bild zum naechsten, in Teilen des Fahrwegs je Bild.
                     if (altVor >= 0) e.stufe = std::max(e.stufe, std::fabs(vor - altVor) / soll);
                     altVor = vor;
-                } else altVor = -1;
+                } else { altVor = -1; stehFolge = 0; }
                 if (vor < -1e-4) e.rueck++;
-                e.quer = std::max(e.quer, std::fabs(qu));
+                // Seitlich zieht die Kamera hoechstens 4 % ihres Fahrwegs nach (L-1); gezaehlt wird, was darueber liegt.
+                e.quer = std::max(e.quer, std::fabs(qu) - .045 * std::hypot(dx, dy));
                 const double dk = std::remainder(double(l.kurs) - alt.kurs, 360.0) / 0.034;
                 e.dreh = std::max(e.dreh, std::fabs(dk));
                 if (hatDreh) e.ruck = std::max(e.ruck, std::fabs(dk - altDreh));
@@ -85,14 +122,15 @@ static Erg fahre(const Lauf& L) {
         }
         alt = l; hat = l.gueltig;
     }
+    falte();
     e.ende = std::hypot((alt.lon - lon0) * kx - w[n - 1].x, (alt.lat - lat0) * Folger::M_GRAD - w[n - 1].y);
     e.spruenge = f.spruenge; e.verworfen = f.verworfen;
     return e;
 }
 static std::string zahlen(const Erg& e) {
-    char b[320];
-    snprintf(b, sizeof b, " [Fahrtbilder %d, Stehbilder %d, rueckwaerts %d, Tempo %.2f..%.2f, Stufe %.2f, quer %.3f m, Bahn %.2f m, Ende %.2f m, Nachlauf %.0f ms, Anfahren %.0f ms, Drehung %.0f Grad/s, Ruck %.1f, Spruenge %d, verworfen %d]",
-             e.fahrt, e.steh, e.rueck, e.tempoMin, e.tempoMax, e.stufe, e.quer, e.bahn, e.ende, e.nachlauf, e.startVerzug, e.dreh, e.ruck, e.spruenge, e.verworfen);
+    char b[480];
+    snprintf(b, sizeof b, " [Fahrtbilder %d, Stehbilder %d (laengstens %.0f ms), rueckwaerts %d, Tempo %.2f..%.2f, Stufe %.2f, quer %.3f m, Bahn %.2f m, Ende %.2f m, Nachlauf %.0f ms, Anfahren %.0f ms, Drehung %.0f Grad/s, Ruck %.1f, Blick %.1f Grad, richtig ab %.0f ms, seitlich %.2f m, Schritt ueber Fahrweg %.2f m, Spruenge %d, verworfen %d]",
+             e.fahrt, e.steh, e.stehMs, e.rueck, e.tempoMin, e.tempoMax, e.stufe, e.quer, e.bahn, e.ende, e.nachlauf, e.startVerzug, e.dreh, e.ruck, e.blick, e.richtig, e.seite, e.hub, e.spruenge, e.verworfen);
     return b;
 }
 }  // namespace lagetest
@@ -125,7 +163,7 @@ static void lageTests() {
         check(e.rueck == 0, "nie rueckwaerts: " + z);
         check(e.tempoMin >= .49 && e.tempoMax <= 3.3, "Welttempo 0,5- bis 3,3-fach: " + z);
         check(e.stufe <= c.stufe, "keine Tempostufen von Bild zu Bild: " + z);
-        check(e.quer <= .03, "Bewegung in Blickrichtung (quer hoechstens 3 cm je Bild): " + z);
+        check(e.quer <= .03, "Bewegung in Blickrichtung (quer hoechstens 4 % des Fahrwegs und 3 cm je Bild): " + z);
         check(e.bahn <= c.bahn, "bleibt auf dem gefahrenen Weg: " + z);
         check(e.ende <= c.ende, "Halt nahe am echten Haltepunkt: " + z);
         check(e.ruck <= c.ruck, "Drehung ohne Ruck: " + z);
@@ -137,7 +175,7 @@ static void lageTests() {
         const Erg e = fahre({konst(1.4), null, 30, 1000, 70, 200, 1.0});
         const std::string z = "Lage Schritttempo 5 km/h, Rauschen 1 m" + zahlen(e);
         check(e.rueck == 0, "nie rueckwaerts: " + z);
-        check(e.steh <= 60, "hoechstens zwei kurze Halte bei unsicherer Richtung: " + z);
+        check(e.steh == 0, "kein Stehbild: " + z);
         check(e.bahn <= 2.5, "bleibt am Weg: " + z);
     }
     {   // Standortausfall 2,5 s bei 50 km/h: Die Kamera faehrt geradeaus weiter und findet ohne Rueckwaertslauf zurueck.
@@ -173,12 +211,14 @@ static void lageTests() {
         check(e.rueck == 0 && e.steh <= 75, "Welt faehrt nach hoechstens 2,5 s mit: " + z);
         check(e.bahn <= 1.5, "bleibt am Weg: " + z);
     }
-    {   // Rueckwaertsfahrt ohne Signal: hoechstens kurzes Vorkriechen, dann Halt; nie rueckwaerts.
+    {   // Rueckwaertsfahrt ohne Signal gleich nach dem Start (Fahrtrichtung noch nie belegt): Die Kamera folgt der
+        // Bewegung und dreht beim Vorwaertsfahren um; nie rueckwaerts, kein langes Stehbild.
         auto v = [](double t) { return t < 1 ? 0.0 : t < 6 ? 2.0 : t < 8 ? 0.0 : t < 20 ? 6.0 : 0.0; };
         Lauf l{v, null, 22, 1000, 70, 200, .2}; l.rueckAb = 1000; l.rueckBis = 7000;
         const Erg e = fahre(l);
         const std::string z = "Lage rueckwaerts ohne Signal, dann vorwaerts" + zahlen(e);
         check(e.rueck == 0, "Welt laeuft nie rueckwaerts: " + z);
+        check(e.stehMs <= 700 && e.spruenge == 0, "hoechstens kurze Drehung auf der Stelle, kein Sprung: " + z);
         check(e.bahn <= 1.5, "findet auf den Weg zurueck: " + z);
     }
     {   // Standort springt 500 m (Rueckkehr nach langem Ausfall): neu aufsetzen statt Kameraflug.
@@ -187,6 +227,92 @@ static void lageTests() {
         const std::string z = "Lage Sprung 500 m" + zahlen(e);
         check(e.spruenge == 1 && e.tempoMax <= 3.3, "ein Sprung, kein Flug: " + z);
         check(e.rueck == 0 && e.ende <= 25, "danach wieder am Weg: " + z);
+    }
+    // Schlechtester Wert ueber mehrere Zufallsverlaeufe.
+    auto schlimmster = [](Lauf l, int laeufe) {
+        Erg m;
+        for (int k = 0; k < laeufe; ++k) {
+            l.saat = 20261231u + 7919u * uint32_t(k);
+            const Erg e = fahre(l);
+            m.fahrt += e.fahrt; m.steh += e.steh; m.rueck += e.rueck; m.spruenge += e.spruenge; m.verworfen += e.verworfen;
+            m.tempoMin = std::min(m.tempoMin, e.tempoMin); m.tempoMax = std::max(m.tempoMax, e.tempoMax);
+            m.stufe = std::max(m.stufe, e.stufe); m.quer = std::max(m.quer, e.quer); m.bahn = std::max(m.bahn, e.bahn); m.ende = std::max(m.ende, e.ende);
+            m.nachlauf = std::max(m.nachlauf, e.nachlauf); m.dreh = std::max(m.dreh, e.dreh); m.ruck = std::max(m.ruck, e.ruck);
+            m.startVerzug = std::max(m.startVerzug, e.startVerzug); m.stehMs = std::max(m.stehMs, e.stehMs); m.hub = std::max(m.hub, e.hub);
+            m.blick = std::max(m.blick, e.blick); m.richtig = std::max(m.richtig, e.richtig); m.seite = std::max(m.seite, e.seite);
+        }
+        return m;
+    };
+    {   // Abnahme B-3: Anfahren nach einem Halt, waehrend der Standort rauscht und wandert. 50 km/h, Bremsen, 20 s Halt,
+        // Anfahren in 5 s auf 50 km/h oder auf Schritttempo (6 km/h), weiter geradeaus. Je 12 Zufallsverlaeufe.
+        // Der Blick muss ab 1 s nach dem Anfahren stimmen; die Kamera darf nie stehen und nie springen.
+        struct Art { const char* name; double rauschStand, wandern, rauschen, kursRauschen; int schwankung, verzug; bool ohneKurs; double blick, seite; };
+        const Art arten[] = {
+            {"Standortrauschen 3 m im Stand", 3, 0, 0, 0, 0, 0, false, 3, .5},
+            {"Wandern 2 m, Rauschen 0,3 m, +-70 ms, Verzug 300 ms", 0, 2, .3, 0, 70, 300, false, 3, 6},
+            {"Rauschen 3 m im Stand, Wandern 2 m, Kursrauschen 8 Grad", 3, 2, .3, 8, 70, 300, false, 12, 6},
+            {"Rauschen 3 m im Stand, Wandern 2 m, Empfaenger ohne Kurs (Richtung nur aus der Sehne)", 3, 2, .3, 0, 70, 300, true, 25, 8},
+        };
+        for (const double ziel : {13.9, 1.67}) for (const Art& a : arten) {
+            auto v = [ziel](double t) { return t < 6 ? 13.9 : t < 10 ? 13.9 * (10 - t) / 4 : t < 30 ? 0.0 : t < 35 ? ziel * (t - 30) / 5 : ziel; };
+            Lauf l{v, null, ziel > 5 ? 48.0 : 70.0, 1000, a.schwankung, a.verzug, a.rauschen};
+            l.rauschStand = a.rauschStand; l.wandern = a.wandern; l.kursRauschen = a.kursRauschen; l.ohneKurs = a.ohneKurs; l.blickAb = 1000;
+            const Erg e = schlimmster(l, 12);
+            const std::string z = std::string("Lage Anfahren nach Halt auf ") + (ziel > 5 ? "50 km/h, " : "Schritttempo, ") + a.name + zahlen(e);
+            check(e.blick <= a.blick, "Blick bleibt auf der Strasse: " + z);
+            check(e.fahrt > 3000 && e.steh == 0 && e.startVerzug <= 160, "kein Stehbild, Welt faehrt sofort mit: " + z);
+            check(e.hub <= .3 && e.spruenge == 0 && e.rueck == 0, "kein Sprung, nie rueckwaerts: " + z);
+            check(e.seite <= a.seite, "Kamera bleibt an der Strasse: " + z);
+        }
+    }
+    {   // Abnahme B-4: App-Start im Stand ohne Kurs (der Adapter meldet Norden), Losfahren in acht Himmelsrichtungen,
+        // in 6 s auf 30 km/h; Standort fehlerfrei. Probe faellt auf den Anfahrmoment oder 500 ms daneben.
+        for (int richtung = 0; richtung < 360; richtung += 45) for (const int phase : {0, 500}) {
+            const double t0 = 4 + phase / 1000.0;
+            auto v = [t0](double t) { return t < t0 ? 0.0 : std::min(8.33, (t - t0) / 6 * 8.33); };
+            Lauf l{v, null, 24, 1000, 0, 0, 0}; l.kalt = true; l.k0 = richtung;
+            const Erg e = fahre(l);
+            char name[96]; snprintf(name, sizeof name, "Lage Kaltstart ohne Kurs, Fahrt nach Kurs %d, Probenlage %d ms", richtung, phase);
+            const std::string z = name + zahlen(e);
+            check(e.stehMs <= 700, "kein Stehbild ueber 0,7 s (Drehung auf der Stelle): " + z);
+            check(e.hub <= .5 && e.spruenge == 0 && e.rueck == 0, "kein Sprung, nie rueckwaerts: " + z);
+            check(e.blick <= 3 && e.richtig <= 3000, "Blick und Ort stimmen spaetestens 3 s nach dem Anfahren: " + z);
+            check(e.bahn <= 3, "Kamera faehrt hoechstens wenige Meter in die falsche Richtung: " + z);
+        }
+    }
+    {   // Abnahme B-4: Ausparken. 8 m rueckwaerts (5,4 km/h: Empfaenger meldet Kurs; 3,6 km/h: nur Sehne), wahlweise mit
+        // Lenkeinschlag, 2 s Stand, dann vorwaerts in 6 s auf 30 km/h. Mit Signal (EIN bis 1 s nach dem Zuruecksetzen)
+        // und ohne; nach einer Anfahrt mit 30 km/h (Fahrtrichtung belegt) und direkt nach dem App-Start im Stand.
+        for (const bool vorher : {true, false}) for (const double tempo : {1.5, 1.0}) for (const int einschlag : {0, 45, 90}) for (const bool signal : {true, false}) {
+            const double t0 = vorher ? 12 : 3, t1 = t0 + 8 / tempo, t2 = t1 + 2;
+            auto v = [=](double t) { return t < t0 ? (!vorher ? 0.0 : t < 6 ? 8.33 : t < 9 ? 8.33 * (9 - t) / 3 : 0.0) : t < t1 ? tempo : t < t2 ? 0.0 : std::min(8.33, (t - t2) / 6 * 8.33); };
+            auto d = [=](double t) { return t >= t0 && t < t1 ? einschlag / (t1 - t0) : 0.0; };
+            Lauf l{v, d, t2 + 20, 1000, 0, 0, 0};
+            l.rueckAb = int(t0 * 1000); l.rueckBis = int(t1 * 1000); l.signal = signal; l.haengtBis = l.rueckBis + 1000; l.kalt = !vorher;
+            const Erg e = fahre(l);
+            char name[160]; snprintf(name, sizeof name, "Lage Ausparken %s, zurueck mit %.1f km/h, Einschlag %d Grad, %s Signal", vorher ? "nach Anfahrt" : "nach App-Start", tempo * 3.6, einschlag, signal ? "mit" : "ohne");
+            const std::string z = name + zahlen(e);
+            check(e.stehMs <= 1000, "kein Stehbild ueber 1 s nach dem Anfahren vorwaerts: " + z);
+            check(e.hub <= 1.0 && e.spruenge == 0 && e.rueck == 0, "kein Sprung, nie rueckwaerts: " + z);
+            check(e.blick <= 10 && e.richtig <= 3000, "Blick und Ort stimmen spaetestens 3 s nach dem Anfahren: " + z);
+            check(e.bahn <= 6, "8 s nach dem Zuruecksetzen hoechstens 6 m neben dem Fahrweg: " + z);
+        }
+    }
+    {   // Halt an einer Einmuendung (40 km/h, Bremsen, 3 s Stand), dann Abbiegen aus dem Stand mit Radius 6 und 10 m,
+        // in 5 s auf 30 km/h; Standort fehlerfrei. Die Kamera darf nicht geradeaus ueber die Einmuendung hinausfahren.
+        for (const double radius : {6.0, 10.0}) for (const int winkel : {45, 90}) for (const int phase : {0, 500}) {
+            const double t0 = 15 + phase / 1000.0, a = 8.33 / 5, dauer = std::sqrt(2 * radius * winkel * Folger::PI / 180 / a);   // Bogen endet vor 30 km/h
+            auto v = [=](double t) { return t < 8 ? 11.1 : t < 12 ? 11.1 * (12 - t) / 4 : t < t0 ? 0.0 : std::min(8.33, (t - t0) * a); };
+            auto d = [=](double t) { return t >= t0 && t < t0 + dauer ? (t - t0) * a / radius * 180 / Folger::PI : 0.0; };
+            Lauf l{v, d, 40, 1000, 0, 0, 0}; l.blickAb = 6000;
+            const Erg e = fahre(l);
+            char name[128]; snprintf(name, sizeof name, "Lage Abbiegen aus dem Stand, Radius %.0f m, %d Grad, Probenlage %d ms", radius, winkel, phase);
+            const std::string z = name + zahlen(e);
+            check(e.steh == 0 && e.startVerzug <= 160, "kein Stehbild, Welt faehrt sofort mit: " + z);
+            check(e.hub <= .3 && e.spruenge == 0 && e.rueck == 0, "kein Sprung, nie rueckwaerts: " + z);
+            check(e.blick <= 8, "Blick stimmt 6 s nach dem Anfahren: " + z);
+            check(e.bahn <= 2.5, "Kamera bleibt am Fahrweg: " + z);
+        }
     }
     {   // Stand: Standortrauschen bewegt die Kamera nie; ohne Vorgeschichte sitzt sie genau auf der Probe.
         Folger f; const double lat = 1, lon = 1;

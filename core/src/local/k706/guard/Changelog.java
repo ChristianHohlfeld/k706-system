@@ -21,6 +21,7 @@ final class Changelog {
         "- Violett-Neon, Vektor und Flutlicht zeigen die Fahrt in drei neuen Cockpits, jeweils hell und dunkel.",
         "- Die bestehende Designwahl und eine laufende Fahrt bleiben beim Update erhalten.",
         "- Die 3D-Fahrt zeigt echte Kartenausschnitte. Ohne Kartendaten erscheint ein Hinweis.",
+        "- Die 3D-Welt folgt dem Auto mit gut einer Sekunde Abstand, weil der Standort nur einmal je Sekunde kommt. Beim Rückwärtsfahren steht sie.",
         "- Noch nicht enthalten: genauere Straßen- und Kreuzungsformen, amtliche Gebäude und das Deutschland-Straßenpaket.",
         "- Die 3D-Fahrt ist bisher nur am Rechner geprüft. Wie flüssig und wie warm sie auf dem Radio läuft, misst diese Version selbst.",
         "- Die Fahrt ist nach dem Update an; ausdrücklich gespeichertes AUS bleibt erhalten. Abschalten ist unter Datenquellen möglich.",

@@ -41,6 +41,24 @@ bool MiniPinch::move(MiniCam& c, double mx, double my, double d, double px, doub
     return true;
 }
 
+// ================================================================== 2.22: Vollbildkarte im Stil des Cockpit-Themes
+// Bis 2.21.1 trug die Vollbildkarte die Farben der frueheren Familien (Violett-Neon z. B. Petrol mit lindgruenem Pfeil).
+// Jetzt kommt die Palette aus dem Cockpit-Theme; Form von Rahmen, Taste und Fahrzeugmarke kommt von der Familie, deren
+// Akzent zum Theme passt (Violett: Cyan, Vektor: Gruen, Flutlicht: Rot).
+int kartenStil(int fam) { return fam == 0 ? FAM_NITRO : fam == 1 ? FAM_APEX : FAM_MAXIM; }
+MapLook kartenLook(int fam, bool night) {
+    const AstraColors& C = astraColors(fam, night);
+    MapLook L{}; L.night = night;
+    const uint32_t bg = fam == 0 ? (night ? 0xFF1C1049u : 0xFFEDE8FFu) : fam == 1 ? C.surface : (night ? C.surface : 0xFFECF4FBu);
+    L.bg = bg; L.land = C.map; L.land2 = mapMix(C.map, C.minor, 0.16f);
+    L.fine = mapMix(C.map, C.minor, 0.6f); L.mid = C.minor; L.main = C.major;
+    L.sep = mapMix(C.map, 0xFF000000u, night ? 0.45f : 0.25f); L.rim = L.sep;
+    L.ac = C.accent; L.hi = C.accent; L.route = C.accent;
+    L.ink = night ? 0xFFFFFFFFu : C.ink; L.sub = mapMix(L.ink, bg, 0.36f);
+    L.plate = mapMix(bg, C.map, 0.5f); L.line = mapMix(C.minor, bg, 0.3f); L.control = mapMix(bg, L.ink, night ? 0.12f : 0.06f);
+    return L;
+}
+
 // ================================================================== Rahmen je Theme (Vorgabe in RP, hier × 1,25)
 static MiniFrame makeMiniFrame(int fam, bool big) {
     MiniFrame f; f.fam = fam; f.big = big;
@@ -59,12 +77,12 @@ static MiniFrame makeMiniFrame(int fam, bool big) {
         f.inset=40*S;f.mk=.68f;
     } else {
         f.mk = 0.94f;
-        T(43, 33, fam == FAM_APEX ? 42.f : 44.f);
-        if (fam == FAM_MAXIM) {
+        T(43, 33, kartenStil(fam) == FAM_APEX ? 42.f : 44.f);
+        if (kartenStil(fam) == FAM_MAXIM) {
             R(24, 80, 552, 464);
             const float k = 16 * S;
             f.clip.moveTo(f.l + k, f.t); f.clip.lineTo(f.r, f.t); f.clip.lineTo(f.r, f.b - k); f.clip.lineTo(f.r - k, f.b); f.clip.lineTo(f.l, f.b); f.clip.lineTo(f.l, f.t + k); f.clip.close();
-        } else if (fam == FAM_NITRO) {
+        } else if (kartenStil(fam) == FAM_NITRO) {
             R(28, 78, 624, 392);
             const float k = 16 * S;
             f.clip.moveTo(f.l + k, f.t); f.clip.lineTo(f.r - k, f.t); f.clip.lineTo(f.r, f.t + k); f.clip.lineTo(f.r, f.b - k);
@@ -198,7 +216,7 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
     if (M.mesh) {
         uint32_t key = (uint32_t)fam * 7919u + (t.night ? 1u : 0u)+(f.big?2u:0u);
         if (M.argbFor != M.mesh.get() || M.argbKey != key) {
-            uint32_t col[MC_N]; mapRoadColors(mapLook(fam, t.night), col);
+            uint32_t col[MC_N]; mapRoadColors(kartenLook(fam, t.night), col);
             if(!f.big){const auto& ac=astraColors(fam,t.night);
                 col[MC_SHADOW]=col[MC_SEP]=ac.map;
                 col[MC_FINE]=col[MC_NORMAL]=mapAlpha(ac.minor,.83f);
@@ -215,7 +233,7 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
 /** Farben je Art (draufsicht::Art) im Stil des Themes: Wasser, Gruen, Weg, Strasse, Hauptstrasse, Haus, Hauskante. */
 static const uint32_t* topColors(int fam, bool night, bool big, uint32_t* own) {
     if (big) {   // Vollbildkarte: aus der Palette ihrer Seite (mapLook), damit Gebaeude und Navi-Rahmen zusammenpassen
-        const MapLook L = mapLook(fam, night);
+        const MapLook L = kartenLook(fam, night);
         own[draufsicht::WASSER] = mapMix(L.land, 0xFF2A5CA8, 0.45f); own[draufsicht::GRUEN] = mapMix(L.land, 0xFF2E7D4F, 0.30f);
         own[draufsicht::WEG] = L.fine; own[draufsicht::STRASSE] = L.mid; own[draufsicht::HAUPT] = L.main;
         own[draufsicht::HAUS] = mapMix(L.land2, L.mid, 0.55f); own[draufsicht::KANTE] = mapMix(L.mid, L.main, 0.5f);
@@ -265,7 +283,7 @@ void Painter::miniTopDraw(Canvas& c, const MiniFrame& f) {
     const double s = M.cam.k / 1.25;
     const double x0 = M.cam.cE + (f.l - f.px) * s, x1 = M.cam.cE + (f.r - f.px) * s;
     const double y0 = -M.cam.cN + (f.t - f.py) * s, y1 = -M.cam.cN + (f.b - f.py) * s;
-    const bool haeuser = M.cam.k <= MiniCam::HAUS_K, kanten = haeuser && fam == FAM_MAXIM && !f.big && M.cam.k <= MiniCam::KANTE_K;
+    const bool haeuser = M.cam.k <= MiniCam::HAUS_K, kanten = haeuser && fam == 1 && !f.big && M.cam.k <= MiniCam::KANTE_K;
     const int NZ = draufsicht::ZELLEN, NF = draufsicht::FAECHER;
     c.save();
     c.translate(f.px, f.py); c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
@@ -337,7 +355,7 @@ int Painter::mapLoadLevel() const { return 0; } // P3.2: no silent street/detail
 
 /** Ruhebild: Grund, Raster, Strassen, Rahmen, N, Umschalter, Quellenzeile, Status (ohne Fahrzeug). */
 void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
-    const MapLook L = mapLook(fam, t.night);
+    const MapLook L = kartenLook(fam, t.night);
     const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B];
     const MiniState& M = mini;
     const std::string st = miniStatus(demo);
@@ -373,18 +391,18 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
     c.restore();
     // ---- Rahmen je Theme
     const float S = 1.25f;
-    if (fam == FAM_APEX) {
-        c.drawPath(f.clip, Paint::strokeP(t.night ? 0xFF33424C : 0xFFB4C7C4, 1.8f * S, CAP_BUTT, JOIN_ROUND));
+    if (kartenStil(fam) == FAM_APEX) {
+        c.drawPath(f.clip, Paint::strokeP(L.line, 1.8f * S, CAP_BUTT, JOIN_ROUND));
         float ax = f.big ? f.l + 22 * S : 753 * S, aw = f.big ? 160 * S : 66 * S;   // aktive Oberkante
         c.drawRect(ax, f.t - 1.2f * S, ax + aw, f.t + 1.6f * S, Paint(L.ac));
-    } else if (fam == FAM_MAXIM) {
-        c.drawPath(f.clip, Paint::strokeP(t.night ? 0xFF753146 : 0xFFD4A6A7, 1.7f * S, CAP_BUTT, JOIN_MITER));
+    } else if (kartenStil(fam) == FAM_MAXIM) {
+        c.drawPath(f.clip, Paint::strokeP(L.line, 1.7f * S, CAP_BUTT, JOIN_MITER));
         if (!f.big) ln(c, 546 * S, 142 * S, 434 * S, 404 * S, 0xFFFF4A63, 4.8f * S, CAP_BUTT);   // Akzent am schraegen Steg
         else c.drawRect(f.l + 16 * S, f.t - 1.2f * S, f.l + 136 * S, f.t + 2.4f * S, Paint(0xFFFF4A63));
     } else {
-        c.drawPath(f.clip, Paint::strokeP(0xFF120F3E, 4 * S, CAP_BUTT, JOIN_MITER));
+        c.drawPath(f.clip, Paint::strokeP(L.sep, 4 * S, CAP_BUTT, JOIN_MITER));
         float k = (f.big ? 16 : 12) * S;
-        ln(c, f.l + k, f.t + 1.2f * S, f.r - k, f.t + 1.2f * S, t.night ? 0xFF8C7BFF : 0xFF7C6BF0, 2.25f * S, CAP_BUTT);
+        ln(c, f.l + k, f.t + 1.2f * S, f.r - k, f.t + 1.2f * S, L.line, 2.25f * S, CAP_BUTT);
     }
     // ---- Nordmarke (fest, Buchstabe aufrecht)
     if (!f.big) {
@@ -392,7 +410,7 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
         ring(c, f.nx, f.ny, f.nr, mapAlpha(L.sub, 0.55f), 1.2f);
         text(c, "N", f.nx, f.ny + 1.5f, FB, 15, L.ink, AL_CENTER);
         Path nd; nd.moveTo(f.nx, f.ny + 4); nd.lineTo(f.nx + 5, f.ny + 13); nd.lineTo(f.nx - 5, f.ny + 13); nd.close();
-        c.drawPath(nd, Paint(fam == FAM_MAXIM ? 0xFFFF4A63 : L.ac));
+        c.drawPath(nd, Paint(kartenStil(fam) == FAM_MAXIM ? 0xFFFF4A63 : L.ac));
     } else {                                                           // Windrose wie Navi V3
         circle(c, f.nx, f.ny, f.nr, L.plate);
         ring(c, f.nx, f.ny, f.nr, mapAlpha(L.sub, 0.6f), 1.4f);
@@ -407,7 +425,7 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
             text(c, D[i], f.nx + std::cos(an) * rr, f.ny + std::sin(an) * rr + 6, FB, i == 0 ? 19.f : 15.f, i == 0 ? L.ink : L.sub, AL_CENTER);
         }
         Path nd; nd.moveTo(f.nx, f.ny - 11); nd.lineTo(f.nx + 7, f.ny + 8); nd.lineTo(f.nx, f.ny + 4); nd.lineTo(f.nx - 7, f.ny + 8); nd.close();
-        c.drawPath(nd, Paint(fam == FAM_MAXIM ? 0xFFFF4A63 : L.ac));
+        c.drawPath(nd, Paint(kartenStil(fam) == FAM_MAXIM ? 0xFFFF4A63 : L.ac));
     }
     // ---- Umschalter in der kleinen Karte (vier Ecken nach aussen)
     if (!f.big) miniToggleIcon(c, f.tx, f.ty, f.tw, false);
@@ -441,16 +459,16 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
 }
 
 void Painter::miniToggleIcon(Canvas& c, float x, float y, float w, bool inward) {
-    const MapLook L = mapLook(fam, t.night);
+    const MapLook L = kartenLook(fam, t.night);
     const float S = 1.25f, h = w / 2;
     uint32_t plate, ink, edge = 0;
-    if (fam == FAM_MAXIM) { plate = 0xFFD81F45; ink = 0xFFFFFFFF; }
-    else if (fam == FAM_NITRO) { plate = 0xFFFFD43A; ink = 0xFF120F3E; edge = 0xFF120F3E; }
+    if (kartenStil(fam) == FAM_MAXIM) { plate = 0xFFD81F45; ink = 0xFFFFFFFF; }
+    else if (kartenStil(fam) == FAM_NITRO) { plate = 0xFFFFD43A; ink = 0xFF120F3E; edge = 0xFF120F3E; }
     else { plate = L.control; ink = L.ink; edge = L.ac; }
-    if (fam == FAM_MAXIM) {
+    if (kartenStil(fam) == FAM_MAXIM) {
         Path p; p.moveTo(x - h, y - h); p.lineTo(x + h, y - h); p.lineTo(x + h, y + h - 7 * S); p.lineTo(x + h - 7 * S, y + h); p.lineTo(x - h, y + h); p.close();
         c.drawPath(p, Paint(plate));
-    } else if (fam == FAM_NITRO) {
+    } else if (kartenStil(fam) == FAM_NITRO) {
         c.drawRoundRect(x - h, y - h, x + h, y + h, 6, 6, Paint(plate));
         c.drawRoundRect(x - h, y - h, x + h, y + h, 6, 6, Paint::strokeP(edge, 2.6f, CAP_BUTT));
     } else {
@@ -525,7 +543,7 @@ void Painter::miniGrid() {
     uint32_t key = (uint32_t)fam * 2 + (t.night ? 1 : 0) + 1;
     if (M.grid && M.gridKey == key) return;
     std::vector<uint32_t> px;
-    mapGridPixels(mapLook(fam, t.night), 160, px);
+    mapGridPixels(kartenLook(fam, t.night), 160, px);
     M.grid = g.makeTexture(160, 160, px.data(), true, true);
     M.gridKey = M.grid ? key : 0;
 }
@@ -533,12 +551,12 @@ void Painter::miniGrid() {
 /** Fahrzeug, Verlust, Randmarke „Auto“ (je Bild ueber dem Ruhebild). @return naechste Frist (ms) oder INT64_MAX. */
 int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
     MiniState& M = mini;
-    const MapLook L = mapLook(fam, t.night);
+    const MapLook L = kartenLook(fam, t.night);
     int64_t next = INT64_MAX;
     M.edgeShown = false;
     if (demo) {                                                        // Vorschau: Pfeil in der Projektionsmitte
         c.save(); c.clipPath(f.clip); c.translate(f.px, f.py);
-        mapMarkerBase(c, fam, t.night, f.mk * 1.25f); mapMarkerArrow(c, fam, t.night, f.mk * 1.25f, true, 48);
+        mapMarkerBase(c, kartenStil(fam), t.night, f.mk * 1.25f); mapMarkerArrow(c, kartenStil(fam), t.night, f.mk * 1.25f, true, 48);
         c.restore();
         return next;
     }
@@ -568,7 +586,7 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
     if (!M.edgeLatched) {
         c.save(); c.clipPath(f.clip); c.translate(x, y);
         if (lost) mapMarkerLost(c, L, f.mk * 1.25f);
-        else { mapMarkerBase(c, fam, t.night, f.mk * 1.25f); mapMarkerArrow(c, fam, t.night, f.mk * 1.25f, M.courseOk, M.course); }
+        else { mapMarkerBase(c, kartenStil(fam), t.night, f.mk * 1.25f); mapMarkerArrow(c, kartenStil(fam), t.night, f.mk * 1.25f, M.courseOk, M.course); }
         c.restore();
     } else {
         // Randmarke: hohler Winkel mit „Auto“ an der Seite Richtung Fahrzeug (keine angebliche Position am Rand)
@@ -591,13 +609,13 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
             if (!moved) break;
         }
         M.edgeShown = true; M.edgeX = qx; M.edgeY = qy;
-        uint32_t lite, dark, edge; mapArrowColors(fam, lite, dark, edge);
+        uint32_t lite, dark, edge; mapArrowColors(kartenStil(fam), lite, dark, edge);
         rrect(c, qx - hw, qy - hh, qx + hw, qy + hh, 10, mapAlpha(L.plate, 0.95f));
-        srrect(c, qx - hw, qy - hh, qx + hw, qy + hh, 10, fam == FAM_APEX && !t.night ? dark : lite, 2);
+        srrect(c, qx - hw, qy - hh, qx + hw, qy + hh, 10, kartenStil(fam) == FAM_APEX && !t.night ? dark : lite, 2);
         float an = std::atan2(dy, dx), ax = qx - hw + 22, ay = qy;
         c.save(); c.translate(ax, ay); c.rotate(an * 180.f / (float)M_PI + 90);
         Path w; w.moveTo(0, -11); w.lineTo(9, 8); w.lineTo(0, 3); w.lineTo(-9, 8); w.close();
-        c.drawPath(w, Paint::strokeP(fam == FAM_APEX && !t.night ? dark : lite, 2.6f, CAP_ROUND, JOIN_ROUND));
+        c.drawPath(w, Paint::strokeP(kartenStil(fam) == FAM_APEX && !t.night ? dark : lite, 2.6f, CAP_ROUND, JOIN_ROUND));
         c.restore();
         text(c, "Auto", qx + 12, qy + 8, F.face[F_INTER_B], 21, L.ink, AL_CENTER);
         if (lost) text(c, "Letzter Fix", qx + 12, qy + hh + 18, F.face[F_INTER], 15, L.sub, AL_CENTER);
@@ -688,7 +706,7 @@ void Painter::mapSwitch(Canvas& c, float e) {
     float q[4]; mapSwitchRect(fam, e, q);
     e = sat(e);
     float dx = a.px + (b.px - a.px) * e - b.px, dy = a.py + (b.py - a.py) * e - b.py;
-    const MapLook L = mapLook(fam, t.night);
+    const MapLook L = kartenLook(fam, t.night);
     size_t keep = hits.size();
     c.save();
     c.clipRect(q[0], q[1], q[2], q[3]);
@@ -703,13 +721,13 @@ void Painter::mapSwitch(Canvas& c, float e) {
 
 void Painter::miniMotionCut(FlowMotion& m) const {
     const MiniFrame& f = miniFrame(fam, false);
-    if (fam == FAM_NITRO) { m.mapCut[0] = 938; m.mapCut[1] = 186; m.mapCut[2] = 1254; m.mapCut[3] = 520; }
+    if (fam == 2) { m.mapCut[0] = 938; m.mapCut[1] = 186; m.mapCut[2] = 1254; m.mapCut[3] = 520; }
     else { m.mapCut[0] = f.l - 4; m.mapCut[1] = f.t - 4; m.mapCut[2] = f.r + 4; m.mapCut[3] = f.b + 4; }
 }
 
 // ================================================================== Vollbildkarte (vorhandene Kartenansicht, kein Routing)
 void Painter::mapPage(Canvas& c) {
-    const MapLook L = mapLook(fam, t.night);
+    const MapLook L = kartenLook(fam, t.night);
     const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI];
     const float S = 1.25f;
     // Seitenbehaelter bei sichtbarer Systemleiste (wie das Fahrtenbuch)
@@ -720,14 +738,14 @@ void Painter::mapPage(Canvas& c) {
     const MiniFrame& f = miniFrame(fam, true);
     miniToggleIcon(c, f.tx, f.ty, f.tw, true);
     hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) closeMap(); });
-    const Face& TF = fam == FAM_APEX ? FB : BI;
-    text(c, "Karte", 98 * S, 43 * S, TF, fam == FAM_APEX ? 26 * S : 31 * S, L.ink, AL_LEFT);
+    const Face& TF = kartenStil(fam) == FAM_APEX ? FB : BI;
+    text(c, "Karte", 98 * S, 43 * S, TF, kartenStil(fam) == FAM_APEX ? 26 * S : 31 * S, L.ink, AL_LEFT);
     int64_t min = wallMs() / 60000;
     if (min != clockMin) { clockText = clockNow3(); clockMin = min; }
     float rx = 990 * S;
-    const char* brand = fam == FAM_MAXIM ? "VEKTOR" : fam == FAM_NITRO ? "FLUTLICHT" : "VIOLETT-NEON";
-    float bw = measure(c, brand, fam == FAM_APEX ? FB : BI, fam == FAM_APEX ? 22.f : 30.f, 3);
-    text(c, brand, rx, 43 * S, fam == FAM_APEX ? FB : BI, fam == FAM_APEX ? 22.f : 30.f, fam == FAM_MAXIM ? L.ink : L.ink, AL_RIGHT, 3);
+    const char* brand = kartenStil(fam) == FAM_MAXIM ? "VEKTOR" : kartenStil(fam) == FAM_NITRO ? "FLUTLICHT" : "VIOLETT-NEON";
+    float bw = measure(c, brand, kartenStil(fam) == FAM_APEX ? FB : BI, kartenStil(fam) == FAM_APEX ? 22.f : 30.f, 3);
+    text(c, brand, rx, 43 * S, kartenStil(fam) == FAM_APEX ? FB : BI, kartenStil(fam) == FAM_APEX ? 22.f : 30.f, kartenStil(fam) == FAM_MAXIM ? L.ink : L.ink, AL_RIGHT, 3);
     rx -= bw + 40;
     text(c, clockText, rx, 43 * S, FB, 30, L.ink, AL_RIGHT);
     rx -= measure(c, clockText, FB, 30) + 30;
@@ -753,9 +771,9 @@ void Painter::mapPage(Canvas& c) {
     hit(zx - 35, (zy0 + zy1) / 2, zx + 35, zy1, [this] { miniZoom(1.6); });
     // rechte Spalte: ehrlicher Stand statt Navigationsdaten
     float l = f.r + 24 * S, r = 1000 * S;
-    if (fam == FAM_MAXIM) r = 1000 * S;
+    if (kartenStil(fam) == FAM_MAXIM) r = 1000 * S;
     float y = f.t + 34 * S;
-    text(c, "Navigation", l, y, TF, fam == FAM_APEX ? 24 * S : 28 * S, L.ink, AL_LEFT);
+    text(c, "Navigation", l, y, TF, kartenStil(fam) == FAM_APEX ? 24 * S : 28 * S, L.ink, AL_LEFT);
     y += 34 * S;
     std::vector<std::string> lines = wrap(c, "Zielf\xC3\xBChrung, Suche und Fahrstreifen kommen mit dem Navigationspaket. "
                                              "Diese Karte zeigt Geb\xC3\xA4ude und Stra\xC3\x9F" "en aus den Kartenausschnitten der 3D-Fahrt.", r - l, FI, 18);

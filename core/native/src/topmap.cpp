@@ -13,7 +13,11 @@ TopService::Tile TopService::read(int x, int y, double la0, double lo0) {
     const std::string root = testRoot ? testRoot() : welt3d_app::cache_ordner();
     static const draufsicht::Holen holen = [](const std::string& u, std::vector<uint8_t>& b, uint64_t& n) { return welt3d_app::netz_get(u, b, n); };
     readsA++;
+#ifdef K706_FAHRT
     draufsicht::lesen(root, x, y, la0, lo0, GEO_R, testRoot ? draufsicht::Holen() : holen, *k);
+#else
+    (void)root; (void)holen; (void)la0; (void)lo0; k->x = x; k->y = y;   // Bau ohne Engine (Cockpit-Bildtests): keine Draufsicht
+#endif
     return k;
 }
 
@@ -32,6 +36,10 @@ void TopService::evict() {
 
 int TopService::view(const LocalPlane& plane, double l, double t, double r, double b, int64_t now, std::vector<Tile>& out) {
     out.clear();
+#ifndef K706_FAHRT
+    (void)l; (void)t; (void)r; (void)b; (void)now; (void)plane;
+    return -1;                                                          // Bau ohne Engine: die Karte nutzt nur den Offline-Index
+#else
     if (!plane.ok) return -1;
     double la0, lo0, la1, lo1;
     plane.toGeo(l, -t, la0, lo0); plane.toGeo(r, -b, la1, lo1);         // Nordwest- und Suedost-Ecke
@@ -69,6 +77,7 @@ int TopService::view(const LocalPlane& plane, double l, double t, double r, doub
         if (k->da) { out.push_back(k); missing--; genA++; }
     }
     return missing;
+#endif
 }
 
 void TopService::loop() {

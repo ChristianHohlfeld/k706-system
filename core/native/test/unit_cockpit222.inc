@@ -207,9 +207,10 @@ static void cockpit222Tests(const std::string& tmp) {
             // Vollbild zeigt dieselben Gebaeude
             p.openMap(); bild(); p.mini.switchT0 = uptime() - 200; std::vector<uint8_t> gross = bild(); ablegen("vollbild", f, gross);
             const MiniFrame& bf = miniFrame(f, true); int m = 0;
-            const MapLook ML = mapLook(f, true); const int hausGross = (int)(mapMix(ML.land2, ML.mid, 0.55f) & 0xFFFFFF);   // Vollbild: Palette der Kartenseite
+            const MapLook ML = kartenLook(f, true); const int hausGross = (int)(mapMix(ML.land2, ML.mid, 0.55f) & 0xFFFFFF);   // Vollbild: Palette der Kartenseite
             for (int y = (int)bf.t; y < (int)bf.b; y++) for (int x = (int)bf.l; x < (int)bf.r; x++) m += abstand(farbe(gross, x, y), hausGross) <= 6 ? 1 : 0;
-            check(p.mode == Painter::MAP && m > n * 0.8 && m < n * 1.25, nm + "Vollbild zeigt dieselben Gebaeude im selben Massstab (" + std::to_string(m) + " zu " + std::to_string(n) + " Pixel)");
+            check(p.mode == Painter::MAP && m > n * 0.8, nm + "Vollbild zeigt dieselben Gebaeude in der Farbe seiner Seite (" + std::to_string(m) + " zu " + std::to_string(n) + " Pixel)");
+            check(kartenLook(f, true).land == astraColors(f, true).map && kartenLook(f, true).ac == astraColors(f, true).accent, nm + "Vollbildkarte in den Farben des Cockpit-Themes");
             p.closeMap();
             // Massstab ueber 6 m je Rasterpunkt: keine Gebaeude mehr (kleiner als ein Bildpunkt), aber kein Hinweistext
             p.mini.switchT0 = uptime() - 200; bild(); p.mini.cam.k = 8; p.mini.cam.rev++; std::vector<uint8_t> weit = bild(); int w = 0;

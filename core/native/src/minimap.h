@@ -72,6 +72,9 @@ struct MiniFrame {
     float inset = 30;                        // Randabstand fuer die Fahrzeugmarke (Markenradius)
 };
 const MiniFrame& miniFrame(int fam, bool big);
+/** 2.22: Palette und Formfamilie der Vollbildkarte aus dem Cockpit-Theme (siehe minimap.cpp). */
+MapLook kartenLook(int fam, bool night);
+int kartenStil(int fam);
 bool miniInside(const MiniFrame& f, float x, float y);   // Punkt in der Kartenform (Seitenpixel)
 
 /** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */

@@ -16,7 +16,17 @@ static void driveTests() {
     check(d.view(t+701).gearKind==GK_UNKNOWN,"2.21 lost G2 clears digit");
     d.onBody1(t+750,true);check(d.view(t+750).hand==DS_ON&&d.view(t+10751).hand==DS_UNK,"2.21 parking brake expiry");
     d.onMcuReverse(t+11000,1);check(std::string(d.view(t+11000).glyph())=="R","2.21 true MCU ON gives R at standstill");
-    check(std::string(d.view(t+12200).glyph())=="—","2.21 missing MCU OFF cannot hold R forever");
+    // Abnahme B-2: R bleibt, solange der Rueckwaertsgang eingelegt ist (wie 2.20.0), nicht nur 1,2 s.
+    check(std::string(d.view(t+12200).glyph())=="R"&&std::string(d.view(t+71000).glyph())=="R","2.21 R stays while reverse is engaged");
+    // Schutz gegen haengendes R: Geht die AUS-Meldung verloren, beendet bestaetigte Vorwaertsfahrt (2. Gang ab 18 km/h) das R.
+    int64_t u=t+71000;bool held=true;
+    for(int i=0;i<60;++i){float v=10+i*.25f;u+=100;d.onG2(u,v*80.5861f,v,1,false,0);if(v<17)held&=std::string(d.view(u).glyph())=="R";}
+    check(held,"2.21 R without OFF holds below the refuting speed");
+    check(std::string(d.view(u).glyph())!="R","2.21 missing MCU OFF cannot hold R forever: confirmed forward driving ends it");
+    for(int i=0;i<5;++i){u+=100;d.onG2(u,800,0,1,false,0);}
+    check(std::string(d.view(u).glyph())!="R","2.21 refuted R does not return at the next stop");
+    d.onMcuReverse(u+100,0);d.onMcuReverse(u+200,1);check(std::string(d.view(u+200).glyph())=="R","2.21 new MCU ON after OFF gives R again");
+    d.onMcuReverse(u+300,0);check(std::string(d.view(u+300).glyph())!="R","2.21 MCU OFF ends R at once");
 }
 static void driveRenderTests() {
     for(int kind:{GK_UNKNOWN,GK_STAND,GK_COAST}){DriveView v;v.gearKind=kind;check(std::string(v.glyph())=="—","2.21 no approximation, neutral or question mark");}

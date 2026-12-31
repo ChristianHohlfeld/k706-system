@@ -34,11 +34,12 @@
 //      Die Welt laeuft nie rueckwaerts.
 //  L-5 Neuansatz: Ist die Richtung noch nicht durch Fahrt bekannt (Einschalten, Rueckkehr, nach dem Rangieren),
 //      meldet eine Fahrprobe die Gegenrichtung (ueber 120 Grad) oder liegt sie nicht vor der Kamera und zeigt
-//      ueber 45 Grad zur Seite, beginnt der Weg an dieser Probe neu, in ihrer Richtung. Eine Gegenrichtung aus
-//      einem gemeldeten Kurs unter 15 km/h zaehlt erst, wenn der Standort sie stuetzt (das Auto ist seit der
-//      letzten Fahrprobe dorthin gefahren) oder die naechste Fahrprobe sie bestaetigt: Ein einzelner falscher
-//      Kurs dreht die Welt nicht um. Die Kamera springt beim Neuansatz nicht: Der Blick dreht in 1 s weich in
-//      die neue Richtung, ihr Abstand zum neuen Weg wird im Fahren mit hoechstens 30 % des Fahrwegs abgebaut.
+//      ueber 45 Grad zur Seite (mit gemeldetem Kurs ab 15 km/h: ueber 20 Grad), beginnt der Weg an dieser Probe
+//      neu, in ihrer Richtung. Eine Gegenrichtung aus einem gemeldeten Kurs unter 15 km/h zaehlt erst, wenn der
+//      Standort sie stuetzt (das Auto ist seit der letzten Fahrprobe dorthin gefahren) oder die naechste
+//      Fahrprobe sie bestaetigt: Ein einzelner falscher Kurs dreht die Welt nicht um. Die Kamera springt beim
+//      Neuansatz nicht: Der Blick dreht in 1 s weich in die neue Richtung, ihr Abstand zum neuen Weg wird im
+//      Fahren mit hoechstens 30 % des Fahrwegs abgebaut.
 //      Muss der Blick ueber 90 Grad drehen, dreht die Kamera zuerst auf der Stelle (rund 0,5 s). Steht die
 //      Kamera nach dem Rangieren vor dem Auto, faehrt sie mit halbem Tempo, bis das Auto sie eingeholt hat.
 //  L-6 Stand: Im bestaetigten Stand zaehlt keine Probe: kein Wegstueck, kein Halt, kein Nachstellen. Nach dem
@@ -136,8 +137,10 @@ public:
         const double vor = dot(d, ext);
         double mess = front + vor;                           // Fortschritt des Autos entlang des Wegs
         // Liegt die Probe nicht vor der Kamera und faehrt das Auto deutlich anders (ueber 45 Grad), als die Kamera
-        // geradeaus weiterfuehre, darf sie nicht blind weiterfahren: Neuansatz (L-5).
-        if (vor < DMIN && dot(m, ext) < .7071) { neuansatz(p, m, 0); return; }
+        // geradeaus weiterfuehre, darf sie nicht blind weiterfahren: Neuansatz (L-5). Ab 15 km/h ist der gemeldete
+        // Kurs verlaesslich; dann genuegen 20 Grad, sonst blickte die Kamera nach dem Rangieren schraeg, bis das
+        // Auto sie eingeholt hat.
+        if (vor < DMIN && (dot(m, ext) < .7071 || (kursGut && v >= V_SICHER && dot(m, ext) < .9397))) { neuansatz(p, m, 0); return; }
         if (vor >= DMIN) {
             const double g = std::clamp(double(v) / V_KURS, .5, 1.0);
             const double phi = std::clamp(g * std::atan2(ext.y * m.x - ext.x * m.y, dot(ext, m)), -vor / R_AUTO, vor / R_AUTO);

@@ -17,6 +17,7 @@ struct Lauf {
     double dauer = 20; int fixMs = 1000, schwankung = 0, verzug = 0; double rauschen = 0;
     int rueckAb = -1, rueckBis = -1;             // ms: Rueckwaertsfahrt (wahre Bahn laeuft zurueck)
     bool signal = false;                         // echtes Rueckwaertssignal vorhanden
+    int haengtBis = -1;                          // ms: Signal bleibt nach der Rueckwaertsfahrt bis hierhin an (AUS verloren)
     int ausfallAb = -1, ausfallBis = -1;         // ms: keine Standortproben
     int sprungBei = -1;                          // ms: Standort springt 500 m
 };
@@ -49,13 +50,13 @@ static Erg fahre(const Lauf& L) {
             }
             naechste += L.fixMs + (L.schwankung ? int(L.schwankung * rnd()) : 0);
         }
-        const Lage l = f.schritt(1000000 + t, float(can), can == 0, zurueck && L.signal);
+        const Lage l = f.schritt(1000000 + t, float(can), can == 0, L.signal && (zurueck || (t >= L.rueckAb && t < L.haengtBis)));
         if (hat && l.gueltig) {
             const double dx = (l.lon - alt.lon) * kx, dy = (l.lat - alt.lat) * Folger::M_GRAD, r = l.kurs * GR;
             const double vor = dx * std::sin(r) + dy * std::cos(r), qu = dx * std::cos(r) - dy * std::sin(r), soll = can * 0.034;
             const bool sprung = std::hypot(dx, dy) > 50;
             if (!sprung) {
-                if (can >= 1.4 && !zurueck && !(t >= L.ausfallAb && t < L.ausfallBis + 1500)) {
+                if (can >= 1.4 && !zurueck && !(L.ausfallAb >= 0 && t >= L.ausfallAb && t < L.ausfallBis + 1500)) {
                     e.fahrt++;
                     if (vor < 0.3 * soll) e.steh++;
                     e.tempoMin = std::min(e.tempoMin, vor / soll); e.tempoMax = std::max(e.tempoMax, vor / soll);
@@ -154,6 +155,23 @@ static void lageTests() {
         check(e.rueck == 0, "Welt laeuft nie rueckwaerts: " + z);
         check(e.fahrt > 250 && e.steh <= 90, "nach dem Rangieren faehrt die Welt wieder mit: " + z);
         check(e.bahn <= 1.5, "findet auf den Weg zurueck: " + z);
+    }
+    {   // AUS-Meldung verloren: Das Signal bleibt nach dem Rangieren an, das Auto faehrt vorwaerts (unter 25 km/h).
+        // Die Welt darf nicht stehen bleiben: Die erste Probe klar vor dem Wegende widerlegt das Signal.
+        auto v = [](double t) { return t < 1 ? 0.0 : t < 6 ? 2.0 : t < 8 ? 0.0 : t < 20 ? 6.0 : 0.0; };
+        Lauf l{v, null, 22, 1000, 70, 200, .2}; l.rueckAb = 1000; l.rueckBis = 7000; l.signal = true; l.haengtBis = 22000;
+        const Erg e = fahre(l);
+        const std::string z = "Lage haengendes Rueckwaertssignal bei Vorwaertsfahrt" + zahlen(e);
+        check(e.rueck == 0, "Welt laeuft nie rueckwaerts: " + z);
+        check(e.fahrt > 250 && e.steh <= 110, "haengendes Signal haelt die Welt nicht fest: " + z);
+        check(e.bahn <= 1.5, "findet auf den Weg zurueck: " + z);
+    }
+    {   // Dasselbe ohne Rangieren davor: Signal haengt seit dem Start, das Auto faehrt 20 km/h vorwaerts.
+        Lauf l{konst(5.6), null, 16, 1000, 70, 200, .2}; l.rueckAb = 0; l.rueckBis = 0; l.signal = true; l.haengtBis = 16000;
+        const Erg e = fahre(l);
+        const std::string z = "Lage Rueckwaertssignal haengt seit dem Start" + zahlen(e);
+        check(e.rueck == 0 && e.steh <= 75, "Welt faehrt nach hoechstens 2,5 s mit: " + z);
+        check(e.bahn <= 1.5, "bleibt am Weg: " + z);
     }
     {   // Rueckwaertsfahrt ohne Signal: hoechstens kurzes Vorkriechen, dann Halt; nie rueckwaerts.
         auto v = [](double t) { return t < 1 ? 0.0 : t < 6 ? 2.0 : t < 8 ? 0.0 : t < 20 ? 6.0 : 0.0; };

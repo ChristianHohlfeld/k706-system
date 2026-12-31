@@ -24,7 +24,9 @@
 //  L-4 Unsichere Richtung: Liegt eine Probe hinter dem Wegende (ueber 120 Grad), mehr als 3 m hinter der Kamera
 //      oder laeuft sie bei Schritttempo zurueck, wird sie nicht angefahren. Bei Fahrt ueber 15 km/h gilt sie als
 //      Ausreisser, darunter haelt die Kamera an (Rueckwaertsfahrt ohne Signal), bis das Auto wieder vor ihr ist.
-//      Mit echtem Rueckwaertssignal haelt die Kamera sofort an. Die Welt laeuft nie rueckwaerts.
+//      Mit echtem Rueckwaertssignal haelt die Kamera sofort an. Die Welt laeuft nie rueckwaerts. Haengt das
+//      Signal (AUS-Meldung verloren), widerlegt es die erste Probe mit gutem Kurs in Fahrtrichtung, die mindestens
+//      2,5 m vor dem Wegende liegt: Die Welt faehrt weiter und glaubt dem Signal erst wieder, wenn es einmal aus war.
 //  L-5 Sprung: Ist die Probe weiter weg, als das Auto gefahren sein kann (ueber 80 m bzw. 4 s Fahrt, oder ueber
 //      15 m bei unsicherer Richtung und gutem Kurs), setzt die Kamera dort neu auf, ohne Flug.
 //  L-6 Stand: Nach dem Anhalten faehrt die Kamera nur noch den Fahrweg von damals zu Ende (hoechstens 1,3
@@ -66,9 +68,16 @@ public:
         const V p = lokal(lat, lon);
         const double weit = dist(p, xy);
         if (weit > std::max(80.0, 4.0 * v)) { ++spruenge; neu(lat, lon, kurs, kursGut, at); return; }   // L-5
-        if (rueck) return;                                   // L-4: mit Rueckwaertssignal zaehlt keine Probe
         const V rel = sub(p, pts[n - 1]);
         const double fern = std::hypot(rel.x, rel.y), laengs = rel.x * ext.x + rel.y * ext.y;
+        if (rueck) {
+            // L-4: Mit Rueckwaertssignal zaehlt keine Probe - ausser sie belegt Vorwaertsfahrt: guter Kurs in
+            // Fahrtrichtung (bis 60 Grad) und klar vor dem Wegende. Dann haengt das Signal (AUS-Meldung verloren),
+            // und die Welt faehrt weiter, bis das Signal einmal aus war.
+            const V k = aus_kurs(kurs);
+            if (!(kursGut && laengs >= 2.5 && k.x * ext.x + k.y * ext.y > .5)) return;
+            widerlegt = true; rueck = false; kappen();
+        }
         double mess = cum[n - 1] + laengs;                   // Fortschritt der Probe entlang des Wegendes
         // L-4: Probe hinter dem Wegende (ueber 120 Grad), hinter der Kamera oder bei Schritttempo zuruecklaufend.
         if ((fern >= 2.5 && laengs < -.5 * fern) || mess < s - 3.0 || (mess < letzte - 2.5 && v < 4.2f)) {
@@ -136,8 +145,10 @@ public:
         const double alt = damals(now - l0);
         const double schub = vorNow > 0 ? std::clamp(alt - damals(vorNow - l0), 0.0, 60.0 * dt) : 0;   // Fahrweg von damals in diesem Bild
         vorNow = now;
-        if (rueck && !rueckwaerts) kappen();                 // Weg vor der Kamera gilt nach dem Rangieren nicht mehr
-        rueck = rueckwaerts;
+        if (!rueckwaerts) widerlegt = false;
+        const bool zurueck = rueckwaerts && !widerlegt;
+        if (rueck && !zurueck) kappen();                     // Weg vor der Kamera gilt nach dem Rangieren nicht mehr
+        rueck = zurueck;
         if (rueck || halt) return aus;                       // L-4
         if (!faehrt) {                                       // L-6: nur den Fahrweg von damals zu Ende fahren
             halt = false;
@@ -166,7 +177,7 @@ private:
     int64_t vorNow = 0;
     int64_t ringT[R] = {}; double ringO[R] = {}; int rk = 0, rn = 0;
     int64_t anyAt = 0, lastNow = 0, intervall = 1000;
-    bool halt = false, rueck = false, extGut = false;
+    bool halt = false, rueck = false, widerlegt = false, extGut = false;
     Lage aus;
 
     static V sub(V a, V b) { return {a.x - b.x, a.y - b.y}; }

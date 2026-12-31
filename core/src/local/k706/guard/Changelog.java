@@ -17,6 +17,20 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.21.1 | 63 | 2026-12-31 | Standort: Karte und 3D-Welt fahren mit",
+        "- Die kleine Karte fährt jetzt mit dem Auto mit. Bisher blieb sie am ersten Standort stehen.",
+        "- Karte und 3D-Welt zeigen den letzten bekannten Standort. GPS fehlt und Kein GPS stehen nur noch, wenn es gar keinen Standort gibt.",
+        "- Bisher verschwand die 3D-Welt, sobald der Standort älter als drei Sekunden oder ungenau war. Jetzt bleibt sie stehen, bis der nächste kommt.",
+        "- Die Straßen der kleinen Karte erscheinen gleich nach dem Start. Bisher fehlten sie, bis im Fahrtenbuch eine Fahrt geöffnet wurde.",
+        "- Der GPS-Empfang wird ohne Standort regelmäßig neu angefordert, auch ohne gemeldete Satelliten. Bisher konnte er nach dem Start ausbleiben.",
+        "- Schweigt der GPS-Empfänger, nutzen Karte und 3D-Welt andere Standortquellen des Radios, falls es welche hat.",
+        "- Fahrtenbuch und Tempolimit nutzen weiter nur den GPS-Empfänger.",
+        "- Ist der Standort älter als drei Sekunden, steht in der kleinen Karte Letzter Standort und das Auto erscheint als Ring.",
+        "- Wer die Vollbildkarte verschiebt, behält seinen Ausschnitt. Ein Tipp auf Auto lässt die Karte wieder mitfahren.",
+        "- Die 3D-Welt braucht weiter Kartenausschnitte aus dem Internet oder dem Zwischenspeicher. Der Standort selbst braucht kein Internet.",
+        "- Nach einem vollständigen Neustart kennt das Radio bis zum ersten Empfang keinen letzten Standort.",
+        "- Diese Korrektur ist am Rechner geprüft, noch nicht auf dem Radio.",
+
         "@ 2.21.0 | 62 | 2026-12-31 | Drei neue Cockpits mit 3D-Fahrt",
         "- Violett-Neon, Vektor und Flutlicht zeigen die Fahrt in drei neuen Cockpits, jeweils hell und dunkel.",
         "- Die bestehende Designwahl und eine laufende Fahrt bleiben beim Update erhalten.",

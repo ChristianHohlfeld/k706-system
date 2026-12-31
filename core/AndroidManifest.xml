@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.k706.guard"
-    android:versionCode="62" android:versionName="2.21.0">
+    android:versionCode="63" android:versionName="2.21.1">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

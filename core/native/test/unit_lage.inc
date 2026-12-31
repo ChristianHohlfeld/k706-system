@@ -397,4 +397,16 @@ static void lageTests() {
         f.zuruecksetzen();
         check(!f.gueltig() && !f.schritt(9000, 5, false, false).gueltig, "Lage: nach dem Ruecksetzen gibt es keine Lage bis zur naechsten Probe");
     }
+    // 2.21.1 Standortregeln der 3D-Welt (Chris, 31.12.: "kein GPS" in der Fahrt): alt, ungenau, ohne Angabe
+    {
+        using namespace welt3d_lage;
+        check(frisch(10000, 10000) && frisch(10000, 13000) && !frisch(10000, 13001), "Standort S-2: frisch bis 3 s nach der Messzeit");
+        check(frisch(10500, 10000), "Standort S-2: Messzeit knapp vor der Uhr zaehlt als frisch (kein 'Kein GPS' durch Uhrversatz)");
+        check(!frisch(0, 10000), "Standort S-2: ohne Standort nie frisch");
+        check(genau(0) && genau(50) && !genau(50.5f) && !genau(-1), "Standort S-3: genau bis 50 m, ohne Angabe nicht");
+        check(brauchbar(5, 20000, 19000), "Standort S-3: genauer Fix fuehrt immer");
+        check(brauchbar(80, 20000, 0) && brauchbar(-1, 20000, 0), "Standort S-3: ungenauer Fix fuehrt, solange es noch keinen genauen gab");
+        check(!brauchbar(80, 20000, 19000) && !brauchbar(-1, 20000, 17000), "Standort S-3: ungenauer Fix fuehrt nicht, solange genaue kommen");
+        check(brauchbar(80, 20000, 16999) && brauchbar(-1, 30000, 16999), "Standort S-3: ungenauer Fix ist der Rueckfall, wenn 3 s kein genauer kam");
+    }
 }

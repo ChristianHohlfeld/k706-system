@@ -80,6 +80,7 @@ struct State {
 GLuint fb=0,tex=0,depth=0,msFb=0,msColor=0,msDepth=0; int width=0,height=0,samples=0,samplesWant=-1,oldLook=-1;bool oldDark=false,started=false,valid=false;
 int64_t lastRender=0; EGLContext owner=EGL_NO_CONTEXT;
 p2::FahrtLage pose; uint64_t seq=0;
+int64_t genauAt=0;   // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
 float lastCourse=-1; uint32_t offen=0, geladen=0;
 void dropTarget(bool erase){
  if(erase){glDeleteFramebuffers(1,&fb);glDeleteTextures(1,&tex);glDeleteRenderbuffers(1,&depth);
@@ -209,7 +210,11 @@ Bild bild(int look,bool dark,int w,int h){
  (void)hp;(void)canSpeed;(void)w;(void)h;
  return no("3D-Engine nicht eingebunden");
 #else
- if(!hp.at||now<hp.at||now-hp.at>3000||!std::isfinite(hp.lat)||!std::isfinite(hp.lon)||hp.acc<0||hp.acc>50)return no("Kein GPS");
+ // 2.21.1: "Kein GPS" steht nur, wenn es gar keinen Standort gibt. Bis 2.21.0 verschwand die Welt schon, wenn der juengste
+ // Fix aelter als 3 s oder ungenauer als 50 m war (auch ohne Genauigkeitsangabe), obwohl ein Standort bekannt war.
+ // Jetzt bleibt sie am letzten bekannten Standort stehen; die Kamera faehrt erst mit frischen Fixen weiter (keine Blindfahrt).
+ if(!hp.at||!std::isfinite(hp.lat)||!std::isfinite(hp.lon))return no("Kein GPS");
+ const bool frisch=welt3d_lage::frisch(hp.at,now);
  if(w<=0||h<=0||w>2048||h>2048)return no("3D-Größe ungültig");
  if(eglGetCurrentContext()==EGL_NO_CONTEXT)return no("Kein GLES 3");
  if(owner!=EGL_NO_CONTEXT&&owner!=eglGetCurrentContext())return no("3D-Kontext nicht freigegeben");
@@ -221,14 +226,21 @@ Bild bild(int look,bool dark,int w,int h){
  if(hp.course>=0&&hp.course<=360)lastCourse=hp.course;
  const float course=lastCourse>=0?lastCourse:0;
  // Stand: CAN meldet 0 km/h; ohne CAN gilt GPS-Tempo unter 3 km/h als Stand (GPS-Rauschen bewegt die Welt nicht).
- const bool stationary=g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3);
- const float kmh=std::max(0.f,g2?canSpeed:hp.kmh), vms=kmh/3.6f;
+ // 2.21.1: Ein alter Standort (kein frischer Fix) gilt fuer die Kamera als Stand.
+ const bool stationary=!frisch||(g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3));
+ const float kmh=frisch?std::max(0.f,g2?canSpeed:hp.kmh):0.f, vms=kmh/3.6f;
  // Kamerafahrt (welt3d_lage.h): Die Standortproben kommen einmal je Sekunde und legen nur den Weg fest; das Tempo
  // auf dem Weg kommt vom Fahrzeug. Die Kamera laeuft nie rueckwaerts. Sie haelt nur mit echtem Rueckwaertssignal an;
  // ohne Signal folgt sie der Bewegung und steht in Vorwaertsfahrt nur fuer die kurze Drehung nach einem Neuansatz
  // (Abnahme B-1, B-3, B-4, B-5). Bleibt das Signal haengen, steht sie, bis eine Fahrprobe es widerlegt oder der
  // Tacho 25 km/h zeigt. Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo.
- if(!folger.gueltig()||hp.seq!=seq){seq=hp.seq;folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,hp.at,stationary?0:vms);}   // im Stand zaehlt keine Probe (L-6)
+ // 2.21.1: Ein ungenauer Fix fuehrt die Kamera nur als Rueckfall (noch kein genauer oder der letzte ueber 3 s aelter).
+ if(!folger.gueltig()||hp.seq!=seq){
+    const bool nimm=welt3d_lage::brauchbar(hp.acc,hp.at,genauAt)||!folger.gueltig();
+    if(welt3d_lage::genau(hp.acc))genauAt=std::max(genauAt,hp.at);
+    seq=hp.seq;
+    if(nimm)folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,std::min(hp.at,now),stationary?0:vms);   // im Stand zaehlt keine Probe (L-6)
+ }
  const auto lage=folger.schritt(now,vms,stationary,rueckSignal&&kmh<25);
  pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};
  moving=!stationary||folger.laeuft_aus(now);

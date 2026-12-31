@@ -126,7 +126,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
             A.text(7,"Auto",x,y+20,1,C.ink);
             A.line(x-12*co-8*si,y-12*si+8*co,x,y,2,C.accent);A.line(x,y,x-12*co+8*si,y-12*si-8*co,2,C.accent);
         }
-        if(lost)A.text(7,"GPS —",L.map.x+L.map.w/2,L.map.y+L.map.h-12,1,C.ink);
+        if(lost)A.text(7,"Letzter Standort",L.map.x+L.map.w/2,L.map.y+L.map.h-12,1,C.ink);   // 2.21.1: Karte bleibt am letzten bekannten Standort
         else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+3001-nowE));
         if(u<1 || (mini.courseOk&&std::abs(std::remainder(mini.courseTarget-mini.course,360.f))>.5f))famNext=std::min<int64_t>(famNext,33);
     }

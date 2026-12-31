@@ -88,32 +88,52 @@ static void miniPainterTests(const std::string& tmp) {
         frame(*p, false);
         check(!p->mini.cam.set && p->mini.meshReqs == 0, "Minimap: Offscreen-Bild liest keinen Standort und baut keine Strassen");
     }
-    // ---- Erster verlaesslicher Fix setzt C genau einmal; danach kein Nachfuehren (auch nicht nach 60 s Fahrt)
+    // ---- 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Der erste Standort setzt C, auch wenn er alt oder
+    // ungenau ist (letzter bekannter Standort, andere Quelle); genaue Fixe fuehren, die Karte faehrt mit dem Fahrzeug.
     homePosReset();
     {
         auto p = mk(FAM_APEX, true);
         p->miniSync = true;
         int64_t t0 = elapsed() - 70000;
-        fixAt(P, t0, 30, 40, 50, 90, 80);                                 // ungenau (80 m): bewegt nichts
+        fixAt(P, t0, 30, 40, 50, 90, 80);                                 // 70 s alt und ungenau (80 m): der einzige bekannte Standort
         frame(*p);
-        check(!p->mini.cam.set, "Minimap: Fix mit 80 m Genauigkeit setzt die Kamera nicht");
+        check(p->mini.cam.set && p->mini.hasPos && p->miniStatus(false) != "GPS fehlt",
+              "Minimap 2.21.1: letzter bekannter Standort (alt, 80 m) zeigt die Karte, kein 'GPS fehlt' (" + p->miniStatus(false) + ")");
+        fixAt(P, t0 + 500, 200, 300, 50, 90, -1);                         // ohne Genauigkeitsangabe, noch kein genauer Fix: zaehlt
+        frame(*p);
+        check(std::fabs(p->mini.toE - 200) < 0.6 && std::fabs(p->mini.toN - 300) < 0.6, "Minimap 2.21.1: Fix ohne Genauigkeitsangabe zaehlt, solange kein genauer da ist");
         fixAt(P, t0 + 1000, 30, 40);
         frame(*p);
         double cE = p->mini.cam.cE, cN = p->mini.cam.cN, k0 = p->mini.cam.k;
-        check(p->mini.cam.set && std::fabs(cE - 30) < 0.6 && std::fabs(cN - 40) < 0.6, "Minimap: erster verlaesslicher Fix setzt C");
+        check(p->mini.cam.set && std::fabs(cE - 30) < 0.6 && std::fabs(cN - 40) < 0.6, "Minimap: genauer Fix fuehrt (C am Fahrzeug)");
         check(std::fabs(p->mini.cam.plane.lat0 * 100 - std::round(p->mini.cam.plane.lat0 * 100)) < 1e-9, "Minimap: Ebenenursprung im 0,01°-Raster (keine genaue Position)");
+        fixAt(P, t0 + 1500, 400, 400, 50, 90, 80);                        // ungenau, 0,5 s nach einem genauen: bewegt nichts
+        frame(*p);
+        check(std::fabs(p->mini.toE - 30) < 0.6 && p->mini.cam.cE == cE, "Minimap: ungenauer Fix (80 m) bewegt nichts, solange genaue Fixe kommen");
         for (int i = 1; i <= 60; i++) { fixAt(P, t0 + 1000 + i * 1000, 30 + i * 14.0, 40, 50, 90, 5); if (i % 10 == 0) frame(*p); }
         frame(*p);
-        check(p->mini.cam.cE == cE && p->mini.cam.cN == cN && p->mini.cam.k == k0, "Minimap: 60 s Fahrt ohne automatisches Zentrieren (C und k unveraendert)");
-        check(p->mini.mesh && p->mini.mesh->roads() && p->miniStatus(false).empty(), "Minimap: Strassen aus dem Offline-Index sichtbar");
-        // Fahrzeug liegt jetzt 840 m oestlich: Randmarke „Auto“, Tipp zentriert genau einmal
+        check(std::fabs(p->mini.cam.cE - (30 + 60 * 14.0)) < 0.6 && std::fabs(p->mini.cam.cN - 40) < 0.6 && p->mini.cam.k == k0,
+              "Minimap 2.21.1: 60 s Fahrt (840 m) - die Karte faehrt mit, Massstab unveraendert (C Ost " + std::to_string(p->mini.cam.cE) + ")");
+        check(p->mini.mesh && p->mini.mesh->roads() && p->miniStatus(false).empty(), "Minimap: Strassen aus dem Offline-Index sichtbar (auch am neuen Ort)");
         frame(*p);
-        check(p->mini.edgeShown, "Minimap: Fahrzeug ausserhalb -> Randmarke 'Auto'");
+        check(!p->mini.edgeShown, "Minimap 2.21.1: Fahrzeug bleibt in der Karte (keine Randmarke 'Auto' in der Fahrt)");
+        fixAt(P, t0 + 61000 + 4000, 30 + 60 * 14.0 + 600, 40, 50, 90, 80);   // genaue Fixe bleiben 4 s aus: der ungenaue ist der Rueckfall
+        frame(*p);
+        check(std::fabs(p->mini.toE - (30 + 60 * 14.0 + 600)) < 0.6, "Minimap 2.21.1: ungenauer Fix zaehlt als Rueckfall, wenn 3 s kein genauer kam");
+        // Von Hand verschobene Karte bleibt stehen: Randmarke „Auto“, Tipp zentriert und die Karte folgt wieder
+        p->mini.cam.frei = true;
+        double cF = p->mini.cam.cE;
+        fixAt(P, t0 + 66000, 30 + 60 * 14.0 + 1500, 40);
+        frame(*p); frame(*p);
+        check(p->mini.cam.cE == cF && p->mini.edgeShown, "Minimap: verschobene Karte folgt nicht -> Randmarke 'Auto'");
         float ex = p->mini.edgeX, ey = p->mini.edgeY;
         p->down(ex, ey); p->release(p->pressed >= 0 && p->hitIndex(ex, ey) == p->pressed);
-        check(std::fabs(p->mini.cam.cE - p->mini.toE) < 1e-6 && p->mode == Painter::HOME, "Minimap: Tipp auf 'Auto' zentriert einmal (kein Seitenwechsel)");
+        check(std::fabs(p->mini.cam.cE - p->mini.toE) < 1e-6 && p->mode == Painter::HOME && !p->mini.cam.frei, "Minimap: Tipp auf 'Auto' zentriert (kein Seitenwechsel), die Karte folgt wieder");
         frame(*p);
         check(!p->mini.edgeShown, "Minimap: nach dem Zentrieren wieder normale Fahrzeugmarke");
+        fixAt(P, t0 + 67000, 30 + 60 * 14.0 + 1600, 40);
+        frame(*p);
+        check(std::fabs(p->mini.cam.cE - p->mini.toE) < 1e-6, "Minimap 2.21.1: nach 'Auto' faehrt die Karte wieder mit");
     }
     // ---- Umschalter: Tipp-Regel, zweiter Finger, Kamera bleibt beim Wechsel
     for (int fam = 0; fam < 3; fam++) {
@@ -191,14 +211,16 @@ static void miniPainterTests(const std::string& tmp) {
         frame(*p); frame(*p);
         int b0 = p->mini.texBuilds, r0 = p->mini.meshReqs;
         check(b0 == 1, "Minimap: Ruhebild einmal gebaut (" + std::to_string(b0) + ")");
-        fixAt(P, t0 + 1000, 12, 3); frame(*p);
-        fixAt(P, t0 + 2000, 24, 6); frame(*p);
-        check(p->mini.texBuilds == b0 && p->mini.meshReqs == r0, "Minimap: neue Fixe bewegen nur das Fahrzeug (kein Neuaufbau, kein Auftrag)");
+        fixAt(P, t0 + 1000, 3, 1); frame(*p);
+        fixAt(P, t0 + 2000, 6, 2); frame(*p);
+        check(p->mini.texBuilds == b0 && p->mini.meshReqs == r0, "Minimap: Fixe nahe der Kartenmitte bewegen nur das Fahrzeug (kein Neuaufbau, kein Auftrag)");
+        fixAt(P, t0 + 2500, 40, 6); frame(*p);
+        check(p->mini.texBuilds == b0 + 1 && std::fabs(p->mini.cam.cE - 40) < 0.6, "Minimap 2.21.1: die Karte faehrt nach, ein Neuaufbau je Schritt (" + std::to_string(p->mini.texBuilds - b0) + ")");
         p->miniZoom(1.6); frame(*p);
-        check(p->mini.texBuilds == b0 + 1, "Minimap: Massstabswechsel baut das Ruhebild neu");
+        check(p->mini.texBuilds == b0 + 2 && !p->mini.cam.frei, "Minimap: Massstabswechsel baut das Ruhebild neu, die Karte folgt weiter");
         p->mode = Painter::SETTINGS; frame(*p); frame(*p);
         int r1 = p->mini.meshReqs;
-        fixAt(P, t0 + 2500, 30, 6); frame(*p);
+        fixAt(P, t0 + 2800, 90, 6); frame(*p);
         check(!p->mini.tex && p->mini.meshReqs == r1, "Minimap: ausserhalb von HOME/Vollbild kein Ruhebild und keine Auftraege");
     }
     // ---- Verlorenes Signal: grauer Ring statt Pfeil nach 3 s

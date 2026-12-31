@@ -108,13 +108,17 @@ bool miniInside(const MiniFrame& f, float x, float y) {
 }
 
 // ================================================================== Painter: Zustand, Strassen, Ruhebild
-/** Standort uebernehmen (je neuem Fix einmal), Ebene/Kamera beim ersten verlaesslichen Fix setzen. */
+/** Standort uebernehmen (je neuem Fix einmal), Ebene/Kamera beim ersten Standort setzen, Karte dem Fahrzeug nachfuehren. */
 void Painter::miniStep(bool live) {
     MiniState& M = mini;
     HomePos p = live ? homePos() : HomePos();
     if (live && p.seq != 0 && p.seq != M.seenSeq) {
         M.seenSeq = p.seq;
-        bool ok = std::isfinite(p.lat) && p.acc >= 0 && p.acc <= 50;   // ungenaue Fixe (> 50 m) bewegen nichts
+        // 2.21.1: Ein ungenauer Fix (> 50 m oder ohne Angabe) bewegt nichts, solange genaue kommen. Gibt es noch keinen
+        // genauen oder ist der letzte mehr als 3 s aelter, zaehlt er als Rueckfall (letzter bekannter Standort, andere Quelle).
+        const bool genau = std::isfinite(p.lat) && p.acc >= 0 && p.acc <= 50;
+        const bool ok = std::isfinite(p.lat) && (genau || !M.genauAt || p.at - M.genauAt > 3000);
+        if (genau) M.genauAt = std::max(M.genauAt, p.at);
         if (ok) {
             if (!M.cam.plane.ok || geoDist(p.lat, p.lon, M.cam.plane.lat0, M.cam.plane.lon0) > 40000) {
                 LocalPlane np; np.set(std::round(p.lat * 100) / 100, std::round(p.lon * 100) / 100);   // Ursprung im 0,01°-Raster
@@ -126,7 +130,7 @@ void Painter::miniStep(bool live) {
                 M.cam.plane = np; M.cam.rev++; M.reqValid = false; M.mesh.reset();
             }
             float e, n; M.cam.plane.toLocal(p.lat, p.lon, e, n);
-            if (!M.cam.set) { M.cam.center(e, n); M.cam.set = true; }  // erster verlaesslicher Fix setzt C genau einmal
+            if (!M.cam.set) { M.cam.center(e, n); M.cam.set = true; }  // erster Standort setzt C
             const bool stand = p.kmh >= 0 && p.kmh < 3;
             const double d = std::hypot(e - M.toE, n - M.toN);
             if (!M.hasPos || nowE - M.fixAt > 3000) {                  // erster Fix / Wiederempfang: keine Linie ueber die Luecke
@@ -138,6 +142,9 @@ void Painter::miniStep(bool live) {
                 M.moveDur = (float)std::max<int64_t>(120, std::min<int64_t>(950, p.at - M.fixAt));
             }
             M.fixAt = p.at; M.kmh = p.kmh;
+            // 2.21.1: Die Karte faehrt mit (nicht waehrend einer Geste, nicht nach dem Verschieben von Hand).
+            if (!M.cam.frei && !M.pinch.on && !M.panning && std::hypot(M.toE - M.cam.cE, M.toN - M.cam.cN) > MiniCam::FOLGE_RP * M.cam.k)
+                M.cam.center(M.toE, M.toN);
             if (p.course >= 0 && p.kmh >= 5) {                         // Kurs nur in Fahrt; im Stand den letzten halten
                 if (!M.courseOk) { M.course = p.course; M.courseT = nowE; }
                 M.courseTarget = p.course; M.courseOk = true;
@@ -512,7 +519,8 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
 void Painter::miniRecenter() {
     MiniState& M = mini;
     if (!M.hasPos) return;
-    M.cam.center(M.toE, M.toN);                                        // genau einmal, k bleibt
+    M.cam.center(M.toE, M.toN);                                        // k bleibt
+    M.cam.frei = false;                                                // 2.21.1: die Karte folgt wieder dem Fahrzeug
     M.edgeLatched = false;
 }
 
@@ -698,7 +706,8 @@ void Painter::touch2(int action, float x0, float y0, float x1, float y1) {
             M.pinch.start(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, d, f.px / 1.25f, f.py / 1.25f);
         }
     } else if (action == 5) {
-        if (M.pinch.on) M.pinch.move(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, std::hypot(x1 - x0, y1 - y0) / 1.25f, f.px / 1.25f, f.py / 1.25f);
+        if (M.pinch.on && M.pinch.move(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, std::hypot(x1 - x0, y1 - y0) / 1.25f, f.px / 1.25f, f.py / 1.25f)
+            && mode == MAP) M.cam.frei = true;                         // 2.21.1: im Vollbild bleibt der gewaehlte Ausschnitt; die Minimap folgt weiter
     } else {
         M.pinch.on = false;                                            // nach dem Loslassen sofort stabil, keine Rueckstelluhr
         if (action == 7) { multiTouch = true; if (pressed >= 0) release(false); }
@@ -716,7 +725,7 @@ bool Painter::mapPan(int phase, float x, float y) {
     if (!M.panning && std::hypot(x - M.panX, y - M.panY) < 9 * 1.25f) return false;
     if (!M.panning) { M.panning = true; if (pressed >= 0) release(false); }
     M.cam.cE = M.panE - (x - M.panX) / 1.25 * M.cam.k; M.cam.cN = M.panN + (y - M.panY) / 1.25 * M.cam.k;
-    M.cam.user = true; M.cam.rev++;
+    M.cam.user = true; M.cam.frei = true; M.cam.rev++;
     return true;
 }
 

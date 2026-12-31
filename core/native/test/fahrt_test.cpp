@@ -74,6 +74,22 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    assert(da&&!welt3d::bewegt()&&!welt3d_app::netz_erlaubt());
    int before=gets;for(int i=0;i<10;i++){signal(0,-1);auto b=welt3d::bild(0,true,640,360);assert(b.da&&!b.neu);wait();}assert(gets==before);
    std::cout<<"OK stand: Welt ohne Bewegung und ohne Kurs nach "<<(k706::elapsed()-t0)<<" ms / "<<calls<<" Aufrufen, danach keine Arbeit\n"; }
+ // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt
+ // (in der Fahrt kommen keine neuen), ungenau oder ohne Genauigkeitsangabe. Bis 2.21.0 gab es dann kein Bild und
+ // "Kein GPS". Jetzt steht die Welt am letzten bekannten Standort; "Kein GPS" nur ganz ohne Standort.
+ { static uint64_t nr=1u<<30;
+   auto zeigt=[&](float can,int64_t alter,float acc,double north){
+     welt3d_app::beenden();const auto t=k706::elapsed();k706::pos={t-alter,north/111319.49,0,can,-1,acc,++nr};welt3d::Bild b;
+     for(int i=0;i<800;i++){k706::CarData d;d.speed=can;d.lastGroup2=k706::elapsed();k706::car().testInject(d,nullptr,nullptr,0);b=welt3d::bild(0,true,640,360);if(b.da&&!welt3d::bewegt())break;wait();}
+     return b.da; };
+   double la=1,lo=1;float ku=0;
+   assert(zeigt(50,10000,2,0));assert(!*welt3d::grund());                       // Tacho 50 km/h, Fix 10 s alt
+   assert(!welt3d::bewegt());assert(welt3d_app::lage(la,lo,ku)&&std::abs(la)<1e-5&&std::abs(lo)<1e-5);   // Kamera steht am letzten Standort (keine Blindfahrt)
+   assert(zeigt(0,600000,2,40));assert(welt3d_app::lage(la,lo,ku)&&std::abs(la*111319.49-40)<1);   // letzter bekannter Standort, 10 min alt
+   assert(zeigt(30,0,-1,80));assert(!*welt3d::grund());                          // frisch, ohne Genauigkeitsangabe
+   assert(zeigt(30,0,120,120));assert(!*welt3d::grund());                        // frisch, 120 m ungenau
+   welt3d_app::beenden();k706::pos={};signal(30);k706::pos={};assert(!welt3d::bild(0,true,640,360).da);assert(!std::strcmp(welt3d::grund(),"Kein GPS"));   // ganz ohne Standort
+   signal(0);std::cout<<"OK standort: Welt am letzten bekannten Standort (alt, ohne Angabe, ungenau); 'Kein GPS' nur ohne Standort\n"; }
  // 4x-MSAA-Ziel mit einem Resolve je neuem Bild (Vektor-Vorgabe), hier am vorhandenen Violett-Profil erprobt.
  { messung::zuruecksetzen();welt3d_app::msaa(0,4);welt3d::Bild b;
    for(int i=0;i<12;i++){signal(30,i*.2f,i*2.0);b=welt3d::bild(0,true,436,216);messung::bild(k706::nanoTime(),1);wait();}

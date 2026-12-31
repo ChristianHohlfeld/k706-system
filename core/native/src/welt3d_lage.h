@@ -58,6 +58,16 @@ namespace welt3d_lage {
 
 struct Lage { bool gueltig = false; double lon = 0, lat = 0; float kurs = 0; };
 
+// 2.21.1 Standortregeln der 3D-Welt (Zeiten in ms, elapsedRealtime; Genauigkeit in m, negativ = ohne Angabe):
+//  S-1 Gibt es einen Standort, zeigt die Welt ihn. "Kein GPS" steht nur ganz ohne Standort.
+//  S-2 Frisch ist ein Fix bis 3 s nach seiner Messzeit. Ohne frischen Fix steht die Kamera am letzten Standort.
+//  S-3 Genau ist ein Fix bis 50 m. Ein ungenauer fuehrt die Kamera nur als Rueckfall: wenn es noch keinen genauen gab
+//      oder der letzte genaue mehr als 3 s aelter ist.
+constexpr int64_t FRISCH_MS = 3000;
+inline bool frisch(int64_t at, int64_t now) { return at > 0 && now - at <= FRISCH_MS; }
+inline bool genau(float acc) { return acc >= 0 && acc <= 50; }
+inline bool brauchbar(float acc, int64_t at, int64_t genauAt) { return genau(acc) || genauAt == 0 || at - genauAt > FRISCH_MS; }
+
 class Folger {
 public:
     static constexpr int N = 96, M = 8, R = 64;

@@ -1,8 +1,11 @@
 // 2.21 Minimap im Fahr-Dashboard und Vollbildkarte (Astra „K706-Minimap-Claude.md“, 30.12.2026).
 //  - Genau zwei Ansichten: Minimap in HOME (fest im Instrumentensatz) und die grosse Kartenansicht (Painter::MAP).
 //    Ein einziger Umschalter verbindet beide; Mittelpunkt C und Massstab k bleiben beim Wechsel erhalten.
-//  - Feste Nordkamera: Bild(F) = P + (F − C) / k (x Ost, y Sued, k in m je RP). C wird einmal mit dem ersten verlaesslichen
-//    Fix gesetzt; danach bewegen nur Pinch/Verschieben/„Auto“-Tipp/Fadenkreuz die Karte. Nur der Pfeil wandert und dreht.
+//  - Nordkamera: Bild(F) = P + (F − C) / k (x Ost, y Sued, k in m je RP). C wird mit dem ersten Standort gesetzt.
+//    2.21.1: Die Karte faehrt mit – entfernt sich das Fahrzeug mehr als MiniCam::FOLGE_RP von der Kartenmitte, setzt C auf
+//    den Standort (k bleibt). Wer die Vollbildkarte von Hand verschiebt, behaelt seinen Ausschnitt bis zum Tipp auf „Auto“.
+//    Ungenaue Fixe (> 50 m oder ohne Angabe) und der letzte bekannte Standort zaehlen als Rueckfall, solange kein genauer
+//    frischer Fix da ist: „GPS fehlt“ steht nur, wenn es gar keinen Standort gibt.
 //  - Strassen aus dem vorhandenen Offline-Index (MapService, gleiche Grenzen wie die Streckenkarte). Keine Route, keine Suche,
 //    keine Namen – dafuer gibt es (noch) keine Daten. Nichts wird vorgetaeuscht.
 //  - Standort nur im RAM (juengster Fix), keine Datei, kein Log, keine Uebermittlung.
@@ -30,8 +33,10 @@ struct MiniCam {
     LocalPlane plane;
     double cE = 0, cN = 0, k = 2.0;          // Stadtstart 1,5 m je RP (Vorgabe)
     bool set = false, user = false;
+    bool frei = false;                       // 2.21.1: von Hand verschoben -> folgt dem Fahrzeug erst wieder nach dem Tipp auf „Auto“
     uint32_t rev = 1;
     static constexpr double KMIN = 0.4, KMAX = 32.0;          // 0,6 … 6 m je RP (Stadt bis Ueberland)
+    static constexpr double FOLGE_RP = 4.0;                   // 2.21.1: ab diesem Abstand zur Kartenmitte faehrt die Karte nach
     /** Welt -> Bild (RP) mit Projektionsmitte (px, py) in RP. */
     void toView(double e, double n, double px, double py, double& x, double& y) const { x = px + (e - cE) / k; y = py - (n - cN) / k; }
     void toWorld(double x, double y, double px, double py, double& e, double& n) const { e = cE + (x - px) * k; n = cN - (y - py) * k; }
@@ -66,6 +71,7 @@ struct MiniState {
     MiniCam cam;
     // Fahrzeug (angezeigte Lage interpoliert zwischen qualifizierten Fixen, nie ueber den juengsten hinaus)
     uint64_t seenSeq = 0; int64_t fixAt = 0;
+    int64_t genauAt = 0;                                  // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
     bool hasPos = false;
     double fromE = 0, fromN = 0, toE = 0, toN = 0; int64_t moveT0 = 0; float moveDur = 0;
     float course = 0, courseTarget = 0; bool courseOk = false; int64_t courseT = 0;

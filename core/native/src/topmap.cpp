@@ -86,10 +86,21 @@ int TopService::view(const LocalPlane& plane, double l, double t, double r, doub
             tiles.clear(); platte.clear(); netz.clear(); lat0 = plane.lat0; lon0 = plane.lon0; planeOk = true; planeGen++;
         }
         tick++; nowA = now;
+        const uint64_t cacheNr = draufsicht::cache_stand();
         auto plane_ = [&](Entry& e, uint64_t k) {                       // Blick in den Zwischenspeicher einreihen, wenn faellig
-            if (e.state == 0 || e.state == 3) { laedt = true; return; }
-            if (!e.neu && now < e.diskAt) { naechst = std::min(naechst, e.diskAt - now); return; }
-            e.neu = false; e.state = 0; e.diskAt = now + RETRY_MS; laedt = true;
+            // "laedt" heisst: erster Blick in den Zwischenspeicher oder ein Abruf steht an. Das wiederholte Nachsehen ohne
+            // Abruf-Erlaubnis zaehlt nicht (M1: "werden geladen" nur, wenn wirklich etwas kommen kann).
+            const bool abruf = darfNetz && now >= e.netAt;
+            // Auch eine eingereihte Kachel nennt die naechste Nachschau: Scheitert das Lesen oder der Abruf, meldet sich der
+            // Worker nicht – im Stand (kein Bild ohne Anlass) wuerde sonst nie wieder nachgesehen.
+            if (e.state == 3) { laedt = true; naechst = std::min(naechst, std::max<int64_t>(250, e.diskAt - now)); return; }
+            if (e.state == 0) { if (e.erst || abruf) laedt = true; naechst = std::min(naechst, std::max<int64_t>(250, e.diskAt - now)); return; }
+            if (!e.neu && now < e.diskAt) { if (abruf || e.cacheNr != cacheNr) naechst = std::min(naechst, e.diskAt - now); return; }
+            // Nachsehen lohnt nur, wenn im Zwischenspeicher etwas dazugekommen ist oder gleich abgerufen werden darf. Sonst
+            // ruht die Kachel (kein Bild wird ihretwegen geweckt); ein spaeter faelliger Abruf meldet sich ueber netAt.
+            if (!e.neu && !abruf && e.cacheNr == cacheNr) return;
+            e.erst = e.neu; e.neu = false; e.state = 0; e.diskAt = now + RETRY_MS; e.cacheNr = cacheNr; naechst = std::min(naechst, RETRY_MS);
+            if (e.erst || abruf) laedt = true;
             if (sync) todo.push_back(k); else { platte.push_back(k); wakeP = true; }
         };
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {

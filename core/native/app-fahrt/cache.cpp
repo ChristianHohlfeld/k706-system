@@ -39,10 +39,11 @@ struct Flug {
  ~Flug(){if(erster){{std::lock_guard<std::mutex> l(flugMu);imFlug.erase(p);}flugCv.notify_all();}}
 };
 std::atomic<unsigned> tmpNr{0};
+std::atomic<uint64_t> schreibNr{1};   // waechst mit jeder fertig geschriebenen Datei (draufsicht::cache_stand)
 bool allowed(const std::string& s){return s.rfind("https://tiles.openfreemap.org/",0)==0&&s.find_first_of("\r\n\\") == std::string::npos;}
 }
 bool datei_lesen(const std::string& p,std::vector<uint8_t>& out){FILE* f=std::fopen(p.c_str(),"rb");if(!f)return false;std::fseek(f,0,SEEK_END);long n=std::ftell(f);std::rewind(f);if(n<0||n>long(inflatedLimit)){std::fclose(f);return false;}out.resize(n);bool ok=!n||std::fread(out.data(),1,n,f)==size_t(n);std::fclose(f);return ok;}
-bool datei_schreiben(const std::string& p,const std::vector<uint8_t>& d){if(d.size()>inflatedLimit)return false;std::string tmp=p+".tmp"+std::to_string(tmpNr++);/* eindeutig je Schreibvorgang (M4) */FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;bool ok=d.empty()||std::fwrite(d.data(),1,d.size(),f)==d.size();ok=std::fclose(f)==0&&ok;if(ok)ok=std::rename(tmp.c_str(),p.c_str())==0;if(!ok)std::remove(tmp.c_str());return ok;}
+bool datei_schreiben(const std::string& p,const std::vector<uint8_t>& d){if(d.size()>inflatedLimit)return false;std::string tmp=p+".tmp"+std::to_string(tmpNr++);/* eindeutig je Schreibvorgang (M4) */FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;bool ok=d.empty()||std::fwrite(d.data(),1,d.size(),f)==d.size();ok=std::fclose(f)==0&&ok;if(ok)ok=std::rename(tmp.c_str(),p.c_str())==0;if(!ok)std::remove(tmp.c_str());else ++schreibNr;return ok;}
 void ordner_anlegen(const std::string& p){for(size_t i=1;i<=p.size();i++)if(i==p.size()||p[i]=='/')mkdir(p.substr(0,i).c_str(),0700);}
 bool gunzip(const std::vector<uint8_t>& in,std::vector<uint8_t>& out){if(in.size()<2||in[0]!=0x1f||in[1]!=0x8b){out=in;return in.size()<=inflatedLimit;}z_stream s{};if(inflateInit2(&s,16+MAX_WBITS)!=Z_OK)return false;s.next_in=const_cast<Bytef*>(in.data());s.avail_in=in.size();out.clear();uint8_t b[16384];int r=Z_OK;while(r==Z_OK){s.next_out=b;s.avail_out=sizeof b;r=inflate(&s,Z_NO_FLUSH);if((r!=Z_OK&&r!=Z_STREAM_END)||out.size()+sizeof b-s.avail_out>inflatedLimit){inflateEnd(&s);out.clear();return false;}out.insert(out.end(),b,b+sizeof b-s.avail_out);}inflateEnd(&s);return r==Z_STREAM_END;}
 void Kachelcache::init(const std::string& root,Netz* net){root_=root;netz_=net;needsTrim=true;vorlage_.clear();vorlage_versucht_=false;std::lock_guard<std::mutex> l(mu_);stat_={};}
@@ -81,3 +82,5 @@ int Kachelcache::lade(int z,int x,int y,std::vector<uint8_t>& mvt){
 // Bundled map seed packages are intentionally not accepted by the application.
 int Kachelcache::saat(const uint8_t*,size_t){return -1;}
 }
+// 2.22.1: Stand des Zwischenspeichers fuer die Karte (draufsicht.h) – sie sieht nur nach, wenn etwas dazugekommen ist.
+namespace draufsicht { uint64_t cache_stand(){return p2::schreibNr.load();} }

@@ -9,9 +9,10 @@
 //    "zu gross". Solange Kacheln der gewuenschten Stufe fehlen, fuellen geladene Kacheln der anderen Stufe genau die Luecken.
 //  - Drei getrennte Worker (M3): Kartenbild rechnen, Kacheln aus dem Zwischenspeicher lesen, Kacheln abrufen. Ein langsamer
 //    Abruf haelt weder das Lesen noch das Kartenbild auf.
-//  - Wiederholung mit Rueckzug (M3): Der Blick in den Zwischenspeicher wiederholt sich alle RETRY_MS (die 3D-Fahrt laedt
-//    nach); ein gescheiterter Abruf wird erst nach NETZ_MS, 2x, 4x ... hoechstens NETZ_MAX_MS wiederholt, eine vom Dienst
-//    abgelehnte oder beschaedigte Kachel nach FEHLER_MS ... FEHLER_MAX_MS.
+//  - Wiederholung mit Rueckzug (M3): In den Zwischenspeicher sieht die Karte fuer eine fehlende Kachel nur dann erneut
+//    (fruehestens nach RETRY_MS), wenn dort etwas dazugekommen ist (die 3D-Fahrt laedt nach) oder ein Abruf faellig ist. Ein
+//    gescheiterter Abruf wird erst nach NETZ_MS, 2x, 4x ... hoechstens NETZ_MAX_MS wiederholt, eine vom Dienst abgelehnte
+//    oder beschaedigte Kachel nach FEHLER_MS ... FEHLER_MAX_MS. Ohne Anlass weckt eine fehlende Kachel kein Bild.
 //  - Kartenbild in Streifen (H3): Der Worker ordnet die Ecken in waagrechte Streifen von hoechstens STREIFEN_DREIECKE
 //    Dreiecken; der Zeichenpfad baut je Bild einen Streifen. Kein einzelnes Bild traegt den ganzen Neuaufbau.
 #pragma once
@@ -64,7 +65,7 @@ class TopService {
     static constexpr size_t MAX_BYTES = 20u << 20;
     static constexpr int KANAELE = 2;                          // Kartenbilder: 0 Karte (Minimap, Vollbild), 1 3D-Fenster
     static constexpr double GROB_AB = 6.0;                     // m je Rasterpunkt: darueber grobe Kacheln (= MiniCam::HAUS_K)
-    static constexpr int64_t RETRY_MS = 4000;                  // fehlende Kachel erneut im Zwischenspeicher suchen
+    static constexpr int64_t RETRY_MS = 4000;                  // fehlende Kachel fruehestens dann erneut im Zwischenspeicher suchen
     static constexpr int64_t NETZ_MS = 4000, NETZ_MAX_MS = 64000;          // Abruf kam nicht zustande: Pause, verdoppelt je Fehlversuch
     static constexpr int64_t FEHLER_MS = 30000, FEHLER_MAX_MS = 1920000;   // Dienst lehnt ab / Kachel beschaedigt
     // Streifen: Das Bild ist in STREIFEN_FAECHER Faecher gleicher Hoehe geteilt; aufeinanderfolgende Faecher bilden einen
@@ -106,7 +107,7 @@ class TopService {
   private:
     TopService() = default;
     // state: 0 eingereiht (Zwischenspeicher), 1 gelesen, 2 fehlt, 3 eingereiht (Abruf)
-    struct Entry { Tile tile; int state = 2; int64_t diskAt = 0, netAt = 0; int fehl = 0; uint64_t used = 0, prim = 0; int z = 0, x = 0, y = 0; bool neu = true; };
+    struct Entry { Tile tile; int state = 2; int64_t diskAt = 0, netAt = 0; int fehl = 0; uint64_t used = 0, prim = 0; int z = 0, x = 0, y = 0; bool neu = true, erst = false; uint64_t cacheNr = 0; };
     void bildLoop(); void plattenLoop(); void netzLoop();
     void starte();                                             // unter mu
     Tile read(int z, int x, int y, double lat0, double lon0, bool netz, draufsicht::Stand& st);

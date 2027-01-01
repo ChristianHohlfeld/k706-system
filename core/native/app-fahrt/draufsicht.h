@@ -41,4 +41,7 @@ enum Stand : uint8_t { DA = 0, FEHLT = 1, NETZ = 2, ABGELEHNT = 3 };
 /** radius: Erdradius der Ebene des Aufrufers. holen leer = nur Datei (nie Netz). Nie im GL-Thread aufrufen. Reine Dateizugriffe
  *  und Abrufe sind je fuer sich serialisiert; ein langsamer Abruf haelt das Lesen aus dem Zwischenspeicher nicht auf. */
 Stand lesen(const std::string& ordner, int z, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out);
+/** Waechst mit jeder Datei, die dieser Prozess in einen Kachel-Zwischenspeicher fertig geschrieben hat (Welt-Lader und Karte).
+ *  Unveraendert = eine eben noch fehlende Kachel fehlt weiterhin; erneutes Nachsehen waere vergeblich. */
+uint64_t cache_stand();
 }  // namespace draufsicht

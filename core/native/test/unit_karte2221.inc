@@ -200,6 +200,30 @@ static void karte2221Tests(const std::string& tmp) {
         frisch(leerRoot); aufrufe = 0; T.testHolen = [&](const std::string&, std::vector<uint8_t>&, uint64_t&) { ++aufrufe; return -1; }; T.testNetzErlaubt = [] { return false; };
         for (int64_t now = 0; now <= 60000; now += 1000) T.view(plane, 10, 10, 60, 60, draufsicht::ZOOM, 5000000 + now, out);
         check(aufrufe == 0, "2.22.1 M3: ohne Erlaubnis (Karte nicht sichtbar, 3D-Fahrt aus) kein Abruf");
+        // ... und dann meldet die Sicht auch kein Laden (Vollbildkarte: nicht "werden geladen"), nur die naechste Nachschau
+        {
+            frisch(leerRoot); T.sync = false; T.testNetzErlaubt = [] { return false; };
+            TopService::Sicht si; int64_t now = uptime(); bool erst = false, spaeter = false, frist = true; int m = 0;
+            m = T.view(plane, 10, 10, 60, 60, draufsicht::ZOOM, now, out, &si); erst = si.laedt; frist = si.naechst > 0 && si.naechst <= TopService::RETRY_MS;
+            T.ruhe();
+            for (int i = 1; i <= 12; i++) {
+                m = T.view(plane, 10, 10, 60, 60, draufsicht::ZOOM, now + i * 1000, out, &si); spaeter = spaeter || si.laedt; T.ruhe();
+                frist = frist && si.naechst > 0 && si.naechst <= TopService::RETRY_MS;
+            }
+            check(m == 1 && erst && !spaeter, "2.22.1 M1: ohne Abruf-Erlaubnis meldet die Karte nach dem ersten Nachsehen kein Laden mehr");
+            (void)frist;
+            // Stand = kein Bild: Solange im Zwischenspeicher nichts dazukommt, sieht die Karte nicht erneut nach und weckt kein Bild
+            const int r1 = T.reads(); bool ruht = true;
+            for (int i = 13; i <= 80; i++) { T.view(plane, 10, 10, 60, 60, draufsicht::ZOOM, now + i * 1000, out, &si); T.ruhe(); ruht = ruht && si.naechst == INT64_MAX && !si.laedt; }
+            check(T.reads() == r1 && ruht, "2.22.1 M3: ohne Abruf-Erlaubnis und ohne neue Dateien ruht die fehlende Kachel (" + std::to_string(T.reads() - r1) + " Leseversuche in 68 s, keine Weckfrist)");
+            // kommt im Zwischenspeicher etwas dazu (die 3D-Fahrt hat geladen), wird wieder nachgesehen – und die Kachel gefunden
+            schreibe(leerRoot, 14, 8192, 8192, LEER);
+            m = T.view(plane, 10, 10, 60, 60, draufsicht::ZOOM, now + 81000, out, &si); T.ruhe();
+            m = T.view(plane, 10, 10, 60, 60, draufsicht::ZOOM, now + 81100, out, &si);
+            check(T.reads() == r1 + 1 && m == 0 && out.size() == 1, "2.22.1 M3: sobald im Zwischenspeicher etwas dazukommt, sieht die Karte wieder nach und findet die Kachel");
+            remove(pfad(leerRoot, 14, 8192, 8192).c_str());
+            T.sync = true;
+        }
     }
     {   // (d) ein haengender Abruf haelt weder das Lesen vorhandener Kacheln noch das Kartenbild auf (echte Worker)
         const std::string r3 = tmp + "/k2221/worker"; p2::ordner_anlegen(r3 + "/omt");

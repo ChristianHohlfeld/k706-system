@@ -631,7 +631,7 @@ void Painter::miniEcken(Canvas& c, const MiniFrame& f) {
     auto ecke = [&](bool rechts, bool ab, float r, bool rund) {
         const float x = rechts ? f.r : f.l, y = ab ? f.b : f.t, sx = rechts ? -1.f : 1.f, sy = ab ? -1.f : 1.f, ax = x - sx * a, ay = y - sy * a;
         const int n = rund ? 8 : 1; float px = x + sx * r, py = y;
-        tri(ax, ay, px, ay, px, py); 
+        tri(ax, ay, px, ay, px, py);
         for (int i = 1; i <= n; i++) {
             const float w = (float)(i * M_PI / 2 / n), qx = rund ? x + sx * r * (1 - std::sin(w)) : x, qy = rund ? y + sy * r * (1 - std::cos(w)) : y + sy * r;
             tri(ax, ay, px, py, qx, qy); px = qx; py = qy;

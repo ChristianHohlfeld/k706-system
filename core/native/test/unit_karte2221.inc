@@ -312,7 +312,7 @@ static void karte2221Tests(const std::string& tmp) {
         std::vector<uint8_t> soll;
         {
             Painter p(g, F); p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.miniSync = true; p.setPreviewClock("06:27");
-            homePosSet(elapsed(), 0.00275, 0.00275, 0, -1, 3);
+            homePosSet(elapsed(), 0.0028, 0.0028, 0, -1, 3);
             for (int i = 0; i < 3; i++) { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); }
             soll = readTarget(win.get()); ablegen("dicht-soll", f, soll);
             // M2: das Kartenbild geht verloren (GL-Kontext neu) – bei unveraendertem Inhalt entsteht es sofort wieder
@@ -324,7 +324,7 @@ static void karte2221Tests(const std::string& tmp) {
         // Wie in der App: Kacheln und Ecken vom Worker, ein Streifen je Bild
         frisch(dicht); T.sync = false;
         Painter p(g, F); p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.miniSync = false; p.setPreviewClock("06:27");
-        homePosSet(elapsed(), 0.00275, 0.00275, 0, -1, 3);
+        homePosSet(elapsed(), 0.0028, 0.0028, 0, -1, 3);
         int tri = 0;
         auto bild = [&]() { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); tri = c.triangles; return readTarget(win.get()); };
         std::vector<uint8_t> ist;
@@ -353,8 +353,8 @@ static void karte2221Tests(const std::string& tmp) {
         check(weg && p.mini.bild.da && diffRegion(soll, ist, kl, kt, kr, kb) == 0, nm + "M2: nach Verlust des Kartenbilds (Worker-Pfad, unveraenderter Schluessel) erholt sich die Karte von selbst (" + std::to_string(diffRegion(soll, ist, kl, kt, kr, kb)) + ")");
         // 20 m Fahrt: verschieben ohne Neuaufbau, kein Kartendreieck im Bild
         const int b1 = p.mini.bild.builds;
-        homePosSet(elapsed() + 5, 0.00275, 0.00275 + 0.00009, 0, -1, 3); bild(); bild();
-        check(p.mini.bild.builds == b1 && tri <= ruheTri + 50, nm + "H3: 10 m Fahrt verschieben das Kartenbild ohne Neuaufbau (" + std::to_string(tri) + " Dreiecke)");
+        homePosSet(elapsed() + 5, 0.0028, 0.0028 + 0.0001, 0, -1, 3); bild(); bild();
+        check(p.mini.bild.builds == b1 && tri <= ruheTri + 50, nm + "H3: 11 m Fahrt verschieben das Kartenbild ohne Neuaufbau (" + std::to_string(tri) + " Dreiecke)");
         T.ruhe(); T.sync = true;
     }
 

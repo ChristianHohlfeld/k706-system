@@ -104,7 +104,7 @@ int main(int argc,char** argv){
   fahrt(0,"exakt",nullptr);
   {std::ofstream timing(out+"/"+theme+"/cpu.csv");timing<<"frame,thread_ms,wall_ms,cockpit_draws,cockpit_triangles,total_draws,total_triangles,total_blits\n";fahrt(70,"schwankung70ms",&timing);}
   auto still=settled(poses.back());int redraws=0;for(int k=0;k<20;++k){signal(poses.back(),0,34);b=welt3d::bild(look,dark,layout.fw,layout.fh);if(b.neu)++redraws;assert(b.da);assert(pixels(b.tex,b.w,b.h)==still);}failures+=redraws;std::cout<<"STAND "<<theme<<" new_world_frames="<<redraws<<" (20 requests; not display swaps)\n";
-  std::ofstream(out+"/"+theme+"/measurement.jsonl")<<messung::abschluss("2.22.0");assert(glGetError()==GL_NO_ERROR);
+  std::ofstream(out+"/"+theme+"/measurement.jsonl")<<messung::abschluss("2.22.1");assert(glGetError()==GL_NO_ERROR);
  }
  welt3d_app::beenden();welt3d_app::test_quelle({});std::cout<<"LOCAL_TRANSPORT tile_reads="<<reads<<" (network counters below are simulated file bytes)\n";std::cout<<"RESULT failures="<<failures<<" missing="<<missing<<"\n";return failures?1:missing?3:0;
 }

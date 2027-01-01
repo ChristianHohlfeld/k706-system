@@ -15,6 +15,14 @@ std::string cache_ordner();
 int netz_get(const std::string& url, std::vector<uint8_t>& body, uint64_t& bytes);
 // Keine neuen Abrufe nach Verbergen, Sperre oder Wärmepause; threadsicher.
 bool netz_erlaubt();
+// 2.22.1: Abrufe der Karte (Draufsicht in Minimap, Vollbild und 3D-Fenster). Erlaubt, solange die 3D-Fahrt eingeschaltet ist
+// und eine Karte gerade gezeichnet wird – unabhaengig davon, ob die Welt arbeitet (Stand, Waermepause): Eine verschobene
+// oder verkleinerte Karte und die Draufsicht im Fenster bekommen ihre Kacheln auch dann. karte_sichtbar() meldet der
+// Zeichenpfad je Kartenbild; ohne weiteres Bild verfaellt die Erlaubnis nach KARTE_NETZ_MS, beim Verbergen sofort.
+constexpr int64_t KARTE_NETZ_MS = 5000;
+void karte_sichtbar(int64_t uptime_ms);
+bool karte_netz_erlaubt();
+int karte_get(const std::string& url, std::vector<uint8_t>& body, uint64_t& bytes);
 bool ist_aktiviert();
 // Cockpit ganz verborgen (App im Hintergrund), GL-Thread mit aktuellem Kontext: Netz aus, Lader anhalten und – sobald die
 // Engine fahrt_freigeben() kennt – GL-Objekte und Zellnetze sofort freigeben. Blockiert nie.

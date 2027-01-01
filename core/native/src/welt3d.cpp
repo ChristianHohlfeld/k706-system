@@ -24,11 +24,13 @@ namespace fahrt_gl { extern thread_local bool lost; }
 #endif
 namespace {
 std::atomic<bool> enabled{false}, netAllowed{false};
+std::atomic<int64_t> karteBis{0};   // 2.22.1: bis zu dieser Uptime darf die Karte abrufen (welt3d_app::karte_sichtbar)
 std::mutex configMutex;
 std::string cachePath;
 welt3d_app::Asset assets;
 welt3d_app::Get httpGet;
 const char* reason="3D-Fahrt aus";
+bool ersatzF=true;   // 2.22.1: der Grund ist von Dauer -> das Fenster zeigt die Draufsicht (welt3d::ersatz)
 bool paused=false, moving=false; std::atomic<bool> warm{false};
 // Laden im Stand: nur bis die Sicht steht, hoechstens STAND_LADEN_MS nach dem letzten Fortschritt (nie laenger als
 // STAND_LADEN_MAX_MS am Stueck). Danach ist Stand = keine Arbeit, kein Netz.
@@ -133,10 +135,17 @@ void freigeben(){
 }
 namespace welt3d_app {
 void einrichten(const std::string& c,Asset a,Get g){std::lock_guard<std::mutex> l(configMutex);cachePath=c;assets=std::move(a);httpGet=std::move(g);}
-void aktiviert(bool an){enabled.store(an);if(!an)netAllowed.store(false);}
+void aktiviert(bool an){enabled.store(an);if(!an){netAllowed.store(false);karteBis.store(0);}}
 std::string cache_ordner(){std::lock_guard<std::mutex> l(configMutex);return cachePath;}
 int netz_get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n){
  if(!netz_erlaubt())return -1;
+ Get fn;{std::lock_guard<std::mutex> l(configMutex);fn=httpGet;}
+ return fn?fn(u,b,n):-1;
+}
+void karte_sichtbar(int64_t jetzt){karteBis.store(jetzt+KARTE_NETZ_MS);}
+bool karte_netz_erlaubt(){return enabled.load()&&k706::uptime()<karteBis.load();}
+int karte_get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n){
+ if(!karte_netz_erlaubt())return -1;
  Get fn;{std::lock_guard<std::mutex> l(configMutex);fn=httpGet;}
  return fn?fn(u,b,n):-1;
 }
@@ -149,12 +158,12 @@ bool lage(double& lat,double& lon,float& kurs){const auto l=folger.lage();if(!l.
 void msaa(int look,int n){if(look>=0&&look<3)msaaWunsch[look]=n<2?0:n;}
 bool waerme_wechsel(float t){return std::isfinite(t)&&enabled.load()&&(warm.load()?t<=78:t>=85);}
 void verborgen(){
- netAllowed=false;
+ netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
  abbrechen();freigeben();
 #endif
 }
-void beenden(){netAllowed=false;
+void beenden(){netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
  if(started)p2::fahrt_stop();started=false;dropTarget(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=0;owner=EGL_NO_CONTEXT;
 #endif
@@ -164,6 +173,7 @@ void beenden(){netAllowed=false;
 namespace welt3d {
 const char* grund(){return reason;}
 bool waermepause(){return enabled.load()&&warm.load();}
+bool ersatz(){return ersatzF;}
 const char* quellen(){return attribution.c_str();}
 bool bewegt(){return enabled.load()&&!paused&&!warm&&(moving||standLaden);}
 void pause(bool an){
@@ -174,7 +184,7 @@ void pause(bool an){
  }
  if(!an&&paused){standBis=0;folger.zuruecksetzen();}   // Rueckkehr: Stand darf die Sicht einmal vervollstaendigen; die Kamera setzt am aktuellen Standort neu auf (kein Flug)
  paused=an;
- if(an){netAllowed=false;moving=false;standLaden=false;
+ if(an){netAllowed=false;karteBis=0;moving=false;standLaden=false;
 #ifdef K706_FAHRT
     // Sofort freigeben: im ruhenden Hintergrund folgt kein weiterer Bildaufruf.
     freigeben();
@@ -189,7 +199,7 @@ void gl_verloren(){
  if(started)p2::fahrt_stop();started=false;dropTarget(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=0;owner=EGL_NO_CONTEXT;
  fahrt_gl::lost=false;
 #endif
- reason="3D wird vorbereitet";
+ reason="3D wird vorbereitet";ersatzF=false;
 }
 Bild bild(int look,bool dark,int w,int h){
  if(testTextur)return {testTextur,w,h,true,true};   // nur Tests: fremde Flaeche statt Welt
@@ -199,13 +209,13 @@ Bild bild(int look,bool dark,int w,int h){
  bool rueckSignal=!testQuelle&&k706::drive().view(now).reverse==k706::DS_ON;   // echtes Rueckwaertssignal (MCU), nie aus GPS
  if(testQuelle){welt3d_app::Eingang e;if(testQuelle(e)){now=e.now_ms;g2=e.can;canSpeed=e.can_kmh;hp={e.fix_ms,e.lat,e.lon,e.kmh,e.kurs,e.acc,e.seq};rueckSignal=e.rueck;}}
  moving=g2&&canSpeed>0;
- auto no=[&](const char* why){reason=why;netAllowed=false;standLaden=false;messung::zustand(moving,false);return Bild{};};
+ auto no=[&](const char* why,bool dauer=true){reason=why;ersatzF=dauer;netAllowed=false;standLaden=false;messung::zustand(moving,false);return Bild{};};
  if(!enabled){
 #ifdef K706_FAHRT
     abbrechen();freigeben();
 #endif
     return no("3D-Fahrt aus");
- }if(paused)return no("3D pausiert");
+ }if(paused)return no("3D pausiert",false);
  float temperature=messung::temperatur();
  if(!warm&&std::isfinite(temperature)&&temperature>=85){warm=true;messung::schutz_ausgeloest();
 #ifdef K706_FAHRT
@@ -221,7 +231,7 @@ Bild bild(int look,bool dark,int w,int h){
  // 2.21.1: "Kein GPS" steht nur, wenn es gar keinen Standort gibt. Bis 2.21.0 verschwand die Welt schon, wenn der juengste
  // Fix aelter als 3 s oder ungenauer als 50 m war (auch ohne Genauigkeitsangabe), obwohl ein Standort bekannt war.
  // Jetzt bleibt sie am letzten bekannten Standort stehen; die Kamera faehrt erst mit frischen Fixen weiter (keine Blindfahrt).
- if(!hp.at||!std::isfinite(hp.lat)||!std::isfinite(hp.lon))return no("Kein GPS");
+ if(!hp.at||!std::isfinite(hp.lat)||!std::isfinite(hp.lon))return no("Kein GPS",false);
  const bool frisch=welt3d_lage::frisch(hp.at,now);
  if(w<=0||h<=0||w>2048||h>2048)return no("3D-Größe ungültig");
  if(eglGetCurrentContext()==EGL_NO_CONTEXT)return no("Kein GLES 3");
@@ -264,7 +274,7 @@ Bild bild(int look,bool dark,int w,int h){
  netAllowed=arbeiten;
  // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer. Sobald die Engine den Standort einmal gezeichnet hat, bleibt dieses
  // Bild stehen – auch wenn (noch) keine Kachel geladen ist: dann zeigt es Himmel und Boden ohne Gebaeude, nichts Erfundenes.
- if(gemalt&&same&&(!arbeiten||now-lastRender<34)){reason="";messung::zustand(moving,valid);return {tex,width,height,true,false};}
+ if(gemalt&&same&&(!arbeiten||now-lastRender<34)){reason="";ersatzF=false;messung::zustand(moving,valid);return {tex,width,height,true,false};}
  if(oldLook==-2-look&&oldDark==dark){moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}
  if(!arbeiten)return no("Keine Kartendaten");
  const double cpu0=cpuMs();p2::FahrtStat st;p2::FahrtBild art=p2::FahrtBild::nichts;bool resolved=false;
@@ -275,7 +285,7 @@ Bild bild(int look,bool dark,int w,int h){
  if(!started){
     p2::FahrtStart cfg;{std::lock_guard<std::mutex> l(configMutex);cfg.cache_ordner=cachePath;cfg.asset=assets;}cfg.netz=&transport;
     cfg.strassen_paket=cfg.cache_ordner+"/../pakete/strassen-de.bin"; // optional local package; P2 must support the format
-    if(cfg.cache_ordner.empty()||!cfg.asset)return no("3D wird vorbereitet");
+    if(cfg.cache_ordner.empty()||!cfg.asset)return no("3D wird vorbereitet",false);
     if(!p2::fahrt_start(cfg,w,h))return no("3D-Start fehlgeschlagen");started=true;owner=eglGetCurrentContext();
 #if K706_FAHRT_ZIEL_HAELT
     p2::fahrt_ziel_haelt(true);
@@ -315,8 +325,8 @@ Bild bild(int look,bool dark,int w,int h){
  if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}
  if(st.amtliche_gebaeude)attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0\n© LGL BW · dl-de/by-2-0 (vereinfacht)";
  else attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
- if(!gemalt){reason="3D wird vorbereitet";return {};}
- reason=valid?"":"Keine Kartendaten";   // nur noch Diagnose: das Bild (Himmel, Boden) steht trotzdem
+ if(!gemalt){reason="3D wird vorbereitet";ersatzF=false;return {};}
+ ersatzF=false;reason=valid?"":"Keine Kartendaten";   // nur noch Diagnose: das Bild (Himmel, Boden) steht trotzdem
  return {tex,width,height,true,changed};
 #endif
 }

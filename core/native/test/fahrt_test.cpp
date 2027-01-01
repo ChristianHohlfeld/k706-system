@@ -89,6 +89,7 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    assert(zeigt(30,0,-1,80));assert(!*welt3d::grund());                          // frisch, ohne Genauigkeitsangabe
    assert(zeigt(30,0,120,120));assert(!*welt3d::grund());                        // frisch, 120 m ungenau
    welt3d_app::beenden();k706::pos={};signal(30);k706::pos={};assert(!welt3d::bild(0,true,640,360).da);assert(!std::strcmp(welt3d::grund(),"Kein GPS"));   // ganz ohne Standort
+   assert(!welt3d::ersatz());                                                   // 2.22.1: "Kein GPS" geht vorueber -> kein Ersatzbild im Fenster (Himmel und Boden)
    signal(0);std::cout<<"OK standort: Welt am letzten bekannten Standort (alt, ohne Angabe, ungenau); 'Kein GPS' nur ohne Standort\n"; }
  // 4x-MSAA-Ziel mit einem Resolve je neuem Bild (Vektor-Vorgabe), hier am vorhandenen Violett-Profil erprobt.
  { messung::zuruecksetzen();welt3d_app::msaa(0,4);welt3d::Bild b;
@@ -102,9 +103,18 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    std::cout<<"OK msaa: 4 Proben, "<<resolves<<" Resolves gezaehlt; gegen ohne MSAA bei gleicher Lage von "<<ms.size()/4<<" Pixeln "<<klein<<" um hoechstens 8 Stufen, "<<sichtbar<<" um mehr (Kanten), davon "<<far<<" um mehr als 96\n";
    assert(sichtbar>0&&sichtbar<ms.size()/4/4); }
  messung::geraet(86,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);signal(30);assert(!welt3d::bild(0,true,640,360).da);assert(std::strstr(welt3d::grund(),"warm"));
+ // 2.22.1 (H2): In der Waermepause zeigt das Fenster die Karte von oben; die Karte darf dafuer weiter laden, aber nur solange
+ // sie gezeichnet wird (5 s nach dem letzten Kartenbild ist Schluss) – die Welt selbst laedt in der Pause nichts.
+ assert(welt3d::waermepause()&&welt3d::ersatz());
+ welt3d_app::karte_sichtbar(k706::uptime());assert(welt3d_app::karte_netz_erlaubt());
+ welt3d_app::karte_sichtbar(k706::uptime()-welt3d_app::KARTE_NETZ_MS-1);assert(!welt3d_app::karte_netz_erlaubt());
  messung::geraet(80,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);assert(!welt3d::bild(0,true,640,360).da);
  messung::geraet(77,NAN,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);signal(30);assert(welt3d::bild(0,true,640,360).tex);
- welt3d::pause(true);assert(!welt3d::bild(0,true,640,360).da);assert(!welt3d_app::netz_erlaubt());welt3d::pause(false);
+ assert(!welt3d::waermepause()&&!welt3d::ersatz());                            // Weltbild wieder da: kein Ersatz
+ welt3d_app::karte_sichtbar(k706::uptime());
+ welt3d::pause(true);assert(!welt3d::bild(0,true,640,360).da);assert(!welt3d_app::netz_erlaubt());
+ assert(!welt3d_app::karte_netz_erlaubt()&&!welt3d::ersatz());                  // Cockpit verdeckt: auch die Karte ruft nichts ab
+ welt3d::pause(false);
  // Moving without a cache must leave the loader enabled even while no image exists yet.
  welt3d_app::beenden();std::atomic<int> downloads{0};std::string onlineRoot=root+"/online-XXXXXX";assert(mkdtemp(&onlineRoot[0]));
  welt3d_app::einrichten(onlineRoot,[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);},[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& bytes){++downloads;if(u==p2::Kachelcache::kTileJson){std::string t="{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}";b.assign(t.begin(),t.end());}else b={0};bytes=b.size();return 200;});
@@ -124,6 +134,12 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
  std::cout<<"OK stop: hanging request blocks neither pause nor shutdown; old loader ends on its own\n";
  // Loss after new context exists must never delete that context's texture names.
  EGLContext ctx2=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx2));GLuint sentinel;glGenTextures(1,&sentinel);glBindTexture(GL_TEXTURE_2D,sentinel);assert(glIsTexture(sentinel));welt3d::gl_verloren();assert(glIsTexture(sentinel));assert(glGetError()==GL_NO_ERROR);
- welt3d_app::aktiviert(false);assert(!welt3d::bild(0,true,640,360).da);eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,ctx);eglDestroyContext(d,ctx2);eglTerminate(d);
+ welt3d_app::aktiviert(false);assert(!welt3d::bild(0,true,640,360).da);
+ // 2.22.1 (H1): 3D-Fahrt abgeschaltet -> Ersatzbild im Fenster (Karte von oben); ohne die Einwilligung der 3D-Fahrt ruft auch
+ // die Karte nichts ab (sie zeigt, was im Zwischenspeicher liegt).
+ assert(welt3d::ersatz()&&!std::strcmp(welt3d::grund(),"3D-Fahrt aus"));
+ welt3d_app::karte_sichtbar(k706::uptime());assert(!welt3d_app::karte_netz_erlaubt());
+ {std::vector<uint8_t> b;uint64_t n=0;int vor=gets;assert(welt3d_app::karte_get("https://tiles.openfreemap.org/planet",b,n)==-1&&gets==vor);}
+eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,ctx);eglDestroyContext(d,ctx2);eglTerminate(d);
  std::cout<<"OK heat hysteresis, pause, context loss, disabled; offline transport calls="<<gets<<'\n';
 }

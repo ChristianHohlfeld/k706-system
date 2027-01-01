@@ -27,6 +27,11 @@ const char* grund();
 // das Fenster selbst zeigt nie einen Hinweistext (grund() ist seit 2.22 nur noch Diagnose).
 bool waermepause();
 
+// 2.22.1 (additiv): true, solange es dauerhaft kein Weltbild geben kann – 3D-Fahrt abgeschaltet, Waermepause, kein GLES 3,
+// Profil oder Puffer fehlen. Das Cockpit zeigt dann im Fenster die Karte von oben (Gebaeude aus denselben Kacheln) statt
+// Himmel und Boden. false in kurzen Uebergaengen (Vorbereitung, Miniaturen) und solange ein Weltbild steht.
+bool ersatz();
+
 // Quellenzeile(n) der aktiven Datenpakete für Astras Fußzeile, UTF-8, Läufe mit '\n' getrennt (höchstens 2).
 const char* quellen();
 

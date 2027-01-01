@@ -589,7 +589,13 @@ FN(void, fahrtInit)(JNIEnv* e,jclass,jstring cache,jobject bridge){
             b.assign(r.begin()+12,r.end());return int32_t(status);});
 }
 FN(void, fahrtEnabled)(JNIEnv*,jclass,jboolean an){welt3d_app::aktiviert(an);Renderer::get().dataChanged();}
-FN(jboolean, fahrtNetAllowed)(JNIEnv*,jclass){return welt3d_app::netz_erlaubt();}
+// 2.22.1: Auch die Karte ruft ab (eigene Erlaubnis, siehe welt3d_app.h); der Java-Transport dient beiden.
+FN(jboolean, fahrtNetAllowed)(JNIEnv*,jclass){return welt3d_app::netz_erlaubt()||welt3d_app::karte_netz_erlaubt();}
 FN(void, fahrtDevice)(JNIEnv*,jclass,jfloat t,jfloat b,jint i,jint v,jint f,jint fm,jint thermal){messung::geraet(t,b,i,v,f,fm);messung::thermal_status(thermal);if(welt3d_app::waerme_wechsel(t))Renderer::get().dataChanged();}
 FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.22.0"));}
-FN(jstring, fahrtSummary)(JNIEnv* e,jclass){return jstr(e,messung::anzeige());}
+// 2.22.1 (H2): Die Waermepause steht nicht mehr im Fenster; hier (Einstellungen, 3D-Fahrt und Messung) wird sie benannt.
+FN(jstring, fahrtSummary)(JNIEnv* e,jclass){
+    std::string s=messung::anzeige();
+    if(welt3d::waermepause())s="3D-Fahrt: W\xC3\xA4rmepause, das Ger\xC3\xA4t ist warm. Das Fenster zeigt solange die Karte von oben.\n"+s;
+    return jstr(e,s);
+}

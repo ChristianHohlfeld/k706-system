@@ -348,14 +348,24 @@ void Welt::arbeiter() {
 
 void Welt::kachel_laden(int x, int y) {
   std::vector<uint8_t> bytes;
-  const int st = cache_->lade(sc::kTileZoom, x, y, bytes);
+  int st = cache_->lade(sc::kTileZoom, x, y, bytes);
+  sc::mvt::Tile t;
+  auto lesbar = [&] { t = {}; return bytes.size() > 1 && sc::mvt::decode(Span<const u8>(bytes.data(), bytes.size()), t); };
+  bool gelesen = st >= 0 && lesbar();
+  if (st == 0 && !gelesen && bytes.size() > 1) {
+    // K706 2.22.1: Die gespeicherte Datei ist beschädigt. Nicht als leere Kachel werten, sondern verwerfen und neu holen;
+    // ohne Netz gilt sie als fehlend und wird wie jede fehlende Kachel später nachgeholt.
+    cache_->verwerfen(sc::kTileZoom, x, y);
+    bytes.clear();
+    st = cache_->lade(sc::kTileZoom, x, y, bytes);
+    gelesen = st >= 0 && lesbar();
+  }
   auto d = std::make_shared<KachelDaten>();
   kachel_rechteck(x, y, d->r);
   bool ok = false;
   if (st >= 0) {
     ok = true;
-    sc::mvt::Tile t;
-    if (bytes.size() > 1 && sc::mvt::decode(Span<const u8>(bytes.data(), bytes.size()), t)) {
+    if (gelesen) {
       sc::TileKey k;
       k.x = x; k.y = y;
       sc::extract(t, k, proj_, d->f);
@@ -396,9 +406,12 @@ void Welt::kachel_laden(int x, int y) {
 namespace {
 
 constexpr int kEbenen = 13;              // Höhenstufen je Straßenklasse
-constexpr float kEbeneM = 0.0005f;       // 0,5 mm: bei 200 m und Augenhöhe 1,45 m trennt das entlang des Sehstrahls
-                                         // ~7 cm, der 24-bit-Tiefenpuffer löst dort ~2,4 mm auf
-constexpr float kKnotenZ = 0.008f;       // Knotenscheiben über allen Stufen der Klasse
+// K706 2.22.1: 1 mm statt 0,5 mm und Scheiben auf 16 statt 8 mm. Oberste Stufe 12 mm < Scheibe 16 mm < nächste Klasse 20 mm.
+// Dazu gehört die Lage relativ zum Auge im Vertex-Shader (p2_astra.cpp): ohne sie reicht auch 1 mm nicht überall.
+constexpr float kEbeneM = 0.001f;        // bei 200 m und Augenhöhe 1,45 m trennt das entlang des Sehstrahls ~14 cm, der
+                                         // 24-bit-Tiefenpuffer löst dort ~2,4 mm auf (Vektor, near 0,42 m: ~5,7 mm)
+constexpr float kKnotenZ = 0.016f;       // Knotenscheiben über allen Stufen der Klasse
+static_assert((kEbenen - 1) * kEbeneM < kKnotenZ && kKnotenZ < 0.02f, "Stufen und Scheibe passen nicht zwischen zwei Klassen");
 
 uint64_t pkey(Vec2 p) {
   const int64_t qx = std::llround(static_cast<double>(p.x) * 20), qy = std::llround(static_cast<double>(p.y) * 20);   // 5 cm
@@ -546,7 +559,7 @@ void netz_bauen(const std::vector<sc::MapFeatures::Road>& roads, AstraNetz& n) {
     }
     n.linien.swap(neu);
   }
-  // Höhenstufen (0,5 mm) innerhalb einer Klasse: Linienstücke, die sich nahe kommen (Raster 20 m, Breite + 1 m),
+  // Höhenstufen (kEbeneM) innerhalb einer Klasse: Linienstücke, die sich nahe kommen (Raster 20 m, Breite + 1 m),
   // bekommen verschiedene Stufen -> nie koplanar überlappend (Doppelfahrbahn, Kreuzung ohne gemeinsamen Punkt).
   {
     constexpr float kR = 20;

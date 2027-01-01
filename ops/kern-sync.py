@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Import rendering dependencies only; Kern files remain byte-identical."""
+"""Import rendering dependencies only; Kern files remain byte-identical.
+
+Die Fahrt-Quellen tragen unsere eigenen Abweichungen (ops/kern-abweichung/*.patch). Sie werden nach der Übernahme
+angewandt; passt eine nicht mehr, bricht die Übernahme ab, bevor etwas geschrieben ist.
+"""
 import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import zlib
 
 root = Path(__file__).resolve().parent.parent
@@ -81,6 +87,20 @@ for h in (p2 / "src/p2_cockpit.h", ndk / "p1/src/p1_scene.h", ndk / "p1/src/p1_o
 add(ndk / "src/gl_gles3.cpp", Path("fahrt/gl_gles3.cpp"))
 header = (p2 / "src/p2_fahrt.h").read_text()
 files["fahrt/compat.h"] = ("#pragma once\n" + "\n".join("#define K706_" + (n if n.startswith("fahrt_") else "fahrt_" + n).upper() + " " + str(int(n in header)) for n in ("fahrt_ziel_haelt", "fahrt_zeit", "fahrt_abbrechen", "fahrt_freigeben", "zellen_offen")) + "\n").encode()
+# Eigene Abweichungen der Fahrt-Quellen. Nur fahrt/: Kern bleibt bytegleich.
+for patch in sorted((root / "ops/kern-abweichung").glob("*.patch")):
+    ziele = re.findall(rb"^\+\+\+ b/core/native/(\S+)", patch.read_bytes(), re.M)
+    if not ziele or any(not z.startswith(b"fahrt/") or z.decode() not in files for z in ziele):
+        raise SystemExit("Abweichung trifft nicht nur übernommene Fahrt-Quellen: " + patch.name)
+    with tempfile.TemporaryDirectory() as tmp:
+        for z in ziele:
+            f = Path(tmp) / z.decode()
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(files[z.decode()])
+        if subprocess.run(["patch", "-p3", "-F0", "--no-backup-if-mismatch", "-d", tmp, "-i", str(patch)], stdout=subprocess.DEVNULL).returncode:
+            raise SystemExit("Abweichung passt nicht mehr: " + patch.name + " (Engine geändert? Patch anpassen oder entfernen)")
+        for z in ziele:
+            files[z.decode()] = (Path(tmp) / z.decode()).read_bytes()
 # Lossless chunks meet the 300 kB limit. APK unpacker verifies hashes.
 assets = {}
 assetdir = root / "core/fahrt-assets"

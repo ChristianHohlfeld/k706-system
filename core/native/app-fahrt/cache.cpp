@@ -112,6 +112,8 @@ int Kachelcache::lade(int z,int x,int y,std::vector<uint8_t>& mvt){
  }
  return fehlt(-1);
 }
+// 2.22.1: beschaedigte Datei entfernen; der naechste lade() holt die Kachel neu (p2_welt.cpp, kachel_laden).
+void Kachelcache::verwerfen(int z,int x,int y){std::remove(pfad(z,x,y).c_str());}
 // Bundled map seed packages are intentionally not accepted by the application.
 int Kachelcache::saat(const uint8_t*,size_t){return -1;}
 }

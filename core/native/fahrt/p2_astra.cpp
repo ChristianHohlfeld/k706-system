@@ -54,6 +54,7 @@ const char* kVertDecl = R"GLSL(
 uniform vec3 uASun;
 uniform vec4 uAModul;
 uniform vec3 uACam;
+uniform float uATiefe;   // Projektion, Spalte 3, Zeile z
 flat out highp vec4 vAInfo;
 out highp vec2 vACoord;
 out mediump vec2 vALight;
@@ -91,6 +92,13 @@ const char* kVert = R"GLSL(
     // Vertrag mit der Geometrie (Lauf 5): aInfo.y / aInfo.z = Randunterdrückung links / rechts (0..1, weich)
     vALight = aInfo.yz;
   }
+  // K706 2.22.1: Lage relativ zum Auge statt uViewProjection * p (Kern hängt diese Zeile an, sie wird nicht erreicht).
+  // Der Ursprung der Welt liegt bis ~4 km entfernt: in uViewProjection * p heben sich zwei große Zahlen auf, es bleiben
+  // rund 0,5 mm Rundungsfehler. Geteilt durch 2 * near ergibt das im Tiefenpuffer mehr als die 0,5 mm Höhenstufe der
+  // Straßen: bei near 0,42 m (Vektor) verdeckten sich Straßenkanten an Kreuzungen für ein bis zwei Bilder. So bleibt
+  // der Fehler bei ~1e-7 der Entfernung zum Auge. Spalten 0-2 der Matrix hängen nicht vom Ort der Kamera ab.
+  gl_Position = uViewProjection * vec4(p.xyz - uACam, 0.) + vec4(0., 0., uATiefe, 0.);
+  return;
 )GLSL";
 
 // kOptMediump: Astras Referenzshader rechnet mit "precision mediump float" (Ausnahmen highp wie dort).
@@ -355,6 +363,7 @@ void AstraWelt::bind(const Program& p) {
     loc_.push_back({f.name, p.location(n.c_str())});
   }
   l_cam_ = p.location("uACam");
+  l_tiefe_ = p.location("uATiefe");
   l_tw_ = p.location("tAWall");
   l_tr_ = p.location("tAKorn");
   l_ts_ = p.location("tASky");
@@ -421,6 +430,7 @@ void AstraWelt::frame_uniforms(UniformCache& c, const Renderer&) {
     }
   }
   c.set_vec3(l_cam_, cam_);
+  c.set_float(l_tiefe_, tiefe_);
   if (l_anker_) c.set_vec4(l_anker_, {anker_[0], anker_[1], anker_[2], anker_[3]});
   if (l_res_) c.set_vec4(l_res_, {res_[0], res_[1], res_[2], res_[3]});
   if (vektor_) return;   // Vektor: keine Tabellen

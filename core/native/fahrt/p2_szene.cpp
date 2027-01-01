@@ -221,12 +221,13 @@ bool boden_und_route() {
 void kamera_setzen(const Camera& c, double budget_ms) {
   g_cam = c;
   g_r.set_camera(c);
-  g_astra.kamera(c.eye);
   g_welt->tick(c.eye.x, c.eye.y, budget_ms);
   bool ok = false;
   const Mat4 view = Mat4::look_at(c.eye, c.target, c.up, ok);
   if (!ok || g_r.height() <= 0) return;
-  const Frustum f = Frustum::from_matrix(projection_matrix(c, static_cast<f32>(g_r.width()) / g_r.height()) * view);
+  const Mat4 projektion = projection_matrix(c, static_cast<f32>(g_r.width()) / g_r.height());
+  g_astra.kamera(c.eye, projektion.m[14]);
+  const Frustum f = Frustum::from_matrix(projektion * view);
   // Eigenes Verwerfen mit engen Kugeln (Kerns instanced_bounds verdreifacht den Radius, siehe P1) plus Nebelgrenze.
   Vec3 blick = c.target - c.eye;
   blick = blick * (1.f / std::max(length(blick), 1e-6f));

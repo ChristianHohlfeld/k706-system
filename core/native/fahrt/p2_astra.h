@@ -47,7 +47,7 @@ class AstraWelt final : public kern::ShaderExtension {
   // Zielrechteck in Pixeln (für die normierte Bildposition q der Belagsfunktion).
   void ziel(int x, int y, int w, int h) { res_[0] = 1.f / (w > 0 ? w : 1); res_[1] = 1.f / (h > 0 ? h : 1); res_[2] = static_cast<float>(x); res_[3] = static_cast<float>(y); }
   void freigeben();
-  void kamera(const kern::Vec3& eye) { cam_ = eye; }
+  void kamera(const kern::Vec3& eye, float tiefe) { cam_ = eye; tiefe_ = tiefe; }   // tiefe: Projektion, m[14]
   void tempo(float kmh) { kmh_ = kmh; }
   void stufe(int s) { stufe_ = s < 0 ? 0 : s > 3 ? 3 : s; }
   int stufe() const { return stufe_; }
@@ -64,6 +64,7 @@ class AstraWelt final : public kern::ShaderExtension {
   Thema kopie_;
   uint32_t tex_[3] = {}, weiss_ = 0;
   kern::Vec3 cam_{0, 0, 0};
+  float tiefe_ = 0;
   float kmh_ = 0;
   int stufe_ = 3;
   bool vektor_ = false;
@@ -73,7 +74,7 @@ class AstraWelt final : public kern::ShaderExtension {
   mutable std::string vert_decl_, frag_decl_;
   struct Loc { const char* name; uint32_t loc; };
   std::vector<Loc> loc_;
-  uint32_t l_cam_ = 0, l_speed_ = 0, l_quality_ = 0, l_shadow_uv_ = 0, l_tw_ = 0, l_tr_ = 0, l_ts_ = 0, l_tsun_ = 0;
+  uint32_t l_cam_ = 0, l_tiefe_ = 0, l_speed_ = 0, l_quality_ = 0, l_shadow_uv_ = 0, l_tw_ = 0, l_tr_ = 0, l_ts_ = 0, l_tsun_ = 0;
 };
 
 }  // namespace p2

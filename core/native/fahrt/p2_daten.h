@@ -31,6 +31,8 @@ class Kachelcache {
   void init(const std::string& root, Netz* netz);
   // 0 = aus Cache, 1 = aus Netz, -1 = offline und nicht im Cache, -2 = Fehler (HTTP / ungültig)
   int lade(int z, int x, int y, std::vector<uint8_t>& mvt);
+  // K706 2.22.1: gespeicherte Datei löschen (beschädigt); der nächste lade() holt die Kachel neu.
+  void verwerfen(int z, int x, int y);
   // Startpaket (p2/bake/kachel_paket.py) in den Cache legen: nur fehlende Kacheln. Rückgabe: neu geschriebene.
   int saat(const uint8_t* pak, size_t n);
   KachelStat stat() const { std::lock_guard<std::mutex> l(mu_); return stat_; }

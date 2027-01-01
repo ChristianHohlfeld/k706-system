@@ -63,7 +63,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     // Kachel gelesen ist, steht das letzte fertige Weltbild, laengstens KARTE_HALT_MS.
     bool bruecke=false;
     if(!fenster&&!demo&&animate&&!(world.da&&world.tex)&&!astraWeltAttrappe&&welt3d::ersatz()) {
-        if(!brueckeBis){brueckeBis=nowU+KARTE_HALT_MS;++A.worldGen;}
+        if(!brueckeBis){brueckeBis=nowU+KARTE_HALT_MS;++A.worldGen;}   // je Zeitraum ohne Welt nur einmal
         const auto alt=nowU<brueckeBis?welt3d::letztes():welt3d::Bild{};
         if(alt.da){
             bruecke=true;famNext=std::min(famNext,brueckeBis-nowU+1);
@@ -71,7 +71,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
             c.drawTexture(&b,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f);
             b.id=0;
         }
-    } else if(animate&&!demo)brueckeBis=0;
+    } else if(animate&&!demo){if(!fenster)brueckeBis=0;else if(!brueckeBis)brueckeBis=1;}
     clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT1);messung::karte(float((mapT1.tv_sec-mapT0.tv_sec)*1000.+(mapT1.tv_nsec-mapT0.tv_nsec)/1e6));
     c.drawTexture(A.plate.get(),0,0,1280,720);
     AstraValues& v=A.values;v.heading=NAN;
@@ -200,6 +200,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     }
     c.restore();
     if((moving||welt3d::bewegt())&&animate)famNext=std::min<int64_t>(famNext,33);
+    if(animate&&!demo)famNext=std::min(famNext,welt3d::frist());
     return false;
 }
 }

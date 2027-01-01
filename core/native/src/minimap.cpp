@@ -922,6 +922,11 @@ bool Painter::fensterKarte(Canvas& c, float l, float t_, float r, float b, bool 
     s.key = h;
     if (!kartenHalt(fensterBild, s, next)) {
         if (fensterTop.empty() && kartenDeckt(&fensterBild, s) < KARTE_GENUG) return false;   // keine Kachel, kein Bild: der Aufrufer zeigt Himmel und Boden
+        // Nur Randkacheln, die unter dem Auto laedt noch: Das waere fast nur Kartengrund. Solange steht das letzte Weltbild
+        // (Bruecke in astraHome, je Zeitraum ohne Welt einmal und laengstens KARTE_HALT_MS).
+        bool mitte = miniSync || !s.laedt || (brueckeBis && nowU >= brueckeBis) || !welt3d::letztes().da;
+        for (size_t i = 0; !mitte && i < fensterTop.size(); i++) { const auto& q = *fensterTop[i]; mitte = q.l <= s.cE && s.cE <= q.r && q.t <= -s.cN && -s.cN <= q.b; }
+        if (!mitte && kartenDeckt(&fensterBild, s) < KARTE_GENUG) return false;
         next = std::min(next, kartenSchritt(fensterBild, s));
     }
     c.save(); c.clipRect(l, t_, r, b); kartenZeichne(c, fensterBild, s); c.restore();

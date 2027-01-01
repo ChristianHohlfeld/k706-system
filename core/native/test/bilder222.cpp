@@ -76,8 +76,8 @@ int main(int argc,char** argv){
   // Standort (Messzeit 1 = nie frisch, mit dem letzten Fahrkurs): Fenster und Karte zeigen ihn als stehende Szene.
   {source.now_ms+=34;source.can=true;source.can_kmh=0;source.fix_ms=1;source.lat=poses[0].lat;source.lon=poses[0].lon;source.kurs=poses[0].course;source.kmh=-1;source.acc=-1;++source.seq;
    homePosSet(1,poses[0].lat,poses[0].lon,-1,poses[0].course,-1);
-   bool da=false;for(int k=0;k<500&&!da;++k){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();da=k>=2&&b.da&&!welt3d::bewegt()&&p.mini.topDa()&&p.mini.tex&&p.mini.bild.da;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
-   if(!da){std::cout<<"FEHLER "<<theme<<" Start ohne Fix: Welt oder Karte fehlt ("<<welt3d::grund()<<")\n";++bad;}
+   bool da=false;for(int k=0;k<500&&!da;++k){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();da=k>=2&&b.da&&!welt3d::bewegt()&&p.mini.topDa()&&p.mini.topMissing==0&&p.mini.bild.da;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+   if(!da){std::cout<<"FEHLER "<<theme<<" Start ohne Fix: Welt oder Karte fehlt ("<<welt3d::grund()<<"; welt="<<b.da<<" bewegt="<<welt3d::bewegt()<<" kacheln="<<p.mini.top.size()<<" fehlend="<<p.mini.topMissing<<" kartenbild="<<p.mini.bild.da<<")\n";++bad;}
    fahrzeug(0,840,0,true,300);bild("start");source.acc=2;}
   homePosSet(elapsed(),poses[0].lat,poses[0].lon,0,-1,3);
   if(!warte(poses[0])){std::cout<<"FEHLER "<<theme<<" Welt laedt nicht: "<<welt3d::grund()<<"\n";++bad;continue;}

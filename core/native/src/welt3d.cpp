@@ -92,10 +92,10 @@ float lastCourse=-1; uint32_t offen=0, geladen=0;
 GLuint haltTex=0; int haltW=0,haltH=0; int64_t haltBis=0; double haltDreiecke=0, dreieckeZuletzt=0;
 // 2.22.1 (B6): Kacheln, die der Lader der Welt nicht bekam. Die Engine versucht sie fruehestens nach 30 s wieder und nur, solange
 // sie Bilder zeichnet; im Stand blieb die Welt deshalb leer. (1) Hat inzwischen ein anderer Lader (die Karte) eine davon abgelegt,
-// baut die Engine die Sicht neu aus dem Zwischenspeicher auf (in Fahrt nur, wenn bisher nichts als Himmel und Boden steht). (2) Sonst oeffnet der Stand das Ladefenster nach 31, 62, 124 ...
-// hoechstens 300 s noch einmal. Was zu sehen war, steht solange weiter.
-uint32_t fehlend=0; uint64_t nachGesehen=0; int64_t neuAb=0, nachAt=0, nachPause=0, zuletztJetzt=0; bool nachholen=false, leerF=false;
-constexpr int64_t NACH_MS=31000, NACH_MAX_MS=300000, NEU_MS=2000;
+// baut die Engine die Sicht neu aus dem Zwischenspeicher auf (in Fahrt nur, wenn bisher nichts als Himmel und Boden steht). (2) Sonst
+// oeffnet der Stand das Ladefenster nach 31, 62, 124 ... hoechstens 300 s noch einmal. Was zu sehen war, steht solange weiter.
+uint32_t fehlend=0; uint64_t nachGesehen=0; int64_t neuAb=0, nachAt=0, nachPause=0, nachRuhe=0, zuletztJetzt=0; bool nachholen=false, leerF=false;
+constexpr int64_t NACH_MS=31000, NACH_MAX_MS=300000, NEU_MS=2000, NACH_RUHE_MS=1500;
 constexpr int64_t HALT_MS=3000, HALT_FAHRT_MS=1500;   // laengstens (Stand, Fahrt); danach steht, was die Engine am jetzigen Standort zeigen kann
 void haltWeg(bool erase){if(erase&&haltTex)glDeleteTextures(1,&haltTex);haltTex=0;haltW=haltH=0;haltBis=0;}
 void dropTarget(bool erase){
@@ -312,9 +312,10 @@ Bild bild(int look,bool dark,int w,int h){
  auto anders=[&](const welt3d_lage::Lage& a){return a.lon!=lage.lon||a.lat!=lage.lat||a.kurs!=lage.kurs;};
  const bool versetzt=anders(gezeichnet);
  if(moving||!standBis||!same||anders(standOrt)){standSeit=now;standBis=now+STAND_LADEN_MS;standOrt=lage;}
- if(moving||!fehlend){nachAt=nachPause=0;nachholen=false;}
+ if(moving||(!fehlend&&!offen)){nachAt=nachPause=0;nachholen=false;}   // waehrend des Versuchs zaehlt die Kachel als offen
+ else if(!fehlend){}
  else if(!nachAt){nachPause=NACH_MS;nachAt=now+nachPause;}
- else if(now>=nachAt){nachholen=true;standSeit=now;standBis=now+STAND_LADEN_MS;nachPause=std::min(NACH_MAX_MS,nachPause*2);nachAt=now+nachPause;}
+ else if(now>=nachAt){nachholen=true;nachRuhe=now;standSeit=now;standBis=now+STAND_LADEN_MS;nachPause=std::min(NACH_MAX_MS,nachPause*2);nachAt=now+nachPause;}
  standLaden=!moving&&(!valid||!same||offen>0||versetzt||nachholen)&&now<standBis;
  const bool arbeiten=moving||standLaden;
  netAllowed=arbeiten;
@@ -376,7 +377,10 @@ Bild bild(int look,bool dark,int w,int h){
  offen=st.zellen_wartend;
 #endif
  fehlend=st.kacheln_fehlend;if(changed)leerF=st.dreiecke<=300+2.*st.draws;   // nur Himmel (286 Dreiecke) und leere Bodenplatten (2 je Aufruf)
- if(nachholen&&!offen)nachholen=false;   // der zweite Versuch ist durch, mit oder ohne Erfolg
+ // Der neue Versuch ist durch, mit oder ohne Erfolg, wenn 1,5 s nichts mehr offen war: Zellen ueber einer nachgekommenen Kachel
+ // baut die Engine noch einmal, ohne sie als offen zu melden. Dann ruht die Welt wieder.
+ if(offen)nachRuhe=now;
+ if(nachholen&&now-nachRuhe>NACH_RUHE_MS){nachholen=false;standBis=now;}
  // Fortschritt im Stand verlaengert das Ladefenster (nie ueber STAND_LADEN_MAX_MS am Stueck).
  const uint32_t jetzt=st.kacheln_netz+st.kacheln_cache;
  if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}

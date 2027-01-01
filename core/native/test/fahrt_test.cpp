@@ -161,10 +161,11 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    {struct K:p2::Netz{decltype(quelle)* q;int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n)override{return (*q)(u,b,n);}} k;k.q=&quelle;p2::Kachelcache karte;karte.init(ohne,&k);std::vector<uint8_t> m;for(int x=8190;x<8194;x++)for(int y=8189;y<8194;y++)karte.lade(14,x,y,m);}
    const int nach=bis(&soll,6000).second;assert(nach>=0);
    // Bleibt der Abruf aus, plant die ruhende Welt einen neuen Versuch und fordert dafuer ein Bild an.
-   welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);welt3d_app::einrichten(cacheRoot+"/offline",asset,[](const std::string&,std::vector<uint8_t>&,uint64_t&){return -1;});
+   welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);std::atomic<bool> netz{false};welt3d_app::einrichten(cacheRoot+"/offline",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){return netz?quelle(u,b,n):-1;});
    for(int i=0;i<40;i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}assert(welt3d::frist()>25000&&welt3d::frist()<=31000);
+   netz=true;const int spaet=bis(&soll,45000).second;assert(spaet>20000);for(int i=0;i<60&&welt3d::bewegt();i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}assert(!welt3d::bewegt()&&!welt3d_app::netz_erlaubt()&&welt3d::frist()==INT64_MAX);   // echte 31 s: die Engine misst selbst
    welt3d_app::beenden();welt3d_app::einrichten(root+"/cache",asset,[&](const std::string&,std::vector<uint8_t>&,uint64_t&){++gets;return -1;});
-   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK kaltstart: 8 von 8 mit langsamem Netz vollstaendig (laengstens "<<laengste<<" ms); ueber die Karte nachgekommen in "<<nach<<" ms\n"; }
+   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK kaltstart: 8 von 8 mit langsamem Netz vollstaendig (laengstens "<<laengste<<" ms); ueber die Karte nachgekommen in "<<nach<<" ms; im Stand selbst nachgeholt nach "<<spaet/1000<<" s\n"; }
  // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt
  // (in der Fahrt kommen keine neuen), ungenau oder ohne Genauigkeitsangabe. Bis 2.21.0 gab es dann kein Bild und
  // "Kein GPS". Jetzt steht die Welt am letzten bekannten Standort; "Kein GPS" nur ganz ohne Standort.

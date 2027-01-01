@@ -35,6 +35,7 @@ final class Changelog {
         "- Ging das Kartenbild verloren, konnte die kleine Karte im Stand leer bleiben. Jetzt entsteht es sofort neu.",
         "- Beim Öffnen und Schließen der Vollbildkarte bleibt kein Kartenrahmen mehr leer. Bisher fehlte die kleine Karte kurz.",
         "- Zurück im Cockpit steht im 3D-Fenster das letzte Weltbild, bis das neue fertig ist. Bisher kurz nur Himmel und Boden.",
+        "- Auch beim Wechsel von Hell, Dunkel oder Design bleibt das letzte Weltbild stehen, bis das neue fertig ist.",
         "- Die Vollbildkarte braucht im Stand 11 bis 17 statt 23 bis 29 Zeichenaufrufe je Bild. Gemessen am Rechner.",
         "- Ist ein Kartenausschnitt nicht zu bekommen, fragt das Radio nicht mehr alle vier Sekunden nach.",
         "- Die Pausen wachsen von 4 auf 64 Sekunden, bei einer Ablehnung durch den Kartendienst von 30 Sekunden auf 32 Minuten.",

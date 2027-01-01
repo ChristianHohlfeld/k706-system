@@ -3,9 +3,13 @@
 #include "../src/messung.h"
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
+#include <mutex>
+#include <set>
 #include <sys/stat.h>
 #include <utime.h>
 #include <zlib.h>
@@ -20,13 +24,25 @@ void scan(const std::string& path,std::vector<File>& files,int depth=0){
  if(S_ISDIR(st.st_mode))scan(p,files,depth+1);else if(S_ISREG(st.st_mode))files.push_back({p,uint64_t(st.st_size),st.st_mtime});}closedir(dir);
 }
 void trim(const std::string& root,size_t reserve){std::vector<File> f;scan(root+"/omt",f);uint64_t n=0;for(auto& x:f)n+=x.size;
+ // 2.22.1: liegengebliebene Zwischendateien (Absturz mitten im Schreiben) nach zwei Minuten entfernen.
+ const time_t jetzt=time(nullptr);
+ for(auto& x:f)if(x.path.find(".tmp")!=std::string::npos&&x.time+120<jetzt&&!std::remove(x.path.c_str())){n-=x.size;x.size=0;x.path.clear();}
  std::sort(f.begin(),f.end(),[](const File& a,const File& b){return a.time==b.time?a.path<b.path:a.time<b.time;});
- for(auto& x:f){if(n+reserve<=limit)break;if(x.path==root+"/omt/vorlage.txt")continue;if(!std::remove(x.path.c_str()))n-=x.size;}
+ for(auto& x:f){if(n+reserve<=limit)break;if(x.path.empty()||x.path==root+"/omt/vorlage.txt")continue;if(!std::remove(x.path.c_str()))n-=x.size;}
 }
+// 2.22.1 (M4): Mehrere Kachelcache-Objekte teilen sich einen Ordner (Lader der 3D-Welt, Worker der Karte). Dieselbe Datei
+// wird nie zweimal gleichzeitig aus dem Netz geholt: Wer spaeter kommt, wartet auf den laufenden Abruf und liest dessen Datei.
+std::mutex flugMu;std::condition_variable flugCv;std::set<std::string> imFlug;
+struct Flug {
+ std::string p;bool erster;
+ explicit Flug(const std::string& pfad):p(pfad){std::unique_lock<std::mutex> l(flugMu);erster=imFlug.insert(p).second;if(!erster)flugCv.wait(l,[&]{return !imFlug.count(p);});}
+ ~Flug(){if(erster){{std::lock_guard<std::mutex> l(flugMu);imFlug.erase(p);}flugCv.notify_all();}}
+};
+std::atomic<unsigned> tmpNr{0};
 bool allowed(const std::string& s){return s.rfind("https://tiles.openfreemap.org/",0)==0&&s.find_first_of("\r\n\\") == std::string::npos;}
 }
 bool datei_lesen(const std::string& p,std::vector<uint8_t>& out){FILE* f=std::fopen(p.c_str(),"rb");if(!f)return false;std::fseek(f,0,SEEK_END);long n=std::ftell(f);std::rewind(f);if(n<0||n>long(inflatedLimit)){std::fclose(f);return false;}out.resize(n);bool ok=!n||std::fread(out.data(),1,n,f)==size_t(n);std::fclose(f);return ok;}
-bool datei_schreiben(const std::string& p,const std::vector<uint8_t>& d){if(d.size()>inflatedLimit)return false;std::string tmp=p+".tmp";FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;bool ok=d.empty()||std::fwrite(d.data(),1,d.size(),f)==d.size();ok=std::fclose(f)==0&&ok;if(ok)ok=std::rename(tmp.c_str(),p.c_str())==0;if(!ok)std::remove(tmp.c_str());return ok;}
+bool datei_schreiben(const std::string& p,const std::vector<uint8_t>& d){if(d.size()>inflatedLimit)return false;std::string tmp=p+".tmp"+std::to_string(tmpNr++);/* eindeutig je Schreibvorgang (M4) */FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;bool ok=d.empty()||std::fwrite(d.data(),1,d.size(),f)==d.size();ok=std::fclose(f)==0&&ok;if(ok)ok=std::rename(tmp.c_str(),p.c_str())==0;if(!ok)std::remove(tmp.c_str());return ok;}
 void ordner_anlegen(const std::string& p){for(size_t i=1;i<=p.size();i++)if(i==p.size()||p[i]=='/')mkdir(p.substr(0,i).c_str(),0700);}
 bool gunzip(const std::vector<uint8_t>& in,std::vector<uint8_t>& out){if(in.size()<2||in[0]!=0x1f||in[1]!=0x8b){out=in;return in.size()<=inflatedLimit;}z_stream s{};if(inflateInit2(&s,16+MAX_WBITS)!=Z_OK)return false;s.next_in=const_cast<Bytef*>(in.data());s.avail_in=in.size();out.clear();uint8_t b[16384];int r=Z_OK;while(r==Z_OK){s.next_out=b;s.avail_out=sizeof b;r=inflate(&s,Z_NO_FLUSH);if((r!=Z_OK&&r!=Z_STREAM_END)||out.size()+sizeof b-s.avail_out>inflatedLimit){inflateEnd(&s);out.clear();return false;}out.insert(out.end(),b,b+sizeof b-s.avail_out);}inflateEnd(&s);return r==Z_STREAM_END;}
 void Kachelcache::init(const std::string& root,Netz* net){root_=root;netz_=net;needsTrim=true;vorlage_.clear();vorlage_versucht_=false;std::lock_guard<std::mutex> l(mu_);stat_={};}
@@ -35,7 +51,10 @@ bool Kachelcache::vorlage_holen(){
  if(!vorlage_.empty())return true;
  if(vorlage_versucht_)return false;vorlage_versucht_=true;std::vector<uint8_t> b;
  if(datei_lesen(root_+"/omt/vorlage.txt",b)){std::string v(b.begin(),b.end());if(allowed(v)){vorlage_=v;return true;}}
- if(!netz_)return false;uint64_t bytes=0;int status=netz_->get(kTileJson,b,bytes);{std::lock_guard<std::mutex> l(mu_);stat_.bytes_netz+=bytes;}if(status!=200||b.size()>65536){vorlage_versucht_=false;return false;}
+ if(!netz_)return false;
+ Flug flug(root_+"/omt/vorlage.txt");
+ if(!flug.erster){vorlage_versucht_=false;if(datei_lesen(root_+"/omt/vorlage.txt",b)){std::string v(b.begin(),b.end());if(allowed(v)){vorlage_=v;return true;}}return false;}
+ uint64_t bytes=0;int status=netz_->get(kTileJson,b,bytes);{std::lock_guard<std::mutex> l(mu_);stat_.bytes_netz+=bytes;}if(status!=200||b.size()>65536){vorlage_versucht_=false;return false;}
  std::string j(b.begin(),b.end());size_t t=j.find("\"tiles\"");if(t==std::string::npos)return false;size_t a=j.find('[',t);if(a==std::string::npos)return false;a=j.find('"',a);if(a==std::string::npos)return false;size_t e=j.find('"',a+1);if(e==std::string::npos)return false;std::string v=j.substr(a+1,e-a-1);
  if(!allowed(v)||v.find("{z}")==std::string::npos||v.find("{x}")==std::string::npos||v.find("{y}")==std::string::npos)return false;
  vorlage_=v;ordner_anlegen(root_+"/omt");datei_schreiben(root_+"/omt/vorlage.txt",std::vector<uint8_t>(v.begin(),v.end()));return true;
@@ -47,6 +66,11 @@ int Kachelcache::lade(int z,int x,int y,std::vector<uint8_t>& mvt){
  if(datei_lesen(path,b)&&!b.empty()){utime(path.c_str(),nullptr);std::lock_guard<std::mutex> l(mu_);++stat_.aus_cache;stat_.bytes_cache+=b.size();messung::cache_bytes(b.size());mvt=std::move(b);return 0;}
  if(!netz_){std::lock_guard<std::mutex> l(mu_);++stat_.fehlend_offline;return -1;}
  if(!vorlage_holen()){std::lock_guard<std::mutex> l(mu_);++stat_.fehlend_offline;return -1;}
+ Flug flug(path);
+ if(!flug.erster){   // ein anderer Lader hat dieselbe Kachel gerade geholt: seine Datei lesen statt noch einmal abzurufen
+    if(datei_lesen(path,b)&&!b.empty()){utime(path.c_str(),nullptr);std::lock_guard<std::mutex> l(mu_);++stat_.aus_cache;stat_.bytes_cache+=b.size();messung::cache_bytes(b.size());mvt=std::move(b);return 0;}
+    std::lock_guard<std::mutex> l(mu_);++stat_.fehlend_offline;return -1;
+ }
  std::string url=vorlage_;auto replace=[&](const char* k,int v){size_t i=url.find(k);if(i!=std::string::npos)url.replace(i,std::strlen(k),std::to_string(v));};replace("{z}",z);replace("{x}",x);replace("{y}",y);
  uint64_t bytes=0;int status=netz_->get(url,b,bytes);{std::lock_guard<std::mutex> l(mu_);stat_.bytes_netz+=bytes;}
  if((status!=200&&status!=204)||b.size()>tileLimit){std::lock_guard<std::mutex> l(mu_);if(status<0)++stat_.fehlend_offline;else ++stat_.fehler;return status<0?-1:-2;}

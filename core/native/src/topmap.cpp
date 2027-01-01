@@ -266,7 +266,9 @@ std::shared_ptr<TopBild> TopService::rechne(const TopAuftrag& a, const std::vect
     // Faecher gleicher Hoehe (ganze Zeilen); je Dreieck die Faecher, die es beruehrt (ein Bildpunkt Sicherheit)
     int kante[STREIFEN_FAECHER + 1]; for (int i = 0; i <= NB; i++) kante[i] = (int)((int64_t)i * H / NB);
     const size_t n = roh.size() / 3;
-    std::vector<uint8_t> lo(n), hi(n); uint32_t zahl[STREIFEN_FAECHER] = {};
+    // beginnt[f]: Dreiecke, deren oberstes Fach f ist; ragt[f]: Dreiecke, die von weiter oben in Fach f hineinreichen.
+    // Ein Streifen aus den Faechern p..q hat damit genau ragt[p] + beginnt[p] + ... + beginnt[q] Dreiecke (jedes einmal gezaehlt).
+    std::vector<uint8_t> lo(n), hi(n); uint32_t beginnt[STREIFEN_FAECHER] = {}, ragt[STREIFEN_FAECHER] = {};
     for (size_t i = 0; i < n; i++) {
         const GfxVertex* p = &roh[i * 3];
         const float y0 = std::min({p[0].y, p[1].y, p[2].y}) - 1, y1 = std::max({p[0].y, p[1].y, p[2].y}) + 1;
@@ -276,16 +278,16 @@ std::shared_ptr<TopBild> TopService::rechne(const TopAuftrag& a, const std::vect
         while (f0 > 0 && y0 < kante[f0]) f0--;
         while (f1 < NB - 1 && y1 >= kante[f1 + 1]) f1++;
         lo[i] = (uint8_t)f0; hi[i] = (uint8_t)f1;
-        for (int f = f0; f <= f1; f++) zahl[f]++;
+        beginnt[f0]++;
+        for (int f = f0 + 1; f <= f1; f++) ragt[f]++;
     }
     // Faecher zu Streifen fassen, bis STREIFEN_DREIECKE erreicht sind
-    std::vector<int> grenze = {0}; uint32_t summe = 0;
+    std::vector<int> grenze = {0}; uint32_t summe = 0; size_t gesamt = 0;
     for (int f = 0; f < NB; f++) {
-        if (summe > 0 && summe + zahl[f] > (uint32_t)STREIFEN_DREIECKE) { grenze.push_back(f); summe = 0; }
-        summe += zahl[f];
+        if (f > 0 && summe > 0 && summe + beginnt[f] > (uint32_t)STREIFEN_DREIECKE) { grenze.push_back(f); gesamt += summe; summe = ragt[f]; }
+        summe += beginnt[f];
     }
-    grenze.push_back(NB);
-    size_t gesamt = 0; for (int f = 0; f < NB; f++) gesamt += zahl[f];
+    grenze.push_back(NB); gesamt += summe;
     b->v.reserve(gesamt * 3); b->ab.push_back(0); b->y.push_back(0);
     for (size_t s = 0; s + 1 < grenze.size(); s++) {
         const int p = grenze[s], q = grenze[s + 1] - 1;

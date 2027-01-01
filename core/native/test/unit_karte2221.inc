@@ -500,11 +500,11 @@ static void karte2221Tests(const std::string& tmp) {
         auto text = [&] { return " (kleinster Inhalt " + std::to_string(mk) + "/" + std::to_string(mw) + " von " + std::to_string(vk) + "/" + std::to_string(vf) + ")"; };
         for (int r = 0; r < 3; r++) { p.hidden(); if (r == 2) p.hidden(); folge(20); check(mk * 2 > vk && mw * 2 > vf, nm + "verborgen und wieder da, kein leeres Bild" + text()); }
         p.hidden(); p.prefs.theme = 1; folge(20); ruhig(); check(kk > 0 && kf > 0 && mk * 2 > kk && mw * 2 > kf && p.fensterBild.haltBis == 0, nm + "im Hintergrund hell geworden, kein leeres Bild" + text() + ", am Ende " + std::to_string(kk) + "/" + std::to_string(kf)); p.prefs.theme = 2; ruhig();
-        p.hidden(); ort(0.0028 + weit); bild(); const bool gehalten = p.mini.bild.haltBis > 0 && p.fensterBild.haltBis > 0; mk = kk; mw = kf; { const int a = mk, b = mw; folge(60); mk = std::min(mk, a); mw = std::min(mw, b); } ruhig();
+        T.testWarte = -1; p.hidden(); ort(0.0028 + weit); bild(); const bool gehalten = p.mini.bild.haltBis > 0 && p.fensterBild.haltBis > 0; mk = kk; mw = kf; for (int teil = 0; teil < 2; teil++) { const int a = mk, b = mw; if (teil) T.testWarte = 0; folge(30); mk = std::min(mk, a); mw = std::min(mw, b); } ruhig();
         check(gehalten && mk * 2 > vk && mw * 2 > vf, nm + "verborgen 44 km gefahren: das alte Bild steht, bis die Kacheln des neuen Orts da sind" + text());
         check(!p.mini.bild.haltBis && !p.fensterBild.haltBis && std::fabs(p.mini.bild.E - p.mini.cam.cE) < 500 && std::fabs(p.fensterBild.E - p.mini.toE) < 500 && kk * 2 > vk && kf * 2 > vf, nm + "danach stehen beide Karten am neuen Ort");
-        p.hidden(); ort(0.0028 + 3 * weit); bild(); const bool h2 = p.mini.bild.haltBis > 0 && p.fensterBild.haltBis > 0 && p.fensterDa; p.mini.bild.haltBis = p.fensterBild.haltBis = 1; bild(); bool ab = !p.fensterDa; for (int i = 0; i < 5; i++) { bild(); ab = ab && !p.fensterDa && !p.mini.bild.haltBis && !p.fensterBild.haltBis; }
-        check(h2 && ab, nm + "kommt am neuen Ort keine Kachel, endet das Halten nach der Frist und beginnt nicht von vorn");
+        T.testWarte = -1; p.hidden(); ort(0.0028 + 3 * weit); bild(); const bool h2 = p.mini.bild.haltBis > 0 && p.fensterBild.haltBis > 0 && p.fensterDa; p.mini.bild.haltBis = p.fensterBild.haltBis = 1; bild(); bool ab = !p.fensterDa; for (int i = 0; i < 5; i++) { bild(); ab = ab && !p.fensterDa && !p.mini.bild.haltBis && !p.fensterBild.haltBis; }
+        check(h2 && ab, nm + "kommt am neuen Ort keine Kachel, endet das Halten nach der Frist und beginnt nicht von vorn"); T.testWarte = 0;
         T.ruhe(); T.sync = true;
     }
     // Gefuellter Ausschnitt ohne Zeichenaufruf: gleiche Bildpunkte wie ein deckendes Rechteck

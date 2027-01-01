@@ -325,7 +325,7 @@ void TopService::bildLoop() {
         Kanal& K = kanal[kn];
         TopAuftrag a = K.auftrag; std::vector<Tile> ks; ks.swap(K.kacheln); const uint64_t nr = K.nr; K.offen = false; arbeit++;
         g.unlock();
-        if (const int ms = testWarte) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        testHalt();
         std::shared_ptr<const TopBild> b = rechne(a, ks, nr);
         ks.clear();
         std::function<void()> ready;
@@ -346,7 +346,7 @@ void TopService::plattenLoop() {
             if (it == tiles.end() || it->second.state != 0) continue;
             la = lat0; lo = lon0; pg = planeGen; z = it->second.z; x = it->second.x; y = it->second.y; arbeit++;
         }
-        if (const int ms = testWarte) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        testHalt();
         draufsicht::Stand st; Tile t = read(z, x, y, la, lo, false, st);
         fertigGelesen(k, pg, t, st, false);
         { std::lock_guard<std::mutex> g(mu); arbeit--; }

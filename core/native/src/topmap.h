@@ -23,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <chrono>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -111,6 +112,11 @@ class TopService {
     void ruhe();
     /** Tests: so viele ms braucht der Worker zusaetzlich je Kartenbild und je gelesener Kachel (langsames Geraet). */
     std::atomic<int> testWarte{0};
+    /** testWarte > 0: so viele ms je Auftrag; < 0: Die Worker stehen, bis der Test sie freigibt (feste Reihenfolge auf jedem Rechner). */
+    void testHalt() const {
+        if (const int ms = testWarte; ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        while (testWarte < 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 
   private:
     TopService() = default;

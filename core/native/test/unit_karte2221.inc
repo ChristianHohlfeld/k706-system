@@ -424,6 +424,16 @@ static void karte2221Tests(const std::string& tmp) {
         p.mode = Painter::SETTINGS; bild(); p.prefs.theme = 1; p.mode = Painter::HOME; check(klein(bild()) > 30 && p.mini.bild.da, nm + "B1: anderes Theme, Karte im ersten Bild");
         ruhig(); p.hidden(); int kleinster = 1 << 30; for (int i = 0; i < 40; i++) { kleinster = std::min(kleinster, klein(bild())); c221::nap(3); }
         check(kleinster > 30 && p.mini.topDa(), nm + "B1: Cockpit verborgen und wieder da, die Karte steht in jedem Bild (" + std::to_string(kleinster) + ")");
+        // Wiederanzeigen kostet keinen Neubau: kleine Karte, Vollbildkarte und (ohne Standort) das Ruhebild der kleinen Karte
+        ruhig(); { const int kb = p.mini.bild.builds, tb = p.mini.texBuilds; p.hidden(); const int k0 = klein(bild());
+        check(k0 > 30 && p.mini.bild.builds == kb && p.mini.texBuilds == tb && !p.mini.gross.vorn, nm + "B3: Wiederanzeigen baut die kleine Karte nicht neu"); }
+        p.openMap(); c221::nap(160); ruhig(); { const int gb = p.mini.gross.builds; p.hidden(); bild();
+        check(p.mini.gross.da && p.mini.gross.builds == gb, nm + "B3: Wiederanzeigen baut die Vollbildkarte nicht neu"); }
+        p.closeMap(); c221::nap(160); T.ruhe();
+        { homePosReset(); Painter q(g, F); q.prefs.family = f; q.prefs.theme = 2; q.prefs.flow = FLOW_OFF; q.miniSync = false; q.setPreviewClock("06:27");
+        auto zeichne = [&] { Canvas c(g, 1280, 720, win.get()); q.draw(c, 1280, 720, true, 0); };
+        zeichne(); zeichne(); const int tb = q.mini.texBuilds; const bool da = q.mini.tex != nullptr; q.hidden(); zeichne();
+        check(da && tb > 0 && q.mini.texBuilds == tb, nm + "B3: Wiederanzeigen ohne Standort baut das Ruhebild der kleinen Karte nicht neu (" + std::to_string(q.mini.texBuilds - tb) + ")"); }
         T.ruhe(); T.sync = true;
     }
     // Gefuellter Ausschnitt ohne Zeichenaufruf: gleiche Bildpunkte wie ein deckendes Rechteck

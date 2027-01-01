@@ -100,7 +100,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); mini.sparen(); fensterFrei(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); mini.verborgen(mode == MAP); fensterFrei(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();

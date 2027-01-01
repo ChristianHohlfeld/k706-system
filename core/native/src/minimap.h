@@ -151,7 +151,10 @@ struct MiniState {
     // 2.22.1 (M2): alles, was am verlorenen Bild haengt, geht mit – auch Auftrag und Bildnummer, sonst bliebe die Karte bei
     // unveraendertem Inhalt leer, bis sich etwas aendert.
     void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; bild.resetGl(); gross.resetGl(); }
-    /** HOME verlassen (Einstellungen, Fahrtenbuch, Cockpit verborgen): nur das Bild der kleinen Karte bleibt fuer den Rueckweg. */
+    /** Cockpit verborgen: Was zu sehen war, bleibt samt Ruhebild – das erste Bild nach dem Wiederanzeigen baut nichts neu.
+     *  Nur das Bild der Vollbildkarte geht weg, wenn sie nicht offen war. */
+    void verborgen(bool vollbild) { if (!vollbild) gross.resetGl(); }
+    /** HOME verlassen (Einstellungen, Fahrtenbuch): nur das Bild der kleinen Karte bleibt fuer den Rueckweg. */
     void sparen() { tex.reset(); texKey = 0; gross.resetGl(); bild.sparen(); }
     bool topDa() const { return !top.empty(); }
 };

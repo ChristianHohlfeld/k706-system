@@ -86,23 +86,32 @@ struct KartenSicht {
     const std::vector<TopService::Tile>* kacheln = nullptr; const std::vector<TopRect>* luecken = nullptr;
     uint64_t key = 0;                                     // Inhalt (Kacheln, Stufe, Farben)
     uint64_t stil = 0;                                    // Farben und Ebene: gleiches stil = vorhandenes Bild laesst sich nachfuehren
+    uint64_t ebene = 0;                                   // Theme und Ebene ohne Ansicht: kleine Karte und Vollbild koennen einander vertreten
     int kanal = 0;                                        // TopService-Kanal
+    bool laedt = false;                                   // es werden noch Kacheln gelesen oder geholt
     bool sofort = false;                                  // ganzes Bild in einem Zug bauen (Tests, Host-Bilder)
 };
 /** 2.22.1 Kartenbild mit Verschieberand (Draufsicht aus Kacheln). Der Worker rechnet die Ecken; der Zeichenpfad baut daraus je
  *  Bild einen Streifen in das Zeichenziel und tauscht am Ende die Farbtextur mit der sichtbaren (H3: kein Bild traegt den
- *  ganzen Neuaufbau). Das sichtbare Bild wird der Kamera nachgefuehrt: verschoben, bei anderem Massstab gestreckt. Gibt es
- *  noch kein brauchbares Bild (Start, anderes Theme), entsteht es in einem Zug. */
+ *  ganzen Neuaufbau). Das sichtbare Bild wird der Kamera nachgefuehrt: verschoben, bei anderem Massstab gestreckt.
+ *  Kleine Karte und Vollbildkarte haben je ein eigenes Bild, das beim Wechsel stehen bleibt (B1, B3: kein leerer Rahmen, kein
+ *  Neubau beim erneuten Oeffnen). Hat eine Ansicht noch keines, vertritt es das Bild der anderen, und die fertigen Streifen
+ *  erscheinen sofort darueber. Gibt es gar kein brauchbares Bild (Start, anderes Theme), entsteht es im selben Bild in einem
+ *  Zeichenaufruf. */
 struct KartenBild {
     TexRef ziel, vorn; bool da = false;                   // Zeichenziel (Aufbau) und sichtbares Bild
     double E = 0, N = 0, K = 0; uint64_t key = 0, stil = 0;   // Kamera und Inhalt des sichtbaren Bilds
     float tl = 0, tt = 0, tr = 0, tb = 0;                 // Rechteck des Bilds in Seitenpixeln (aktuelles Kartenfenster)
+    float ol = 0, ot = 0, orr = 0, ob = 0;                // dasselbe gegen die Projektionsmitte (gilt auch in der anderen Ansicht)
+    uint64_t ebene = 0; int kacheln = 0;                  // Theme und Ebene, Zahl der Kacheln des sichtbaren Bilds
     std::shared_ptr<const TopBild> bau; int bauStreifen = 0; uint64_t bauStil = 0;   // Bild im Aufbau
     uint64_t nr = 0, jobKey = 0; double jobE = 0, jobN = 0, jobK = 0;
     float dx = 0, dy = 0;                                 // Versatz des sichtbaren Bilds (Seitenpixel)
     // Diagnose: fertige Bilder, gezeichnete Streifen, Ecken des letzten und des groessten Streifens, Zeiten des letzten Streifens
     int builds = 0, streifen = 0, ecken = 0, eckenMax = 0; float kopieMs = 0, glMs = 0;
-    void resetGl() { ziel.reset(); vorn.reset(); da = false; bau.reset(); bauStreifen = 0; nr = 0; jobKey = 0; key = 0; stil = 0; dx = dy = 0; }
+    /** Nur das sichtbare Bild behalten: Zeichenziel (Mehrfachproben, Tiefe) und angefangener Aufbau gehen weg. */
+    void sparen() { ziel.reset(); bau.reset(); bauStreifen = 0; jobKey = 0; if (!da) vorn.reset(); }
+    void resetGl() { ziel.reset(); vorn.reset(); da = false; ebene = 0; kacheln = 0; bau.reset(); bauStreifen = 0; nr = 0; jobKey = 0; key = 0; stil = 0; dx = dy = 0; }
 };
 
 /** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */
@@ -131,8 +140,8 @@ struct MiniState {
     // Stufe des Ausschnitts, topLuecken die Rechtecke der dort noch fehlenden Kacheln (Ersatz aus der anderen Stufe fuellt sie).
     std::vector<TopService::Tile> top; int topMissing = 0; int64_t stepNext = INT64_MAX;
     std::vector<TopRect> topLuecken; int topZoom = draufsicht::ZOOM; bool topLaedt = false;
-    // Kartenbild (kleine Karte und Vollbild): Der Worker rechnet die Ecken, der Zeichenpfad baut je Bild einen Streifen.
-    KartenBild bild;
+    // Kartenbilder: kleine Karte und Vollbild. Der Worker rechnet die Ecken, der Zeichenpfad baut je Bild einen Streifen.
+    KartenBild bild, gross;
     std::vector<GfxVertex> roh;                           // Arbeitsspeicher fuer direkt gezeichnete Ecken (Vollbild, Tests)
     // Gesten
     MiniPinch pinch; bool panning = false, panArmed = false; double panE = 0, panN = 0; float panX = 0, panY = 0;
@@ -141,7 +150,9 @@ struct MiniState {
     int64_t switchT0 = 0; bool switchOpen = false; float switchFrom = 0;
     // 2.22.1 (M2): alles, was am verlorenen Bild haengt, geht mit – auch Auftrag und Bildnummer, sonst bliebe die Karte bei
     // unveraendertem Inhalt leer, bis sich etwas aendert.
-    void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; bild.resetGl(); }
+    void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; bild.resetGl(); gross.resetGl(); }
+    /** HOME verlassen (Einstellungen, Fahrtenbuch, Cockpit verborgen): nur das Bild der kleinen Karte bleibt fuer den Rueckweg. */
+    void sparen() { tex.reset(); texKey = 0; gross.resetGl(); bild.sparen(); }
     bool topDa() const { return !top.empty(); }
 };
 

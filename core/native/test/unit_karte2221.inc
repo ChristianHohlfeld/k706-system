@@ -358,6 +358,81 @@ static void karte2221Tests(const std::string& tmp) {
         T.ruhe(); T.sync = true;
     }
 
+    // ================================================================ B1/B3: Wechsel kleine Karte <-> Vollbildkarte, Rueckkehr
+    // Kein Bild mit Kartenrahmen ohne Karteninhalt, kein Neubau beim erneuten Oeffnen, kein Warten auf den Worker.
+    for (int f = 0; f < FAM_COUNT; f++) {
+        const std::string nm = std::string(FAM_NAME[f]) + " 2.22.1 ";
+        const MiniFrame &mf = miniFrame(f, false), &bf = miniFrame(f, true);
+        frisch(dicht); T.sync = false; homePosReset(); car().reset();
+        Painter p(g, F); p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.miniSync = false; p.setPreviewClock("06:27");
+        homePosSet(elapsed(), 0.0028, 0.0028, 0, -1, 3);
+        int aufrufe = 0;
+        auto bild = [&]() { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); aufrufe = c.drawCalls; return readTarget(win.get()); };
+        // Inhalt: Kanten je 1000 Messpunkte im Rechteck (Grund mit Raster liegt unter 30, die Kacheln des Tests weit darueber)
+        auto inhalt = [&](const std::vector<uint8_t>& px, float l, float t, float r, float b) {
+            int n = 0, kante = 0;
+            for (int y = (int)t; y < (int)b; y += 2) for (int x = (int)l; x < (int)r - 2; x += 2) {
+                const uint8_t* a = &px[((size_t)y * 1280 + x) * 4]; n++;
+                if (std::abs(a[0] - a[8]) + std::abs(a[1] - a[9]) + std::abs(a[2] - a[10]) > 24) kante++;
+            }
+            return n ? kante * 1000 / n : 0; };
+        auto klein = [&](const std::vector<uint8_t>& px) { return inhalt(px, mf.l + 8, mf.t + 70, mf.r - 8, mf.b - 8); };
+        auto ruhig = [&] { std::vector<uint8_t> r; for (int i = 0; i < 400; i++) { r = bild(); KartenBild& B = p.mode == Painter::MAP ? p.mini.gross : p.mini.bild; if (i > 3 && !p.mapSwitching && p.mini.topMissing == 0 && B.da && !B.bau) break; c221::nap(5); } return r; };
+        // Ablauf: kleinster Inhalt im wandernden Rahmen (Kern um die Projektionsmitte) und im Rahmen der kleinen Karte, solange er frei liegt
+        struct Ablauf { int kern = 1 << 30, frei = 1 << 30, heim = 1 << 30; };
+        auto wechsel = [&](bool auf) {
+            Ablauf a; if (auf) p.openMap(); else p.closeMap();
+            for (int i = 0; i < 24; i++) {
+                std::vector<uint8_t> px = bild();
+                if (p.mapSwitching) {
+                    const float u = clampv((uptime() - p.mini.switchT0) / (float)Painter::MAP_SWITCH_MS, 0.f, 1.f), e = u * u * (3 - 2 * u); float q[4]; Painter::mapSwitchRect(f, auf ? e : 1 - e, q);
+                    // neben der Fahrzeugmarke (sie verdeckt am Ende die Mitte): linkes oder rechtes Feld
+                    const float w = q[2] - q[0], o = q[1] + (q[3] - q[1]) * .3f, u2 = q[3] - (q[3] - q[1]) * .3f;
+                    a.kern = std::min(a.kern, std::max(inhalt(px, q[0] + w * .12f, o, q[0] + w * .36f, u2), inhalt(px, q[2] - w * .36f, o, q[2] - w * .12f, u2)));
+                    if (q[2] < mf.r - 60) a.frei = std::min(a.frei, inhalt(px, q[2] + 40, mf.t + 70, mf.r - 8, mf.b - 8));
+                } else { if (!auf) a.heim = std::min(a.heim, klein(px)); a.kern = std::min(a.kern, auf ? inhalt(px, bf.l + 200, bf.t + 120, bf.r - 200, bf.b - 120) : klein(px)); }
+            }
+            return a; };
+        const std::vector<uint8_t> ruhe = ruhig(); const int soll = klein(ruhe);
+        check(soll > 100, nm + "B1: Messlatte, die kleine Karte hat Inhalt (" + std::to_string(soll) + ")");
+        Ablauf a = wechsel(true);
+        check(a.kern > 60, nm + "B1: erstes Oeffnen, in jedem Bild steht Karte im wachsenden Rahmen (kleinster Inhalt " + std::to_string(a.kern) + ")");
+        check(a.frei > 60, nm + "B1: der Rahmen der kleinen Karte ist waehrend des Wechsels nie leer (" + std::to_string(a.frei) + ")");
+        ruhig(); check(p.mini.gross.da && p.mini.bild.da && !p.mini.bild.ziel, nm + "B1: im Vollbild bleibt das Bild der kleinen Karte stehen, ohne Zeichenziel");
+        check(aufrufe <= 24, nm + "B3: die stehende Vollbildkarte braucht hoechstens 24 Zeichenaufrufe (" + std::to_string(aufrufe) + ")");
+        const int kb = p.mini.bild.builds;
+        a = wechsel(false); const std::vector<uint8_t> zurueck = bild();
+        check(a.kern > 60 && a.frei > 60, nm + "B1: Schliessen, in jedem Bild steht Karte in beiden Rahmen (" + std::to_string(a.kern) + "/" + std::to_string(a.frei) + ")");
+        check(p.mini.bild.builds == kb && klein(zurueck) > 100, nm + "B3: nach dem Schliessen steht das vorhandene Bild der kleinen Karte ohne Neubau");
+        check(p.mini.gross.da && !p.mini.gross.ziel, nm + "B3: in HOME haelt die Vollbildkarte nur ihr fertiges Bild");
+        ruhig();
+        for (int runde = 0; runde < 2; runde++) {
+            const int gb = p.mini.gross.builds, gs = p.mini.gross.streifen, tb = p.mini.texBuilds; const uint64_t tk = p.mini.texKey;
+            a = wechsel(true); ruhig();
+            check(a.kern > 60 && a.frei > 60 && p.mini.gross.builds == gb && p.mini.gross.streifen == gs && p.mini.texBuilds == tb && p.mini.texKey == tk,
+                  nm + "B3: erneutes Oeffnen zeigt sofort die fertige Karte, ohne Neubau (" + std::to_string(p.mini.gross.streifen - gs) + " Streifen, " + std::to_string(p.mini.texBuilds - tb) + " Ruhebilder)");
+            wechsel(false); ruhig();
+        }
+        // Im Vollbild weit hinausgezoomt, dann geschlossen: Das Bild der kleinen Karte deckt nur die Mitte, das der grossen vertritt es
+        // (die Kacheln des Tests fuellen bei diesem Massstab nur einen Teil des Rahmens, daher zaehlt der Vergleich mit dem Endstand).
+        p.openMap(); ruhig(); p.miniZoom(2.5); c221::nap(160); ruhig(); a = wechsel(false); const int ende = klein(ruhig());
+        check(ende > 30 && a.heim * 10 > ende * 6, nm + "B1: Schliessen nach dem Hinauszoomen, der Rahmen ist in jedem Bild gefuellt (kleinster Inhalt " + std::to_string(a.heim) + ", am Ende " + std::to_string(ende) + ")");
+        p.miniZoom(1 / 2.5); ruhig();
+        // Einstellungen und zurueck, anderes Theme, Cockpit verborgen: schon das erste Bild traegt die Karte
+        p.mode = Painter::SETTINGS; bild(); check(p.mini.bild.da && !p.mini.bild.ziel && !p.mini.gross.vorn && !p.mini.tex, nm + "B1: ausserhalb von HOME bleibt nur das fertige Bild der kleinen Karte");
+        p.mode = Painter::HOME; check(klein(bild()) > 100, nm + "B1: Rueckkehr aus den Einstellungen, Karte im ersten Bild");
+        p.mode = Painter::SETTINGS; bild(); p.prefs.theme = 1; p.mode = Painter::HOME; check(klein(bild()) > 30 && p.mini.bild.da, nm + "B1: anderes Theme, Karte im ersten Bild");
+        ruhig(); p.hidden(); int kleinster = 1 << 30; for (int i = 0; i < 40; i++) { kleinster = std::min(kleinster, klein(bild())); c221::nap(3); }
+        check(kleinster > 30 && p.mini.topDa(), nm + "B1: Cockpit verborgen und wieder da, die Karte steht in jedem Bild (" + std::to_string(kleinster) + ")");
+        T.ruhe(); T.sync = true;
+    }
+    // Gefuellter Ausschnitt ohne Zeichenaufruf: gleiche Bildpunkte wie ein deckendes Rechteck
+    {
+        auto male = [&](bool klar, int& n) { Canvas c(g, 1280, 720, win.get()); c.begin(); c.clear(0xFF102030); c.save(); c.clipRect(100, 90, 500, 400); if (klar) c.fillClip(0xFF8A4B21); else c.drawRect(100, 90, 500, 400, Paint(0xFF8A4B21)); c.drawCircle(300, 200, 260, Paint(0xFF20C0A0)); c.restore(); c.drawCircle(900, 300, 90, Paint(0xFFFFFFFF)); c.end(); n = c.drawCalls; return readTarget(win.get()); };
+        int n0, n1; const auto a = male(false, n0), b = male(true, n1);
+        check(a == b && n1 < n0 + 1, "2.22.1 B3: fillClip fuellt den Ausschnitt bildpunktgleich (" + std::to_string(n0) + " -> " + std::to_string(n1) + " Aufrufe)");
+    }
+
     // ================================================================ H1/H2: Fenster ohne Weltbild zeigt die Karte von oben
     for (int f = 0; f < FAM_COUNT; f++) for (int dark = 0; dark < 2; dark++) {
         const std::string nm = std::string(FAM_NAME[f]) + (dark ? " dunkel" : " hell") + " 2.22.1 ";

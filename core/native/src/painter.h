@@ -100,7 +100,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); fensterFrei(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); mini.sparen(); fensterFrei(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -419,8 +419,13 @@ class Painter {
     void miniAuftrag(TopAuftrag& a, bool big) const;
     // 2.22.1: Kartenbild in Streifen (kleine Karte, Vollbild, 3D-Fenster ohne Weltbild), siehe KartenBild in minimap.h
     void miniSicht(KartenSicht& s, const MiniFrame& f);
-    int64_t kartenSchritt(KartenBild& B, const KartenSicht& s);
-    void kartenZeichne(Canvas& c, KartenBild& B, const KartenSicht& s);
+    static constexpr float KARTE_GENUG = 0.25f;           // ab diesem Anteil am Kartenfenster gilt ein vorhandenes Bild als brauchbar
+    static constexpr float KARTE_VERTRETEN = 0.6f;        // darunter springt das Bild der anderen Ansicht ein, wenn es deutlich mehr deckt
+    void miniRuhe(Canvas& c);                             // kleine Karte waehrend des Kartenwechsels: fertiges Bild ohne Kartenarbeit
+    static bool kartenRechteck(const KartenBild& B, const KartenSicht& s, float ks, float out[4]);
+    float kartenDeckt(const KartenBild* B, const KartenSicht& s) const;   // Anteil des Kartenfensters unter dem sichtbaren Bild
+    int64_t kartenSchritt(KartenBild& B, const KartenSicht& s, const KartenBild* ersatz = nullptr);
+    void kartenZeichne(Canvas& c, KartenBild& B, const KartenSicht& s, const KartenBild* ersatz = nullptr);
     const KartenSicht* miniKs = nullptr;                  // gesetzt, solange miniPaint das Kartenbild statt der Ecken zeichnet
     int mapLoadLevel() const;
     void miniPaint(Canvas& c, const MiniFrame& f, bool demo);

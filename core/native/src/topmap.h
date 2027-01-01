@@ -46,6 +46,7 @@ struct TopAuftrag {
     int zoom = draufsicht::ZOOM;               // Stufe des Ausschnitts; Kacheln anderer Stufen sind Ersatz und fuellen nur die Luecken
     std::vector<TopRect> luecken;              // Rechtecke der (noch) fehlenden Kacheln dieser Stufe
     int zielW = 0, zielH = 0;                  // Zielgroesse in Bildpunkten (fuer die Streifen; 0 = ein Streifen)
+    int dreiecke = 2500;                       // Dreiecke je Streifen (TopService::STREIFEN_DREIECKE, _ERST oder EIN_STREIFEN)
 };
 /** Fertige Ecken eines Kartenbilds: Zielkoordinaten, Farbe vormultipliziert (Canvas::drawRaw), nach Streifen geordnet.
  *  Streifen i: Ecken ab[i] bis ab[i+1], Zeilen y[i] bis y[i+1] (von oben). Ein Dreieck ueber eine Streifengrenze steht in
@@ -63,14 +64,16 @@ class TopService {
     // feine Kacheln, in 60 Grad 40 (die Kacheln werden polwaerts schmaler) – die Gebaeudestufe gilt so bis dorthin.
     static constexpr int MAX_VIEW = 40, MAX_TILES = 72;
     static constexpr size_t MAX_BYTES = 20u << 20;
-    static constexpr int KANAELE = 2;                          // Kartenbilder: 0 Karte (Minimap, Vollbild), 1 3D-Fenster
+    static constexpr int KANAELE = 3;                          // Kartenbilder: 0 kleine Karte, 1 3D-Fenster, 2 Vollbildkarte
     static constexpr double GROB_AB = 6.0;                     // m je Rasterpunkt: darueber grobe Kacheln (= MiniCam::HAUS_K)
     static constexpr int64_t RETRY_MS = 4000;                  // fehlende Kachel fruehestens dann erneut im Zwischenspeicher suchen
     static constexpr int64_t NETZ_MS = 4000, NETZ_MAX_MS = 64000;          // Abruf kam nicht zustande: Pause, verdoppelt je Fehlversuch
     static constexpr int64_t FEHLER_MS = 30000, FEHLER_MAX_MS = 1920000;   // Dienst lehnt ab / Kachel beschaedigt
     // Streifen: Das Bild ist in STREIFEN_FAECHER Faecher gleicher Hoehe geteilt; aufeinanderfolgende Faecher bilden einen
     // Streifen, solange STREIFEN_DREIECKE nicht ueberschritten sind (ein einzelnes volleres Fach bleibt ein Streifen).
-    static constexpr int STREIFEN_DREIECKE = 2500, STREIFEN_FAECHER = 96;
+    // Deckt das vorhandene Bild den Rahmen nicht (erstes Oeffnen der Vollbildkarte, Hinauszoomen), sind die Streifen groesser:
+    // Die Luecke ist nach wenigen Bildern zu, und jedes Bild traegt weiter nur einen Teil des Aufbaus.
+    static constexpr int STREIFEN_DREIECKE = 2500, STREIFEN_ERST = 7500, EIN_STREIFEN = 1 << 30, STREIFEN_FAECHER = 96;
     static TopService& get();
     static int zoomFuer(double k) { return k <= GROB_AB ? draufsicht::ZOOM : draufsicht::ZOOM_GROB; }
     /** Kacheln der Stufe zoom, die das Rechteck (Ost, -Nord in m der Ebene) schneiden; fehlende werden eingereiht.

@@ -152,6 +152,9 @@ class Canvas {
     void clipPath(const Path& p);
     // Zeichnen
     void clear(uint32_t argb);
+    /** 2.22.1: aktuellen rechteckigen Ausschnitt (clipRect) deckend fuellen – als Loeschen mit Scissor, ohne Zeichenaufruf.
+     *  Nicht fuer Pfad-Ausschnitte (clipPath) und nicht fuer durchsichtige Farben. */
+    void fillClip(uint32_t argb);
     void drawColor(uint32_t argb);
     void drawRect(float l, float t, float r, float b, const Paint& p);
     void drawRoundRect(float l, float t, float r, float b, float rx, float ry, const Paint& p);

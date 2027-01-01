@@ -283,10 +283,10 @@ std::shared_ptr<TopBild> TopService::rechne(const TopAuftrag& a, const std::vect
         beginnt[f0]++;
         for (int f = f0 + 1; f <= f1; f++) ragt[f]++;
     }
-    // Faecher zu Streifen fassen, bis STREIFEN_DREIECKE erreicht sind
+    // Faecher zu Streifen fassen, bis a.dreiecke erreicht sind
     std::vector<int> grenze = {0}; uint32_t summe = 0; size_t gesamt = 0;
     for (int f = 0; f < NB; f++) {
-        if (f > 0 && summe > 0 && summe + beginnt[f] > (uint32_t)STREIFEN_DREIECKE) { grenze.push_back(f); gesamt += summe; summe = ragt[f]; }
+        if (f > 0 && summe > 0 && summe + beginnt[f] > (uint32_t)std::max(1, a.dreiecke)) { grenze.push_back(f); gesamt += summe; summe = ragt[f]; }
         summe += beginnt[f];
     }
     grenze.push_back(NB); gesamt += summe;

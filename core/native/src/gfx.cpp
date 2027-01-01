@@ -666,6 +666,14 @@ void Canvas::clear(uint32_t argb) {
     scissorDirty = true;
 }
 
+void Canvas::fillClip(uint32_t argb) {
+    flush();
+    applyScissor();
+    op(O_COLORMASK, 1); curStencil = -1;              // der naechste Stapel setzt Maske und Stencil neu
+    const float cc[4] = {((argb >> 16) & 255) / 255.f, ((argb >> 8) & 255) / 255.f, (argb & 255) / 255.f, 1.f};
+    int off = (int)fl.size(); fl.insert(fl.end(), cc, cc + 4); op(O_CLR_COLOR, 0, 0, off);
+}
+
 void Canvas::drawColor(uint32_t argb) {
     const State& s = st.back();
     Mat inv = s.m.inverse();

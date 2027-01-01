@@ -40,7 +40,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     }
     auto& A=astraHud;
     // The engine owns pose, stable geometry and cache generations. No synthetic town.
-    if(animate)welt3d::pause(demo);
+    if(animate){welt3d::pause(demo);welt3d::kartenwechsel(mapSwitching);}
     auto world=(!demo && animate)?(astraWeltAttrappe?astraWeltAttrappe(fam,t.night,L.fw,L.fh):welt3d::bild(fam,t.night,L.fw,L.fh)):welt3d::Bild{};
     if(world.neu)++A.worldGen;
     // Opaque full-target base: clearing is pixel-equivalent to the old solid
@@ -52,7 +52,8 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         borrowed.id=0; // external ownership; recorded command holds GL id, not this pointer
     }
     timespec mapT0{},mapT1{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT0);   // 3D-Fahrt (2.21): Karten-CPU fuer die Selbstmessung
-    if(!mapSwitching)miniHome(c,animate,demo);   // im Kartenwechsel zeichnet mapSwitch die Karte (Ruhebild der Vollbildkarte bleibt)
+    // Im Kartenwechsel zeichnet mapSwitch die wachsende Karte; im Rahmen der kleinen Karte steht solange ihr fertiges Bild (B1).
+    if(!mapSwitching)miniHome(c,animate,demo);else miniRuhe(c);
     // 2.22.1 (H1, H2): Kann es kein Weltbild geben (3D abgeschaltet, Waermepause, kein GLES 3), steht im Fenster die Karte von
     // oben – dieselben Kacheln und Farben wie die kleine Karte, das Auto in der Mitte, die Karte faehrt mit. Nie ein Text.
     const bool fenster=!demo&&animate&&!(world.da&&world.tex)&&!astraWeltAttrappe&&welt3d::ersatz()

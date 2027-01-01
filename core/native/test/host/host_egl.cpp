@@ -111,6 +111,14 @@ EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     sleepMs(f.swapDelayOnce.exchange(0));
     if (f.swapFail.load()) { f.inSwap.store(0); injected = EGL_BAD_ALLOC; return EGL_FALSE; }
     EGLBoolean ok = r_eglSwapBuffers(d, s);
+    // Wie die Pufferschlange von Android: hoechstens ein Bild darf noch gerastert werden. Der pbuffer-Swap wartet nie; auf einem
+    // ueberlasteten Rechner liefe der Software-Rasterer sonst Sekunden hinterher, und der Waechter saehe einen Stillstand.
+    static thread_local GLsync vorher = nullptr; static thread_local EGLContext besitzer = EGL_NO_CONTEXT;
+    if (ok) {
+        const EGLContext jetzt = eglGetCurrentContext();
+        if (vorher && besitzer == jetzt && glIsSync(vorher)) { glClientWaitSync(vorher, GL_SYNC_FLUSH_COMMANDS_BIT, 10000000000ULL); glDeleteSync(vorher); }
+        vorher = jetzt == EGL_NO_CONTEXT ? nullptr : glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); besitzer = jetzt;
+    }
     f.inSwap.store(0);
     if (ok) nSwaps++;
     return ok;

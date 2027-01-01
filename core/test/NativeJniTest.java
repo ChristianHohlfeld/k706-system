@@ -723,13 +723,13 @@ public class NativeJniTest {
         long t0 = now(), f0 = winFrames(), maxStall = 0;
         int bad = 0, k = 0;
         long[] st = new long[3];
-        while (now() - t0 < 6000) {                              // Fahrt: 50 Messwerte/s, Waechter alle 100 ms
+        while (now() - t0 < 6000 || winFrames() - f0 <= 100 && now() - t0 < 60000) {   // Fahrt: 50 Messwerte/s, Waechter alle 100 ms; auf langsamen Rechnern laenger
             Native.onMcu(g2(2000 + (k % 500), 40 + (k % 60), 14f, 9f, 1, 38));
             if (k++ % 5 == 0) { if (w.step(now(), true) != RenderWatch.OK) bad++; Native.renderState(st); maxStall = Math.max(maxStall, st[2]); }
             sleep(20);
         }
         long f1 = winFrames();
-        check(bad == 0 && f1 - f0 > 100, "6 s Fahrt: " + (f1 - f0) + " Bilder, Waechter immer OK, groesster Stillstand " + maxStall + " ms");
+        check(bad == 0 && f1 - f0 > 100, "Fahrt: " + (f1 - f0) + " Bilder, Waechter immer OK, groesster Stillstand " + maxStall + " ms");
         t0 = now();
         while (now() - t0 < 5000) { if (w.step(now(), true) != RenderWatch.OK) bad++; Native.setStatus(false, false, false, false, 0); sleep(250); }
         check(bad == 0, "5 s Leerlauf ohne Daten: Waechter OK (" + (winFrames() - f1) + " Bilder im Sekundentakt)");

@@ -21,7 +21,7 @@ struct H {
 struct S {
     int look=-1, thermal=-1; bool dark=false, moving=false, on=false;
     int64_t first=0, last=0, prev=0; uint64_t frames=0, resolves=0, msaa=0, missed=0, gpuUnavailable=0, gpuDiscarded=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
-    H gap, frame, worldCpu, cockpitCpu, mapCpu, gpu, worldDraw, worldTri, cockpitDraw, cockpitTri, temp, batteryTemp, freq, maxFreq, volts, power;
+    H gap, frame, worldCpu, cockpitCpu, mapCpu, mapBuildCpu, mapBuildTri, gpu, worldDraw, worldTri, cockpitDraw, cockpitTri, temp, batteryTemp, freq, maxFreq, volts, power;
     double currentSum=0; uint64_t currentN=0;
 };
 std::mutex mu; S s; std::deque<S> ready; uint64_t lost=0;
@@ -44,10 +44,10 @@ std::string json(const S& a,const std::string& version,uint64_t dropped) {
      <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":"<<a.cacheBytes<<",\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
      <<",\"dropped_segments\":"<<dropped<<",\"hist_upper_ms\":[";
     for(size_t i=0;i<17;i++){if(i)o<<',';o<<grenzen[i];} o<<",null]";
-    hist(o,"gap_ms",a.gap);hist(o,"frame_ms",a.frame);hist(o,"world_cpu_ms",a.worldCpu);hist(o,"cockpit_cpu_ms",a.cockpitCpu);hist(o,"map_cpu_ms",a.mapCpu);hist(o,"gpu_ms",a.gpu);
+    hist(o,"gap_ms",a.gap);hist(o,"frame_ms",a.frame);hist(o,"world_cpu_ms",a.worldCpu);hist(o,"cockpit_cpu_ms",a.cockpitCpu);hist(o,"map_cpu_ms",a.mapCpu);hist(o,"map_build_cpu_ms",a.mapBuildCpu);hist(o,"gpu_ms",a.gpu);
     // Draws/triangles use the same accumulator; only count/mean/max have meaning for these values.
     auto count=[&](const char* n,const H& h,bool signedValue=false){o<<",\""<<n<<"\":{\"n\":"<<h.n<<",\"mean\":";num(o,h.n?h.sum/h.n:NAN,signedValue);o<<",\"max\":";num(o,h.n?h.max:NAN,signedValue);o<<'}';};
-    count("world_draws",a.worldDraw);count("world_triangles",a.worldTri);count("cockpit_draws",a.cockpitDraw);count("cockpit_triangles",a.cockpitTri);
+    count("world_draws",a.worldDraw);count("world_triangles",a.worldTri);count("cockpit_draws",a.cockpitDraw);count("cockpit_triangles",a.cockpitTri);count("map_build_triangles",a.mapBuildTri);
     count("soc_c",a.temp,true);count("battery_c",a.batteryTemp,true);count("cpu_khz",a.freq);count("cpu_max_khz",a.maxFreq);count("battery_mv",a.volts);count("battery_mw",a.power);
     o<<",\"battery_ma_mean\":";if(a.currentN)o<<a.currentSum/a.currentN;else o<<"null";o<<'}';return o.str();
 }
@@ -56,6 +56,7 @@ void variante(int l,bool d){std::lock_guard<std::mutex> g(mu);if(s.look!=l||s.da
 void zustand(bool m,bool o){std::lock_guard<std::mutex> g(mu);if(s.moving!=m||s.on!=o){close();s.moving=m;s.on=o;}}
 void cockpit(int d,int t,float cpu){std::lock_guard<std::mutex> g(mu);s.cockpitDraw.add(d);s.cockpitTri.add(t);if(cpu>=0)s.cockpitCpu.add(std::max(0.0,double(cpu)-nested));nested=0;}
 void karte(float cpu){std::lock_guard<std::mutex> g(mu);if(std::isfinite(cpu)&&cpu>=0){s.mapCpu.add(cpu);nested+=cpu;}}
+void kartenbild(int t,float cpu){std::lock_guard<std::mutex> g(mu);if(t>=0)s.mapBuildTri.add(t);if(std::isfinite(cpu)&&cpu>=0)s.mapBuildCpu.add(cpu);}
 void welt(int art,int d,double t,double cpu,double gpu){std::lock_guard<std::mutex> g(mu);if(std::isfinite(cpu)&&cpu>0)nested+=cpu;s.worldCpu.add(cpu);s.worldDraw.add(d);s.worldTri.add(t);if(art==2){if(gpu<0)++s.gpuUnavailable;}}
 void bild(int64_t now,float ms){std::lock_guard<std::mutex> g(mu);nested=0;if(!s.frames)s.first=now;s.last=now;++s.frames;s.frame.add(ms);if(s.prev&&now>s.prev){double gap=(now-s.prev)/1e6;s.gap.add(gap);if(s.moving&&gap>50)s.missed+=uint64_t(std::max(0.0,std::round(gap/33.333333)-1));}s.prev=now;}
 void daten(uint64_t n,uint32_t t,uint32_t c){std::lock_guard<std::mutex> g(mu);s.net+=n>=net0?n-net0:n;s.tiles+=t>=tiles0?t-tiles0:t;s.cache+=c>=cache0?c-cache0:c;net0=n;tiles0=t;cache0=c;}
@@ -75,6 +76,6 @@ std::string abschluss(const char* appVersion){
     for(char c:version)if(!((c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='.'||c=='-'||c=='_')){version="unbekannt";break;}
     std::string r;for(const S& a:snapshot){r+=json(a,version,dropped);r+='\n';}return r;
 }
-std::string anzeige(){std::lock_guard<std::mutex> g(mu);std::ostringstream o;o.imbue(std::locale::classic());o<<"3D-Messung: "<<s.frames<<" Bilder, "<<ready.size()<<" Abschnitte\nBildzeit p50/p95/p99: "<<s.frame.q(.5)<<" / "<<s.frame.q(.95)<<" / "<<s.frame.q(.99)<<" ms\nWelt CPU: "<<(s.worldCpu.n?s.worldCpu.sum/s.worldCpu.n:-1)<<" ms; GPU: "<<(s.gpu.n?s.gpu.sum/s.gpu.n:-1)<<" ms\nWelt Draws max: "<<s.worldDraw.max<<"; Dreiecke max: "<<s.worldTri.max<<"\nNetz: "<<s.net<<" Byte; Wärmepausen: "<<s.heat<<"\n-1 = nicht verfügbar. Histogramm-Quantile sind Klassenobergrenzen.";return o.str();}
+std::string anzeige(){std::lock_guard<std::mutex> g(mu);std::ostringstream o;o.imbue(std::locale::classic());o<<"3D-Messung: "<<s.frames<<" Bilder, "<<ready.size()<<" Abschnitte\nBildzeit p50/p95/p99: "<<s.frame.q(.5)<<" / "<<s.frame.q(.95)<<" / "<<s.frame.q(.99)<<" ms\nWelt CPU: "<<(s.worldCpu.n?s.worldCpu.sum/s.worldCpu.n:-1)<<" ms; GPU: "<<(s.gpu.n?s.gpu.sum/s.gpu.n:-1)<<" ms\nWelt Draws max: "<<s.worldDraw.max<<"; Dreiecke max: "<<s.worldTri.max<<"\nKartenbild: "<<s.mapBuildTri.n<<" Streifen; Dreiecke max: "<<s.mapBuildTri.max<<"; CPU max: "<<(s.mapBuildCpu.n?s.mapBuildCpu.max:-1)<<" ms"<<"\nNetz: "<<s.net<<" Byte; Wärmepausen: "<<s.heat<<"\n-1 = nicht verfügbar. Histogramm-Quantile sind Klassenobergrenzen.";return o.str();}
 void zuruecksetzen(){std::lock_guard<std::mutex> g(mu);s=S{};ready.clear();lost=net0=tiles0=cache0=0;lastTemp=NAN;nested=0;}
 }

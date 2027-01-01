@@ -6,6 +6,7 @@
 #include <ctime>
 #include <functional>
 #include "k706.h"
+#include "messung.h"
 #include "painter.h"
 #include "welt3d_app.h"
 
@@ -366,6 +367,7 @@ int64_t Painter::kartenSchritt(KartenBild& B, const KartenSicht& s) {
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &z2);
         B.kopieMs = (float)((z1.tv_sec - z0.tv_sec) * 1e3 + (z1.tv_nsec - z0.tv_nsec) / 1e6); B.glMs = (float)((z2.tv_sec - z1.tv_sec) * 1e3 + (z2.tv_nsec - z1.tv_nsec) / 1e6);
         B.ecken = ecken; B.eckenMax = std::max(B.eckenMax, ecken); B.streifen += bis - von;
+        messung::kartenbild(ecken / 3, B.kopieMs + B.glMs);             // Selbstmessung auf dem Radio (H3)
     };
     auto fertig = [&](const TopBild& b) {
         g.tausche(B.ziel.get(), B.vorn.get());

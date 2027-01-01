@@ -20,6 +20,9 @@ void cockpit(int draws, int dreiecke, float cpu_ms);
 // karte() gemeldet wurde, zieht cockpit() selbst ab (Cockpit-CPU = Rest, nie < 0).
 // Minimap im Cockpit: CPU-Zeit ihres Aufrufs in ms (Ruhebild-Neuaufbau eingeschlossen), einmal je Bild VOR cockpit().
 void karte(float cpu_ms);
+// 2.22.1 (H3): Ein Streifen des Kartenbilds wurde in diesem Bild gebaut (Minimap, Vollbildkarte oder Karte im 3D-Fenster):
+// seine Dreiecke und die CPU-Zeit des Baus im GL-Thread. So misst das Radio die Kosten des Neuaufbaus selbst.
+void kartenbild(int dreiecke, float cpu_ms);
 
 // --- Aufrufe von welt3d / Renderer (Strang d) -----------------------------------------------------------
 // Ein Aufruf von fahrt_bild: art 0 nichts, 1 kopie, 2 neu. gpu_ms < 0 = Geraet liefert keine.

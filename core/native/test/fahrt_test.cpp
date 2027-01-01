@@ -38,6 +38,9 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
  assert(fahrt_gl::query_plausible(15,100));assert(!fahrt_gl::query_plausible(1000,50));assert(!fahrt_gl::query_plausible(NAN,50));assert(!fahrt_gl::query_plausible(-1,50));
  messung::zuruecksetzen();messung::geraet(-5,-10,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);messung::bild(1000000000,1);
  auto cold=messung::abschluss("2.21.0");assert(cold.find("\"soc_c\":{\"n\":1,\"mean\":-5.000,\"max\":-5.000}")!=std::string::npos);assert(cold.find("\"battery_c\":{\"n\":1,\"mean\":-10.000,\"max\":-10.000}")!=std::string::npos);
+ // 2.22.1 (H3): Streifen des Kartenbilds in der Selbstmessung (Dreiecke und CPU-Zeit je Streifen)
+ messung::zuruecksetzen();messung::bild(1000000000,1);messung::kartenbild(2400,1.5f);messung::kartenbild(900,0.5f);
+ {auto k=messung::abschluss("2.22.1");assert(k.find("\"map_build_triangles\":{\"n\":2,\"mean\":1650.000,\"max\":2400.000}")!=std::string::npos);assert(k.find("\"map_build_cpu_ms\":{\"n\":2")!=std::string::npos);assert(k.find("\"app\":\"2.22.1\"")!=std::string::npos);}
  messung::zuruecksetzen();messung::variante(0,true);messung::zustand(true,true);messung::bild(1000000000,2);messung::bild(1100000000,4);messung::gpu_probe(1,false);messung::gpu_probe(-1,true);messung::cache_bytes(123);
  auto json=messung::abschluss("2.21.0");assert(json.find("\"missed_30hz\":2")!=std::string::npos);assert(json.find("\"gpu_discarded\":1")!=std::string::npos);assert(json.find("\"cache_bytes\":123")!=std::string::npos);assert(json.find("lat")==std::string::npos);std::cout<<json;
  assert(!welt3d::bild(0,true,640,360).da);

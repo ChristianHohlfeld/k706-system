@@ -38,7 +38,7 @@ final class Changelog {
         "- Ein langsamer Abruf hält das Kartenbild nicht mehr auf. Derselbe Ausschnitt wird nicht mehr doppelt geladen.",
         "- Startet die Grafik des Radios nicht, zeigt das einfache Ersatzbild jetzt auch die Werte der neuen Anzeigen.",
         "- Das sind Bordspannung, Kurs, Drehzahlverlauf, Beschleunigung sowie WLAN, VPN und GPS.",
-        "- Karte und 3D-Fenster gibt es im Ersatzbild weiterhin nicht.",
+        "- Statt Karte und 3D-Welt zeigt das Ersatzbild weiterhin nur den Kartengrund sowie Himmel und Boden.",
         "- Im Eintrag zu 2.22.0 sind das Datum und die Beschreibung der Anordnung berichtigt.",
         "- Fahrt, Fahrtenbuch und Einstellungen bleiben beim Update erhalten.",
         "- Noch nicht enthalten: genauere Straßen- und Kreuzungsformen, amtliche Gebäude und das Deutschland-Straßenpaket.",

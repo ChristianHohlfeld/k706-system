@@ -22,14 +22,16 @@ public class Paint {
  public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=2;
  public enum Align { LEFT,CENTER,RIGHT }
  public Paint(int f){} public void setColor(int c){} public void setColorFilter(PorterDuffColorFilter c){}
- public void setTextSize(float s){} public void setTextAlign(Align a){}
+ public void setTextSize(float s){} public void setTextAlign(Align a){} public void setStrokeWidth(float w){}
 }
 JAVA
 cat > "$w/android/graphics/Canvas.java" <<'JAVA'
 package android.graphics;
 public class Canvas {
  public final java.util.List<String> texts=new java.util.ArrayList<>();
- public void drawRect(float a,float b,float c,float d,Paint p){} public void drawCircle(float x,float y,float r,Paint p){}
+ public int lines,rects;
+ public void drawRect(float a,float b,float c,float d,Paint p){rects++;} public void drawCircle(float x,float y,float r,Paint p){}
+ public void drawLine(float a,float b,float c,float d,Paint p){lines++;}
  public void drawBitmap(Bitmap b,float x,float y,Paint p){} public void drawBitmap(Bitmap b,Rect s,RectF d,Paint p){}
  public void drawText(String t,float x,float y,Paint p){texts.add(t);}
  public void save(){} public void restore(){} public void scale(float x,float y){}

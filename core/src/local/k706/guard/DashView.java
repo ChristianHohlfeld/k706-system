@@ -436,6 +436,7 @@ public class DashView extends View implements DashSurface {
         }
 
         private final AstraFallback astra = new AstraFallback();
+        private final long[] accT = new long[512]; private final float[] accV = new float[512]; private float lastCourse = -1;
         private boolean home(Canvas c, long now, boolean animate, boolean headless) {
             long at=SystemClock.elapsedRealtime();
             boolean valid=Car.g2show() && !Car.kombiOff;
@@ -443,6 +444,15 @@ public class DashView extends View implements DashSurface {
             if(Native.active)try { gear=Native.driveGlyph(); } catch(Throwable ignored) {}
             homeNext=251; // same native freshness deadline also while GLES has failed
             frame(SystemClock.elapsedRealtime());
+            // 2.22.1 (H4): dieselben Messwerte wie im GLES-Cockpit – Bordspannung, Verbindungen, Fahrkurs, Drehzahlverlauf,
+            // Beschleunigung aus dem Fahrzeugtempo. Nichts davon wird geschaetzt.
+            parseStatus();
+            int hist=valid?histCopy(at):0,sp=valid?Car.speedLog.copyAfter(at-1300,accT,accV):0;
+            // Fahrkurs wie im GLES-Cockpit: gilt ab 5 km/h, im Stand bleibt der letzte stehen, ohne frischen Standort ein Strich
+            if(Car.fixFresh(3_000)&&Car.gpsBearing>=0&&Car.gpsSpeed>=5)lastCourse=Car.gpsBearing;
+            astra.extras(Car.displayVolt(),stWifi||stPaused,stVpn,Car.fixFresh(5_000),
+                Car.fixFresh(3_000)&&lastCourse>=0?lastCourse:Float.NaN,
+                valid?AstraFallback.accel(accT,accV,sp,at):Float.NaN,hT,hV,hist,at,gapMaxCached);
             astra.draw(c,fam,t.night,v==Integer.MIN_VALUE?-1:v,valid&&rpmHyst!=Integer.MIN_VALUE?rpmHyst:-1,valid?Car.fuel:-1,
                 valid?Car.outTemp:Float.NaN,tankCapacity(),clockText(),gear,Car.g1()&&Car.handbrake&&!Car.kombiOff,strong?warn:0,showSign);
             if(astra.loading())homeNext=50;

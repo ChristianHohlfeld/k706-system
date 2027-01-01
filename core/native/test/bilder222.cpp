@@ -1,6 +1,7 @@
 // 2.22: Bilder des fertigen Cockpits mit echter 3D-Welt (gleicher Painter, gleiche Engine, private Offline-Kacheln und
 // Pruefroute wie feste-welt.cpp). Je Variante: stand.ppm (nach dem Start im Stand, Handbremse), fahrt.ppm (in der Fahrt),
-// start.ppm (erstes Bild nach einem Neustart ohne neuen Fix: letzter bekannter Standort), karte.ppm (Vollbildkarte).
+// start.ppm (erstes Bild nach einem Neustart ohne neuen Fix: letzter bekannter Standort), karte.ppm (Vollbildkarte),
+// 2.22.1: weit.ppm (Vollbildkarte weit herausgezoomt), aus.ppm (3D-Fahrt abgeschaltet), pause.ppm (Waermepause).
 // Dazu je Variante eine Zeile KARTE mit den Kosten eines Neuaufbaus des Kartenbilds. Keine Abnahme, nur Ansicht;
 // die Pruefung "nie leer, nie Text" steht in unit_cockpit222.inc und feste-welt.cpp.
 #include "../src/painter.h"
@@ -75,7 +76,7 @@ int main(int argc,char** argv){
   // Standort (Messzeit 1 = nie frisch, mit dem letzten Fahrkurs): Fenster und Karte zeigen ihn als stehende Szene.
   {source.now_ms+=34;source.can=true;source.can_kmh=0;source.fix_ms=1;source.lat=poses[0].lat;source.lon=poses[0].lon;source.kurs=poses[0].course;source.kmh=-1;source.acc=-1;++source.seq;
    homePosSet(1,poses[0].lat,poses[0].lon,-1,poses[0].course,-1);
-   bool da=false;for(int k=0;k<500&&!da;++k){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();da=k>=2&&b.da&&!welt3d::bewegt()&&p.mini.topDa()&&p.mini.tex&&p.mini.texTop;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+   bool da=false;for(int k=0;k<500&&!da;++k){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();da=k>=2&&b.da&&!welt3d::bewegt()&&p.mini.topDa()&&p.mini.tex&&p.mini.bild.da;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
    if(!da){std::cout<<"FEHLER "<<theme<<" Start ohne Fix: Welt oder Karte fehlt ("<<welt3d::grund()<<")\n";++bad;}
    fahrzeug(0,840,0,true,300);bild("start");source.acc=2;}
   homePosSet(elapsed(),poses[0].lat,poses[0].lon,0,-1,3);
@@ -92,22 +93,43 @@ int main(int argc,char** argv){
    if(i<ziel){draw();std::this_thread::sleep_for(std::chrono::milliseconds(34));}
   }
   bild("fahrt");
-  // Kosten eines Neuaufbaus des Kartenbilds im Zeichenpfad, wie in der App (der Worker rechnet die Ecken, der Zeichenpfad
-  // kopiert sie): Das Bild wird verworfen, danach laufen Bilder im Takt, bis das neue da ist. Gemessen wird das teuerste
-  // dieser Bilder (alle GL-Dreiecke und Zeichenaufrufe, Hauptthread-CPU) gegen ein Bild ohne Neuaufbau.
+  // Kosten eines Neuaufbaus des Kartenbilds im Zeichenpfad, wie in der App (2.22.1): Der Worker rechnet die Ecken und teilt
+  // sie in Streifen; der Zeichenpfad baut je Bild einen Streifen, das alte Bild bleibt so lange stehen. Das Bild wird fuer
+  // veraltet erklaert, danach laufen Bilder im Takt, bis das neue da ist. Gemessen wird das teuerste dieser Bilder (alle
+  // GL-Dreiecke und Zeichenaufrufe, Hauptthread-CPU) gegen ein Bild ohne Neuaufbau.
   {int kacheln=0,ecken=0;for(auto& k:p.mini.top){++kacheln;ecken+=int(k->art.size());}
    auto eins=[&](double& ms,int& tri,int& dr){host_count::value={};Canvas c(g,1280,720,target.get());const double t0=cpu();p.draw(c,1280,720,true,0);ms=cpu()-t0;tri=int(host_count::value.triangles);dr=int(host_count::value.draws);};
-   double ruheMs=0,ms=0,maxMs=0;int tri=0,dr=0,maxTri=0,maxDr=0;
-   for(int i=0;i<5;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);ruheMs=std::max(ruheMs,ms);std::this_thread::sleep_for(std::chrono::milliseconds(34));}
-   const int b0=p.mini.texBuilds;p.mini.texKey=0;p.mini.jobKey=0;
-   for(int i=0;i<12;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);if(ms>maxMs)maxMs=ms;if(tri>maxTri){maxTri=tri;maxDr=dr;}std::this_thread::sleep_for(std::chrono::milliseconds(34));}
-   std::cout<<"KARTE "<<theme<<" neuaufbau="<<(p.mini.texBuilds-b0)<<" kacheln="<<kacheln<<" dreiecke_in_kacheln="<<ecken/3<<" teuerstes_bild: dreiecke="<<maxTri<<" zeichenaufrufe="<<maxDr<<" cpu_ms="<<maxMs<<" (ohne Neuaufbau "<<ruheMs<<" ms); davon Kartenbild: Ecken="<<p.mini.bildEcken<<" App_Kopie_ms="<<p.mini.bildKopieMs<<" GL_Aufrufe_ms="<<p.mini.bildGlMs<<" (llvmpipe rastert im Aufrufer)\n";
-   if(p.mini.texBuilds==b0){std::cout<<"FEHLER "<<theme<<" Kartenbild kam nicht\n";++bad;}}
+   double ruheMs=0,ms=0,maxMs=0;int tri=0,dr=0,maxTri=0,maxDr=0,ruheTri=0,bilder=0;
+   for(int i=0;i<5;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);ruheMs=std::max(ruheMs,ms);ruheTri=std::max(ruheTri,tri);std::this_thread::sleep_for(std::chrono::milliseconds(34));}
+   const int b0=p.mini.texBuilds,s0=p.mini.bild.streifen;p.mini.bild.key=0;p.mini.bild.jobKey=0;p.mini.bild.eckenMax=0;
+   for(int i=0;i<90&&p.mini.texBuilds==b0;++i){fahrzeug(can,1100+can*24,3,false,0);eins(ms,tri,dr);++bilder;if(ms>maxMs)maxMs=ms;if(tri>maxTri){maxTri=tri;maxDr=dr;}std::this_thread::sleep_for(std::chrono::milliseconds(34));}
+   std::cout<<"KARTE "<<theme<<" neuaufbau="<<(p.mini.texBuilds-b0)<<" kacheln="<<kacheln<<" dreiecke_in_kacheln="<<ecken/3<<" bilder_bis_fertig="<<bilder<<" streifen="<<(p.mini.bild.streifen-s0)<<" groesster_streifen_dreiecke="<<p.mini.bild.eckenMax/3<<" teuerstes_bild: dreiecke="<<maxTri<<" zeichenaufrufe="<<maxDr<<" cpu_ms="<<maxMs<<" (ohne Neuaufbau "<<ruheTri<<" Dreiecke, "<<ruheMs<<" ms; llvmpipe rastert im Aufrufer)\n";
+   if(p.mini.texBuilds==b0){std::cout<<"FEHLER "<<theme<<" Kartenbild kam nicht\n";++bad;}
+   if(p.mini.bild.eckenMax/3>TopService::STREIFEN_DREIECKE+TopService::STREIFEN_DREIECKE/2){std::cout<<"FEHLER "<<theme<<" Streifen zu gross\n";++bad;}}
   // karte.ppm: Vollbildkarte (Umschalter der Minimap), gleiche Kamera, Gebaeude von oben
   {p.openMap();for(int i=0;i<12;++i){fahrzeug(can,1100+can*24,3,false,0);Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);std::this_thread::sleep_for(std::chrono::milliseconds(34));}
    Canvas c(g,1280,720,target.get());p.draw(c,1280,720,true,0);save(out+"/"+theme+"-karte.ppm",pixels(target->id,1280,720),1280,720);
    std::cout<<"BILD "<<theme<<"-karte vollbild="<<(p.mode==Painter::MAP&&!p.mapSwitching?"ja":"NEIN")<<" kacheln="<<p.mini.top.size()<<"\n";if(p.mode!=Painter::MAP||p.mini.top.empty())++bad;
-   p.closeMap();}
+   // weit.ppm: Vollbildkarte weit herausgezoomt (2.22.1: grobe Kartenstufe statt leerer Karte)
+   for(int i=0;i<5;++i)p.miniZoom(1.6);
+   for(int i=0;i<40;++i){fahrzeug(can,1100+can*24,3,false,0);Canvas c2(g,1280,720,target.get());p.draw(c2,1280,720,true,0);std::this_thread::sleep_for(std::chrono::milliseconds(34));}
+   {Canvas c2(g,1280,720,target.get());p.draw(c2,1280,720,true,0);save(out+"/"+theme+"-weit.ppm",pixels(target->id,1280,720),1280,720);}
+   std::cout<<"BILD "<<theme<<"-weit k="<<p.mini.cam.k<<" stufe=z"<<p.mini.topZoom<<" kacheln="<<p.mini.top.size()<<" fehlend="<<p.mini.topMissing<<" status='"<<p.miniStatus(false)<<"'\n";
+   if(p.mini.top.empty()||!p.miniStatus(false).empty())++bad;
+   for(int i=0;i<5;++i)p.miniZoom(1/1.6);
+   p.closeMap();for(int i=0;i<12;++i){fahrzeug(can,1100+can*24,3,false,0);draw();std::this_thread::sleep_for(std::chrono::milliseconds(34));}}
+  // aus.ppm: 3D-Fahrt in den Einstellungen abgeschaltet (2.22.1: das Fenster zeigt die Karte von oben, keinen Text)
+  {welt3d_app::aktiviert(false);
+   for(int i=0;i<40;++i){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();std::this_thread::sleep_for(std::chrono::milliseconds(20));}
+   fahrzeug(0,840,0,true,300);int calls=draw();save(out+"/"+theme+"-aus.ppm",pixels(target->id,1280,720),1280,720);
+   std::cout<<"BILD "<<theme<<"-aus fensterkarte="<<(p.fensterDa?"ja":"NEIN")<<" kacheln="<<p.fensterTop.size()<<" welt="<<(b.da?"da":"aus")<<" zeichenaufrufe="<<calls<<"\n";if(!p.fensterDa||b.da)++bad;
+   welt3d_app::aktiviert(true);}
+  // pause.ppm: Waermepause (2.22.1: das Fenster zeigt solange die Karte von oben, keine Meldung im Fenster)
+  {messung::geraet(86,30,0,0,0,0);
+   for(int i=0;i<40;++i){source.now_ms+=34;fahrzeug(0,840,0,true,0);draw();std::this_thread::sleep_for(std::chrono::milliseconds(20));}
+   fahrzeug(0,840,0,true,300);int calls=draw();save(out+"/"+theme+"-pause.ppm",pixels(target->id,1280,720),1280,720);
+   std::cout<<"BILD "<<theme<<"-pause fensterkarte="<<(p.fensterDa?"ja":"NEIN")<<" waermepause="<<welt3d::waermepause()<<" zeichenaufrufe="<<calls<<"\n";if(!p.fensterDa||!welt3d::waermepause())++bad;
+   messung::geraet(60,30,0,0,0,0);for(int i=0;i<10;++i){source.now_ms+=34;draw();std::this_thread::sleep_for(std::chrono::milliseconds(20));}}
  }
  welt3d_app::beenden();welt3d_app::test_quelle({});std::cout<<"RESULT fehlend="<<bad<<"\n";return bad?1:0;
 }

@@ -59,7 +59,49 @@ static void laderTest(const std::string& root){
   assert(ca.lade(14,5,5,m)==0);assert(ca.lade(14,7,5,m)==-1);a.tue={};assert(ca.lade(14,7,5,m)==1&&draufsicht::nachgekommen()==n0+1);}
  std::cout<<"OK lader: zwei Arbeiter, eine Vorlage, keine Kachel faelschlich fehlend; Wartender versucht es selbst; vermisste Kacheln gemeldet\n";
 }
-int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);laderTest(cacheRoot);
+// 2.22.1 (B6, B7): Kaltstart im Stand, wenn das Netz spaeter kommt. Die Engine misst ihre 30 s mit der echten Uhr; jeder Teil laeuft
+// deshalb in einem eigenen Prozess (fahrt_test <ordner> <teil>), alle gleichzeitig (fahrt-teile.sh).
+struct Kaltnetz {std::string root;
+ int quelle(const std::string& u,std::vector<uint8_t>& b,uint64_t& n)const{if(u==p2::Kachelcache::kTileJson){std::string t="{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}";b.assign(t.begin(),t.end());n=b.size();return 200;}
+   const std::string vor="https://tiles.openfreemap.org/synthetic";if(u.rfind(vor,0)!=0||!p2::datei_lesen(root+"/cache/omt"+u.substr(vor.size())+".mvt",b))return 404;n=b.size();return 200;}
+ // Auto steht: zeichnen, bis die Welt ruht und (soll) Bildpunkt fuer Bildpunkt die erwartete ist. -1 = in der Zeit nicht
+ std::pair<std::vector<uint8_t>,int> bis(const std::vector<uint8_t>* soll,int ms)const{const auto t0=k706::elapsed();std::vector<uint8_t> px;while(k706::elapsed()-t0<ms){signal(0,0);auto b=welt3d::bild(0,true,640,360);if(b.da&&!welt3d::bewegt()){px=pixels(b);if(!soll||px==*soll)return {px,int(k706::elapsed()-t0)};}wait();}return {px,-1};}
+ // danach ruht sie wirklich: keine Arbeit, kein Netz, kein weiterer Versuch geplant
+ static void ruht(){for(int i=0;i<150&&(welt3d::bewegt()||welt3d::frist()!=INT64_MAX);i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}
+   if(welt3d::bewegt()||welt3d_app::netz_erlaubt()||welt3d::frist()!=INT64_MAX)std::cerr<<"ruht nicht: bewegt "<<welt3d::bewegt()<<", Netz "<<welt3d_app::netz_erlaubt()<<", Frist "<<welt3d::frist()<<"\n";assert(!welt3d::bewegt()&&!welt3d_app::netz_erlaubt()&&welt3d::frist()==INT64_MAX);}
+};
+static void spaetTest(int teil,const std::string& root,const std::string& cacheRoot){
+ const auto asset=[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);};const Kaltnetz kalt{root};
+ const auto soll=kalt.bis(nullptr,20000).first;assert(!soll.empty());welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);
+ auto zeichne=[](int n){for(int i=0;i<n;i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}};
+ if(teil==1){   // Bleibt der Abruf ganz aus, plant die ruhende Welt einen neuen Versuch und fordert dafuer ein Bild an.
+   std::atomic<bool> netz{false};welt3d_app::einrichten(cacheRoot+"/offline",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){return netz?kalt.quelle(u,b,n):-1;});
+   zeichne(40);assert(welt3d::frist()>25000&&welt3d::frist()<=31000);netz=true;
+   const int ms=kalt.bis(&soll,45000).second;assert(ms>20000);kalt.ruht();std::cout<<"OK spaet 1: Netz erst nach dem Start da, im Stand selbst nachgeholt nach "<<ms/1000<<" s\n";welt3d_app::beenden();
+ }else if(teil==2||teil==3){   // B7: Genau eine von mehreren Kacheln scheitert, 3 s lang (die am Standort, eine daneben). Der Ort liegt auf einer
+   // Ursprungsgrenze der Engine: zwei Welten fragen dieselbe Kachel, darum nach Zeit und nicht nach Anzahl.
+   const std::string welche=teil==2?"/14/8192/8191":"/14/8191/8191";std::atomic<int> gescheitert{0},andere{0};const auto h0=k706::elapsed();
+   welt3d_app::einrichten(cacheRoot+"/einzeln",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){if(u.size()>welche.size()&&!u.compare(u.size()-welche.size(),welche.size(),welche)){if(k706::elapsed()<h0+3000){++gescheitert;return -1;}}else ++andere;return kalt.quelle(u,b,n);});
+   const int ms=kalt.bis(&soll,45000).second;if(ms<=20000||!gescheitert||andere<3)std::cerr<<"B7 "<<welche<<": "<<ms<<" ms, gescheitert "<<gescheitert<<", andere "<<andere<<"\n";assert(ms>20000&&gescheitert&&andere>=3);
+   kalt.ruht();std::cout<<"OK spaet "<<teil<<": eine einzelne Kachel scheitert, nach "<<ms/1000<<" s im Stand im Bild\n";welt3d_app::beenden();
+ }else if(teil==5){   // B7: Die fehlende Kachel kommt in der Fahrt nach, und genau dann haelt das Auto an.
+   const std::string welche="/14/8192/8191";std::atomic<bool> nachher{false};const auto h0=k706::elapsed();
+   welt3d_app::einrichten(cacheRoot+"/anhalten",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){const bool die=u.size()>welche.size()&&!u.compare(u.size()-welche.size(),welche.size(),welche);if(die&&k706::elapsed()<h0+3000)return -1;const int st=kalt.quelle(u,b,n);if(die)nachher=true;return st;});
+   while(!nachher&&k706::elapsed()-h0<45000){signal(5,0,0);welt3d::bild(0,true,640,360);schlaf(5);}assert(nachher&&k706::elapsed()-h0>20000);
+   const auto steht=kalt.bis(nullptr,20000).first;assert(!steht.empty());kalt.ruht();
+   // Gegenstueck: dieselbe Lage, alle Zellen nach einem Designwechsel neu gebaut
+   for(int i=0;i<400&&(i<3||welt3d::bewegt());i++){signal(0,0);welt3d::bild(0,false,640,360);wait();}const auto neu=kalt.bis(nullptr,20000).first;
+   assert(steht==neu);std::cout<<"OK spaet 5: Kachel kommt beim Anhalten nach und ist im Stand im Bild\n";welt3d_app::beenden();
+ }else{assert(teil==4);   // B7: Die ersten Abrufe haengen laenger als das Ladefenster (20 s). Der Stand sieht einmal je Sekunde nach.
+   std::atomic<int> gehangen{0};const auto h0=k706::elapsed();
+   welt3d_app::einrichten(cacheRoot+"/haengt",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){const auto rest=h0+24000-k706::elapsed();if(rest>0){++gehangen;schlaf(int(rest));return -1;}return kalt.quelle(u,b,n);});
+   bool lauert=false;while(k706::elapsed()-h0<23000){zeichne(1);if(!welt3d::bewegt()){lauert=true;assert(welt3d::frist()<=1000&&welt3d_app::netz_erlaubt());}}assert(lauert&&gehangen>0);
+   const int ms=kalt.bis(&soll,50000).second;assert(ms>=0);kalt.ruht();std::cout<<"OK spaet 4: erste Abrufe haengen 24 s, Welt vollstaendig "<<ms/1000<<" s danach\n";welt3d_app::beenden();
+ }
+ assert(glGetError()==GL_NO_ERROR);
+}
+int main(int argc,char** argv){assert(argc==2||argc==3);const int teil=argc==3?std::atoi(argv[2]):0;std::cout<<std::unitbuf;std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));
+ if(!teil){cacheTest(cacheRoot);laderTest(cacheRoot);}
  assert(fahrt_gl::query_plausible(15,100));assert(!fahrt_gl::query_plausible(1000,50));assert(!fahrt_gl::query_plausible(NAN,50));assert(!fahrt_gl::query_plausible(-1,50));
  messung::zuruecksetzen();messung::geraet(-5,-10,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);messung::bild(1000000000,1);
  auto cold=messung::abschluss("2.21.0");assert(cold.find("\"soc_c\":{\"n\":1,\"mean\":-5.000,\"max\":-5.000}")!=std::string::npos);assert(cold.find("\"battery_c\":{\"n\":1,\"mean\":-10.000,\"max\":-10.000}")!=std::string::npos);
@@ -74,6 +116,7 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
  EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(ctx!=EGL_NO_CONTEXT);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx));
  const char* renderer=(const char*)glGetString(GL_RENDERER);assert(renderer&&std::strstr(renderer,"llvmpipe"));std::cout<<"Renderer: "<<renderer<<'\n';
  int gets=0;welt3d_app::einrichten(root+"/cache",[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);},[&](const std::string&,std::vector<uint8_t>&,uint64_t&){++gets;return -1;});welt3d_app::aktiviert(true);
+ if(teil){spaetTest(teil,root,cacheRoot);return 0;}
  // The rejected CRT profile must never be shown. A missing Vektor asset is explicit.
  { std::vector<uint8_t> v;if(!p2::datei_lesen(root+"/assets/themes/astra-vektor-nacht.theme",v)){signal(30);assert(!welt3d::bild(1,true,436,216).da);assert(std::strstr(welt3d::grund(),"Vektor"));} }
  for(int look=0;look<3;look++)for(bool dark:{true,false}){
@@ -147,9 +190,7 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
  // 2.22.1 (B6): leerer Zwischenspeicher, langsames Netz, Auto steht. Die Welt ist nach wenigen Sekunden vollstaendig – nie dauerhaft
  // Himmel und Boden. Ebenso, wenn ihr eigener Abruf scheitert und die Kacheln spaeter ueber die Karte kommen.
  { const auto asset=[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);};
-   auto quelle=[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){if(u==p2::Kachelcache::kTileJson){std::string t="{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}";b.assign(t.begin(),t.end());n=b.size();return 200;}
-     const std::string vor="https://tiles.openfreemap.org/synthetic";if(u.rfind(vor,0)!=0||!p2::datei_lesen(root+"/cache/omt"+u.substr(vor.size())+".mvt",b))return 404;n=b.size();return 200;};
-   auto bis=[&](const std::vector<uint8_t>* soll,int ms){const auto t0=k706::elapsed();welt3d::Bild b;std::vector<uint8_t> px;while(k706::elapsed()-t0<ms){signal(0,0);b=welt3d::bild(0,true,640,360);if(b.da&&!welt3d::bewegt()){px=pixels(b);if(!soll||px==*soll)return std::make_pair(px,int(k706::elapsed()-t0));}wait();}return std::make_pair(px,-1);};
+   Kaltnetz kalt{root};auto quelle=[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){return kalt.quelle(u,b,n);};auto bis=[&](const std::vector<uint8_t>* soll,int ms){return kalt.bis(soll,ms);};
    welt3d_app::beenden();const auto soll=bis(nullptr,20000).first;assert(!soll.empty());int laengste=0;
    for(int lauf=0;lauf<8;lauf++){welt3d_app::beenden();std::atomic<unsigned> nr{unsigned(lauf)};
      welt3d_app::einrichten(cacheRoot+"/kalt"+std::to_string(lauf),asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){schlaf(40+int(nr++*37%120));return quelle(u,b,n);});
@@ -160,12 +201,8 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    {auto leer=pixels(welt3d::bild(0,true,640,360));assert(leer!=soll);}
    {struct K:p2::Netz{decltype(quelle)* q;int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n)override{return (*q)(u,b,n);}} k;k.q=&quelle;p2::Kachelcache karte;karte.init(ohne,&k);std::vector<uint8_t> m;for(int x=8190;x<8194;x++)for(int y=8189;y<8194;y++)karte.lade(14,x,y,m);}
    const int nach=bis(&soll,6000).second;assert(nach>=0);
-   // Bleibt der Abruf aus, plant die ruhende Welt einen neuen Versuch und fordert dafuer ein Bild an.
-   welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);std::atomic<bool> netz{false};welt3d_app::einrichten(cacheRoot+"/offline",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){return netz?quelle(u,b,n):-1;});
-   for(int i=0;i<40;i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}assert(welt3d::frist()>25000&&welt3d::frist()<=31000);
-   netz=true;const int spaet=bis(&soll,45000).second;assert(spaet>20000);for(int i=0;i<60&&welt3d::bewegt();i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}assert(!welt3d::bewegt()&&!welt3d_app::netz_erlaubt()&&welt3d::frist()==INT64_MAX);   // echte 31 s: die Engine misst selbst
    welt3d_app::beenden();welt3d_app::einrichten(root+"/cache",asset,[&](const std::string&,std::vector<uint8_t>&,uint64_t&){++gets;return -1;});
-   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK kaltstart: 8 von 8 mit langsamem Netz vollstaendig (laengstens "<<laengste<<" ms); ueber die Karte nachgekommen in "<<nach<<" ms; im Stand selbst nachgeholt nach "<<spaet/1000<<" s\n"; }
+   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK kaltstart: 8 von 8 mit langsamem Netz vollstaendig (laengstens "<<laengste<<" ms); ueber die Karte nachgekommen in "<<nach<<" ms\n"; }
  // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt
  // (in der Fahrt kommen keine neuen), ungenau oder ohne Genauigkeitsangabe. Bis 2.21.0 gab es dann kein Bild und
  // "Kein GPS". Jetzt steht die Welt am letzten bekannten Standort; "Kein GPS" nur ganz ohne Standort.

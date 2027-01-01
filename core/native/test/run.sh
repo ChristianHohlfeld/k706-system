@@ -50,7 +50,7 @@ $CXX -o "$W/unit" unit.cpp "${unitobjects[@]}" "$FAHRT" $LIBS
 echo "== 3D-Fahrt: echte Engine, synthetische Kacheln, GL-Zustand und Bewegung"
 $CXX -o "$W/fahrt_test" fahrt_test.cpp ../src/welt3d.cpp ../src/messung.cpp ../src/drive.cpp "$FAHRT" $LIBS
 python3 -I fahrt_fixture.py "$W/fixture"
-EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 "$W/fahrt_test" "$W/fixture"
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 bash fahrt-teile.sh "$W/fahrt_test" "$W/fixture"
 echo "== Java-Klassen"
 S=$C/src/local/k706/guard
 mkdir -p "$W/cls"

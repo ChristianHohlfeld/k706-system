@@ -192,7 +192,8 @@ static void miniPainterTests(const std::string& tmp) {
         // Vollbild: Ein-Finger-Zug verschiebt die Karte
         MiniFrame b = miniFrame(fam, true);
         p->down(b.px, b.py); p->drag(b.px + 50, b.py); p->drag(b.px + 100, b.py + 50); p->release(false);
-        check(std::fabs(p->mini.cam.cE - (cE - 100 / 1.25 * k)) < 1e-6 && std::fabs(p->mini.cam.cN - (cN + 50 / 1.25 * k)) < 1e-6, nm + ": Vollbild verschiebt mit einem Finger");
+        // 2.22.1: Kurs Ost liegt oben. 100 nach rechts und 50 nach unten heisst: Mitte 100 nach Nord und 50 nach Ost
+        check(p->mini.cam.w == 90 && std::fabs(p->mini.cam.cE - (cE + 50 / 1.25 * k)) < 1e-6 && std::fabs(p->mini.cam.cN - (cN + 100 / 1.25 * k)) < 1e-6, nm + ": Vollbild verschiebt mit einem Finger, auch gedreht");
         double cE2 = p->mini.cam.cE, cN2 = p->mini.cam.cN;
         // zurueck: innere Ecken im Kopf, dann Android-Zurueck (2.21: erst nach dem 150-ms-Wechsel ist die Vollbildkarte bedienbar)
         std::this_thread::sleep_for(std::chrono::milliseconds(Painter::MAP_SWITCH_MS + 15));
@@ -232,7 +233,7 @@ static void miniPainterTests(const std::string& tmp) {
         fixAt(P, t0 + 2800, 90, 6); frame(*p);
         check(!p->mini.tex && p->mini.meshReqs == r1, "Minimap: ausserhalb von HOME/Vollbild kein Ruhebild und keine Auftraege");
     }
-    // ---- Verlorenes Signal: grauer Ring statt Pfeil nach 3 s
+    // ---- Verlorenes Signal: grauer Ring statt Pfeil nach 10 s (bis 2.22.0: 3 s)
     homePosReset();
     {
         auto p = mk(FAM_APEX, true);
@@ -243,12 +244,16 @@ static void miniPainterTests(const std::string& tmp) {
         homePosReset();
         auto q = mk(FAM_APEX, true);
         q->miniSync = true;
-        fixAt(P, elapsed() - 5000, 0, 0);
+        fixAt(P, elapsed() - 12000, 0, 0);
         frame(*q);
         std::vector<uint8_t> lost = readTarget(tex.get());
         MiniFrame f = miniFrame(FAM_APEX, false);
         int d = diffRegion(fresh, lost, (int)f.px - 40, (int)f.py - 40, (int)f.px + 40, (int)f.py + 40);
-        check(d > 200, "Minimap: nach 3 s ohne Fix anderes Fahrzeugsymbol (" + std::to_string(d) + " Pixel)");
+        check(d > 200, "Minimap: nach 10 s ohne Fix anderes Fahrzeugsymbol (" + std::to_string(d) + " Pixel)");
+        // 2.22.1: Eine Luecke von 5 s aendert nichts an Pfeil und Zeile (sonst flackern sie bei seltenen Fixen)
+        homePosReset(); auto r = mk(FAM_APEX, true); r->miniSync = true; fixAt(P, elapsed() - 5000, 0, 0); frame(*r);
+        d = diffRegion(fresh, readTarget(tex.get()), (int)f.px - 40, (int)f.py - 40, (int)f.px + 40, (int)f.py + 40);
+        check(d == 0, "Minimap 2.22.1: nach 5 s ohne Fix steht derselbe Pfeil (" + std::to_string(d) + " Pixel)");
     }
     // ---- Ohne Index: ehrlicher Status statt Strassen
     MapService::get().setIndex("", 0, "");

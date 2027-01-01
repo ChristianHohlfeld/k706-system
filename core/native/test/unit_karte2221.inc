@@ -32,6 +32,8 @@ static std::string kachel(int n, int x0, int y0, int schritt, int seite, bool wa
     if (wasser) t += ebene("water", feld(2, flaeche(600, 600, 2800, 2800, 1, false)), false);
     return t;
 }
+/** Frist in Echtzeit statt einer Zahl von Bildern: wie schnell Rechner, GL-Treiber und Worker sind, entscheidet kein Ergebnis. */
+struct Frist { int64_t ende = uptime() + 30000; bool laeuft() const { return uptime() < ende; } };
 static int dateien(const std::string& ordner, const char* teil) {
     int n = 0; DIR* d = opendir(ordner.c_str()); if (!d) return -1;
     while (dirent* e = readdir(d)) if (strstr(e->d_name, teil)) n++;
@@ -233,21 +235,21 @@ static void karte2221Tests(const std::string& tmp) {
         std::mutex mu; std::condition_variable cv; bool frei = false; std::atomic<bool> haengt{false}; std::atomic<int> geholt{0};
         T.testHolen = [&](const std::string& url, std::vector<uint8_t>& body, uint64_t& n) {
             if (url == p2::Kachelcache::kTileJson) { std::string j = "{\"tiles\":[\"https://tiles.openfreemap.org/t/{z}/{x}/{y}\"]}"; body.assign(j.begin(), j.end()); n = body.size(); return 200; }
-            haengt = true; { std::unique_lock<std::mutex> l(mu); cv.wait_for(l, std::chrono::seconds(20), [&] { return frei; }); }
+            haengt = true; { std::unique_lock<std::mutex> l(mu); cv.wait_for(l, std::chrono::seconds(90), [&] { return frei; }); }
             ++geholt; body.assign(spaet.begin(), spaet.end()); n = body.size(); return 200; };
         LocalPlane plane; plane.set(0, 0);
         std::vector<TopService::Tile> out; TopService::Sicht si; int m = -1;
         const int64_t t0 = uptime();
         auto sicht = [&] { m = T.view(plane, -200, -1200, 300, -10, draufsicht::ZOOM, uptime(), out, &si); };   // zwei Kacheln: 8191/8191 und 8192/8191
-        for (int i = 0; i < 400; i++) { sicht(); if (haengt && out.size() == 1) break; c221::nap(10); }
+        for (Frist z; z.laeuft();) { sicht(); if (haengt && out.size() == 1) break; c221::nap(10); }
         const bool gelesen = haengt && out.size() == 1 && m == 1 && si.laedt;
         TopAuftrag a; a.key = 77; a.l = -200; a.r = 300; a.t = -1200; a.b = -10; a.sx = 1; a.ox = 200; a.oy = 1200; a.zielW = 500; a.zielH = 1190; a.luecken = si.luecken; for (auto& q : a.farbe) q = 0xFF336699;
         const uint64_t nr = T.bild(0, a, out); std::shared_ptr<const TopBild> b;
-        for (int i = 0; i < 400; i++) { b = T.fertig(0); if (b && b->nr == nr) break; c221::nap(10); }
+        for (Frist z; z.laeuft();) { b = T.fertig(0); if (b && b->nr == nr) break; c221::nap(10); }
         const int64_t dauer = uptime() - t0;
         check(gelesen && b && b->nr == nr && b->key == 77 && !b->v.empty() && geholt == 0, "2.22.1 M3: waehrend ein Abruf haengt, wird die vorhandene Kachel gelesen und das Kartenbild gerechnet (" + std::to_string((long long)dauer) + " ms)");
         { std::lock_guard<std::mutex> l(mu); frei = true; } cv.notify_all();
-        for (int i = 0; i < 400; i++) { sicht(); if (m == 0) break; c221::nap(10); }
+        for (Frist z; z.laeuft();) { sicht(); if (m == 0) break; c221::nap(10); }
         std::vector<uint8_t> datei;
         check(m == 0 && out.size() == 2 && geholt == 1 && p2::datei_lesen(pfad(r3, 14, 8191, 8191), datei) && datei.size() == spaet.size(), "2.22.1 M3: die abgerufene Kachel erscheint danach und liegt im Zwischenspeicher");
         T.ruhe(); T.sync = true;
@@ -328,13 +330,13 @@ static void karte2221Tests(const std::string& tmp) {
         int tri = 0;
         auto bild = [&]() { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); tri = c.triangles; return readTarget(win.get()); };
         std::vector<uint8_t> ist;
-        for (int i = 0; i < 400 && !(p.mini.bild.da && p.mini.topMissing == 0 && p.mini.bild.key == p.mini.bild.jobKey && !p.mini.bild.bau); i++) { ist = bild(); c221::nap(10); }
+        for (Frist z; z.laeuft() && !(p.mini.bild.da && p.mini.topMissing == 0 && p.mini.bild.key == p.mini.bild.jobKey && !p.mini.bild.bau);) { ist = bild(); c221::nap(10); }
         ist = bild(); ist = bild(); const int ruheTri = tri;
         check(p.mini.bild.da && diffRegion(soll, ist, kl, kt, kr, kb) == 0, nm + "H3: das Kartenbild vom Worker ist bildpunktgleich mit dem in einem Zug gebauten (" + std::to_string(diffRegion(soll, ist, kl, kt, kr, kb)) + ")");
         // Neuaufbau bei sichtbarem Bild (Inhalt veraltet): Streifen fuer Streifen, das sichtbare Bild bleibt bis zum Tausch
         const int b0 = p.mini.bild.builds, s0 = p.mini.bild.streifen; p.mini.bild.key = 0; p.mini.bild.jobKey = 0;
         int bilder = 0, maxTri = 0, maxStreifenJeBild = 0, geaendertVorTausch = 0, bauBilder = 0;
-        for (int i = 0; i < 600 && p.mini.bild.builds == b0; i++) {
+        for (Frist z; z.laeuft() && p.mini.bild.builds == b0;) {
             const int sv = p.mini.bild.streifen; std::vector<uint8_t> jetzt = bild(); bilder++;
             const int ds = p.mini.bild.streifen - sv; maxStreifenJeBild = std::max(maxStreifenJeBild, ds); if (ds) { bauBilder++; maxTri = std::max(maxTri, tri); }
             if (p.mini.bild.builds == b0 && diffRegion(ist, jetzt, kl, kt, kr, kb) != 0) geaendertVorTausch++;
@@ -348,7 +350,7 @@ static void karte2221Tests(const std::string& tmp) {
         // M2 im echten Pfad: Kartenbild verloren, Schluessel unveraendert -> es kommt von selbst wieder
         p.mini.resetGl();
         const bool weg = !p.mini.bild.da && !p.mini.bild.vorn;
-        for (int i = 0; i < 400; i++) { ist = bild(); if (p.mini.bild.da && !p.mini.bild.bau) break; c221::nap(10); }
+        for (Frist z; z.laeuft();) { ist = bild(); if (p.mini.bild.da && !p.mini.bild.bau) break; c221::nap(10); }
         ist = bild();
         check(weg && p.mini.bild.da && diffRegion(soll, ist, kl, kt, kr, kb) == 0, nm + "M2: nach Verlust des Kartenbilds (Worker-Pfad, unveraenderter Schluessel) erholt sich die Karte von selbst (" + std::to_string(diffRegion(soll, ist, kl, kt, kr, kb)) + ")");
         // 20 m Fahrt: verschieben ohne Neuaufbau, kein Kartendreieck im Bild
@@ -360,81 +362,119 @@ static void karte2221Tests(const std::string& tmp) {
 
     // ================================================================ B1/B3: Wechsel kleine Karte <-> Vollbildkarte, Rueckkehr
     // Kein Bild mit Kartenrahmen ohne Karteninhalt, kein Neubau beim erneuten Oeffnen, kein Warten auf den Worker.
-    for (int f = 0; f < FAM_COUNT; f++) {
-        const std::string nm = std::string(FAM_NAME[f]) + " 2.22.1 ";
+    // Unabhaengig von Rechner und GL-Treiber: (1) Gemessen werden gefuellte Felder (24 x 24 Bildpunkte), nicht die Staerke der Kanten –
+    // vertritt die Vollbildkarte kurz die kleine, ist sie in ihren eigenen, kontrastaermeren Farben gezeichnet. (2) Der Standort ist in
+    // jedem Bild frisch; sonst erschiene nach 10 s die Zeile "Letzter Standort" in der Messflaeche. (3) Die Phase des Wechsels gibt der
+    // Test vor, die Ruhe stellt er fest, statt Bilder zu zaehlen. Zweiter Durchgang: Der Worker braucht je Kachel und Bild 80 ms.
+    const std::string voll = tmp + "/k2221/voll"; p2::ordner_anlegen(voll + "/omt");   // ueberall Haeuser, damit jede Luecke im Rahmen auffaellt
+    for (int x = 8188; x <= 8196; x++) for (int y = 8187; y <= 8195; y++) schreibe(voll, 14, x, y, kachel(60, 0, 0, 68, 51, false));
+    for (int f = 0; f < FAM_COUNT; f++) for (int warte : {0, 80}) {
+        const std::string nm = std::string(FAM_NAME[f]) + " 2.22.1 " + (warte ? "(langsamer Worker) " : "");
         const MiniFrame &mf = miniFrame(f, false), &bf = miniFrame(f, true);
-        frisch(dicht); T.sync = false; homePosReset(); car().reset();
+        frisch(voll); T.sync = false; T.testWarte = warte; homePosReset(); car().reset();
         Painter p(g, F); p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.miniSync = false; p.setPreviewClock("06:27");
-        homePosSet(elapsed(), 0.0028, 0.0028, 0, -1, 3);
         int aufrufe = 0;
-        auto bild = [&]() { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); aufrufe = c.drawCalls; return readTarget(win.get()); };
-        // Inhalt: Kanten je 1000 Messpunkte im Rechteck (Grund mit Raster liegt unter 30, die Kacheln des Tests weit darueber)
-        auto inhalt = [&](const std::vector<uint8_t>& px, float l, float t, float r, float b) {
-            int n = 0, kante = 0;
-            for (int y = (int)t; y < (int)b; y += 2) for (int x = (int)l; x < (int)r - 2; x += 2) {
-                const uint8_t* a = &px[((size_t)y * 1280 + x) * 4]; n++;
-                if (std::abs(a[0] - a[8]) + std::abs(a[1] - a[9]) + std::abs(a[2] - a[10]) > 24) kante++;
+        auto bild = [&]() { homePosSet(elapsed(), 0.0028, 0.0028, 0, -1, 3); Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); aufrufe = c.drawCalls; return readTarget(win.get()); };
+        // Felder im Rechteck: gefuellt, wenn mindestens ein Viertel der Bildpunkte von der haeufigsten Farbe des Felds abweicht. Die Haeuser
+        // der Testkacheln bedecken 56 %, im Abstand eines Felds; eine leere Flaeche hat 0 %, zwei sich kreuzende Rasterlinien 8 %. (readTarget liefert die Zeilen von unten.)
+        auto felder = [&](const std::vector<uint8_t>& px, float l, float t, float r, float b) {
+            std::vector<char> v;
+            for (int y0 = (int)t; y0 + 24 <= (int)b; y0 += 24) for (int x0 = (int)l; x0 + 24 <= (int)r; x0 += 24) {
+                std::map<uint32_t, int> farben; uint32_t grund = 0; int meist = 0, anders = 0;
+                for (int y = y0; y < y0 + 24; y++) for (int x = x0; x < x0 + 24; x++) { uint32_t c; memcpy(&c, &px[((size_t)(719 - y) * 1280 + x) * 4], 4); const int n = ++farben[c]; if (n > meist) { meist = n; grund = c; } }
+                for (const auto& c : farben) {
+                    int d = 0; for (int i = 0; i < 24; i += 8) d += std::abs((int)(c.first >> i & 255) - (int)(grund >> i & 255));
+                    if (d > 5) anders += c.second;
+                }
+                v.push_back(anders * 4 >= 24 * 24);
             }
-            return n ? kante * 1000 / n : 0; };
-        auto klein = [&](const std::vector<uint8_t>& px) { return inhalt(px, mf.l + 8, mf.t + 70, mf.r - 8, mf.b - 8); };
-        auto ruhig = [&] { std::vector<uint8_t> r; for (int i = 0; i < 400; i++) { r = bild(); KartenBild& B = p.mode == Painter::MAP ? p.mini.gross : p.mini.bild; if (i > 3 && !p.mapSwitching && p.mini.topMissing == 0 && B.da && !B.bau) break; c221::nap(5); } return r; };
-        // Ablauf: kleinster Inhalt im wandernden Rahmen (Kern um die Projektionsmitte) und im Rahmen der kleinen Karte, solange er frei liegt
-        struct Ablauf { int kern = 1 << 30, frei = 1 << 30, heim = 1 << 30; };
+            return v; };
+        auto anteil = [](const std::vector<char>& v) { int n = 0; for (char x : v) n += x; return v.empty() ? 0 : n * 100 / (int)v.size(); };
+        auto klein = [&](const std::vector<uint8_t>& px) { return felder(px, mf.l + 8, mf.t + 70, mf.r - 8, mf.b - 8); };
+        // Prozent der Felder, die im fertigen Bild gefuellt sind und es auch hier sind
+        auto davon = [](const std::vector<char>& ist, const std::vector<char>& fertig) { int n = 0, da = 0; for (size_t i = 0; i < fertig.size(); i++) if (fertig[i]) { n++; da += ist[i]; } return n ? da * 100 / n : 0; };
+        bool stets = true;   // jede Ruhe wurde erreicht
+        auto fertig = [&] { const KartenBild& B = p.mode == Painter::MAP ? p.mini.gross : p.mini.bild; return !p.mapSwitching && p.mini.topMissing == 0 && B.da && !B.bau; };
+        auto ruhig = [&] {
+            std::vector<uint8_t> r; int still = 0;
+            for (const int64_t ende = uptime() + 30000; still < 3 && uptime() < ende;) {
+                T.ruhe();                                               // der Worker hat alles Bestellte abgeliefert
+                const KartenBild& B = p.mode == Painter::MAP ? p.mini.gross : p.mini.bild; const uint64_t job = B.jobKey; const int n = B.builds, st = B.streifen;
+                r = bild(); still = fertig() && B.jobKey == job && B.builds == n && B.streifen == st ? still + 1 : 0;
+            }
+            stets = stets && still >= 3; return r; };
+        // Ablauf: kleinster Anteil gefuellter Felder im wandernden Rahmen (neben der Projektionsmitte) und im Rahmen der kleinen Karte,
+        // solange er frei liegt; danach jedes Bild der kleinen Karte, bis sie ruht.
+        struct Ablauf { int kern = 1 << 30, frei = 1 << 30, wechselBilder = 0; std::vector<std::vector<char>> heim; };
         auto wechsel = [&](bool auf) {
             Ablauf a; if (auf) p.openMap(); else p.closeMap();
-            for (int i = 0; i < 24; i++) {
+            int danach = 0;
+            for (const int64_t ende = uptime() + 30000; uptime() < ende;) {
+                if (a.wechselBilder < 15 && !danach) p.mini.switchT0 = uptime() - a.wechselBilder * 10;   // Phase vorgeben, auf jedem Rechner dieselbe
                 std::vector<uint8_t> px = bild();
                 if (p.mapSwitching) {
-                    const float u = clampv((uptime() - p.mini.switchT0) / (float)Painter::MAP_SWITCH_MS, 0.f, 1.f), e = u * u * (3 - 2 * u); float q[4]; Painter::mapSwitchRect(f, auf ? e : 1 - e, q);
-                    // neben der Fahrzeugmarke (sie verdeckt am Ende die Mitte): linkes oder rechtes Feld
+                    a.wechselBilder++;
+                    const float u = clampv((p.bildzeit() - p.mini.switchT0) / (float)Painter::MAP_SWITCH_MS, 0.f, 1.f), e = u * u * (3 - 2 * u); float q[4]; Painter::mapSwitchRect(f, auf ? e : 1 - e, q);
+                    // neben der Fahrzeugmarke (sie verdeckt am Ende die Mitte): linkes und rechtes Feld
                     const float w = q[2] - q[0], o = q[1] + (q[3] - q[1]) * .3f, u2 = q[3] - (q[3] - q[1]) * .3f;
-                    a.kern = std::min(a.kern, std::max(inhalt(px, q[0] + w * .12f, o, q[0] + w * .36f, u2), inhalt(px, q[2] - w * .36f, o, q[2] - w * .12f, u2)));
-                    if (q[2] < mf.r - 60) a.frei = std::min(a.frei, inhalt(px, q[2] + 40, mf.t + 70, mf.r - 8, mf.b - 8));
-                } else { if (!auf) a.heim = std::min(a.heim, klein(px)); a.kern = std::min(a.kern, auf ? inhalt(px, bf.l + 200, bf.t + 120, bf.r - 200, bf.b - 120) : klein(px)); }
+                    a.kern = std::min(a.kern, std::min(anteil(felder(px, q[0] + w * .12f, o, q[0] + w * .36f, u2)), anteil(felder(px, q[2] - w * .36f, o, q[2] - w * .12f, u2))));
+                    if (q[2] < mf.r - 60) a.frei = std::min(a.frei, anteil(felder(px, std::max(q[2] + 20, mf.l + 8), mf.t + 70, mf.r - 8, mf.b - 8)));
+                } else {
+                    danach++;
+                    if (!auf) a.heim.push_back(klein(px)); else a.kern = std::min(a.kern, anteil(felder(px, bf.l + 200, bf.t + 120, bf.r - 200, bf.b - 120)));
+                    const KartenBild& B = auf ? p.mini.gross : p.mini.bild;
+                    if (danach >= 8 && fertig() && B.K == p.mini.cam.k) break;
+                }
             }
-            return a; };
-        const std::vector<uint8_t> ruhe = ruhig(); const int soll = klein(ruhe);
-        check(soll > 100, nm + "B1: Messlatte, die kleine Karte hat Inhalt (" + std::to_string(soll) + ")");
+            stets = stets && a.wechselBilder >= 5 && danach >= 8; return a; };
+        auto heim = [&](const Ablauf& a, const std::vector<char>& fertigBild) { int m = 1 << 30; for (const auto& v : a.heim) m = std::min(m, davon(v, fertigBild)); return a.heim.empty() ? 0 : m; };
+        auto pz = [](int n) { return std::to_string(n) + " %"; };
+        bild(); check(anteil(felder(std::vector<uint8_t>((size_t)1280 * 720 * 4, 40), mf.l, mf.t, mf.r, mf.b)) == 0, nm + "B1: Messlatte, eine leere Flaeche hat kein gefuelltes Feld");
+        const std::vector<char> soll = klein(ruhig());
+        check(anteil(soll) == 100, nm + "B1: Messlatte, die kleine Karte hat ueberall Inhalt (" + pz(anteil(soll)) + ")");
         Ablauf a = wechsel(true);
-        check(a.kern > 60, nm + "B1: erstes Oeffnen, in jedem Bild steht Karte im wachsenden Rahmen (kleinster Inhalt " + std::to_string(a.kern) + ")");
-        check(a.frei > 60, nm + "B1: der Rahmen der kleinen Karte ist waehrend des Wechsels nie leer (" + std::to_string(a.frei) + ")");
+        check(a.kern >= 95, nm + "B1: erstes Oeffnen, in jedem Bild steht Karte im wachsenden Rahmen (kleinster Anteil " + pz(a.kern) + ")");
+        check(a.frei >= 95, nm + "B1: der Rahmen der kleinen Karte ist waehrend des Wechsels nie leer (" + pz(a.frei) + ")");
         ruhig(); check(p.mini.gross.da && p.mini.bild.da && !p.mini.bild.ziel, nm + "B1: im Vollbild bleibt das Bild der kleinen Karte stehen, ohne Zeichenziel");
         check(aufrufe <= 24, nm + "B3: die stehende Vollbildkarte braucht hoechstens 24 Zeichenaufrufe (" + std::to_string(aufrufe) + ")");
         const int kb = p.mini.bild.builds;
         a = wechsel(false); const std::vector<uint8_t> zurueck = bild();
-        check(a.kern > 60 && a.frei > 60, nm + "B1: Schliessen, in jedem Bild steht Karte in beiden Rahmen (" + std::to_string(a.kern) + "/" + std::to_string(a.frei) + ")");
-        check(p.mini.bild.builds == kb && klein(zurueck) > 100, nm + "B3: nach dem Schliessen steht das vorhandene Bild der kleinen Karte ohne Neubau");
+        check(a.kern >= 95 && a.frei >= 95 && heim(a, soll) >= 95, nm + "B1: Schliessen, in jedem Bild steht Karte in beiden Rahmen (" + pz(a.kern) + "/" + pz(a.frei) + "/" + pz(heim(a, soll)) + ")");
+        check(p.mini.bild.builds == kb && davon(klein(zurueck), soll) >= 95, nm + "B3: nach dem Schliessen steht das vorhandene Bild der kleinen Karte ohne Neubau");
         check(p.mini.gross.da && !p.mini.gross.ziel, nm + "B3: in HOME haelt die Vollbildkarte nur ihr fertiges Bild");
         ruhig();
         for (int runde = 0; runde < 2; runde++) {
             const int gb = p.mini.gross.builds, gs = p.mini.gross.streifen, tb = p.mini.texBuilds; const uint64_t tk = p.mini.texKey;
             a = wechsel(true); ruhig();
-            check(a.kern > 60 && a.frei > 60 && p.mini.gross.builds == gb && p.mini.gross.streifen == gs && p.mini.texBuilds == tb && p.mini.texKey == tk,
+            check(a.kern >= 95 && a.frei >= 95 && p.mini.gross.builds == gb && p.mini.gross.streifen == gs && p.mini.texBuilds == tb && p.mini.texKey == tk,
                   nm + "B3: erneutes Oeffnen zeigt sofort die fertige Karte, ohne Neubau (" + std::to_string(p.mini.gross.streifen - gs) + " Streifen, " + std::to_string(p.mini.texBuilds - tb) + " Ruhebilder)");
             wechsel(false); ruhig();
         }
-        // Im Vollbild weit hinausgezoomt, dann geschlossen: Das Bild der kleinen Karte deckt nur die Mitte, das der grossen vertritt es
-        // (die Kacheln des Tests fuellen bei diesem Massstab nur einen Teil des Rahmens, daher zaehlt der Vergleich mit dem Endstand).
-        p.openMap(); ruhig(); p.miniZoom(2.5); c221::nap(160); ruhig(); a = wechsel(false); const int ende = klein(ruhig());
-        check(ende > 30 && a.heim * 10 > ende * 6, nm + "B1: Schliessen nach dem Hinauszoomen, der Rahmen ist in jedem Bild gefuellt (kleinster Inhalt " + std::to_string(a.heim) + ", am Ende " + std::to_string(ende) + ")");
-        p.miniZoom(1 / 2.5); ruhig();
+        // Im Vollbild weit hinausgezoomt, dann geschlossen: Das Bild der kleinen Karte deckt nur die Mitte, das der grossen vertritt es.
+        // Zuletzt ohne Pause: geschlossen, bevor die Vollbildkarte im neuen Massstab steht.
+        for (bool sofort : {false, true}) {
+            p.openMap(); ruhig(); p.miniZoom(2.5); if (!sofort) ruhig();
+            a = wechsel(false); const std::vector<char> ende = klein(ruhig());
+            check(anteil(ende) == 100 && a.heim.size() >= 8 && heim(a, ende) >= 95, nm + "B1: Schliessen nach dem Hinauszoomen" + (sofort ? " ohne Pause" : "") + ", der Rahmen ist in jedem Bild gefuellt (kleinster Anteil " + pz(heim(a, ende)) + " der Felder, am Ende " + pz(anteil(ende)) + ")");
+            p.miniZoom(1 / 2.5); ruhig();
+        }
         // Einstellungen und zurueck, anderes Theme, Cockpit verborgen: schon das erste Bild traegt die Karte
         p.mode = Painter::SETTINGS; bild(); check(p.mini.bild.da && !p.mini.bild.ziel && !p.mini.gross.vorn && !p.mini.tex, nm + "B1: ausserhalb von HOME bleibt nur das fertige Bild der kleinen Karte");
-        p.mode = Painter::HOME; check(klein(bild()) > 100, nm + "B1: Rueckkehr aus den Einstellungen, Karte im ersten Bild");
-        p.mode = Painter::SETTINGS; bild(); p.prefs.theme = 1; p.mode = Painter::HOME; check(klein(bild()) > 30 && p.mini.bild.da, nm + "B1: anderes Theme, Karte im ersten Bild");
-        ruhig(); p.hidden(); int kleinster = 1 << 30; for (int i = 0; i < 40; i++) { kleinster = std::min(kleinster, klein(bild())); c221::nap(3); }
-        check(kleinster > 30 && p.mini.topDa(), nm + "B1: Cockpit verborgen und wieder da, die Karte steht in jedem Bild (" + std::to_string(kleinster) + ")");
+        p.mode = Painter::HOME; { const int n = davon(klein(bild()), soll); check(n >= 95, nm + "B1: Rueckkehr aus den Einstellungen, Karte im ersten Bild (" + pz(n) + ")"); }
+        p.mode = Painter::SETTINGS; bild(); p.prefs.theme = 1; p.mode = Painter::HOME; { const int n = davon(klein(bild()), soll); check(n >= 95 && p.mini.bild.da, nm + "B1: anderes Theme, Karte im ersten Bild (" + pz(n) + ")"); }
+        ruhig(); p.hidden(); int kleinster = 1 << 30; for (int i = 0; i < 40; i++) { kleinster = std::min(kleinster, davon(klein(bild()), soll)); c221::nap(3); }
+        check(kleinster >= 95 && p.mini.topDa(), nm + "B1: Cockpit verborgen und wieder da, die Karte steht in jedem Bild (" + pz(kleinster) + ")");
         // Wiederanzeigen kostet keinen Neubau: kleine Karte, Vollbildkarte und (ohne Standort) das Ruhebild der kleinen Karte
-        ruhig(); { const int kb = p.mini.bild.builds, tb = p.mini.texBuilds; p.hidden(); const int k0 = klein(bild());
-        check(k0 > 30 && p.mini.bild.builds == kb && p.mini.texBuilds == tb && !p.mini.gross.vorn, nm + "B3: Wiederanzeigen baut die kleine Karte nicht neu"); }
-        p.openMap(); c221::nap(160); ruhig(); { const int gb = p.mini.gross.builds; p.hidden(); bild();
+        ruhig(); { const int kb = p.mini.bild.builds, tb = p.mini.texBuilds; p.hidden(); const int k0 = davon(klein(bild()), soll);
+        check(k0 >= 95 && p.mini.bild.builds == kb && p.mini.texBuilds == tb && !p.mini.gross.vorn, nm + "B3: Wiederanzeigen baut die kleine Karte nicht neu"); }
+        p.openMap(); ruhig(); { const int gb = p.mini.gross.builds; p.hidden(); bild();
         check(p.mini.gross.da && p.mini.gross.builds == gb, nm + "B3: Wiederanzeigen baut die Vollbildkarte nicht neu"); }
-        p.closeMap(); c221::nap(160); T.ruhe();
+        p.closeMap(); ruhig(); check(stets, nm + "B1: jeder Ablauf des Tests kam zur Ruhe"); T.ruhe();
         { homePosReset(); Painter q(g, F); q.prefs.family = f; q.prefs.theme = 2; q.prefs.flow = FLOW_OFF; q.miniSync = false; q.setPreviewClock("06:27");
         auto zeichne = [&] { Canvas c(g, 1280, 720, win.get()); q.draw(c, 1280, 720, true, 0); };
         zeichne(); zeichne(); const int tb = q.mini.texBuilds; const bool da = q.mini.tex != nullptr; q.hidden(); zeichne();
         check(da && tb > 0 && q.mini.texBuilds == tb, nm + "B3: Wiederanzeigen ohne Standort baut das Ruhebild der kleinen Karte nicht neu (" + std::to_string(q.mini.texBuilds - tb) + ")"); }
-        T.ruhe(); T.sync = true;
+        T.ruhe(); T.testWarte = 0; T.sync = true;
     }
     // ================================================================ B5: Cockpit verborgen und wieder da, auch an einem anderen Ort
     // Der Worker liest (kein Lesen im Aufruf). In keinem Bild ist die kleine Karte oder die Karte im 3D-Fenster leer.
@@ -449,11 +489,14 @@ static void karte2221Tests(const std::string& tmp) {
         int kk = 0, kf = 0;
         auto bild = [&] { { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); } const auto px = readTarget(win.get());
             kk = kanten(px, mf.l, mf.t, mf.r, mf.b); kf = kanten(px, L.view.x * 1.25f, L.view.y * 1.25f, (L.view.x + L.view.w) * 1.25f, (L.view.y + L.view.h) * 1.25f); };
-        auto ruhig = [&] { for (int i = 0; i < 300; i++) { bild(); if (i > 3 && p.mini.bild.da && p.fensterBild.da && p.mini.topMissing == 0 && p.mini.bild.key == p.mini.bild.jobKey && !p.mini.bild.bau && !p.fensterBild.bau && !p.mini.bild.haltBis && !p.fensterBild.haltBis) break; c221::nap(3); } };
-        auto ort = [&](double lon) { p.mini.fixAt -= 10000; homePosSet(elapsed(), 0.0020, lon, 0, -1, 3); };
+        auto ruhig = [&] { int still = 0; for (Frist z; still < 3 && z.laeuft();) { T.ruhe(); bild(); const KartenBild &A = p.mini.bild, &B = p.fensterBild;
+            still = A.da && B.da && p.mini.topMissing == 0 && A.key == A.jobKey && B.key == B.jobKey && !A.bau && !B.bau && !A.haltBis && !B.haltBis ? still + 1 : 0; } };
+        auto ort = [&](double lon) { p.mini.fixAt -= 20000; homePosSet(elapsed(), 0.0020, lon, 0, -1, 3); };
         homePosSet(elapsed(), 0.0020, 0.0028, 0, -1, 3); ruhig(); const int vk = kk, vf = kf;
         check(vk > 40 && vf > 40 && p.fensterDa, nm + "Ausgangslage, beide Karten haben Inhalt (" + std::to_string(vk) + "/" + std::to_string(vf) + ")");
-        int mk = 0, mw = 0; auto folge = [&](int n) { mk = mw = 1 << 30; for (int i = 0; i < n; i++) { bild(); mk = std::min(mk, kk); mw = std::min(mw, kf); c221::nap(2); } };
+        int mk = 0, mw = 0; auto folge = [&](int n) { mk = mw = 1 << 30; for (int i = 0; i < n; i++) { bild();
+            for (KartenBild* B : {&p.mini.bild, &p.fensterBild}) if (B->haltBis) B->haltBis = uptime() + 3000;   // die Haltefrist laeuft auf langsamen Rechnern nicht im Test ab
+             mk = std::min(mk, kk); mw = std::min(mw, kf); c221::nap(2); } };
         auto text = [&] { return " (kleinster Inhalt " + std::to_string(mk) + "/" + std::to_string(mw) + " von " + std::to_string(vk) + "/" + std::to_string(vf) + ")"; };
         for (int r = 0; r < 3; r++) { p.hidden(); if (r == 2) p.hidden(); folge(20); check(mk * 2 > vk && mw * 2 > vf, nm + "verborgen und wieder da, kein leeres Bild" + text()); }
         p.hidden(); p.prefs.theme = 1; folge(20); ruhig(); check(kk > 0 && kf > 0 && mk * 2 > kk && mw * 2 > kf && p.fensterBild.haltBis == 0, nm + "im Hintergrund hell geworden, kein leeres Bild" + text() + ", am Ende " + std::to_string(kk) + "/" + std::to_string(kf)); p.prefs.theme = 2; ruhig();

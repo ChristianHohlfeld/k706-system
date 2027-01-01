@@ -42,6 +42,7 @@ welt3d_lage::Folger folger;   // Kamerafahrt zwischen den Standortproben, Regeln
 welt3d_lage::Lage gezeichnet, standOrt;   // Lage des letzten Weltbilds; Lage, fuer die das Ladefenster im Stand laeuft
 unsigned testTextur=0;   // je Look: 0 = ohne; Vektor 4x nach Astras P3.2 §3 (Silhouetten der Linien)
 std::string attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
+bool wechselF=false;   // welt3d::kartenwechsel
 #ifdef K706_FAHRT
 struct Transport : p2::Netz {
  int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n) override {
@@ -85,6 +86,11 @@ bool gemalt=false;   // 2.22: die Textur traegt ein Weltbild des aktuellen Looks
 p2::FahrtLage pose; uint64_t seq=0;
 int64_t genauAt=0;   // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
 float lastCourse=-1; uint32_t offen=0, geladen=0;
+// 2.22.1 (B2): Beim Pausieren gibt die Engine die Welt frei und braucht danach einige Bilder, bis Gebaeude und Strassen wieder
+// stehen. So lange zeigt das Fenster das letzte fertige Weltbild weiter (nur die Farbtextur, kein Ziel, keine Tiefe).
+GLuint haltTex=0; int haltW=0,haltH=0; int64_t haltBis=0; double haltDreiecke=0, dreieckeZuletzt=0;
+constexpr int64_t HALT_MS=3000, HALT_FAHRT_MS=1500;   // laengstens (Stand, Fahrt); danach steht, was die Engine am jetzigen Standort zeigen kann
+void haltWeg(bool erase){if(erase&&haltTex)glDeleteTextures(1,&haltTex);haltTex=0;haltW=haltH=0;haltBis=0;}
 void dropTarget(bool erase){
  if(erase){glDeleteFramebuffers(1,&fb);glDeleteTextures(1,&tex);glDeleteRenderbuffers(1,&depth);
     if(msFb){glDeleteFramebuffers(1,&msFb);glDeleteRenderbuffers(1,&msColor);glDeleteRenderbuffers(1,&msDepth);}}
@@ -122,12 +128,16 @@ void abbrechen(){
 // Speicher der Welt freigeben (Naht: "pause: Speicher frei, kein Netz"). Nur mit fahrt_freigeben() der Engine, denn
 // fahrt_stop() des aelteren Engine-Stands wartet auf den Lade-Thread und koennte den GL-Thread bis zum HTTP-Timeout
 // anhalten (Surface-Abbau hat Fristen). Ohne die Funktion bleibt die Welt bis Stop/Kontextverlust im Speicher.
-void freigeben(){
+void freigeben(bool behalten){
 #if K706_FAHRT_FREIGEBEN
+ if(!behalten&&haltTex&&eglGetCurrentContext()!=EGL_NO_CONTEXT)haltWeg(true);
  if(!started&&!fb)return;
  if(eglGetCurrentContext()==EGL_NO_CONTEXT||(owner!=EGL_NO_CONTEXT&&owner!=eglGetCurrentContext()))return;
  State restore;
  if(started)p2::fahrt_freigeben();
+ // Ein Bild, das selbst noch nicht fertig war, ersetzt das gehaltene nicht.
+ if(behalten&&tex&&gemalt&&valid&&!haltBis){haltWeg(true);haltTex=tex;haltW=width;haltH=height;haltDreiecke=dreieckeZuletzt;glBindFramebuffer(GL_FRAMEBUFFER,fb);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);tex=0;}
+ haltBis=0;
  dropTarget(true);lastRender=0;offen=0;
 #endif
 }
@@ -160,12 +170,12 @@ bool waerme_wechsel(float t){return std::isfinite(t)&&enabled.load()&&(warm.load
 void verborgen(){
  netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
- abbrechen();freigeben();
+ abbrechen();freigeben(true);
 #endif
 }
 void beenden(){netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
- if(started)p2::fahrt_stop();started=false;dropTarget(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=0;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=0;owner=EGL_NO_CONTEXT;
 #endif
  standLaden=false;standBis=standSeit=0;
 }
@@ -187,16 +197,17 @@ void pause(bool an){
  if(an){netAllowed=false;karteBis=0;moving=false;standLaden=false;
 #ifdef K706_FAHRT
     // Sofort freigeben: im ruhenden Hintergrund folgt kein weiterer Bildaufruf.
-    freigeben();
+    freigeben(true);
 #endif
  }
 }
+void kartenwechsel(bool laeuft){wechselF=laeuft;}
 void gl_verloren(){
  netAllowed=false;standLaden=false;
 #ifdef K706_FAHRT
  // Discard engine names without deleting objects in a replacement context.
  fahrt_gl::lost=true;
- if(started)p2::fahrt_stop();started=false;dropTarget(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=0;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=0;owner=EGL_NO_CONTEXT;
  fahrt_gl::lost=false;
 #endif
  reason="3D wird vorbereitet";ersatzF=false;
@@ -212,7 +223,7 @@ Bild bild(int look,bool dark,int w,int h){
  auto no=[&](const char* why,bool dauer=true){reason=why;ersatzF=dauer;netAllowed=false;standLaden=false;messung::zustand(moving,false);return Bild{};};
  if(!enabled){
 #ifdef K706_FAHRT
-    abbrechen();freigeben();
+    abbrechen();freigeben(false);
 #endif
     return no("3D-Fahrt aus");
  }if(paused)return no("3D pausiert",false);
@@ -228,6 +239,7 @@ Bild bild(int look,bool dark,int w,int h){
  (void)hp;(void)canSpeed;(void)w;(void)h;
  return no("3D-Engine nicht eingebunden");
 #else
+ if(wechselF&&haltTex){reason="";ersatzF=false;netAllowed=false;return {haltTex,haltW,haltH,true,false};}
  // 2.21.1: "Kein GPS" steht nur, wenn es gar keinen Standort gibt. Bis 2.21.0 verschwand die Welt schon, wenn der juengste
  // Fix aelter als 3 s oder ungenauer als 50 m war (auch ohne Genauigkeitsangabe), obwohl ein Standort bekannt war.
  // Jetzt bleibt sie am letzten bekannten Standort stehen; die Kamera faehrt erst mit frischen Fixen weiter (keine Blindfahrt).
@@ -274,7 +286,13 @@ Bild bild(int look,bool dark,int w,int h){
  netAllowed=arbeiten;
  // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer. Sobald die Engine den Standort einmal gezeichnet hat, bleibt dieses
  // Bild stehen – auch wenn (noch) keine Kachel geladen ist: dann zeigt es Himmel und Boden ohne Gebaeude, nichts Erfundenes.
- if(gemalt&&same&&(!arbeiten||now-lastRender<34)){reason="";ersatzF=false;messung::zustand(moving,valid);return {tex,width,height,true,false};}
+ // B2: Das gehaltene Bild weicht, sobald die neue Sicht steht, nichts mehr zu laden ist oder die Frist um ist.
+ if(haltTex&&!haltBis)haltBis=now+(moving?HALT_FAHRT_MS:HALT_MS);
+ auto zeig=[&](bool neu,bool steht){
+    if(haltTex){if(!steht&&now<haltBis)return Bild{haltTex,haltW,haltH,true,false};haltWeg(true);neu=true;}
+    return Bild{tex,width,height,true,neu};
+ };
+ if(gemalt&&same&&(!arbeiten||now-lastRender<34)){reason="";ersatzF=false;messung::zustand(moving,valid);return zeig(false,!arbeiten);}
  if(oldLook==-2-look&&oldDark==dark){moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}
  if(!arbeiten)return no("Keine Kartendaten");
  const double cpu0=cpuMs();p2::FahrtStat st;p2::FahrtBild art=p2::FahrtBild::nichts;bool resolved=false;
@@ -325,9 +343,12 @@ Bild bild(int look,bool dark,int w,int h){
  if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}
  if(st.amtliche_gebaeude)attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0\n© LGL BW · dl-de/by-2-0 (vereinfacht)";
  else attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
- if(!gemalt){reason="3D wird vorbereitet";ersatzF=false;return {};}
+ if(!gemalt){reason="3D wird vorbereitet";ersatzF=false;return haltTex&&now<haltBis?Bild{haltTex,haltW,haltH,true,false}:Bild{};}
  ersatzF=false;reason=valid?"":"Keine Kartendaten";   // nur noch Diagnose: das Bild (Himmel, Boden) steht trotzdem
- return {tex,width,height,true,changed};
+ if(changed)dreieckeZuletzt=st.dreiecke;
+ // Die neue Sicht steht: alles geladen, oder ein Bild mit Welt (mehr als Himmel und Boden), dem keine Zelle in Sichtweite
+ // fehlt oder das schon den groessten Teil dessen zeigt, was das gehaltene Bild zeigte.
+ return zeig(changed,valid&&(offen==0||(changed&&st.draws>1&&(st.zellen_wartend==0||st.dreiecke>=.6*haltDreiecke))));
 #endif
 }
 }

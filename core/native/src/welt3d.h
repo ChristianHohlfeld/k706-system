@@ -37,6 +37,9 @@ const char* quellen();
 
 // Kontextverlust / Cockpit verlassen: GL-Namen verwerfen bzw. Welt anhalten (Speicher frei, kein Netz).
 void gl_verloren();
+// 2.22.1 (B2, B3): Solange der Kartenwechsel laeuft (150 ms), steht das gehaltene Weltbild, ohne dass die Engine arbeitet.
+// Ohne gehaltenes Bild ohne Wirkung. Danach baut die Engine die Welt auf; bis sie steht, bleibt das gehaltene Bild.
+void kartenwechsel(bool laeuft);
 void pause(bool an);
 
 }  // namespace welt3d

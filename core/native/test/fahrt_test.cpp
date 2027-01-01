@@ -77,6 +77,24 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    assert(da&&!welt3d::bewegt()&&!welt3d_app::netz_erlaubt());
    int before=gets;for(int i=0;i<10;i++){signal(0,-1);auto b=welt3d::bild(0,true,640,360);assert(b.da&&!b.neu);wait();}assert(gets==before);
    std::cout<<"OK stand: Welt ohne Bewegung und ohne Kurs nach "<<(k706::elapsed()-t0)<<" ms / "<<calls<<" Aufrufen, danach keine Arbeit\n"; }
+ // 2.22.1 (B2): Rueckkehr nach HOME. In der Pause gibt die Engine die Welt frei; danach steht das letzte fertige Weltbild, bis
+ // das neue da ist – nie nur Himmel und Boden. Im Stand am selben Ort sind alle Bilder bildpunktgleich. Ein anderes Theme
+ // endet beim neuen Weltbild; nach dem Beenden gibt es kein gehaltenes Bild mehr.
+ { auto ruhe=[&](int look,bool dark){welt3d::Bild b;for(int i=0;i<800;i++){signal(0);b=welt3d::bild(look,dark,640,360);if(b.da&&!welt3d::bewegt())break;wait();}assert(b.da&&!welt3d::bewegt());return b;};
+   welt3d_app::beenden();auto b=ruhe(0,true);const auto soll=pixels(b);int gehalten=0,anders=0;
+   for(int runde=0;runde<3;runde++){welt3d::pause(true);assert(!welt3d::bild(0,true,640,360).da);welt3d::pause(true);welt3d::pause(false);   // mehrfache Pause wie beim Zeichnen der Einstellungen
+     if(runde==1){welt3d::kartenwechsel(true);for(int i=0;i<5;i++){signal(0);b=welt3d::bild(0,true,640,360);assert(b.da&&b.tex&&!b.neu&&!welt3d_app::netz_erlaubt());assert(pixels(b)==soll);wait();}welt3d::kartenwechsel(false);}
+     unsigned erst=0;
+     for(int i=0;i<800;i++){signal(0);b=welt3d::bild(0,true,640,360);assert(b.da&&b.tex);if(!i)erst=b.tex;if(b.tex==erst)++gehalten;if(pixels(b)!=soll)++anders;if(i>3&&!welt3d::bewegt())break;wait();}
+     assert(!welt3d::bewegt()); }
+   assert(anders==0&&gehalten>=3);
+   welt3d::pause(true);welt3d::pause(false);signal(0);b=welt3d::bild(0,false,640,360);assert(b.da&&pixels(b)==soll);b=ruhe(0,false);assert(pixels(b)!=soll);   // anderes Theme: altes Bild, dann das neue
+   welt3d::pause(true);welt3d_app::beenden();welt3d::pause(false);signal(0);b=welt3d::bild(0,true,640,360);assert(!b.da||pixels(b)!=soll);
+   // In der Fahrt haelt das alte Bild hoechstens HALT_FAHRT_MS; danach faehrt die Welt.
+   ruhe(0,true);welt3d::pause(true);welt3d::pause(false);{const auto t0=k706::elapsed();std::vector<uint8_t> erstes;bool bewegt=false;
+     for(int i=0;i<400&&!bewegt&&k706::elapsed()-t0<4000;i++){signal(30,0,i*.3);b=welt3d::bild(0,true,640,360);assert(b.da);auto px=pixels(b);if(erstes.empty())erstes=px;else bewegt=px!=erstes;wait();}
+     assert(bewegt);assert(k706::elapsed()-t0<3000);}
+   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK rueckkehr: letztes Weltbild steht, bis das neue da ist ("<<gehalten<<" gehaltene Bilder, 0 abweichend); Theme und Fahrt loesen es ab\n"; }
  // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt
  // (in der Fahrt kommen keine neuen), ungenau oder ohne Genauigkeitsangabe. Bis 2.21.0 gab es dann kein Bild und
  // "Kein GPS". Jetzt steht die Welt am letzten bekannten Standort; "Kein GPS" nur ganz ohne Standort.

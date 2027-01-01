@@ -49,10 +49,11 @@ struct Abruf : p2::Netz {
 };
 // Zwei Zugaenge zum selben Ordner: einer liest nur Dateien, einer darf abrufen. So wartet das Lesen vorhandener Kacheln
 // nie auf einen langsamen Abruf (M3). Gleichzeitige Abrufe derselben Kachel verhindert der Kachelcache selbst (M4).
-std::mutex platte_mu, netz_mu;
-Abruf abruf;
-p2::Kachelcache platte, netz;
-std::string platte_ordner, netz_ordner;
+// Nie abgebaut: Ein Worker kann beim Prozessende noch in einem Abruf stecken.
+std::mutex &platte_mu = *new std::mutex, &netz_mu = *new std::mutex;
+Abruf& abruf = *new Abruf;
+p2::Kachelcache &platte = *new p2::Kachelcache, &netz = *new p2::Kachelcache;
+std::string &platte_ordner = *new std::string, &netz_ordner = *new std::string;
 }  // namespace
 
 void nummer(double lat, double lon, int z, int& x, int& y) { const sc::TileKey k = sc::tile_at(lon, lat, z); x = k.x; y = k.y; }

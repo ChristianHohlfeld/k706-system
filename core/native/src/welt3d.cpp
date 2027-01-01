@@ -21,6 +21,7 @@
 namespace fahrt_gl { extern thread_local bool lost; }
 // Only the transport adapter needs this implementation interface.
 #include "../fahrt/p2_daten.h"
+#include "../app-fahrt/draufsicht.h"
 #endif
 namespace {
 std::atomic<bool> enabled{false}, netAllowed{false};
@@ -89,6 +90,12 @@ float lastCourse=-1; uint32_t offen=0, geladen=0;
 // 2.22.1 (B2): Beim Pausieren gibt die Engine die Welt frei und braucht danach einige Bilder, bis Gebaeude und Strassen wieder
 // stehen. So lange zeigt das Fenster das letzte fertige Weltbild weiter (nur die Farbtextur, kein Ziel, keine Tiefe).
 GLuint haltTex=0; int haltW=0,haltH=0; int64_t haltBis=0; double haltDreiecke=0, dreieckeZuletzt=0;
+// 2.22.1 (B6): Kacheln, die der Lader der Welt nicht bekam. Die Engine versucht sie fruehestens nach 30 s wieder und nur, solange
+// sie Bilder zeichnet; im Stand blieb die Welt deshalb leer. (1) Hat inzwischen ein anderer Lader (die Karte) eine davon abgelegt,
+// baut die Engine die Sicht neu aus dem Zwischenspeicher auf (in Fahrt nur, wenn bisher nichts als Himmel und Boden steht). (2) Sonst oeffnet der Stand das Ladefenster nach 31, 62, 124 ...
+// hoechstens 300 s noch einmal. Was zu sehen war, steht solange weiter.
+uint32_t fehlend=0; uint64_t nachGesehen=0; int64_t neuAb=0, nachAt=0, nachPause=0, zuletztJetzt=0; bool nachholen=false, leerF=false;
+constexpr int64_t NACH_MS=31000, NACH_MAX_MS=300000, NEU_MS=2000;
 constexpr int64_t HALT_MS=3000, HALT_FAHRT_MS=1500;   // laengstens (Stand, Fahrt); danach steht, was die Engine am jetzigen Standort zeigen kann
 void haltWeg(bool erase){if(erase&&haltTex)glDeleteTextures(1,&haltTex);haltTex=0;haltW=haltH=0;haltBis=0;}
 void dropTarget(bool erase){
@@ -179,7 +186,7 @@ void verborgen(){
 }
 void beenden(){netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
- if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=0;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=fehlend=0;nachAt=0;nachholen=false;owner=EGL_NO_CONTEXT;
 #endif
  standLaden=false;standBis=standSeit=0;
 }
@@ -194,6 +201,12 @@ Bild letztes(){
  if(haltTex)return {haltTex,haltW,haltH,true,false};
 #endif
  return {};
+}
+int64_t frist(){
+#ifdef K706_FAHRT
+ if(enabled.load()&&!paused&&!warm&&nachAt>zuletztJetzt)return nachAt-zuletztJetzt;
+#endif
+ return INT64_MAX;
 }
 const char* quellen(){return attribution.c_str();}
 bool bewegt(){return enabled.load()&&!paused&&!warm&&(moving||standLaden);}
@@ -218,7 +231,7 @@ void gl_verloren(){
 #ifdef K706_FAHRT
  // Discard engine names without deleting objects in a replacement context.
  fahrt_gl::lost=true;
- if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=0;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=fehlend=0;nachAt=0;nachholen=false;owner=EGL_NO_CONTEXT;
  fahrt_gl::lost=false;
 #endif
  reason="3D wird vorbereitet";ersatzF=false;
@@ -250,6 +263,7 @@ Bild bild(int look,bool dark,int w,int h){
  (void)hp;(void)canSpeed;(void)w;(void)h;
  return no("3D-Engine nicht eingebunden");
 #else
+ zuletztJetzt=now;
  if(wechselF&&haltTex){reason="";ersatzF=false;netAllowed=false;return {haltTex,haltW,haltH,true,false};}
  // 2.21.1: "Kein GPS" steht nur, wenn es gar keinen Standort gibt. Bis 2.21.0 verschwand die Welt schon, wenn der juengste
  // Fix aelter als 3 s oder ungenauer als 50 m war (auch ohne Genauigkeitsangabe), obwohl ein Standort bekannt war.
@@ -285,6 +299,12 @@ Bild bild(int look,bool dark,int w,int h){
  const auto lage=folger.schritt(now,vms,stationary,rueckSignal&&kmh<25);
  pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};
  moving=!stationary||folger.laeuft_aus(now);
+#if K706_FAHRT_FREIGEBEN
+ if(!fehlend)nachGesehen=draufsicht::nachgekommen();
+ if(started&&fehlend&&now>=neuAb&&draufsicht::nachgekommen()!=nachGesehen&&!offen&&(!moving||leerF)){
+    nachGesehen=draufsicht::nachgekommen();neuAb=now+NEU_MS;fehlend=0;freigeben();standBis=0;
+ }
+#endif
  const bool same=look==oldLook&&dark==oldDark&&w==width&&h==height&&samplesWant==msaaWunsch[look];
  // Stand: laden, bis die Sicht steht (begrenzt); danach keine Arbeit und kein Netz bis zur naechsten Bewegung.
  // Setzt die Kamera im Stand neu auf (erster Standort, Rueckkehr nach HOME, Sprung), zeigt die ruhende Textur einen
@@ -292,7 +312,10 @@ Bild bild(int look,bool dark,int w,int h){
  auto anders=[&](const welt3d_lage::Lage& a){return a.lon!=lage.lon||a.lat!=lage.lat||a.kurs!=lage.kurs;};
  const bool versetzt=anders(gezeichnet);
  if(moving||!standBis||!same||anders(standOrt)){standSeit=now;standBis=now+STAND_LADEN_MS;standOrt=lage;}
- standLaden=!moving&&(!valid||!same||offen>0||versetzt)&&now<standBis;
+ if(moving||!fehlend){nachAt=nachPause=0;nachholen=false;}
+ else if(!nachAt){nachPause=NACH_MS;nachAt=now+nachPause;}
+ else if(now>=nachAt){nachholen=true;standSeit=now;standBis=now+STAND_LADEN_MS;nachPause=std::min(NACH_MAX_MS,nachPause*2);nachAt=now+nachPause;}
+ standLaden=!moving&&(!valid||!same||offen>0||versetzt||nachholen)&&now<standBis;
  const bool arbeiten=moving||standLaden;
  netAllowed=arbeiten;
  // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer. Sobald die Engine den Standort einmal gezeichnet hat, bleibt dieses
@@ -352,6 +375,8 @@ Bild bild(int look,bool dark,int w,int h){
 #else
  offen=st.zellen_wartend;
 #endif
+ fehlend=st.kacheln_fehlend;if(changed)leerF=st.dreiecke<=300+2.*st.draws;   // nur Himmel (286 Dreiecke) und leere Bodenplatten (2 je Aufruf)
+ if(nachholen&&!offen)nachholen=false;   // der zweite Versuch ist durch, mit oder ohne Erfolg
  // Fortschritt im Stand verlaengert das Ladefenster (nie ueber STAND_LADEN_MAX_MS am Stueck).
  const uint32_t jetzt=st.kacheln_netz+st.kacheln_cache;
  if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}

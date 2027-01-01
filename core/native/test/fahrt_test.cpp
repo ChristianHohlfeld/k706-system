@@ -8,10 +8,12 @@
 #include "../fahrt/p2_daten.h"
 #include "../fahrt/p2_fahrt.h"
 #include "../app-fahrt/timing.h"
+#include "../app-fahrt/draufsicht.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <cassert>
+#include <functional>
 #include <algorithm>
 #include <atomic>
 #include <unistd.h>
@@ -34,7 +36,30 @@ static void cacheTest(const std::string& root){
  p2::Kachelcache offline;offline.init(root,nullptr);assert(offline.lade(14,2,2,b)==0);assert(offline.lade(14,2,3,b)==-1);
  uint64_t bytes=0;for(int i=1;i<=5;i++){std::ifstream f(root+"/omt/14/1/"+std::to_string(i)+".mvt",std::ios::binary|std::ios::ate);if(f)bytes+=f.tellg();}assert(bytes<64*1024*1024);std::cout<<"OK cache: 64 MiB bound, eviction, 204 reuse, offline, coordinate validation\n";
 }
-int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);
+// 2.22.1 (B6): Zwei Arbeiter teilen sich einen Kachelcache. Solange einer die Vorlage holt oder liest, wartet der andere.
+struct Funk : p2::Netz {std::function<int(const std::string&)> tue;std::atomic<int> vorlage{0},kacheln{0};int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& bytes)override{
+ const bool v=u==p2::Kachelcache::kTileJson;++(v?vorlage:kacheln);const int st=tue?tue(u):200;if(st!=200)return st;
+ std::string t=v?"{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}":"x";b.assign(t.begin(),t.end());bytes=b.size();return 200;
+}};
+static void schlaf(int ms){std::this_thread::sleep_for(std::chrono::milliseconds(ms));}
+static void laderTest(const std::string& root){
+ int nr=0;auto ordner=[&]{std::string o=root+"/b6-"+std::to_string(nr++);p2::ordner_anlegen(o+"/omt");return o;};
+ for(int lauf=0;lauf<12;lauf++){const std::string o=ordner();Funk net;net.tue=[&](const std::string&){schlaf(lauf%3*15);return 200;};
+   if(lauf%2){const std::string v="https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}";assert(p2::datei_schreiben(o+"/omt/vorlage.txt",std::vector<uint8_t>(v.begin(),v.end())));}
+   p2::Kachelcache c;c.init(o,&net);std::atomic<int> gut{0};std::vector<std::thread> f;for(int i=0;i<4;i++)f.emplace_back([&,i]{std::vector<uint8_t> b;gut+=c.lade(14,i,lauf,b)==1;});for(auto& x:f)x.join();
+   assert(gut==4&&net.kacheln==4&&net.vorlage==(lauf%2?0:1)); }
+ // Scheitert der laufende Abruf, versucht es der Wartende selbst; eine Ablehnung gilt fuer beide.
+ for(int ablehnung=0;ablehnung<2;ablehnung++){const std::string o=ordner();Funk a,b;std::atomic<bool> los{false};p2::Kachelcache ca,cb;std::vector<uint8_t> m,n;
+   ca.init(o,&a);cb.init(o,&b);assert(ca.lade(14,1,1,m)==1&&cb.lade(14,2,1,n)==1);
+   a.tue=[&](const std::string&){los=true;schlaf(120);return ablehnung?404:-1;};int ra=0;std::thread f([&]{ra=ca.lade(14,3,3,m);});while(!los)schlaf(1);const int rb=cb.lade(14,3,3,n);f.join();
+   if(ablehnung)assert(ra==-2&&rb==-2&&b.kacheln==1);else assert(rb==1&&b.kacheln==2); }
+ // Vermisste Kachel: erst wenn ein anderer Lader sie ablegt, zaehlt nachgekommen() weiter.
+ {const std::string o=ordner();Funk a,b;p2::Kachelcache ca,cb;std::vector<uint8_t> m;ca.init(o,&a);cb.init(o,&b);a.tue=[](const std::string&){return -1;};
+  const auto n0=draufsicht::nachgekommen();assert(ca.lade(14,5,5,m)==-1);assert(cb.lade(14,6,5,m)==1&&draufsicht::nachgekommen()==n0);assert(cb.lade(14,5,5,m)==1&&draufsicht::nachgekommen()==n0+1);
+  assert(ca.lade(14,5,5,m)==0);assert(ca.lade(14,7,5,m)==-1);a.tue={};assert(ca.lade(14,7,5,m)==1&&draufsicht::nachgekommen()==n0+1);}
+ std::cout<<"OK lader: zwei Arbeiter, eine Vorlage, keine Kachel faelschlich fehlend; Wartender versucht es selbst; vermisste Kacheln gemeldet\n";
+}
+int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));cacheTest(cacheRoot);laderTest(cacheRoot);
  assert(fahrt_gl::query_plausible(15,100));assert(!fahrt_gl::query_plausible(1000,50));assert(!fahrt_gl::query_plausible(NAN,50));assert(!fahrt_gl::query_plausible(-1,50));
  messung::zuruecksetzen();messung::geraet(-5,-10,INT32_MIN,INT32_MIN,INT32_MIN,INT32_MIN);messung::bild(1000000000,1);
  auto cold=messung::abschluss("2.21.0");assert(cold.find("\"soc_c\":{\"n\":1,\"mean\":-5.000,\"max\":-5.000}")!=std::string::npos);assert(cold.find("\"battery_c\":{\"n\":1,\"mean\":-10.000,\"max\":-10.000}")!=std::string::npos);
@@ -119,6 +144,27 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    welt3d_app::beenden();assert(!welt3d::letztes().da);
    assert(voll>200&&kleinster*4>voll);   // Himmel und Boden allein haben rund ein Achtel der Kanten
    assert(glGetError()==GL_NO_ERROR);std::cout<<"OK designwechsel: nie nur Himmel und Boden ("<<alt<<" gehaltene, "<<neu<<" neue, 0 andere Bilder; Fahrt: Kanten mindestens "<<kleinster<<" von "<<voll<<")\n"; }
+ // 2.22.1 (B6): leerer Zwischenspeicher, langsames Netz, Auto steht. Die Welt ist nach wenigen Sekunden vollstaendig – nie dauerhaft
+ // Himmel und Boden. Ebenso, wenn ihr eigener Abruf scheitert und die Kacheln spaeter ueber die Karte kommen.
+ { const auto asset=[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);};
+   auto quelle=[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){if(u==p2::Kachelcache::kTileJson){std::string t="{\"tiles\":[\"https://tiles.openfreemap.org/synthetic/{z}/{x}/{y}\"]}";b.assign(t.begin(),t.end());n=b.size();return 200;}
+     const std::string vor="https://tiles.openfreemap.org/synthetic";if(u.rfind(vor,0)!=0||!p2::datei_lesen(root+"/cache/omt"+u.substr(vor.size())+".mvt",b))return 404;n=b.size();return 200;};
+   auto bis=[&](const std::vector<uint8_t>* soll,int ms){const auto t0=k706::elapsed();welt3d::Bild b;std::vector<uint8_t> px;while(k706::elapsed()-t0<ms){signal(0,0);b=welt3d::bild(0,true,640,360);if(b.da&&!welt3d::bewegt()){px=pixels(b);if(!soll||px==*soll)return std::make_pair(px,int(k706::elapsed()-t0));}wait();}return std::make_pair(px,-1);};
+   welt3d_app::beenden();const auto soll=bis(nullptr,20000).first;assert(!soll.empty());int laengste=0;
+   for(int lauf=0;lauf<8;lauf++){welt3d_app::beenden();std::atomic<unsigned> nr{unsigned(lauf)};
+     welt3d_app::einrichten(cacheRoot+"/kalt"+std::to_string(lauf),asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){schlaf(40+int(nr++*37%120));return quelle(u,b,n);});
+     const int ms=bis(&soll,8000).second;assert(ms>=0);laengste=std::max(laengste,ms);welt3d_app::beenden();for(int i=0;p2::fahrt_lader_aktiv()&&i<200;i++)schlaf(10); }
+   // Eigener Abruf scheitert; ein anderer Lader (die Karte) legt die Kacheln danach ab.
+   const std::string ohne=cacheRoot+"/nachgekommen";welt3d_app::einrichten(ohne,asset,[](const std::string&,std::vector<uint8_t>&,uint64_t&){return -1;});
+   for(int i=0;i<40;i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}
+   {auto leer=pixels(welt3d::bild(0,true,640,360));assert(leer!=soll);}
+   {struct K:p2::Netz{decltype(quelle)* q;int get(const std::string& u,std::vector<uint8_t>& b,uint64_t& n)override{return (*q)(u,b,n);}} k;k.q=&quelle;p2::Kachelcache karte;karte.init(ohne,&k);std::vector<uint8_t> m;for(int x=8190;x<8194;x++)for(int y=8189;y<8194;y++)karte.lade(14,x,y,m);}
+   const int nach=bis(&soll,6000).second;assert(nach>=0);
+   // Bleibt der Abruf aus, plant die ruhende Welt einen neuen Versuch und fordert dafuer ein Bild an.
+   welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);welt3d_app::einrichten(cacheRoot+"/offline",asset,[](const std::string&,std::vector<uint8_t>&,uint64_t&){return -1;});
+   for(int i=0;i<40;i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}assert(welt3d::frist()>25000&&welt3d::frist()<=31000);
+   welt3d_app::beenden();welt3d_app::einrichten(root+"/cache",asset,[&](const std::string&,std::vector<uint8_t>&,uint64_t&){++gets;return -1;});
+   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK kaltstart: 8 von 8 mit langsamem Netz vollstaendig (laengstens "<<laengste<<" ms); ueber die Karte nachgekommen in "<<nach<<" ms\n"; }
  // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt
  // (in der Fahrt kommen keine neuen), ungenau oder ohne Genauigkeitsangabe. Bis 2.21.0 gab es dann kein Bild und
  // "Kein GPS". Jetzt steht die Welt am letzten bekannten Standort; "Kein GPS" nur ganz ohne Standort.

@@ -2,6 +2,7 @@
 // Besitzer der Umsetzung (welt3d.cpp): Strang d. Das Cockpit (Strang e) ruft nur auf.
 // Diese Datei ist in beiden Worktrees gleich; Änderungen nur additiv und nur über den Koordinator.
 #pragma once
+#include <cstdint>
 namespace welt3d {
 
 // Ergebnis für die Komposition: GL-Textur mit dem Bild der Fahrt (RGBA8, linear gefiltert,
@@ -19,6 +20,10 @@ Bild bild(int look, bool dunkel, int fbo_w, int fbo_h);
 // true, solange die Welt sich bewegt oder nachlädt -> das Cockpit soll weiter Bilder anfordern (30 Hz);
 // false: Stand, kein neues Bild nötig (Energie).
 bool bewegt();
+
+// 2.22.1 (B6, additiv): Zeit in ms, bis die ruhende Welt fehlende Kacheln noch einmal holen will; INT64_MAX = nichts geplant.
+// Das Cockpit braucht dann ein Bild, sonst sieht im Stand niemand nach.
+int64_t frist();
 
 // Kurzer deutscher Grund, wenn da == false (z. B. "Kein GPS", "Keine Kartendaten", "3D pausiert: Gerät warm"); sonst "".
 const char* grund();

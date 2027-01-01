@@ -44,4 +44,6 @@ Stand lesen(const std::string& ordner, int z, int x, int y, double lat0, double 
 /** Waechst mit jeder Datei, die dieser Prozess in einen Kachel-Zwischenspeicher fertig geschrieben hat (Welt-Lader und Karte).
  *  Unveraendert = eine eben noch fehlende Kachel fehlt weiterhin; erneutes Nachsehen waere vergeblich. */
 uint64_t cache_stand();
+/** 2.22.1 (B6): waechst, wenn eine Kachel, die ein Lader vergeblich geholt hat, durch einen anderen in den Zwischenspeicher kam. */
+uint64_t nachgekommen();
 }  // namespace draufsicht

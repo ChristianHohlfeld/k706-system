@@ -96,6 +96,13 @@ void dropTarget(bool erase){
     if(msFb){glDeleteFramebuffers(1,&msFb);glDeleteRenderbuffers(1,&msColor);glDeleteRenderbuffers(1,&msDepth);}}
  fb=tex=depth=msFb=msColor=msDepth=0;width=height=samples=0;samplesWant=-1;valid=false;gemalt=false;
 }
+// Das fertige Weltbild aus dem Ziel nehmen und halten (Pause, 3D abgeschaltet, anderes Design, Tag/Nacht). Ein Bild, das selbst noch
+// nicht fertig war, ersetzt das gehaltene nicht. Danach fehlt dem Ziel die Farbtextur: der Aufrufer verwirft es.
+void halten(){
+ if(!tex||!gemalt||!valid||haltBis)return;
+ haltWeg(true);haltTex=tex;haltW=width;haltH=height;haltDreiecke=dreieckeZuletzt;
+ glBindFramebuffer(GL_FRAMEBUFFER,fb);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);tex=0;
+}
 // Ziel: Textur w x h (RGBA8, linear). Ohne MSAA haengt die Tiefe (D24) am selben FBO. Mit MSAA zeichnet die Engine in
 // ein eigenes FBO aus zwei Renderbuffern (RGBA8 + D24, n-fach) und welt3d loest nach jedem neuen Bild einmal in die
 // Textur auf (GLES-3-Blit). Ohne die geforderte Probenzahl kein stiller Qualitaetsabstrich.
@@ -128,16 +135,13 @@ void abbrechen(){
 // Speicher der Welt freigeben (Naht: "pause: Speicher frei, kein Netz"). Nur mit fahrt_freigeben() der Engine, denn
 // fahrt_stop() des aelteren Engine-Stands wartet auf den Lade-Thread und koennte den GL-Thread bis zum HTTP-Timeout
 // anhalten (Surface-Abbau hat Fristen). Ohne die Funktion bleibt die Welt bis Stop/Kontextverlust im Speicher.
-void freigeben(bool behalten){
+void freigeben(){
 #if K706_FAHRT_FREIGEBEN
- if(!behalten&&haltTex&&eglGetCurrentContext()!=EGL_NO_CONTEXT)haltWeg(true);
  if(!started&&!fb)return;
  if(eglGetCurrentContext()==EGL_NO_CONTEXT||(owner!=EGL_NO_CONTEXT&&owner!=eglGetCurrentContext()))return;
  State restore;
  if(started)p2::fahrt_freigeben();
- // Ein Bild, das selbst noch nicht fertig war, ersetzt das gehaltene nicht.
- if(behalten&&tex&&gemalt&&valid&&!haltBis){haltWeg(true);haltTex=tex;haltW=width;haltH=height;haltDreiecke=dreieckeZuletzt;glBindFramebuffer(GL_FRAMEBUFFER,fb);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);tex=0;}
- haltBis=0;
+ halten();haltBis=0;
  dropTarget(true);lastRender=0;offen=0;
 #endif
 }
@@ -170,7 +174,7 @@ bool waerme_wechsel(float t){return std::isfinite(t)&&enabled.load()&&(warm.load
 void verborgen(){
  netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
- abbrechen();freigeben(true);
+ abbrechen();freigeben();
 #endif
 }
 void beenden(){netAllowed=false;karteBis=0;
@@ -197,7 +201,7 @@ void pause(bool an){
  if(an){netAllowed=false;karteBis=0;moving=false;standLaden=false;
 #ifdef K706_FAHRT
     // Sofort freigeben: im ruhenden Hintergrund folgt kein weiterer Bildaufruf.
-    freigeben(true);
+    freigeben();
 #endif
  }
 }
@@ -223,7 +227,7 @@ Bild bild(int look,bool dark,int w,int h){
  auto no=[&](const char* why,bool dauer=true){reason=why;ersatzF=dauer;netAllowed=false;standLaden=false;messung::zustand(moving,false);return Bild{};};
  if(!enabled){
 #ifdef K706_FAHRT
-    abbrechen();freigeben(false);
+    abbrechen();freigeben();
 #endif
     return no("3D-Fahrt aus");
  }if(paused)return no("3D pausiert",false);
@@ -309,9 +313,12 @@ Bild bild(int look,bool dark,int w,int h){
     p2::fahrt_ziel_haelt(true);
 #endif
  }
+ // B4: Wechselt das Design oder Tag/Nacht bei offenem Cockpit, baut die Engine ihre Zellen neu. So lange steht das letzte fertige
+ // Weltbild; die Frist beginnt mit dem Wechsel.
+ if(oldLook!=look||oldDark!=dark){halten();if(!tex)dropTarget(true);if(haltTex)haltBis=now+(moving?HALT_FAHRT_MS:HALT_MS);}
  if(!targetSize(w,h,msaaWunsch[look]))return no("3D-Puffer fehlt");
  p2::fahrt_groesse(w,h);
- if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark)){oldLook=-2-look;oldDark=dark;moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}oldLook=look;oldDark=dark;valid=false;gemalt=false;}
+ if(oldLook!=look||oldDark!=dark){const char* names[]={"violett","vektor","flutlicht"};if(!p2::fahrt_look(names[look],dark)){haltWeg(true);oldLook=-2-look;oldDark=dark;moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}oldLook=look;oldDark=dark;valid=false;gemalt=false;}
 #if K706_FAHRT_ZEIT
  p2::fahrt_zeit(now/1000.0);
 #endif

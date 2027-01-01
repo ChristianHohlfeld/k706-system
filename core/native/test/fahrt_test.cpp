@@ -95,6 +95,28 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
      for(int i=0;i<400&&!bewegt&&k706::elapsed()-t0<4000;i++){signal(30,0,i*.3);b=welt3d::bild(0,true,640,360);assert(b.da);auto px=pixels(b);if(erstes.empty())erstes=px;else bewegt=px!=erstes;wait();}
      assert(bewegt);assert(k706::elapsed()-t0<3000);}
    assert(glGetError()==GL_NO_ERROR);std::cout<<"OK rueckkehr: letztes Weltbild steht, bis das neue da ist ("<<gehalten<<" gehaltene Bilder, 0 abweichend); Theme und Fahrt loesen es ab\n"; }
+ // 2.22.1 (B4): Design- und Tag/Nacht-Wechsel bei offenem Cockpit, 3D-Fahrt aus und wieder an. Kein Bild zeigt nur Himmel und Boden:
+ // Im Stand ist jedes Bild entweder das alte oder das fertige neue, in der Fahrt hat jedes Bild Gebaeude und Strassen.
+ { auto ruhe=[&](int look,bool dark){welt3d::Bild b;for(int i=0;i<800;i++){signal(0);b=welt3d::bild(look,dark,640,360);if(b.da&&!welt3d::bewegt())break;wait();}assert(b.da&&!welt3d::bewegt());return pixels(b);};
+   auto kanten=[](const std::vector<uint8_t>& p){size_t n=0;for(size_t i=0;i+12<p.size();i+=4)if(std::abs(p[i]-p[i+8])+std::abs(p[i+1]-p[i+9])+std::abs(p[i+2]-p[i+10])>30)++n;return n;};
+   struct W{int look;bool dark;};std::vector<W> folge={{0,true},{0,false},{2,false},{2,true},{0,true}};
+   {std::vector<uint8_t> v;if(p2::datei_lesen(root+"/assets/themes/astra-vektor-nacht.theme",v))folge={{0,true},{0,false},{1,false},{1,true},{2,true},{2,false},{0,true}};}
+   welt3d_app::beenden();std::vector<std::vector<uint8_t>> fertig;for(auto f:folge)fertig.push_back(ruhe(f.look,f.dark));
+   int alt=0,neu=0,fremd=0;
+   for(size_t k=1;k<folge.size();k++){ruhe(folge[k-1].look,folge[k-1].dark);bool da=false;
+     for(int i=0;i<800;i++){signal(0);auto b=welt3d::bild(folge[k].look,folge[k].dark,640,360);assert(b.da&&b.tex);auto px=pixels(b);if(px==fertig[k]){da=true;++neu;}else if(!da&&px==fertig[k-1])++alt;else ++fremd;if(!welt3d::bewegt())break;wait();}
+     assert(da);}
+   assert(fremd==0&&alt>=int(folge.size())-1);
+   // zurueck, bevor das neue Design steht: das gehaltene Bild bleibt das fertige
+   ruhe(0,true);signal(0);welt3d::bild(0,false,640,360);for(int i=0;i<800;i++){signal(0);auto b=welt3d::bild(0,true,640,360);assert(b.da&&pixels(b)==fertig[0]);if(!welt3d::bewegt())break;wait();}
+   // 3D-Fahrt abschalten (Fenster zeigt die Karte), wieder einschalten: das letzte Weltbild steht, bis das neue da ist
+   welt3d_app::aktiviert(false);for(int i=0;i<3;i++){signal(0);assert(!welt3d::bild(0,true,640,360).da);}welt3d_app::aktiviert(true);
+   for(int i=0;i<800;i++){signal(0);auto b=welt3d::bild(0,true,640,360);assert(b.da&&pixels(b)==fertig[0]);if(!welt3d::bewegt())break;wait();}
+   // in der Fahrt
+   size_t kleinster=SIZE_MAX,voll=0;double weg=0;auto fahre=[&](bool dark,int n,bool zaehlt){for(int i=0;i<n;i++){weg+=.3;signal(30,0,weg);auto b=welt3d::bild(0,dark,640,360);assert(!zaehlt||b.da);if(zaehlt)kleinster=std::min(kleinster,kanten(pixels(b)));else if(b.da)voll=kanten(pixels(b));wait();}};
+   fahre(true,80,false);for(int r=0;r<4;r++){fahre(r%2!=0,25,true);}
+   assert(voll>200&&kleinster*4>voll);   // Himmel und Boden allein haben rund ein Achtel der Kanten
+   assert(glGetError()==GL_NO_ERROR);std::cout<<"OK designwechsel: nie nur Himmel und Boden ("<<alt<<" gehaltene, "<<neu<<" neue, 0 andere Bilder; Fahrt: Kanten mindestens "<<kleinster<<" von "<<voll<<")\n"; }
  // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt
  // (in der Fahrt kommen keine neuen), ungenau oder ohne Genauigkeitsangabe. Bis 2.21.0 gab es dann kein Bild und
  // "Kein GPS". Jetzt steht die Welt am letzten bekannten Standort; "Kein GPS" nur ganz ohne Standort.

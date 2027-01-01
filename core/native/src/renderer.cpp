@@ -398,7 +398,7 @@ void Renderer::frame() {
         welt3d::pause(painter->mode != Painter::HOME);
         if (painter->mode != Painter::HOME) { messung::variante(-1, false); messung::zustand(false, false); }
         next = painter->draw(c, w, h, true, painter->host.sysTop);
-        if (welt3d::bewegt()) next = next <= 0 ? 34 : std::min<int64_t>(next, 34);
+        if (welt3d::bewegt()) next = next <= 0 ? 33 : std::min<int64_t>(next, 33);
         skipped = c.skipped; fhash = c.frameHash;
     }
     float drawMs = (nanoTime() - d0) / 1e6f;        // v2.7: Zeichenzeit ohne Swap (Flow-Waechter)
@@ -411,7 +411,7 @@ void Renderer::frame() {
         modeMirror.store(painter->mode);
         lastFrameNs = t1; lastDrawStartNs = 0;
         { std::lock_guard<std::mutex> l(smu); st.skipped++; }
-        sched.want(next == 0 ? t1 : t1 + next * 1000000);
+        sched.want(FrameScheduler::naechstes(t0, t1, next));
         return;
     }
     if (winFrames.load() == 0) {                  // erstes Bild auf diesem Fenster: GL-Fehler sind fatal
@@ -448,7 +448,7 @@ void Renderer::frame() {
     bool missed = planned != INT64_MAX && t0 > planned + VSYNC_NS + VSYNC_NS / 2;
     stat(t1 - t0, lastDrawStartNs ? t0 - lastDrawStartNs : -1, missed);
     lastDrawStartNs = t0; lastFrameNs = t1;
-    sched.want(next == 0 ? t1 : t1 + next * 1000000);
+    sched.want(FrameScheduler::naechstes(t0, t1, next));
 }
 
 void Renderer::stat(int64_t work, int64_t gap, bool missedFrame) {

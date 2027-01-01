@@ -109,6 +109,8 @@ class TopService {
     int abrufe() const { return abrufeA.load(); }              // Leseversuche mit Abruf (Tests: Rueckzug)
     /** Tests: wartet, bis kein Auftrag mehr eingereiht oder in Arbeit ist. */
     void ruhe();
+    /** Tests: so viele ms braucht der Worker zusaetzlich je Kartenbild und je gelesener Kachel (langsames Geraet). */
+    std::atomic<int> testWarte{0};
 
   private:
     TopService() = default;

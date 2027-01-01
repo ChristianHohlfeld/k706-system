@@ -183,6 +183,9 @@ class Canvas {
     void fillCircle(float cx, float cy, float r, uint32_t argb);
     void drawTexture(const Texture* t, float l, float tp, float r, float b, float alpha = 1, bool filter = true);
     void drawTextureRegion(const Texture* t, float sl, float st_, float sr, float sb, float l, float tp, float r, float b, float alpha);
+    /** Kreisausschnitt (cx, cy, rad) des in l..b gezeichneten Bilds um deg im Uhrzeigersinn gedreht noch einmal darueber legen
+     *  (Nordzeichen der kleinen Karte: gleiche Textur wie die Platte, kein weiterer Zeichenaufruf). */
+    void drawTextureDisc(const Texture* t, float l, float tp, float r, float b, float cx, float cy, float rad, float deg);
     /** Schatten wie Paint.setShadowLayer(radius, dx, dy, color) unter einem Rundrechteck/Kreis. */
     void drawShadowRRect(float l, float t, float r, float b, float rad, float blur, float dx, float dy, uint32_t color);
     // Text

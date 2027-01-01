@@ -1,9 +1,11 @@
 // 2.21 Minimap im Fahr-Dashboard und Vollbildkarte (Astra „K706-Minimap-Claude.md“, 30.12.2026).
 //  - Genau zwei Ansichten: Minimap in HOME (fest im Instrumentensatz) und die grosse Kartenansicht (Painter::MAP).
 //    Ein einziger Umschalter verbindet beide; Mittelpunkt C und Massstab k bleiben beim Wechsel erhalten.
-//  - Nordkamera: Bild(F) = P + (F − C) / k (x Ost, y Sued, k in m je RP). C wird mit dem ersten Standort gesetzt.
-//    2.21.1: Die Karte faehrt mit – entfernt sich das Fahrzeug mehr als MiniCam::FOLGE_RP von der Kartenmitte, setzt C auf
-//    den Standort (k bleibt). Wer die Vollbildkarte von Hand verschiebt, behaelt seinen Ausschnitt bis zum Tipp auf „Auto“.
+//  - Kamera: Bild(F) = P + D(w) · (F − C) / k (k in m je RP). 2.22.1 (Chris 01.01.2027: „Kartenorientierung stimmt nicht“,
+//    „bleibt stehen“): Oben ist die Fahrtrichtung w, das Auto steht fest in P und zeigt nach oben. C und w folgen dem
+//    angezeigten Standort und Kurs in jedem Bild; bis dahin stand C zwischen zwei Standorten und sprang dann nach (Norden oben).
+//    Im Stand bleibt die letzte Fahrtrichtung, ganz ohne Kurs ist Norden oben. Wer die Karte von Hand verschiebt, behaelt
+//    Ausschnitt und Drehung, bis die Karte zurueckfindet (RUECK_MS) oder zum Tipp auf „Auto“.
 //    Ungenaue Fixe (> 50 m oder ohne Angabe) und der letzte bekannte Standort zaehlen als Rueckfall, solange kein genauer
 //    frischer Fix da ist: „GPS fehlt“ steht nur, wenn es gar keinen Standort gibt.
 //  - Strassen aus dem vorhandenen Offline-Index (MapService, gleiche Grenzen wie die Streckenkarte). Keine Route, keine Suche,
@@ -29,24 +31,28 @@ void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, 
 HomePos homePos();
 void homePosReset();                         // Tests
 
-/** Feste Nordkamera. Einheiten: Bild in RP (1024er Raster), Welt in m der lokalen Ebene. */
+/** Kartenkamera. Einheiten: Bild in RP (1024er Raster), Welt in m der lokalen Ebene, Drehung w in Grad (0 = Norden oben). */
 struct MiniCam {
     LocalPlane plane;
     double cE = 0, cN = 0, k = 2.0;          // Stadtstart 1,5 m je RP (Vorgabe)
+    double w = 0, co = 1, si = 0;            // Richtung, die oben liegt (Grad von Nord im Uhrzeigersinn), und ihr Kosinus/Sinus
     bool set = false, user = false;
     bool frei = false;                       // 2.21.1: von Hand verschoben -> folgt dem Fahrzeug erst wieder nach dem Tipp auf „Auto“
     uint32_t rev = 1;
     static constexpr double KMIN = 0.4, KMAX = 16.0;          // m je RP (Stadt bis Ueberland); 2.22: 16 statt 32, die Karte bleibt lesbar
     // 2.22: Nach Pinch/Verschieben bleibt der gewaehlte Ausschnitt. In HOME findet die Karte RUECK_MS nach der letzten Geste
     // von selbst zum Auto zurueck und gleitet dabei GLEIT_MS; im Vollbild bleibt sie bis zum Tipp auf das Fadenkreuz/„Auto“.
-    static constexpr int64_t RUECK_MS = 8000, GLEIT_MS = 450;
+    // 2.22.1: in der Fahrt findet sie auch dort zurueck (RUECK_FAHRT_MS), sonst bliebe sie stehen, waehrend das Auto wegfaehrt.
+    static constexpr int64_t RUECK_MS = 8000, RUECK_FAHRT_MS = 20000, GLEIT_MS = 450;
     static constexpr double HAUS_K = 6.0;                     // Gebaeude bis zu diesem Massstab (darueber waeren sie kleiner als 1 Bildpunkt)
     int64_t handAt = 0;                      // uptime der letzten Geste
-    bool gleitet = false; int64_t gleitT0 = 0; double gleitE = 0, gleitN = 0;
-    static constexpr double FOLGE_RP = 4.0;                   // 2.21.1: ab diesem Abstand zur Kartenmitte faehrt die Karte nach
+    bool gleitet = false; int64_t gleitT0 = 0; double gleitE = 0, gleitN = 0, gleitW = 0;
+    void drehe(double grad) { if (grad == w) return; w = grad; co = std::cos(grad * M_PI / 180); si = std::sin(grad * M_PI / 180); rev++; }
+    /** Bildweg (RP, y nach unten) -> Weltweg (Ost, Nord in m). */
+    void weg(double dx, double dy, double& e, double& n) const { e = (dx * co - dy * si) * k; n = (-dx * si - dy * co) * k; }
     /** Welt -> Bild (RP) mit Projektionsmitte (px, py) in RP. */
-    void toView(double e, double n, double px, double py, double& x, double& y) const { x = px + (e - cE) / k; y = py - (n - cN) / k; }
-    void toWorld(double x, double y, double px, double py, double& e, double& n) const { e = cE + (x - px) * k; n = cN - (y - py) * k; }
+    void toView(double e, double n, double px, double py, double& x, double& y) const { const double de = e - cE, dn = n - cN; x = px + (de * co - dn * si) / k; y = py - (de * si + dn * co) / k; }
+    void toWorld(double x, double y, double px, double py, double& e, double& n) const { weg(x - px, y - py, e, n); e += cE; n += cN; }
     void center(double e, double n) { cE = e; cN = n; rev++; }
 };
 
@@ -75,11 +81,19 @@ const MiniFrame& miniFrame(int fam, bool big);
 MapLook kartenLook(int fam, bool night);
 int kartenStil(int fam);
 bool miniInside(const MiniFrame& f, float x, float y);   // Punkt in der Kartenform (Seitenpixel)
+/** Kleinster Winkel von a nach b (Grad, −180 … 180). */
+inline double winkelWeg(double a, double b) { return std::remainder(b - a, 360.0); }
+/** Umkreis des Rechtecks um (px, py): so weit reicht das Kartenfenster bei jeder Drehung. */
+inline float umkreis(float l, float t, float r, float b, float px, float py) {
+    return std::ceil((float)std::hypot(std::max(px - l, r - px), std::max(py - t, b - py)));
+}
 
 /** 2.22.1 Was ein Kartenbild zeigen soll: Kartenfenster und Kamera, Inhalt und Farben. */
 struct KartenSicht {
     float l = 0, t = 0, r = 0, b = 0, px = 0, py = 0;    // Kartenfenster und Projektionsmitte (Seitenpixel)
-    double cE = 0, cN = 0, k = 1;                         // Kamera (k in m je RP)
+    double cE = 0, cN = 0, k = 1, w = 0;                  // Kamera (k in m je RP, w = Richtung oben in Grad)
+    float u = 0;                                          // Umkreis des Kartenfensters um die Projektionsmitte: reicht fuer jede Drehung
+    bool ruht = false;                                    // Kamera steht und Norden ist oben: auf ganze Displaypixel legen
     float rand = 64;                                      // Verschieberand ringsum (Seitenpixel)
     uint32_t grund = 0;                                   // Grundfarbe des Bilds; 0 = durchsichtig (der Aufrufer zeichnet den Grund)
     uint32_t farbe[draufsicht::ARTEN] = {}; bool haeuser = true; int zoom = draufsicht::ZOOM;
@@ -93,7 +107,8 @@ struct KartenSicht {
 };
 /** 2.22.1 Kartenbild mit Verschieberand (Draufsicht aus Kacheln). Der Worker rechnet die Ecken; der Zeichenpfad baut daraus je
  *  Bild einen Streifen in das Zeichenziel und tauscht am Ende die Farbtextur mit der sichtbaren (H3: kein Bild traegt den
- *  ganzen Neuaufbau). Das sichtbare Bild wird der Kamera nachgefuehrt: verschoben, bei anderem Massstab gestreckt.
+ *  ganzen Neuaufbau). Das sichtbare Bild wird der Kamera nachgefuehrt: verschoben, gedreht, bei anderem Massstab gestreckt.
+ *  Es ist immer nach Norden gebaut und reicht fuer jede Drehung (Umkreis des Kartenfensters), Drehen kostet keinen Neuaufbau.
  *  Kleine Karte und Vollbildkarte haben je ein eigenes Bild, das beim Wechsel stehen bleibt (B1, B3: kein leerer Rahmen, kein
  *  Neubau beim erneuten Oeffnen). Hat eine Ansicht noch keines, vertritt es das Bild der anderen, und die fertigen Streifen
  *  erscheinen sofort darueber. Gibt es gar kein brauchbares Bild (Start, anderes Theme), entsteht es im selben Bild in einem
@@ -122,8 +137,26 @@ struct MiniState {
     uint64_t seenSeq = 0; int64_t fixAt = 0;
     int64_t genauAt = 0;                                  // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
     bool hasPos = false;
-    double fromE = 0, fromN = 0, toE = 0, toN = 0; int64_t moveT0 = 0; float moveDur = 0;
-    float course = 0, courseTarget = 0; bool courseOk = false; int64_t courseT = 0;
+    double fromE = 0, fromN = 0, toE = 0, toN = 0; int64_t moveT0 = 0; float moveDur = 0, abstandVor = 0;
+    // Kurs: dreht wie der Standort gleichmaessig zwischen zwei Fixen (courseFrom -> courseTarget in courseDur)
+    float course = 0, courseFrom = 0, courseTarget = 0, courseDur = 0; bool courseOk = false; int64_t courseT = 0;
+    float gegenKurs = -1;                                 // einzelner Kurs in Gegenrichtung: gilt erst mit dem naechsten
+    bool sehneDa = false; double sehneE = 0, sehneN = 0;  // letzter Ort fuer den Kurs aus der Bewegung (Fixe ohne Kursangabe)
+    // 2.22.1: Ein Fix braucht GLEIT_ANTEIL seines Abstands bis zur Anzeige. Mit 1,0 (bis 2.22.0: hoechstens 950 ms) stand die
+    // Karte jede Sekunde, sobald der naechste Fix spaeter kam; so ueberbrueckt sie ueblichen Verzug ohne Halt und ohne Schaetzung.
+    // 2.22.1: Erst ohne Fix seit ALT_MS gilt der Standort als alt (Ring, „Letzter Standort“, kein Kompass, Karte springt zum naechsten
+    // Fix). Bis 2.22.0 waren es 3 s: Kamen Fixe alle 4 bis 5 s, schalteten Pfeil, Ring, Zeile und Kompass mit jedem Fix hin und her.
+    static constexpr int64_t ALT_MS = 10000;
+    bool alt(int64_t now) const { return now - fixAt > ALT_MS; }
+    static constexpr float GLEIT_ANTEIL = 1.3f, KURS_RUHE = 2.f;   // Kurs: kleinere Aenderungen (Messrauschen) drehen nichts
+    /** Angezeigte Lage des Autos: zwischen den Fixen interpoliert, nie ueber den juengsten hinaus. */
+    void ort(int64_t jetzt, double& e, double& n) const {
+        const double a = moveDur > 0 ? (double)(jetzt - moveT0) / moveDur : 1.0;
+        if (a >= 1) { e = toE; n = toN; return; }
+        e = fromE + (toE - fromE) * std::max(0.0, a); n = fromN + (toN - fromN) * std::max(0.0, a);
+    }
+    bool faehrt(int64_t jetzt) const { return hasPos && moveDur > 0 && jetzt < moveT0 + (int64_t)moveDur; }
+    bool dreht(int64_t jetzt) const { return courseOk && courseDur > 0 && jetzt < courseT + (int64_t)courseDur; }
     float kmh = -1;
     // Strassen
     std::shared_ptr<const MapMesh> mesh; MapReq req; bool reqValid = false; uint64_t reqIndexGen = 0, genFloor = 0;

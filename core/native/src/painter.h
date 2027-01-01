@@ -111,7 +111,9 @@ class Painter {
     void edit2(const std::string& spec) { applyPrefs(spec); }
     Fonts& fonts() { return F; }
 
-  private:
+      /** Tests: Standort, Kurs und Kartenkamera zu einer vorgegebenen Zeit rechnen, ohne zu zeichnen. */
+    void testSchritt(int64_t jetzt) { nowE = nowU = jetzt; miniStep(true); }
+private:
     struct Hit { float l, t, r, b; std::function<void()> a; };
     Gfx& g; Fonts& F;
     std::vector<Hit> hits;
@@ -391,6 +393,7 @@ class Painter {
     /** 2.21: Dauer des Wechsels Minimap <-> Vollbildkarte und Kartenflaeche bei Fortschritt e (0 = Minimap, 1 = Vollbild). */
     static constexpr int64_t MAP_SWITCH_MS = 150;
     bool mapSwitching = false;
+    int64_t bildzeit() const { return nowU; }                // Tests: uptime des letzten Bilds
     static void mapSwitchRect(int fam, float e, float out[4]);
     void mapSwitch(Canvas& c, float e);
     void closeMap();
@@ -401,7 +404,7 @@ class Painter {
     int64_t mapNext = INT64_MAX;
     std::string miniStatus(bool demo);     // leer = Strassen sichtbar; sonst ehrlicher Grund (Tests, Bericht)
     // ---- 2.22.1 (H1, H2): Draufsicht im 3D-Fenster, solange es kein Weltbild geben kann (3D abgeschaltet, Waermepause,
-    // kein GLES 3). Gleiche Kacheln und Farben wie die kleine Karte, Norden oben, das Auto steht in der Mitte und die Karte
+    // kein GLES 3). Gleiche Kacheln und Farben wie die kleine Karte, Fahrtrichtung oben, das Auto steht in der Mitte und die Karte
     // faehrt mit. Nie ein Text. @return true, wenn Kacheln gezeichnet wurden (sonst zeichnet der Aufrufer Himmel und Boden).
     static constexpr double FENSTER_K = 1.0;              // m je Rasterpunkt
     static constexpr float FENSTER_RAND = 96;
@@ -422,6 +425,7 @@ class Painter {
     void miniSicht(KartenSicht& s, const MiniFrame& f);
     static constexpr float KARTE_GENUG = 0.25f;           // ab diesem Anteil am Kartenfenster gilt ein vorhandenes Bild als brauchbar
     static constexpr float KARTE_VERTRETEN = 0.6f;        // darunter springt das Bild der anderen Ansicht ein, wenn es deutlich mehr deckt
+    static constexpr float KARTE_FAST = 0.98f;            // darunter fuellt das Bild der anderen Ansicht den offenen Rand
     void miniRuhe(Canvas& c);                             // kleine Karte waehrend des Kartenwechsels: fertiges Bild ohne Kartenarbeit
     static bool kartenRechteck(const KartenBild& B, const KartenSicht& s, float ks, float out[4]);
     float kartenDeckt(const KartenBild* B, const KartenSicht& s) const;   // Anteil des Kartenfensters unter dem sichtbaren Bild
@@ -432,6 +436,9 @@ class Painter {
     const KartenSicht* miniKs = nullptr;                  // gesetzt, solange miniPaint das Kartenbild statt der Ecken zeichnet
     int mapLoadLevel() const;
     void miniPaint(Canvas& c, const MiniFrame& f, bool demo);
+    void miniEcken(Canvas& c, const MiniFrame& f);        // 2.22.1: Vollbildkarte – Ecken, Rahmen mit Bedienung, drehende Windrose
+    void miniRahmen(Canvas& c, const MiniFrame& f, bool demo);
+    void miniRose(Canvas& c, const MiniFrame& f);
     void miniToggleIcon(Canvas& c, float x, float y, float w, bool inward);
     bool miniTex(const MiniFrame& f, uint64_t key, bool demo);
     static MiniFrame miniWeit(const MiniFrame& f);        // 2.22: Kartenfenster samt Verschieberand

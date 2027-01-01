@@ -74,6 +74,8 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     } else if(animate&&!demo){if(!fenster)brueckeBis=0;else if(!brueckeBis)brueckeBis=1;}
     clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT1);messung::karte(float((mapT1.tv_sec-mapT0.tv_sec)*1000.+(mapT1.tv_nsec-mapT0.tv_nsec)/1e6));
     c.drawTexture(A.plate.get(),0,0,1280,720);
+    // 2.22.1: Die Karte zeigt die Fahrtrichtung oben; das Nordzeichen der Platte dreht mit und zeigt weiter nach Norden.
+    if(!demo&&mini.cam.w!=0){const auto& m=miniFrame(fam,false);c.drawTextureDisc(A.plate.get(),0,0,1280,720,m.nx,m.ny,m.nr,float(-mini.cam.w));}
     AstraValues& v=A.values;v.heading=NAN;
     int64_t deadline=INT64_MAX;
     v.drive=hasPreviewDrive?previewDrive:drive().view(nowE,&deadline);
@@ -131,7 +133,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     A.seenShift=v.drive.gearAt;
     v.ax=g2?flowAccel().value(nowE):NAN;
     v.ay=cd.fixFresh(1000,nowE)&&nowE-cd.latAt<=1000&&cd.gpsSpeed>=15?cd.latAcc:NAN;
-    if(mini.courseOk&&mini.hasPos&&nowE-mini.fixAt<=3000)v.heading=mini.course;
+    if(mini.courseOk&&mini.hasPos&&!mini.alt(nowE))v.heading=mini.course;
     int64_t minute=wallMs()/60000;
     if(clockMin!=INT64_MAX&&clockMin!=minute){clockMin=minute;clockText=clockNow3();}
     v.clock=clockText;
@@ -147,18 +149,17 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     v.backdrop=!(world.da&&world.tex)&&!fenster&&!bruecke;
     if(demo){v.speed=108;v.rpm=3390;v.fuel=41;v.temp=6.5;v.clock="06:27";v.capacity=55;v.drive.gearKind=GK_GEAR;v.drive.gear=5;v.drive.stable=true;v.volt=12.4f;v.wifi=v.gps=true;v.heading=48;}
     A.begin();
-    // The map stays north-up; only this sprite uses bearing. A stale position is a ring.
+    // 2.22.1: The map is heading-up (MiniCam::w); the sprite shows course relative to it. A stale position is a ring.
     mini.edgeShown=false;
     if(mini.hasPos&&mini.cam.set&&!mapSwitching){
         const auto& m=miniFrame(fam,false);double xx,yy;
-        float u=mini.moveDur>0?std::clamp(float(nowE-mini.moveT0)/mini.moveDur,0.f,1.f):1;
-        mini.cam.toView(mini.fromE+(mini.toE-mini.fromE)*u,mini.fromN+(mini.toN-mini.fromN)*u,m.px/1.25,m.py/1.25,xx,yy);
-        bool lost=nowE-mini.fixAt>3000;
+        double oe,on;mini.ort(nowE,oe,on);mini.cam.toView(oe,on,m.px/1.25,m.py/1.25,xx,yy);
+        bool lost=mini.alt(nowE);
         // 40 includes the transparent sprite fringe; preserve N and Expand areas. 2.22: Ist der Standort alt, bleibt der
         // Streifen der Zeile „Letzter Standort“ frei (Ring und Schrift ueberdecken sich nie).
         float x=xx,y=yy;bool inside=x>=L.map.x+40&&x<=L.map.x+L.map.w-40&&y>=L.map.y+55&&y<=L.map.y+L.map.h-(lost?54:40);
         inside=inside&&miniInside(m,(x-24)*1.25f,(y+24)*1.25f)&&miniInside(m,(x+24)*1.25f,(y+24)*1.25f);
-        if(inside)A.marker(x,y,mini.courseOk?mini.course:0,lost||!mini.courseOk);
+        if(inside)A.marker(x,y,mini.courseOk?float(mini.course-mini.cam.w):0,lost||!mini.courseOk);
         else{
             float cx=L.map.x+L.map.w/2,cy=L.map.y+L.map.h/2,dx=x-cx,dy=y-cy;
             float f=std::min((L.map.w/2-48)/std::max(.01f,std::abs(dx)),(L.map.h/2-(lost?62:55))/std::max(.01f,std::abs(dy)));
@@ -169,11 +170,11 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
             A.line(x-12*co-8*si,y-12*si+8*co,x,y,2,C.accent);A.line(x,y,x-12*co+8*si,y-12*si-8*co,2,C.accent);
         }
         if(lost)A.text(7,"Letzter Standort",L.map.x+L.map.w/2,L.map.y+L.map.h-12,1,C.ink);   // 2.21.1: Karte bleibt am letzten bekannten Standort
-        else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+3001-nowE));
-        if(u<1 || (mini.courseOk&&std::abs(std::remainder(mini.courseTarget-mini.course,360.f))>.5f))famNext=std::min<int64_t>(famNext,33);
+        else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+MiniState::ALT_MS+1-nowE));
+        if(mini.faehrt(nowE)||mini.dreht(nowE))famNext=std::min<int64_t>(famNext,33);
     }
     // Auto in der Draufsicht des Fensters: dieselbe Marke wie in der kleinen Karte, in der Fenstermitte (die Karte faehrt darunter).
-    if(fenster)A.marker(fensterX,fensterY,mini.courseOk?mini.course:0,nowE-mini.fixAt>3000||!mini.courseOk);
+    if(fenster)A.marker(fensterX,fensterY,0,mini.alt(nowE)||!mini.courseOk);
     bool moving=A.instruments(v);A.moving=moving;
     // All four actions remain those of the existing launcher. Hit testing on the
     // real slanted shape is repeated at release (see painter.cpp).

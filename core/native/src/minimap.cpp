@@ -33,13 +33,13 @@ void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); }
 // ================================================================== Kamera
 void MiniPinch::start(const MiniCam& c, double mx, double my, double d, double px, double py) {
     on = true; k0 = c.k; d0 = std::max(6.0, d);
-    aE = c.cE + (mx - px) * c.k; aN = c.cN - (my - py) * c.k;
+    c.toWorld(mx, my, px, py, aE, aN);
 }
 
 bool MiniPinch::move(MiniCam& c, double mx, double my, double d, double px, double py) const {
     if (!on || !std::isfinite(d) || d < 6 || !std::isfinite(mx) || !std::isfinite(my)) return false;
     double k = std::max(MiniCam::KMIN, std::min(MiniCam::KMAX, k0 * d0 / d));
-    c.k = k; c.cE = aE - (mx - px) * k; c.cN = aN + (my - py) * k;
+    double e, n; c.k = k; c.weg(mx - px, my - py, e, n); c.cE = aE - e; c.cN = aN - n;
     c.user = true; c.rev++;
     return true;
 }
@@ -69,13 +69,14 @@ static MiniFrame makeMiniFrame(int fam, bool big) {
     auto R = [&](float x, float y, float w, float h) { f.l = x * S; f.t = y * S; f.r = (x + w) * S; f.b = (y + h) * S; };
     auto P = [&](float x, float y) { f.px = x * S; f.py = y * S; };
     auto T = [&](float x, float y, float w) { f.tx = x * S; f.ty = y * S; f.tw = w * S; };
-    auto N = [&](float x, float y, float r) { f.nx = x * S; f.ny = y * S; f.nr = r * S; };
     auto O = [&](float r, float b, float w, float h, float fs) { f.oR = r * S; f.oB = b * S; f.oL = (r - w) * S; f.oT = (b - h) * S; f.osm = fs * S; };
     if (!big) {
         const auto& a=astraLayout(fam);
         R(a.map.x,a.map.y,a.map.w,a.map.h);
         P(a.map.x+a.map.w*.5f,a.map.y+a.map.h*.56f);
-        T(a.expandX,a.expandY,38);N(a.map.x+25,a.map.y+25,15);
+        T(a.expandX,a.expandY,38);
+        // Nordzeichen der Platte (Mitte und Halbmesser an allen sechs Platten gemessen, Seitenpixel): dreht mit der Karte
+        f.nx=fam==0?1003.f:fam==1?1003.5f:1002.5f;f.ny=fam==0?116.f:fam==1?116.5f:115.25f;f.nr=fam==1?21.f:18.5f;
         f.clip.addRect(f.l,f.t,f.r,f.b);   // 2.22: rechteckiges Kartenfenster in allen drei Themes
         f.inset=40*S;f.mk=.68f;
     } else {
@@ -133,53 +134,71 @@ void Painter::miniStep(bool live) {
                     double la, lo; M.cam.plane.toGeo(M.cam.cE, M.cam.cN, la, lo);
                     float e, n; np.toLocal(la, lo, e, n); M.cam.cE = e; M.cam.cN = n;
                 }
-                if (M.hasPos) { double la, lo; M.cam.plane.toGeo(M.toE, M.toN, la, lo); float e, n; np.toLocal(la, lo, e, n); M.toE = M.fromE = e; M.toN = M.fromN = n; }
+                if (M.hasPos) { double la, lo; M.cam.plane.toGeo(M.toE, M.toN, la, lo); float e, n; np.toLocal(la, lo, e, n); M.toE = e; M.toN = n;
+                    M.cam.plane.toGeo(M.fromE, M.fromN, la, lo); np.toLocal(la, lo, e, n); M.fromE = e; M.fromN = n; M.sehneDa = false; }
                 M.cam.plane = np; M.cam.rev++; M.reqValid = false; M.mesh.reset();
             }
             float e, n; M.cam.plane.toLocal(p.lat, p.lon, e, n);
-            if (!M.cam.set) { M.cam.center(e, n); M.cam.set = true; }  // erster Standort setzt C
+            const bool erster = !M.cam.set;
+            if (erster) { M.cam.center(e, n); M.cam.set = true; }      // erster Standort setzt C
             const bool stand = p.kmh >= 0 && p.kmh < 3;
             const double d = std::hypot(e - M.toE, n - M.toN);
-            if (!M.hasPos || nowE - M.fixAt > 3000) {                  // erster Fix / Wiederempfang: keine Linie ueber die Luecke
-                M.fromE = M.toE = e; M.fromN = M.toN = n; M.moveDur = 0; M.hasPos = true;
+            const float abstand = (float)std::max<int64_t>(0, std::min(MiniState::ALT_MS, p.at - M.fixAt));
+            // Kommen die Fixe regelmaessig seltener als je Sekunde, dauert die Bewegung entsprechend laenger; ein einzelner Ausfall zaehlt nicht
+            const float laengstens = std::max(1500.f, std::min(abstand, M.abstandVor) * MiniState::GLEIT_ANTEIL); M.abstandVor = abstand;
+            if (!M.hasPos || M.alt(nowE)) {                  // erster Fix / Wiederempfang: keine Linie ueber die Luecke
+                M.fromE = M.toE = e; M.fromN = M.toN = n; M.moveDur = 0; M.hasPos = true; M.sehneDa = false;
             } else if (!(stand && d < std::max(5.0, (double)p.acc))) {  // Zittern im Stand puffern
-                float u = M.moveDur > 0 ? sat((nowE - M.moveT0) / M.moveDur) : 1.f;
-                M.fromE = M.fromE + (M.toE - M.fromE) * u; M.fromN = M.fromN + (M.toN - M.fromN) * u;
-                M.toE = e; M.toN = n; M.moveT0 = nowE;
-                M.moveDur = (float)std::max<int64_t>(120, std::min<int64_t>(950, p.at - M.fixAt));
+                double e0, n0; M.ort(nowE, e0, n0);
+                M.fromE = e0; M.fromN = n0; M.toE = e; M.toN = n; M.moveT0 = nowE;
+                M.moveDur = miniSync ? 0.f : clampv(abstand * MiniState::GLEIT_ANTEIL, 150.f, laengstens);
             }
             M.fixAt = p.at; M.kmh = p.kmh;
-            // 2.21.1: Die Karte faehrt mit (nicht waehrend einer Geste, nicht nach dem Verschieben von Hand).
-            if (!M.cam.frei && !M.cam.gleitet && !M.pinch.on && !M.panning && std::hypot(M.toE - M.cam.cE, M.toN - M.cam.cN) > MiniCam::FOLGE_RP * M.cam.k)
-                M.cam.center(M.toE, M.toN);
-            if (p.course >= 0 && p.kmh >= 5) {                         // Kurs nur in Fahrt; im Stand den letzten halten
-                if (!M.courseOk) { M.course = p.course; M.courseT = nowE; }
-                M.courseTarget = p.course; M.courseOk = true;
+            // Kurs: nur aus echter Fahrt. Im Stand und beim Rueckwaertsfahren (Signal des Fahrzeugs) bleibt der letzte; beim Start
+            // gilt der gemerkte Kurs. Meldet die Quelle keinen, ergibt ihn die Bewegung zwischen zwei Fixen (mindestens 10 m).
+            float kurs = -1;
+            if (p.course >= 0 && p.course <= 360 && (p.kmh >= 5 || (p.kmh < 0 && !M.courseOk))) kurs = p.course;
+            else if (p.course < 0 && !stand && M.sehneDa && std::hypot(e - M.sehneE, n - M.sehneN) >= std::max(10.0, (double)p.acc))
+                kurs = (float)std::fmod(std::atan2(e - M.sehneE, n - M.sehneN) * 180 / M_PI + 360, 360);
+            if (kurs >= 0 || stand || !M.sehneDa) { M.sehneE = e; M.sehneN = n; M.sehneDa = true; }
+            if (kurs >= 0 && M.courseOk && p.kmh < 25 && (hasPreviewDrive ? previewDrive : drive().view(nowE)).reverse == DS_ON) kurs = -1;
+            if (kurs >= 0 && M.courseOk && p.kmh < 15 && std::fabs(winkelWeg(M.courseTarget, kurs)) > 120 &&
+                !(M.gegenKurs >= 0 && std::fabs(winkelWeg(M.gegenKurs, kurs)) < 60)) { M.gegenKurs = kurs; kurs = -1; }
+            else if (kurs >= 0) M.gegenKurs = -1;
+            if (kurs >= 0 && (miniSync || (erster && !M.courseOk))) { M.course = M.courseFrom = M.courseTarget = kurs; M.courseDur = 0; M.courseOk = true; }
+            else if (kurs >= 0 && (!M.courseOk || std::fabs(winkelWeg(M.courseTarget, kurs)) >= MiniState::KURS_RUHE)) {
+                M.courseFrom = M.courseOk ? M.course : (float)M.cam.w; M.courseTarget = kurs; M.courseT = nowE; M.courseOk = true;
+                M.courseDur = clampv(abstand * MiniState::GLEIT_ANTEIL, 300.f, laengstens);
             }
         }
     }
-    // 2.22: Nach einer Geste in HOME findet die Karte von selbst zum Auto zurueck (weich, ohne Sprung). Im Vollbild bleibt
-    // der gewaehlte Ausschnitt bis zum Tipp auf das Fadenkreuz oder die Randmarke „Auto“.
+    if (M.courseOk) {                                                  // kuerzester Winkelweg, gleichmaessig wie der Standort
+        const float u = M.courseDur > 0 ? sat((nowE - M.courseT) / M.courseDur) : 1.f;
+        M.course = u >= 1 ? M.courseTarget : (float)std::fmod(M.courseFrom + winkelWeg(M.courseFrom, M.courseTarget) * u + 720, 360);
+    }
+    // 2.22: Nach einer Geste in HOME findet die Karte von selbst zum Auto zurueck (weich, ohne Sprung). Im Vollbild bleibt der
+    // gewaehlte Ausschnitt bis zum Tipp auf das Fadenkreuz oder die Randmarke „Auto“; 2.22.1: in der Fahrt hoechstens RUECK_FAHRT_MS.
     M.stepNext = INT64_MAX;
-    if (live && M.cam.frei && mode == HOME && !mapSwitching && !M.pinch.on && !M.panning && M.hasPos) {
-        const int64_t rest = M.cam.handAt + MiniCam::RUECK_MS - nowU;
-        if (rest <= 0) { M.cam.frei = false; M.cam.gleitet = true; M.cam.gleitT0 = nowU; M.cam.gleitE = M.cam.cE; M.cam.gleitN = M.cam.cN; }
+    double zE = M.toE, zN = M.toN; M.ort(nowE, zE, zN);
+    const bool gross = mode == MAP && M.kmh >= 5 && !M.alt(nowE);
+    if (live && M.cam.frei && (mode == HOME || gross) && !mapSwitching && !M.pinch.on && !M.panning && M.hasPos) {
+        const int64_t rest = M.cam.handAt + (gross ? MiniCam::RUECK_FAHRT_MS : MiniCam::RUECK_MS) - nowU;
+        if (rest <= 0) { M.cam.frei = false; M.cam.gleitet = true; M.cam.gleitT0 = nowU; M.cam.gleitE = M.cam.cE; M.cam.gleitN = M.cam.cN; M.cam.gleitW = M.cam.w; }
         else M.stepNext = rest + 1;
     }
     if (M.cam.gleitet) {
         if (!M.hasPos || M.pinch.on || M.panning) M.cam.gleitet = false;
         else {
             const float u = sat((nowU - M.cam.gleitT0) / (float)MiniCam::GLEIT_MS), e = u * u * (3 - 2 * u);
-            M.cam.cE = M.cam.gleitE + (M.toE - M.cam.gleitE) * e; M.cam.cN = M.cam.gleitN + (M.toN - M.cam.gleitN) * e; M.cam.rev++;
+            M.cam.center(M.cam.gleitE + (zE - M.cam.gleitE) * e, M.cam.gleitN + (zN - M.cam.gleitN) * e);
+            if (M.courseOk) M.cam.drehe(std::fmod(M.cam.gleitW + winkelWeg(M.cam.gleitW, M.course) * e + 720, 360));
             if (u >= 1) { M.cam.gleitet = false; M.edgeLatched = false; } else M.stepNext = 16;
         }
     }
-    if (M.courseOk) {                                                  // kuerzester Winkelweg, Zielzeit 160 ms
-        float dt = (float)std::max<int64_t>(0, nowE - M.courseT);
-        float diff = std::fmod(M.courseTarget - M.course + 540.f, 360.f) - 180.f;
-        M.course += diff * (1 - std::exp(-dt / 160.f));
-        M.course = std::fmod(M.course + 360.f, 360.f);
-        M.courseT = nowE;
+    // Die Karte faehrt und dreht in jedem Bild mit (nicht waehrend einer Geste, nicht nach dem Verschieben von Hand).
+    if (live && M.hasPos && !M.cam.frei && !M.cam.gleitet && !M.pinch.on && !M.panning) {
+        if (zE != M.cam.cE || zN != M.cam.cN) M.cam.center(zE, zN);
+        if (M.courseOk) M.cam.drehe(M.course);
     }
 }
 
@@ -189,9 +208,9 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
     if (!M.cam.set || !M.cam.plane.ok) return;
     MapService& MS = MapService::get();
     const double k = M.cam.k;
-    const double left = (f.px - f.l) / 1.25 * k, right = (f.r - f.px) / 1.25 * k, up = (f.py - f.t) / 1.25 * k, down = (f.b - f.py) / 1.25 * k;
-    const double cE = M.cam.cE + (right - left) / 2, cN = M.cam.cN + (up - down) / 2;
-    const double hE = (left + right) / 2, hN = (up + down) / 2;
+    // 2.22.1: Umkreis statt Fenster, damit das Netz fuer jede Drehung reicht (kleine Karte samt Verschieberand)
+    const double cE = M.cam.cE, cN = M.cam.cN;
+    const double hE = (umkreis(f.l, f.t, f.r, f.b, f.px, f.py) + (f.big ? 0 : MiniState::RAND)) / 1.25 * k, hN = hE;
     auto covers = [&](const MapReq& r) {
         double rN = r.halfN < 0 ? r.half : r.halfN;
         return r.plane.lat0 == M.cam.plane.lat0 && r.plane.lon0 == M.cam.plane.lon0 && std::fabs(cE - r.cE) + hE <= r.half &&
@@ -254,9 +273,8 @@ void Painter::miniTop(const MiniFrame& f, bool live) {
     MiniState& M = mini;
     if (!live || !M.cam.set || !M.cam.plane.ok) return;
     const double k = M.cam.k / 1.25;                                   // m je Seitenpixel
-    const double mg = 0.12 * (f.r - f.l) * k + 30;
-    const double wl = M.cam.cE + (f.l - f.px) * k - mg, wr = M.cam.cE + (f.r - f.px) * k + mg;
-    const double wt = -M.cam.cN + (f.t - f.py) * k - mg, wb = -M.cam.cN + (f.b - f.py) * k + mg;
+    const double h = (umkreis(f.l, f.t, f.r, f.b, f.px, f.py) + MiniState::RAND + 8) * k + 30;   // jede Drehung samt Verschieberand
+    const double wl = M.cam.cE - h, wr = M.cam.cE + h, wt = -M.cam.cN - h, wb = -M.cam.cN + h;
     TopService& T = TopService::get();
     T.sync = miniSync;
     welt3d_app::karte_sichtbar(uptime());                              // Abrufe nur, solange die Karte wirklich gezeichnet wird
@@ -283,12 +301,16 @@ void Painter::miniTopDraw(Canvas& c, const MiniFrame& f) {
     if (M.top.empty()) return;
     const double s = M.cam.k / 1.25;                                   // m je Seitenpixel
     TopAuftrag a; miniAuftrag(a, f.big);
-    a.l = M.cam.cE + (f.l - f.px) * s; a.r = M.cam.cE + (f.r - f.px) * s;
-    a.t = -M.cam.cN + (f.t - f.py) * s; a.b = -M.cam.cN + (f.b - f.py) * s;
+    const double h = umkreis(f.l, f.t, f.r, f.b, f.px, f.py) * s;
+    a.l = M.cam.cE - h; a.r = M.cam.cE + h; a.t = -M.cam.cN - h; a.b = -M.cam.cN + h;
     // Welt -> Ziel aus der aktuellen Canvas-Lage: Seitenpixel -> Zielpixel ist eine Streckung mit Versatz (keine Drehung)
     float x0, y0, x1, y1; c.mapPoint(f.px, f.py, x0, y0); c.mapPoint(f.px + 1, f.py + 1, x1, y1);
     a.sx = (double)(x1 - x0) / s; a.ox = x0 - M.cam.cE * a.sx; a.oy = y0 + M.cam.cN * a.sx;
     TopService::baue(a, M.top, M.roh);
+    if (M.cam.w != 0) {                                                // Fahrtrichtung oben: um die Projektionsmitte drehen
+        const float co = (float)M.cam.co, si = (float)M.cam.si;
+        for (GfxVertex& v : M.roh) { const float dx = v.x - x0, dy = v.y - y0; v.x = x0 + dx * co + dy * si; v.y = y0 - dx * si + dy * co; }
+    }
     c.drawRaw(M.roh.data(), (int)M.roh.size());
 }
 
@@ -296,7 +318,8 @@ void Painter::miniTopDraw(Canvas& c, const MiniFrame& f) {
 void Painter::miniSicht(KartenSicht& s, const MiniFrame& f) {
     const MiniState& M = mini;
     s.l = f.l; s.t = f.t; s.r = f.r; s.b = f.b; s.px = f.px; s.py = f.py;
-    s.cE = M.cam.cE; s.cN = M.cam.cN; s.k = M.cam.k; s.rand = MiniState::RAND;
+    s.cE = M.cam.cE; s.cN = M.cam.cN; s.k = M.cam.k; s.w = M.cam.w; s.rand = MiniState::RAND;
+    s.u = umkreis(f.l, f.t, f.r, f.b, f.px, f.py); s.ruht = s.w == 0 && !M.faehrt(nowE) && !M.cam.gleitet;
     s.grund = f.big ? 0u : astraColors(fam, t.night).map;
     uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, f.big, own);
     for (int i = 0; i < draufsicht::ARTEN; i++) s.farbe[i] = col[i];
@@ -313,11 +336,13 @@ void Painter::miniSicht(KartenSicht& s, const MiniFrame& f) {
     s.key = h;
 }
 
-/** Lage des sichtbaren Bilds auf der Seite (l, t, r, b) fuer die Kamera der Sicht. */
+/** Lage des sichtbaren Bilds auf der Seite (l, t, r, b) fuer die Kamera der Sicht, vor der Drehung um die Projektionsmitte. */
 bool Painter::kartenRechteck(const KartenBild& B, const KartenSicht& s, float ks, float out[4]) {
     if (!B.da || !B.vorn || !(B.K > 0)) return false;
     const double q = B.K / s.k; double dx = (B.E - s.cE) / s.k * 1.25, dy = -(B.N - s.cN) / s.k * 1.25;
-    if (q == 1) { dx = std::round(dx * ks) / ks; dy = std::round(dy * ks) / ks; }   // ganze Displaypixel: scharf, kein Flimmern
+    // Nur die stehende Karte liegt auf ganzen Displaypixeln (scharf). In der Fahrt gleitet sie stufenlos: bei 30 km/h sind es
+    // rund 5 Bildpunkte je Sekunde, gerundet waere das ein Ruck alle 0,2 s.
+    if (q == 1 && s.ruht) { dx = std::round(dx * ks) / ks; dy = std::round(dy * ks) / ks; }
     out[0] = (float)(s.px + dx + B.ol * q); out[1] = (float)(s.py + dy + B.ot * q); out[2] = (float)(s.px + dx + B.orr * q); out[3] = (float)(s.py + dy + B.ob * q);
     return true;
 }
@@ -325,8 +350,23 @@ bool Painter::kartenRechteck(const KartenBild& B, const KartenSicht& s, float ks
 float Painter::kartenDeckt(const KartenBild* B, const KartenSicht& s) const {
     float q[4];
     if (!B || B->ebene != s.ebene || !kartenRechteck(*B, s, k * hs, q)) return 0;
-    const float w = std::min(q[2], s.r) - std::max(q[0], s.l), h = std::min(q[3], s.b) - std::max(q[1], s.t);
-    return w > 0 && h > 0 ? w * h / ((s.r - s.l) * (s.b - s.t)) : 0.f;
+    // Kartenfenster in die nach Norden liegende Bildebene drehen und am Bild abschneiden; Flaeche des Rests / Fensterflaeche
+    const double co = std::cos(s.w * M_PI / 180), si = std::sin(s.w * M_PI / 180);
+    double a[12][2], b[12][2]; int n = 4;
+    const float ex[4] = {s.l, s.r, s.r, s.l}, ey[4] = {s.t, s.t, s.b, s.b};
+    for (int i = 0; i < 4; i++) { const double dx = ex[i] - s.px, dy = ey[i] - s.py; a[i][0] = s.px + dx * co - dy * si; a[i][1] = s.py + dx * si + dy * co; }
+    for (int kante = 0; kante < 4 && n > 0; kante++) {
+        const int ax = kante & 1; const double grenze = q[kante]; const double vz = kante < 2 ? 1 : -1; int m = 0;
+        for (int i = 0; i < n; i++) {
+            const double *p = a[i], *r = a[(i + 1) % n], dp = (p[ax] - grenze) * vz, dr = (r[ax] - grenze) * vz;
+            if (dp >= 0) { b[m][0] = p[0]; b[m][1] = p[1]; m++; }
+            if ((dp >= 0) != (dr >= 0)) { const double t = dp / (dp - dr); b[m][0] = p[0] + (r[0] - p[0]) * t; b[m][1] = p[1] + (r[1] - p[1]) * t; m++; }
+        }
+        n = m; std::copy(&b[0][0], &b[0][0] + 2 * n, &a[0][0]);
+    }
+    double flaeche = 0;
+    for (int i = 0; i < n; i++) { const double *p = a[i], *r = a[(i + 1) % n]; flaeche += p[0] * r[1] - r[0] * p[1]; }
+    return (float)std::min(1.0, std::fabs(flaeche) / 2 / ((double)(s.r - s.l) * (s.b - s.t)));
 }
 
 /** B5: Nach einem Sprung (Wiederanzeigen an einem anderen Ort, Tunnelende) fehlt am neuen Ort oft noch die Kachel unter der
@@ -355,8 +395,8 @@ int64_t Painter::kartenSchritt(KartenBild& B, const KartenSicht& s, const Karten
     TopService& T = TopService::get();
     int64_t next = INT64_MAX;
     const float R = s.rand, m = 6 + R, ks = k * hs, X = ox + hox * k, Y = oy + (hoy - ly0) * k;
-    const int px0 = (int)std::floor((s.l - m) * ks + X), py0 = (int)std::floor((s.t - m) * ks + Y);
-    const int px1 = (int)std::ceil((s.r + m) * ks + X), py1 = (int)std::ceil((s.b + m) * ks + Y), w = px1 - px0, h = py1 - py0;
+    const int px0 = (int)std::floor((s.px - s.u - m) * ks + X), py0 = (int)std::floor((s.py - s.u - m) * ks + Y);
+    const int px1 = (int)std::ceil((s.px + s.u + m) * ks + X), py1 = (int)std::ceil((s.py + s.u + m) * ks + Y), w = px1 - px0, h = py1 - py0;
     B.dx = B.dy = 0;
     if (w <= 0 || h <= 0 || !s.kacheln) return next;
     const uint64_t lage = ((uint64_t)(uint32_t)px0 << 20) ^ ((uint64_t)(uint32_t)py0 << 34) ^ ((uint64_t)(uint32_t)w << 46) ^ ((uint64_t)(uint32_t)h << 8) ^ ((uint64_t)F.gen << 58) ^ s.grund;
@@ -460,24 +500,28 @@ int64_t Painter::kartenSchritt(KartenBild& B, const KartenSicht& s, const Karten
     return next;
 }
 
-/** Sichtbares Kartenbild zeichnen: der Kamera nachgefuehrt (verschoben, bei anderem Massstab gestreckt). Taugt es (noch) nicht,
+/** Sichtbares Kartenbild zeichnen: der Kamera nachgefuehrt (verschoben, gedreht, bei anderem Massstab gestreckt). Taugt es (noch) nicht,
  *  steht das Bild der anderen Ansicht da, und die fertigen Streifen des neuen Bilds liegen schon darueber. Wo nichts reicht,
  *  steht der Grund. Der Aufrufer setzt den Ausschnitt (mit Grundfarbe immer als clipRect des Kartenfensters). */
 void Painter::kartenZeichne(Canvas& c, KartenBild& B, const KartenSicht& s, const KartenBild* ersatz) {
     const float ks = k * hs;
     B.dx = B.dy = 0;
     const float eigen = kartenDeckt(&B, s);
-    const float fremd = eigen < KARTE_VERTRETEN ? kartenDeckt(ersatz, s) : 0;
-    const bool tausch = fremd > (eigen < KARTE_GENUG ? eigen : eigen + 0.3f);
+    const float fremd = eigen < KARTE_FAST ? kartenDeckt(ersatz, s) : 0;
+    const bool tausch = eigen < KARTE_VERTRETEN && fremd > (eigen < KARTE_GENUG ? eigen : eigen + 0.3f);
+    const bool unter = !tausch && fremd > eigen + 0.01f;                // fuellt nur, was das eigene Bild am Rand offen laesst
     const KartenBild& A = tausch ? *ersatz : B;
-    float q[4] = {0, 0, 0, 0};
+    float q[4] = {0, 0, 0, 0}, qu[4];
     const bool da = kartenRechteck(A, s, ks, q);
-    if (s.grund && (tausch || !da || q[0] > s.l || q[2] < s.r || q[1] > s.t || q[3] < s.b)) c.fillClip(s.grund);
+    if (s.grund && (tausch || !da || kartenDeckt(&A, s) < 0.99999f)) c.fillClip(s.grund);
+    c.save();
+    if (s.w != 0) { c.translate(s.px, s.py); c.rotate((float)-s.w); c.translate(-s.px, -s.py); }
+    if (unter && kartenRechteck(*ersatz, s, ks, qu)) c.drawTextureRegion(ersatz->vorn.get(), 0, 0, (float)ersatz->vorn->w, (float)ersatz->vorn->h, qu[0], qu[1], qu[2], qu[3], 1);
     float ab = -1e9f;                                                   // darueber liegen schon fertige Streifen des neuen Bilds
     if (eigen < KARTE_GENUG && B.bau && B.bauStreifen > 0 && B.ziel && B.bau->k == s.k) {
         const double dx = (B.bau->cE - s.cE) / s.k * 1.25, dy = -(B.bau->cN - s.cN) / s.k * 1.25;
         const int y = B.bau->y[B.bauStreifen];
-        const float l = (float)(s.px + std::round(dx * ks) / ks + B.ol), t_ = (float)(s.py + std::round(dy * ks) / ks + B.ot);
+        const float l = (float)(s.px + (s.ruht ? std::round(dx * ks) / ks : dx) + B.ol), t_ = (float)(s.py + (s.ruht ? std::round(dy * ks) / ks : dy) + B.ot);
         ab = t_ + y / ks;
         c.drawTextureRegion(B.ziel.get(), 0, 0, (float)B.ziel->w, (float)y, l, t_, l + B.ziel->w / ks, ab, 1);
     }
@@ -487,6 +531,7 @@ void Painter::kartenZeichne(Canvas& c, KartenBild& B, const KartenSicht& s, cons
         c.drawTextureRegion(x, 0, von, (float)x->w, (float)x->h, q[0], o, q[2], q[3], 1);
         if (&A == &B) { B.dx = q[0] - B.tl; B.dy = q[1] - B.tt; if (B.K != s.k) { B.dx = (float)((B.E - s.cE) / s.k * 1.25); B.dy = (float)(-(B.N - s.cN) / s.k * 1.25); } }
     }
+    c.restore();
 }
 
 /** Kartenstatus (ehrlich, ohne Vortaeuschung): leer = Strassen sichtbar. Seit 2.22 nur noch Diagnose (Tests, Bericht):
@@ -503,18 +548,19 @@ std::string Painter::miniStatus(bool demo) {
     return "";
 }
 
-/** Strassen in Weltkoordinaten zeichnen (nur sichtbare Zellen). */
+/** Strassen in Weltkoordinaten zeichnen (nur sichtbare Zellen). Die kleine Karte entsteht nach Norden und wird als Bild gedreht. */
 void Painter::miniRoadsDraw(Canvas& c, const MiniFrame& f) {
     const MiniState& M = mini;
     if (!M.mesh || !M.mesh->roads() || M.argbFor != M.mesh.get()) return;
     const MapMesh& m = *M.mesh;
     const double s = M.cam.k / 1.25;                                   // m je Seitenpixel
     c.save();
-    c.translate(f.px, f.py); c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
+    c.translate(f.px, f.py); if (f.big) c.rotate((float)-M.cam.w);
+    c.scale((float)(1 / s), (float)(1 / s)); c.translate((float)-M.cam.cE, (float)M.cam.cN);
     const int NC = MAP_CELLS * MAP_CELLS;
     if (m.cell.size() == (size_t)MC_N * NC + 1 && m.cell.back() == M.argb.size()) {
-        double x0 = M.cam.cE + (f.l - f.px) * s, x1 = M.cam.cE + (f.r - f.px) * s;
-        double y0 = -M.cam.cN + (f.t - f.py) * s, y1 = -M.cam.cN + (f.b - f.py) * s;
+        const double h = umkreis(f.l, f.t, f.r, f.b, f.px, f.py) * s;
+        const double x0 = M.cam.cE - h, x1 = M.cam.cE + h, y0 = -M.cam.cN - h, y1 = -M.cam.cN + h;
         int i0 = std::max(0, (int)std::floor((x0 - m.gx0) / m.gcw) - 1), i1 = std::min(MAP_CELLS - 1, (int)std::floor((x1 - m.gx0) / m.gcw) + 1);
         int j0 = std::max(0, (int)std::floor((y0 - m.gy0) / m.gch) - 1), j1 = std::min(MAP_CELLS - 1, (int)std::floor((y1 - m.gy0) / m.gch) + 1);
         const int lv = mapLoadLevel();
@@ -531,10 +577,10 @@ void Painter::miniRoadsDraw(Canvas& c, const MiniFrame& f) {
 
 int Painter::mapLoadLevel() const { return 0; } // P3.2: no silent street/detail removal
 
-/** Ruhebild: Grund, Raster, Strassen, Rahmen, N, Umschalter, Quellenzeile, Status (ohne Fahrzeug). */
+/** Karteninhalt ohne Fahrzeug. Kleine Karte: Grund und Strassen nach Norden (Ruhebild, der Aufrufer dreht). Vollbild: Grund,
+ *  Raster und Karte fertig gedreht, im Rechteck des Rahmens (die Ecken schliesst miniEcken). */
 void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
     const MapLook L = kartenLook(fam, t.night);
-    const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B];
     const MiniState& M = mini;
     const std::string st = miniStatus(demo);
     // 2.22: Die Draufsicht aus den Kacheln der 3D-Fahrt hat Vorrang (Gebaeude, Strassen, Wasser, Gruen). Der Offline-Index
@@ -553,21 +599,57 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
         }
         c.restore();return;
     }
-    // ---- Karte
     c.save();
-    c.clipPath(f.clip);
+    c.clipRect(f.l, f.t, f.r, f.b);
     mapGround(c, L, f.l, f.t, f.r, f.b, f.px, f.py);
     if (M.grid) {                                                      // Raster mit Weltbezug, Teilung 1/2/5 × 10^n m
         double stepM = 80 * M.cam.k, p10 = std::pow(10.0, std::floor(std::log10(stepM))), q = stepM / p10;
         double nice = (q < 1.5 ? 1 : q < 3.5 ? 2 : q < 7.5 ? 5 : 10) * p10;
         float step = (float)(nice / M.cam.k * 1.25);
         float gx = (float)(f.px - M.cam.cE / M.cam.k * 1.25), gy = (float)(f.py + M.cam.cN / M.cam.k * 1.25);
-        mapGrid(c, M.grid.get(), f.l, f.t, f.r, f.b, step, gx, gy, 1);
+        const float u = umkreis(f.l, f.t, f.r, f.b, f.px, f.py);
+        c.save(); c.translate(f.px, f.py); c.rotate((float)-M.cam.w); c.translate(-f.px, -f.py);
+        mapGrid(c, M.grid.get(), f.px - u, f.py - u, f.px + u, f.py + u, step, gx, gy, 1);
+        c.restore();
     }
     if (top && miniKs) kartenZeichne(c, mini.gross, *miniKs, &mini.bild);   // 2.22.1: Kartenbild vom Worker (verschoben/gestreckt)
     else if (top) miniTopDraw(c, f);
     else if (roads) miniRoadsDraw(c, f);
     c.restore();
+}
+
+/** Ecken des Vollbildrahmens ausserhalb der Kartenform mit dem Verlauf der Seite schliessen (ein Stapel Dreiecke statt eines
+ *  Stencil-Durchgangs je Bild; die Rahmenlinie liegt darueber). Waehrend des Kartenwechsels bleibt die Flaeche ein Rechteck. */
+void Painter::miniEcken(Canvas& c, const MiniFrame& f) {
+    const MapLook L = kartenLook(fam, t.night); const uint32_t unten = mapMix(L.bg, L.land, 0.35f);
+    std::vector<float> xy; std::vector<uint32_t> col;
+    auto tri = [&](float x0, float y0, float x1, float y1, float x2, float y2) {
+        const float p[6] = {x0, y0, x1, y1, x2, y2};
+        for (int i = 0; i < 3; i++) { xy.push_back(p[i * 2]); xy.push_back(p[i * 2 + 1]); col.push_back(mapMix(L.bg, unten, sat(p[i * 2 + 1] / 720.f))); }
+    };
+    const float a = 1;                                                  // ein Bildpunkt ueber den Rand hinaus: dort liegt die Seite ohnehin
+    auto ecke = [&](bool rechts, bool ab, float r, bool rund) {
+        const float x = rechts ? f.r : f.l, y = ab ? f.b : f.t, sx = rechts ? -1.f : 1.f, sy = ab ? -1.f : 1.f, ax = x - sx * a, ay = y - sy * a;
+        const int n = rund ? 8 : 1; float px = x + sx * r, py = y;
+        tri(ax, ay, px, ay, px, py); 
+        for (int i = 1; i <= n; i++) {
+            const float w = (float)(i * M_PI / 2 / n), qx = rund ? x + sx * r * (1 - std::sin(w)) : x, qy = rund ? y + sy * r * (1 - std::cos(w)) : y + sy * r;
+            tri(ax, ay, px, py, qx, qy); px = qx; py = qy;
+        }
+        tri(ax, ay, px, py, ax, py);
+    };
+    const float S = 1.25f;
+    if (kartenStil(fam) == FAM_MAXIM) { ecke(false, false, 16 * S, false); ecke(true, true, 16 * S, false); }
+    else for (int i = 0; i < 4; i++) ecke(i & 1, i & 2, (kartenStil(fam) == FAM_NITRO ? 16 : 14) * S, kartenStil(fam) != FAM_NITRO);
+    c.drawTriangles(xy.data(), col.data(), (int)col.size());
+}
+
+/** Rahmen und Bedienung der Vollbildkarte (Ruhebild: aendert sich nur mit Theme, Massstab und Quelle, nicht mit der Lage). */
+void Painter::miniRahmen(Canvas& c, const MiniFrame& f, bool demo) {
+    const MapLook L = kartenLook(fam, t.night);
+    const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B];
+    const MiniState& M = mini;
+    const bool top = M.topDa() && !demo, roads = M.mesh && M.mesh->roads() && !top && !demo && M.mapLv < 2 && miniStatus(demo).empty();
     // ---- Rahmen je Theme. 2.22.1 (B3): erst alle Flaechen und Linien (ein Stapel), dann alle Texte (ein zweiter); halb
     // durchsichtige Ringe und die Nadel bestehen aus Dreiecken ohne Ueberlappung und brauchen keinen Stencil-Durchgang.
     const float S = 1.25f;
@@ -581,7 +663,7 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
         c.drawPath(f.clip, Paint::strokeP(L.sep, 4 * S, CAP_BUTT, JOIN_MITER));
         ln(c, f.l + 16 * S, f.t + 1.2f * S, f.r - 16 * S, f.t + 1.2f * S, L.line, 2.25f * S, CAP_BUTT);
     }
-    // ---- Windrose wie Navi V3 (fest, Buchstaben aufrecht)
+    // ---- Windrose wie Navi V3: Scheibe und Ring; was sich mit der Karte dreht, zeichnet miniRose
     circle(c, f.nx, f.ny, f.nr, L.plate);
     {
         constexpr int N = 96; const float r0 = f.nr - 0.7f, r1 = f.nr + 0.7f;
@@ -593,16 +675,6 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
             std::copy(q, q + 12, &xy[i * 12]); std::fill(&col[i * 6], &col[i * 6] + 6, rc);
         }
         c.drawTriangles(xy, col, N * 6);
-    }
-    for (int i = 0; i < 24; i++) {
-        float an = (float)((i * 15 - 90) * M_PI / 180), co = std::cos(an), si = std::sin(an);
-        float r0 = i % 6 == 0 ? f.nr - 11 : f.nr - 6;
-        ln(c, f.nx + co * r0, f.ny + si * r0, f.nx + co * (f.nr - 3), f.ny + si * (f.nr - 3), mapAlpha(L.sub, i % 6 == 0 ? 0.9f : 0.5f), 1.2f, CAP_BUTT);
-    }
-    {
-        const float xy[12] = {f.nx, f.ny - 11, f.nx + 7, f.ny + 8, f.nx, f.ny + 4, f.nx, f.ny - 11, f.nx, f.ny + 4, f.nx - 7, f.ny + 8};
-        uint32_t col[6]; std::fill(col, col + 6, kartenStil(fam) == FAM_MAXIM ? 0xFFFF4A63 : L.ac);
-        c.drawTriangles(xy, col, 6);
     }
     // ---- Quellenzeile (nur bei sichtbarer OSM-Geometrie; ungekuerzt)
     const bool quelle = roads || top;
@@ -628,13 +700,31 @@ void Painter::miniPaint(Canvas& c, const MiniFrame& f, bool demo) {
         ln(c, mx, my - 7, mx, my + 1, L.ink, 2, CAP_BUTT); ln(c, mx + bar.px, my - 7, mx + bar.px, my + 1, L.ink, 2, CAP_BUTT);
     }
     // ---- Texte
-    const char* const D[4] = {"N", "O", "S", "W"};
-    for (int i = 0; i < 4; i++) {
-        float an = (float)((i * 90 - 90) * M_PI / 180), rr = f.nr - 22;
-        text(c, D[i], f.nx + std::cos(an) * rr, f.ny + std::sin(an) * rr + 6, FB, i == 0 ? 19.f : 15.f, i == 0 ? L.ink : L.sub, AL_CENTER);
-    }
     if (quelle) text(c, OSM_TXT, f.oR - qw / 2, f.oB - (f.oB - f.oT) * 0.28f, FI, f.osm, L.ink, AL_CENTER);
     if (masse) text(c, bar.text, mx + bar.px + 10 * S, f.b - 20 * S, FB, 15 * S, L.ink, AL_LEFT);
+}
+
+/** Windrose der Vollbildkarte: Striche und Nadel drehen mit der Karte (ein Stapel), die Buchstaben bleiben aufrecht (ein zweiter). */
+void Painter::miniRose(Canvas& c, const MiniFrame& f) {
+    const MapLook L = kartenLook(fam, t.night); const Face& FB = F.face[F_INTER_B];
+    const double w = mini.cam.w;
+    c.save(); c.translate(f.nx, f.ny); c.rotate((float)-w);
+    float xy[24 * 12 + 12]; uint32_t col[24 * 6 + 6]; int n = 0;
+    for (int i = 0; i < 24; i++) {
+        const float an = (float)((i * 15 - 90) * M_PI / 180), co = std::cos(an), si = std::sin(an), r0 = i % 6 == 0 ? f.nr - 11 : f.nr - 6, r1 = f.nr - 3, h = 0.6f;
+        const float q[12] = {co * r0 - si * h, si * r0 + co * h, co * r1 - si * h, si * r1 + co * h, co * r1 + si * h, si * r1 - co * h,
+                             co * r0 - si * h, si * r0 + co * h, co * r1 + si * h, si * r1 - co * h, co * r0 + si * h, si * r0 - co * h};
+        std::copy(q, q + 12, &xy[n * 2]); std::fill(&col[n], &col[n] + 6, mapAlpha(L.sub, i % 6 == 0 ? 0.9f : 0.5f)); n += 6;
+    }
+    const float nadel[12] = {0, -11, 7, 8, 0, 4, 0, -11, 0, 4, -7, 8};
+    std::copy(nadel, nadel + 12, &xy[n * 2]); std::fill(&col[n], &col[n] + 6, kartenStil(fam) == FAM_MAXIM ? 0xFFFF4A63 : L.ac); n += 6;
+    c.drawTriangles(xy, col, n);
+    c.restore();
+    const char* const D[4] = {"N", "O", "S", "W"};
+    for (int i = 0; i < 4; i++) {
+        const float an = (float)((i * 90 - 90 - w) * M_PI / 180), rr = f.nr - 22;
+        text(c, D[i], f.nx + std::cos(an) * rr, f.ny + std::sin(an) * rr + 6, FB, i == 0 ? 19.f : 15.f, i == 0 ? L.ink : L.sub, AL_CENTER);
+    }
 }
 
 void Painter::miniToggleIcon(Canvas& c, float x, float y, float w, bool inward) {
@@ -670,25 +760,27 @@ void Painter::miniToggleIcon(Canvas& c, float x, float y, float w, bool inward) 
     }
 }
 
-/** Ruhebild als Textur im ganzzahligen Pixelrechteck des Rahmens (wie 2.20 driveTex). Kleine Karte: mit Rand ringsum,
- *  das Bild wird der Kamera nachgeschoben (texDx/texDy) und erst neu gebaut, wenn der Rand nicht mehr reicht. */
+/** Ruhebild als Textur im ganzzahligen Pixelrechteck des Rahmens (wie 2.20 driveTex). Vollbild: Rahmen und Bedienung. Kleine
+ *  Karte ohne Kacheln: Karte nach Norden, Umkreis samt Rand; das Bild wird der Kamera nachgeschoben (texDx/texDy) und gedreht
+ *  und erst neu gebaut, wenn der Rand nicht mehr reicht. */
 bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
     MiniState& M = mini;
-    const float rand = f.big ? 0.f : MiniState::RAND;
-    const float m = 6 + rand;                                          // Rand fuer Kontur und Akzentkanten (+ Verschieberand)
+    const float rand = MiniState::RAND, m = 6;                         // Rand fuer Kontur und Akzentkanten
+    const MiniFrame fe = f.big ? f : miniWeit(f);                      // kleine Karte: Umkreis + Verschieberand
     // Seite -> Display: x * ks + X, y * ks + Y (Seitenbehaelter hs/hox/hoy nur im Vollbild mit Systemleiste)
     const float ks = k * hs, X = ox + hox * k, Y = oy + (hoy - ly0) * k;
-    int px0 = (int)std::floor((f.l - m) * ks + X), py0 = (int)std::floor((f.t - m) * ks + Y);
-    int px1 = (int)std::ceil((f.r + m) * ks + X), py1 = (int)std::ceil((f.b + m) * ks + Y);
+    int px0 = (int)std::floor((fe.l - m) * ks + X), py0 = (int)std::floor((fe.t - m) * ks + Y);
+    int px1 = (int)std::ceil((fe.r + m) * ks + X), py1 = (int)std::ceil((fe.b + m) * ks + Y);
     uint64_t full = key ^ ((uint64_t)(uint32_t)px0 << 20) ^ ((uint64_t)(uint32_t)py0 << 34) ^ ((uint64_t)(uint32_t)(px1 - px0) << 46) ^ ((uint64_t)F.gen << 58);
     M.tl = (px0 - X) / ks; M.tt = (py0 - Y) / ks; M.tr = (px1 - X) / ks; M.tb = (py1 - Y) / ks;
     M.texDx = M.texDy = 0;
     if (M.tex && M.texKey == full) {
         if (f.big) return true;
-        // Versatz der Kamera gegen die Bildmitte des Ruhebilds, auf ganze Displaypixel gerundet (scharf, kein Flimmern)
+        // Versatz der Kamera gegen die Bildmitte des Ruhebilds (stehend auf ganze Displaypixel gerundet, in der Fahrt stufenlos)
         const double dx = -(M.cam.cE - M.texE) / M.cam.k * 1.25, dy = (M.cam.cN - M.texN) / M.cam.k * 1.25;
         if (std::fabs(dx) <= rand - 2 && std::fabs(dy) <= rand - 2) {
-            M.texDx = (float)(std::round(dx * ks) / ks); M.texDy = (float)(std::round(dy * ks) / ks);
+            const bool ruht = M.cam.w == 0 && !M.faehrt(nowE) && !M.cam.gleitet;
+            M.texDx = (float)(ruht ? std::round(dx * ks) / ks : dx); M.texDy = (float)(ruht ? std::round(dy * ks) / ks : dy);
             return true;
         }
     }
@@ -701,18 +793,17 @@ bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
     Canvas s(g, w, h, M.tex.get());
     s.begin(); s.clear(0);
     s.translate(X - px0, Y - py0); s.scale(ks, ks);
-    if (f.big) miniPaint(s, f, demo);
-    else { MiniFrame fe = miniWeit(f); miniPaint(s, fe, demo); }
+    if (f.big) miniRahmen(s, f, demo); else miniPaint(s, fe, demo);
     s.end();
     M.texKey = full; M.texE = M.cam.cE; M.texN = M.cam.cN; M.texK = M.cam.k;
     M.texBuilds++;
     return true;
 }
 
-/** Kartenfenster der kleinen Karte samt Verschieberand (gleiche Projektionsmitte). */
+/** Kartenfenster der kleinen Karte als Quadrat um die Projektionsmitte: Umkreis (jede Drehung) samt Verschieberand. */
 MiniFrame Painter::miniWeit(const MiniFrame& f) {
-    MiniFrame e = f; const float r = MiniState::RAND;
-    e.l -= r; e.t -= r; e.r += r; e.b += r;
+    MiniFrame e = f; const float r = umkreis(f.l, f.t, f.r, f.b, f.px, f.py) + MiniState::RAND;
+    e.l = f.px - r; e.t = f.py - r; e.r = f.px + r; e.b = f.py + r;
     e.clip.reset(); e.clip.addRect(e.l, e.t, e.r, e.b);
     return e;
 }
@@ -740,22 +831,18 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
         return next;
     }
     if (!M.hasPos || !M.cam.set) return next;
-    float u = M.moveDur > 0 ? sat((nowE - M.moveT0) / M.moveDur) : 1.f;
-    double e = M.fromE + (M.toE - M.fromE) * u, n = M.fromN + (M.toN - M.fromN) * u;
+    double e, n; M.ort(nowE, e, n);
     double vx, vy; M.cam.toView(e, n, f.px / 1.25, f.py / 1.25, vx, vy);
     float x = (float)(vx * 1.25), y = (float)(vy * 1.25);
-    const bool lost = nowE - M.fixAt > 3000;
-    if (u < 1 && !lost) {
-        // Bildtakt nach Bildschirmweg: ein Bild je ~1 px Pfeilweg (ruhig ab Schritttempo), hoechstens 30 Bilder/s
-        const double pxPerMs = std::hypot(M.toE - M.fromE, M.toN - M.fromN) / std::max(1.f, M.moveDur) / (M.cam.k / 1.25);
-        const int64_t rest = (int64_t)std::ceil((1 - u) * M.moveDur) + 1;
-        int64_t iv = pxPerMs > 1e-6 ? (int64_t)std::lround(1.0 / pxPerMs) : rest;
+    const bool lost = M.alt(nowE);
+    // Bildtakt nach Bildschirmweg, hoechstens 30 Bilder/s. Seit 2.22.1 bewegt sich die ganze Karte: ein Bild je 0,2 Bildpunkte
+    // Fahrweg bzw. je 0,15° Drehung (am Rand rund 1 Bildpunkt); im Stand keins.
+    auto takt = [&](double jeMs, double schritt, double restMs) {
+        const int64_t rest = (int64_t)std::ceil(restMs) + 1, iv = jeMs > 1e-6 ? (int64_t)std::lround(schritt / jeMs) : rest;
         next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>({iv, rest, 1000})));
-    }
-    if (M.courseOk) {                                                  // Drehung: ein Bild je ~4° (Spitze ~1 px), hoechstens 30/s
-        const float diff = std::fabs(std::fmod(M.courseTarget - M.course + 540.f, 360.f) - 180.f);
-        if (diff > 0.5f) next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>(1000, (int64_t)std::lround(4.f * 160.f / diff))));
-    }
+    };
+    if (M.faehrt(nowE) && !lost) takt(std::hypot(M.toE - M.fromE, M.toN - M.fromN) / M.moveDur / (M.cam.k / 1.25), 0.2, M.moveT0 + M.moveDur - nowE);
+    if (M.dreht(nowE)) takt(std::fabs(winkelWeg(M.courseFrom, M.courseTarget)) / M.courseDur, 0.15, M.courseT + M.courseDur - nowE);
     const float in = f.inset;
     const bool inside = x >= f.l + in && x <= f.r - in && y >= f.t + in && y <= f.b - in && miniInside(f, x - in * 0.7f, y) && miniInside(f, x, y);
     const bool edgeWas = M.edgeLatched;
@@ -765,7 +852,7 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
     if (!M.edgeLatched) {
         c.save(); c.clipPath(f.clip); c.translate(x, y);
         if (lost) mapMarkerLost(c, L, f.mk * 1.25f);
-        else { mapMarkerBase(c, kartenStil(fam), t.night, f.mk * 1.25f); mapMarkerArrow(c, kartenStil(fam), t.night, f.mk * 1.25f, M.courseOk, M.course); }
+        else { mapMarkerBase(c, kartenStil(fam), t.night, f.mk * 1.25f); mapMarkerArrow(c, kartenStil(fam), t.night, f.mk * 1.25f, M.courseOk, (float)(M.course - M.cam.w)); }
         c.restore();
     } else {
         // Randmarke: hohler Winkel mit „Auto“ an der Seite Richtung Fahrzeug (keine angebliche Position am Rand)
@@ -810,14 +897,16 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
         rrect(c, bx - tw / 2 - 10, by - fs - 4, bx + tw / 2 + 10, by + 8, 8, mapAlpha(L.plate, 0.94f));
         text(c, b, bx, by, FB, fs, L.sub, AL_CENTER);
         next = std::min<int64_t>(next, 1000 - (nowE - M.fixAt) % 1000 + 5);
-    } else if (M.hasPos && !lost) next = std::min<int64_t>(next, std::max<int64_t>(5, 3000 - (nowE - M.fixAt) + 5));   // Uebergang zu „Letzter Fix“
+    } else if (M.hasPos && !lost) next = std::min<int64_t>(next, std::max<int64_t>(5, MiniState::ALT_MS - (nowE - M.fixAt) + 5));   // Uebergang zu „Letzter Fix“
     return next;
 }
 
 void Painter::miniRecenter() {
     MiniState& M = mini;
     if (!M.hasPos) return;
-    M.cam.center(M.toE, M.toN);                                        // k bleibt
+    double e, n; M.ort(elapsed(), e, n);
+    M.cam.center(e, n);                                                // k bleibt
+    if (M.courseOk) M.cam.drehe(M.course);
     M.cam.frei = false; M.cam.gleitet = false;                         // 2.21.1: die Karte folgt wieder dem Fahrzeug
     M.edgeLatched = false;
 }
@@ -828,16 +917,15 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     M.mapLv = demo ? 0 : mapLoadLevel();
     const bool live = !demo && (animate || miniSync);
     miniStep(live);
-    if (f.big) { miniTop(f, live); if (M.mapLv < 2 && !M.topDa()) miniRoads(f, live); }   // Offline-Index nur als Rueckfall ohne Kacheln
-    else { const MiniFrame fe = miniWeit(f); miniTop(fe, live); if (M.mapLv < 2 && !M.topDa()) miniRoads(fe, live); }   // samt Verschieberand
+    miniTop(f, live); if (M.mapLv < 2 && !M.topDa()) miniRoads(f, live);   // Offline-Index nur als Rueckfall ohne Kacheln
     miniGrid();
     const std::string st = miniStatus(demo);
     uint64_t key = 1469598103934665603ull;
     auto mix = [&key](uint64_t v) { key ^= v; key *= 1099511628211ull; };
-    mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0); mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey);
-    // Vollbild: jede Kameraaenderung baut neu. Kleine Karte: nur Massstab und Ebene; die Lage gleicht der Verschieberand aus.
-    if (f.big) mix(M.cam.rev);
-    else { uint64_t la, lo; memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8); mix(la); mix(lo); mix(M.cam.set ? 1 : 0); }
+    mix((uint64_t)fam); mix(t.night ? 1 : 0); mix(f.big ? 1 : 0);
+    // Vollbild: Das Ruhebild traegt nur Rahmen und Bedienung, Lage und Drehung aendern es nicht. Kleine Karte: nur Massstab und
+    // Ebene; die Lage gleicht der Verschieberand aus, die Drehung das Zeichnen.
+    if (!f.big) { mix((uint64_t)(uintptr_t)M.mesh.get()); mix(M.argbKey); uint64_t la, lo; memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8); mix(la); mix(lo); mix(M.cam.set ? 1 : 0); }
     // Mit Kacheln kommt die Karte als Kartenbild vom Worker (kleine Karte und Vollbild): Massstab und Lage gleicht das Bild
     // durch Strecken und Verschieben aus, bis das naechste fertig ist.
     KartenBild& B = f.big ? M.gross : M.bild; const KartenBild& andere = f.big ? M.bild : M.gross;
@@ -851,24 +939,28 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
         if (nb != INT64_MAX) M.stepNext = std::min(M.stepNext, nb);
         if (!M.topDa() && kartenDeckt(&B, sicht) < KARTE_GENUG) bild = false;   // keine Kacheln und das alte Bild liegt woanders
     }
-    if (bild) {                                                        // Vollbild: das Ruhebild traegt das Kartenbild
-        mix((uint64_t)B.builds); mix(B.da ? 1 : 0); mix(halt ? 1 : 0);
-        if (f.big && !B.da) { mix((uint64_t)B.bauStreifen); mix((uint64_t)andere.builds); mix(andere.da ? 1 : 0); }
-    } else if (B.ziel || B.vorn) B.resetGl();
-    if (!f.big && !bild) { uint64_t kb; double kk = M.cam.k; memcpy(&kb, &kk, 8); mix(kb); }   // ohne Kacheln baut der Massstab neu
-    mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv); mix((uint64_t)(uintptr_t)M.grid.get());
-    mix((uint64_t)M.top.size()); mix(M.cam.k <= MiniCam::HAUS_K ? 1 : 0); for (auto& q : M.top) mix((uint64_t)(uintptr_t)q.get());
+    if (!bild && (B.ziel || B.vorn)) B.resetGl();
+    { uint64_t kb; double kk = M.cam.k; memcpy(&kb, &kk, 8); mix(kb); }   // Massstabsbalken bzw. ohne Kacheln die ganze kleine Karte
+    mix(std::hash<std::string>()(st)); mix(demo ? 1 : 0); mix((uint64_t)M.mapLv);
+    if (f.big) { mix(M.cam.set ? 1 : 0); mix(M.topDa() ? 1 : 0); mix(M.mesh && M.mesh->roads() ? 1 : 0); }
+    else { mix((uint64_t)(uintptr_t)M.grid.get()); mix((uint64_t)M.top.size()); }
     const bool gesture = M.pinch.on || M.panning;
     if (bild && !f.big) {
         c.save(); c.clipRect(f.l, f.t, f.r, f.b); kartenZeichne(c, B, sicht, &andere); c.restore();
         M.texDx = M.bild.dx; M.texDy = M.bild.dy;
+    } else if (f.big) {
+        miniKs = bild ? &sicht : nullptr; miniPaint(c, f, demo); miniKs = nullptr;
+        if (!mapSwitching) miniEcken(c, f);
+        if (animate && !gesture && miniTex(f, key, demo)) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
+        else miniRahmen(c, f, demo);                                   // Geste / offscreen: direkt
+        miniRose(c, f);
     } else {
-        miniKs = bild ? &sicht : nullptr;
-        if ((!f.big || (animate && !gesture)) && miniTex(f, key, demo)) {
-            if (f.big) c.drawTexture(M.tex.get(), M.tl, M.tt, M.tr, M.tb, 1, false);
-            else { c.save(); c.clipRect(f.l, f.t, f.r, f.b); c.drawTexture(M.tex.get(), M.tl + M.texDx, M.tt + M.texDy, M.tr + M.texDx, M.tb + M.texDy, 1, false); c.restore(); }
-        } else miniPaint(c, f, demo);                                  // Geste / offscreen: direkt (Kartenbild bzw. vorhandene Geometrie sofort transformiert)
-        miniKs = nullptr;
+        const bool tex = miniTex(f, key, demo);
+        c.save(); c.clipRect(f.l, f.t, f.r, f.b);
+        if (M.cam.w != 0) { c.translate(f.px, f.py); c.rotate((float)-M.cam.w); c.translate(-f.px, -f.py); }
+        if (tex) c.drawTexture(M.tex.get(), M.tl + M.texDx, M.tt + M.texDy, M.tr + M.texDx, M.tb + M.texDy, 1, false);
+        else miniPaint(c, miniWeit(f), demo);
+        c.restore();
     }
     int64_t next = f.big ? miniMarker(c, f, demo) : INT64_MAX;
     if (!f.big) hit(f.tx - 33.75f, f.ty - 33.75f, f.tx + 33.75f, f.ty + 33.75f, [this] { if (miniTapOk()) openMap(); });
@@ -894,20 +986,20 @@ bool Painter::fensterKarte(Canvas& c, float l, float t_, float r, float b, bool 
     fensterDa = false;
     if (!M.hasPos || !M.cam.set || !M.cam.plane.ok || !(animate || miniSync)) return false;
     // angezeigte Lage des Autos (zwischen den Fixen interpoliert, nie darueber hinaus) = Kartenmitte
-    const float u = M.moveDur > 0 ? sat((nowE - M.moveT0) / M.moveDur) : 1.f;
     KartenSicht s;
     s.l = l; s.t = t_; s.r = r; s.b = b; s.px = (l + r) / 2; s.py = (t_ + b) / 2;
-    s.cE = M.fromE + (M.toE - M.fromE) * u; s.cN = M.fromN + (M.toN - M.fromN) * u; s.k = FENSTER_K; s.rand = FENSTER_RAND;
+    M.ort(nowE, s.cE, s.cN); s.k = FENSTER_K; s.rand = FENSTER_RAND;
+    s.w = M.courseOk ? M.course : 0; s.u = umkreis(l, t_, r, b, s.px, s.py); s.ruht = s.w == 0 && !M.faehrt(nowE);   // wie die kleine Karte: Fahrtrichtung oben
     s.grund = astraColors(fam, t.night).map;
     uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, false, own);
     for (int i = 0; i < draufsicht::ARTEN; i++) s.farbe[i] = col[i];
     s.haeuser = true; s.zoom = draufsicht::ZOOM; s.kanal = 1; s.sofort = miniSync;
-    const double km = s.k / 1.25, mg = (FENSTER_RAND + 8) * km + 30;
+    const double km = s.k / 1.25, h0 = (s.u + FENSTER_RAND + 8) * km + 30;
     TopService& T = TopService::get();
     T.sync = miniSync;
     welt3d_app::karte_sichtbar(uptime());
     TopService::Sicht si;
-    const int fehlt = T.view(M.cam.plane, s.cE + (l - s.px) * km - mg, -s.cN + (t_ - s.py) * km - mg, s.cE + (r - s.px) * km + mg, -s.cN + (b - s.py) * km + mg,
+    const int fehlt = T.view(M.cam.plane, s.cE - h0, -s.cN - h0, s.cE + h0, -s.cN + h0,
                              draufsicht::ZOOM, nowU, fensterTop, &si);
     fensterLuecken.swap(si.luecken); s.zoom = si.zoom;
     if (fehlt > 0 && !miniSync && si.naechst != INT64_MAX) next = std::min<int64_t>(next, std::max<int64_t>(250, si.naechst + 20));
@@ -1042,7 +1134,7 @@ void Painter::mapPage(Canvas& c) {
     hit(zx - 35, (zy0 + zy1) / 2, zx + 35, zy1, [this] { miniZoom(1.6); });
     std::string ds = MapService::get().datenstand();
     const MiniState& M = mini;
-    std::string gps = !M.hasPos ? std::string("sucht") : nowE - M.fixAt > 3000 ? std::string("letzter Standort") : std::string("Empfang");
+    std::string gps = !M.hasPos ? std::string("sucht") : M.alt(nowE) ? std::string("letzter Standort") : std::string("Empfang");
     const std::pair<std::string, std::string> rows[] = {
         // 2.22.1 (M1): "werden geladen" steht nur, solange wirklich etwas eingereiht oder unterwegs ist.
         {"Kartendaten", M.topDa() ? std::string(M.topMissing > 0 && M.topLaedt ? "Kartenausschnitte, weitere laden" : "Kartenausschnitte")
@@ -1051,7 +1143,7 @@ void Painter::mapPage(Canvas& c) {
                             : !welt3d_app::ist_aktiviert() ? std::string("Laden ist abgeschaltet") : std::string("hier noch nicht geladen")},
         {"Datenstand", ds.empty() ? std::string("\xE2\x80\x94") : ds},
         {"GPS", gps},
-        {"Ansicht", "Norden oben \xC2\xB7 fest"},
+        {"Ansicht", M.cam.frei ? std::string("von Hand verschoben") : M.courseOk ? std::string("Fahrtrichtung oben") : std::string("Norden oben")},
     };
     for (const auto& rw : rows) {
         schreibe(rw.first, l, y, FI, 18, L.sub, AL_LEFT);
@@ -1100,8 +1192,9 @@ void Painter::touch2(int action, float x0, float y0, float x1, float y1) {
             M.pinch.start(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, d, f.px / 1.25f, f.py / 1.25f);
         }
     } else if (action == 5) {
-        // 2.22: Zwei Finger aendern den Massstab und verschieben die Karte in jede Richtung (Norden bleibt oben). Der
-        // Ausschnitt bleibt stehen: im Vollbild bis zum Tipp auf „Auto“, in HOME bis RUECK_MS nach der letzten Geste.
+        // 2.22: Zwei Finger aendern den Massstab und verschieben die Karte in jede Richtung, die Drehung
+        // bleibt. Der Ausschnitt steht: in HOME bis RUECK_MS nach der letzten Geste, im Vollbild bis zum Tipp auf „Auto“
+        // (in der Fahrt laengstens RUECK_FAHRT_MS).
         if (M.pinch.on && M.pinch.move(M.cam, (x0 + x1) / 2 / 1.25f, (y0 + y1) / 2 / 1.25f, std::hypot(x1 - x0, y1 - y0) / 1.25f, f.px / 1.25f, f.py / 1.25f)) {
             M.cam.frei = true; M.cam.handAt = uptime();
         }
@@ -1122,7 +1215,7 @@ bool Painter::mapPan(int phase, float x, float y) {
     if (!M.panArmed || multiTouch) return false;
     if (!M.panning && std::hypot(x - M.panX, y - M.panY) < 9 * 1.25f) return false;
     if (!M.panning) { M.panning = true; if (pressed >= 0) release(false); }
-    M.cam.cE = M.panE - (x - M.panX) / 1.25 * M.cam.k; M.cam.cN = M.panN + (y - M.panY) / 1.25 * M.cam.k;
+    double e, n; M.cam.weg((x - M.panX) / 1.25, (y - M.panY) / 1.25, e, n); M.cam.cE = M.panE - e; M.cam.cN = M.panN - n;
     M.cam.user = true; M.cam.frei = true; M.cam.gleitet = false; M.cam.handAt = uptime(); M.cam.rev++;
     return true;
 }

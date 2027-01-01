@@ -818,8 +818,29 @@ void Canvas::drawTextureRegion(const Texture* t, float sl, float st_, float sr, 
     float u0 = sl / t->w, u1 = sr / t->w, v0 = st_ / t->h, v1 = sb / t->h;
     if (t->flipY) { v0 = 1 - v0; v1 = 1 - v1; }
     setBatch(M_TEX, t, 0, XF_SRC_OVER);
-    uint32_t a = (uint32_t)clampv((int)(alpha * 255 + 0.5f), 0, 255);
-    pushQuad(x0, y0, x1, y1, u0, v0, u1, v1, a << 24 | 0xFFFFFF);
+    uint32_t a = (uint32_t)clampv((int)(alpha * 255 + 0.5f), 0, 255), col = a << 24 | 0xFFFFFF;
+    if (m.isTranslateScale()) { pushQuad(x0, y0, x1, y1, u0, v0, u1, v1, col); return; }
+    float x2, y2, x3, y3; m.map(r, tp, x2, y2); m.map(l, b, x3, y3);       // 2.22.1: gedreht (Karte in Fahrtrichtung)
+    verts.push_back({x0, y0, u0, v0, col}); verts.push_back({x2, y2, u1, v0, col}); verts.push_back({x1, y1, u1, v1, col});
+    verts.push_back({x0, y0, u0, v0, col}); verts.push_back({x1, y1, u1, v1, col}); verts.push_back({x3, y3, u0, v1, col});
+}
+
+void Canvas::drawTextureDisc(const Texture* t, float l, float tp, float r, float b, float cx, float cy, float rad, float deg) {
+    if (!t || !t->id || !(r > l) || !(b > tp)) return;
+    const Mat& m = st.back().m;
+    setBatch(M_TEX, t, 0, XF_SRC_OVER);
+    constexpr int N = 32; GfxVertex e[N + 1], mitte{};
+    auto ecke = [&](float px, float py, float qx, float qy) {             // Ort p auf der Seite zeigt den Bildpunkt von q
+        GfxVertex v{}; m.map(px, py, v.x, v.y);
+        v.u = (qx - l) / (r - l); v.v = (qy - tp) / (b - tp); if (t->flipY) v.v = 1 - v.v; v.c = 0xFFFFFFFFu; return v;
+    };
+    mitte = ecke(cx, cy, cx, cy);
+    const float d = deg * (float)M_PI / 180;
+    for (int i = 0; i <= N; i++) {
+        const float w = (float)(i % N) * 2 * (float)M_PI / N;
+        e[i] = ecke(cx + rad * std::cos(w + d), cy + rad * std::sin(w + d), cx + rad * std::cos(w), cy + rad * std::sin(w));
+    }
+    for (int i = 0; i < N; i++) { verts.push_back(mitte); verts.push_back(e[i]); verts.push_back(e[i + 1]); }
 }
 
 void Canvas::drawShadowRRect(float l, float t, float r, float b, float rad, float blur, float dx, float dy, uint32_t color) {

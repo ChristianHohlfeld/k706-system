@@ -48,9 +48,11 @@ void TopService::evict() {
 void TopService::starte() {
     if (started) return;
     started = true;
-    // Nachrangig: Lesen, Dekodieren und Abrufen duerfen dem Zeichnen nie Rechenzeit streitig machen.
+    // Nachrangig (nice 10; bis 2.22.0 lief der eine Worker mit normaler Prioritaet): Rechnen des Kartenbilds, Lesen,
+    // Dekodieren und Abrufen duerfen dem Zeichnen nie Rechenzeit streitig machen. Kommt ein Kartenbild dadurch spaeter,
+    // steht solange das alte.
     auto leise = [] { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); };
-    std::thread([this] { bildLoop(); }).detach();
+    std::thread([this, leise] { leise(); bildLoop(); }).detach();
     std::thread([this, leise] { leise(); plattenLoop(); }).detach();
     std::thread([this, leise] { leise(); netzLoop(); }).detach();
 }

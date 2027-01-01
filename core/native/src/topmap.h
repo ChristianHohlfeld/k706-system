@@ -94,8 +94,11 @@ class TopService {
     /** Waechst mit jeder fertig gelesenen Kachel (Ruhebild neu bauen). */
     uint64_t gen() const { return genA.load(); }
     void setOnReady(std::function<void()> f) { std::lock_guard<std::mutex> g(mu); onReady = std::move(f); }
-    /** Speicher freigeben (Cockpit verborgen). */
+    /** Speicher ganz freigeben. */
     void trim();
+    /** Cockpit verborgen: Auftraege fallen weg, es bleiben nur die gelesenen Kacheln der letzten Ansichten (kleine Karte oder
+     *  Vollbild, 3D-Fenster). Das erste Bild nach dem Wiederanzeigen hat damit Kacheln, auch in einem anderen Design. */
+    void ruhen();
     /** Tests/Host-Bilder: Kacheln im Aufruf lesen statt auf dem Worker. */
     bool sync = false;
     /** Tests: Cache-Ordner ersetzen (sonst welt3d_app); dann wird nie abgerufen – ausser testHolen ist gesetzt. */

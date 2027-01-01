@@ -32,6 +32,10 @@ bool waermepause();
 // Himmel und Boden. false in kurzen Uebergaengen (Vorbereitung, Miniaturen) und solange ein Weltbild steht.
 bool ersatz();
 
+// 2.22.1 (B5, additiv): das letzte fertige Weltbild, auch wenn die Welt abgeschaltet oder angehalten ist; da == false, wenn es
+// keines gibt. Ueberbrueckt im Cockpit die Zeit, bis die erste Kachel der Karte von oben gelesen ist. Aendert nichts.
+Bild letztes();
+
 // Quellenzeile(n) der aktiven Datenpakete für Astras Fußzeile, UTF-8, Läufe mit '\n' getrennt (höchstens 2).
 const char* quellen();
 

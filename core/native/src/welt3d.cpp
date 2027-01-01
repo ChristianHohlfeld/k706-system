@@ -188,6 +188,13 @@ namespace welt3d {
 const char* grund(){return reason;}
 bool waermepause(){return enabled.load()&&warm.load();}
 bool ersatz(){return ersatzF;}
+Bild letztes(){
+#ifdef K706_FAHRT
+ if(tex&&gemalt&&valid)return {tex,width,height,true,false};
+ if(haltTex)return {haltTex,haltW,haltH,true,false};
+#endif
+ return {};
+}
 const char* quellen(){return attribution.c_str();}
 bool bewegt(){return enabled.load()&&!paused&&!warm&&(moving||standLaden);}
 void pause(bool an){

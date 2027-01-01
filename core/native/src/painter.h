@@ -100,7 +100,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); mini.verborgen(mode == MAP); fensterFrei(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); mini.verborgen(mode == MAP); fensterBild.sparen(); fensterTop.clear(); fensterLuecken.clear(); if (brueckeBis > uptime()) brueckeBis = 0; TopService::get().ruhen(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -408,6 +408,7 @@ class Painter {
     KartenBild fensterBild; std::vector<TopService::Tile> fensterTop; std::vector<TopRect> fensterLuecken;
     bool fensterDa = false; float fensterX = 0, fensterY = 0;   // Draufsicht steht im Fenster; Lage des Autos darin (RP)
     bool fensterKarte(Canvas& c, float l, float t, float r, float b, bool animate, int64_t& next);
+    int64_t brueckeBis = 0;                               // bis dahin steht ohne Kartenbild hoechstens das letzte Weltbild (B5)
     void fensterFrei() { fensterBild.resetGl(); fensterTop.clear(); fensterLuecken.clear(); fensterDa = false; }
   private:
     void mapPage(Canvas& c);
@@ -424,6 +425,8 @@ class Painter {
     void miniRuhe(Canvas& c);                             // kleine Karte waehrend des Kartenwechsels: fertiges Bild ohne Kartenarbeit
     static bool kartenRechteck(const KartenBild& B, const KartenSicht& s, float ks, float out[4]);
     float kartenDeckt(const KartenBild* B, const KartenSicht& s) const;   // Anteil des Kartenfensters unter dem sichtbaren Bild
+    static constexpr int64_t KARTE_HALT_MS = 3000;        // so lange steht nach einem Sprung hoechstens das alte Kartenbild
+    bool kartenHalt(KartenBild& B, KartenSicht& s, int64_t& next);
     int64_t kartenSchritt(KartenBild& B, const KartenSicht& s, const KartenBild* ersatz = nullptr);
     void kartenZeichne(Canvas& c, KartenBild& B, const KartenSicht& s, const KartenBild* ersatz = nullptr);
     const KartenSicht* miniKs = nullptr;                  // gesetzt, solange miniPaint das Kartenbild statt der Ecken zeichnet

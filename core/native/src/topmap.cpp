@@ -379,6 +379,15 @@ void TopService::ruhe() {
     });
 }
 
+void TopService::ruhen() {
+    std::lock_guard<std::mutex> g(mu);
+    for (auto it = tiles.begin(); it != tiles.end();) {
+        if (it->second.state == 1 && it->second.tile && it->second.used + 2 > tick) ++it; else it = tiles.erase(it);
+    }
+    platte.clear(); netz.clear(); planeGen++;
+    for (Kanal& K : kanal) { K.offen = false; K.kacheln.clear(); K.fertig.reset(); }
+}
+
 void TopService::trim() {
     std::lock_guard<std::mutex> g(mu);
     tiles.clear(); platte.clear(); netz.clear(); planeGen++;

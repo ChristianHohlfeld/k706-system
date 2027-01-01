@@ -110,11 +110,13 @@ int main(int argc,char** argv){assert(argc==2);std::cout<<std::unitbuf;std::stri
    // zurueck, bevor das neue Design steht: das gehaltene Bild bleibt das fertige
    ruhe(0,true);signal(0);welt3d::bild(0,false,640,360);for(int i=0;i<800;i++){signal(0);auto b=welt3d::bild(0,true,640,360);assert(b.da&&pixels(b)==fertig[0]);if(!welt3d::bewegt())break;wait();}
    // 3D-Fahrt abschalten (Fenster zeigt die Karte), wieder einschalten: das letzte Weltbild steht, bis das neue da ist
-   welt3d_app::aktiviert(false);for(int i=0;i<3;i++){signal(0);assert(!welt3d::bild(0,true,640,360).da);}welt3d_app::aktiviert(true);
+   welt3d_app::aktiviert(false);for(int i=0;i<3;i++){signal(0);assert(!welt3d::bild(0,true,640,360).da&&welt3d::ersatz());auto l=welt3d::letztes();assert(l.da&&l.tex&&!l.neu&&pixels(l)==fertig[0]);}   // B5: letztes() fuer das Cockpit, auch nach dem Verbergen
+   welt3d::pause(true);{auto l=welt3d::letztes();assert(l.da&&pixels(l)==fertig[0]);}welt3d::pause(false);welt3d_app::aktiviert(true);
    for(int i=0;i<800;i++){signal(0);auto b=welt3d::bild(0,true,640,360);assert(b.da&&pixels(b)==fertig[0]);if(!welt3d::bewegt())break;wait();}
    // in der Fahrt
    size_t kleinster=SIZE_MAX,voll=0;double weg=0;auto fahre=[&](bool dark,int n,bool zaehlt){for(int i=0;i<n;i++){weg+=.3;signal(30,0,weg);auto b=welt3d::bild(0,dark,640,360);assert(!zaehlt||b.da);if(zaehlt)kleinster=std::min(kleinster,kanten(pixels(b)));else if(b.da)voll=kanten(pixels(b));wait();}};
    fahre(true,80,false);for(int r=0;r<4;r++){fahre(r%2!=0,25,true);}
+   welt3d_app::beenden();assert(!welt3d::letztes().da);
    assert(voll>200&&kleinster*4>voll);   // Himmel und Boden allein haben rund ein Achtel der Kanten
    assert(glGetError()==GL_NO_ERROR);std::cout<<"OK designwechsel: nie nur Himmel und Boden ("<<alt<<" gehaltene, "<<neu<<" neue, 0 andere Bilder; Fahrt: Kanten mindestens "<<kleinster<<" von "<<voll<<")\n"; }
  // 2.21.1 (Chris, 31.12.: "kein GPS", "Bild bewegt sich nicht"): Ein Standort ist bekannt, aber der juengste Fix ist alt

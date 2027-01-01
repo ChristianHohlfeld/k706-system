@@ -107,11 +107,12 @@ struct KartenBild {
     std::shared_ptr<const TopBild> bau; int bauStreifen = 0; uint64_t bauStil = 0;   // Bild im Aufbau
     uint64_t nr = 0, jobKey = 0; double jobE = 0, jobN = 0, jobK = 0;
     float dx = 0, dy = 0;                                 // Versatz des sichtbaren Bilds (Seitenpixel)
+    double zE = 0, zN = 0; int64_t haltBis = 0;           // Kamera des letzten Aufrufs; bis dahin steht das Bild nach einem Sprung (B5)
     // Diagnose: fertige Bilder, gezeichnete Streifen, Ecken des letzten und des groessten Streifens, Zeiten des letzten Streifens
     int builds = 0, streifen = 0, ecken = 0, eckenMax = 0; float kopieMs = 0, glMs = 0;
     /** Nur das sichtbare Bild behalten: Zeichenziel (Mehrfachproben, Tiefe) und angefangener Aufbau gehen weg. */
     void sparen() { ziel.reset(); bau.reset(); bauStreifen = 0; jobKey = 0; if (!da) vorn.reset(); }
-    void resetGl() { ziel.reset(); vorn.reset(); da = false; ebene = 0; kacheln = 0; bau.reset(); bauStreifen = 0; nr = 0; jobKey = 0; key = 0; stil = 0; dx = dy = 0; }
+    void resetGl() { ziel.reset(); vorn.reset(); da = false; ebene = 0; kacheln = 0; bau.reset(); bauStreifen = 0; nr = 0; jobKey = 0; key = 0; stil = 0; dx = dy = 0; haltBis = 0; }
 };
 
 /** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */
@@ -152,8 +153,8 @@ struct MiniState {
     // unveraendertem Inhalt leer, bis sich etwas aendert.
     void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; bild.resetGl(); gross.resetGl(); }
     /** Cockpit verborgen: Was zu sehen war, bleibt samt Ruhebild – das erste Bild nach dem Wiederanzeigen baut nichts neu.
-     *  Nur das Bild der Vollbildkarte geht weg, wenn sie nicht offen war. */
-    void verborgen(bool vollbild) { if (!vollbild) gross.resetGl(); }
+     *  Nur das Bild der Vollbildkarte geht weg, wenn sie nicht offen war. Bestellte Bilder sind verworfen (TopService::ruhen). */
+    void verborgen(bool vollbild) { if (!vollbild) gross.resetGl(); bild.jobKey = gross.jobKey = 0; }
     /** HOME verlassen (Einstellungen, Fahrtenbuch): nur das Bild der kleinen Karte bleibt fuer den Rueckweg. */
     void sparen() { tex.reset(); texKey = 0; gross.resetGl(); bild.sparen(); }
     bool topDa() const { return !top.empty(); }

@@ -58,7 +58,20 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     // oben – dieselben Kacheln und Farben wie die kleine Karte, das Auto in der Mitte, die Karte faehrt mit. Nie ein Text.
     const bool fenster=!demo&&animate&&!(world.da&&world.tex)&&!astraWeltAttrappe&&welt3d::ersatz()
         &&fensterKarte(c,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f,animate,famNext);
-    if(!fenster&&fensterBild.ziel)fensterFrei();
+    if(!fenster&&animate&&!demo&&(fensterBild.ziel||fensterBild.vorn))fensterFrei();
+    // B5: Ging die Welt aus, waehrend eine andere Seite offen war, gibt es noch kein Kartenbild fuer das Fenster. Bis die erste
+    // Kachel gelesen ist, steht das letzte fertige Weltbild, laengstens KARTE_HALT_MS.
+    bool bruecke=false;
+    if(!fenster&&!demo&&animate&&!(world.da&&world.tex)&&!astraWeltAttrappe&&welt3d::ersatz()) {
+        if(!brueckeBis){brueckeBis=nowU+KARTE_HALT_MS;++A.worldGen;}
+        const auto alt=nowU<brueckeBis?welt3d::letztes():welt3d::Bild{};
+        if(alt.da){
+            bruecke=true;famNext=std::min(famNext,brueckeBis-nowU+1);
+            Texture b;b.id=alt.tex;b.w=alt.w;b.h=alt.h;b.flipY=true;b.gen=A.worldGen;
+            c.drawTexture(&b,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f);
+            b.id=0;
+        }
+    } else if(animate&&!demo)brueckeBis=0;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT1);messung::karte(float((mapT1.tv_sec-mapT0.tv_sec)*1000.+(mapT1.tv_nsec-mapT0.tv_nsec)/1e6));
     c.drawTexture(A.plate.get(),0,0,1280,720);
     AstraValues& v=A.values;v.heading=NAN;
@@ -131,7 +144,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     }
     // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer und zeigt nie einen Hinweistext. Ohne Weltbild steht dort der Himmel des Themes.
     // 2.22.1: Steht dort die Karte von oben, entfaellt der Himmel; er bleibt fuer die kurzen Uebergaenge und ohne jede Kachel.
-    v.backdrop=!(world.da&&world.tex)&&!fenster;
+    v.backdrop=!(world.da&&world.tex)&&!fenster&&!bruecke;
     if(demo){v.speed=108;v.rpm=3390;v.fuel=41;v.temp=6.5;v.clock="06:27";v.capacity=55;v.drive.gearKind=GK_GEAR;v.drive.gear=5;v.drive.stable=true;v.volt=12.4f;v.wifi=v.gps=true;v.heading=48;}
     A.begin();
     // The map stays north-up; only this sprite uses bearing. A stale position is a ring.

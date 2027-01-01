@@ -329,6 +329,26 @@ float Painter::kartenDeckt(const KartenBild* B, const KartenSicht& s) const {
     return w > 0 && h > 0 ? w * h / ((s.r - s.l) * (s.b - s.t)) : 0.f;
 }
 
+/** B5: Nach einem Sprung (Wiederanzeigen an einem anderen Ort, Tunnelende) fehlt am neuen Ort oft noch die Kachel unter der
+ *  Bildmitte. Bis sie gelesen ist, steht das letzte fertige Kartenbild an seinem alten Ort – laengstens KARTE_HALT_MS, danach gilt
+ *  wieder der neue Ort. Beim Fahren, Schieben und Zoomen ohne Sprung aendert sich nichts.
+ *  @return true: s zeigt jetzt die Kamera des alten Bilds, kartenSchritt entfaellt. */
+bool Painter::kartenHalt(KartenBild& B, KartenSicht& s, int64_t& next) {
+    const double weg = std::hypot(s.cE - B.zE, s.cN - B.zN) / s.k * 1.25;
+    B.zE = s.cE; B.zN = s.cN;
+    bool mitte = false;
+    for (auto& q : *s.kacheln) if (q->l <= s.cE && s.cE <= q->r && q->t <= -s.cN && -s.cN <= q->b) { mitte = true; break; }
+    if (mitte || !B.da || s.sofort || kartenDeckt(&B, s) >= KARTE_GENUG) { B.haltBis = 0; return false; }
+    if (!B.haltBis) {
+        if (B.ebene == s.ebene && weg < std::min(s.r - s.l, s.b - s.t) / 2) return false;   // kein Sprung
+        B.haltBis = nowU + KARTE_HALT_MS;
+    }
+    if (nowU >= B.haltBis) { B.haltBis = 0; B.da = false; return false; }
+    s.cE = B.E; s.cN = B.N; s.k = B.K; s.ebene = B.ebene;
+    next = std::min(next, B.haltBis - nowU + 1);
+    return true;
+}
+
 /** Kartenbild fortschreiben (ohne zu zeichnen): fertige Ecken des Workers uebernehmen, einen Streifen bauen, bei Bedarf das
  *  naechste Bild bestellen. @return Frist bis zum naechsten Streifen (ms) oder INT64_MAX. */
 int64_t Painter::kartenSchritt(KartenBild& B, const KartenSicht& s, const KartenBild* ersatz) {
@@ -822,9 +842,9 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
     // durch Strecken und Verschieben aus, bis das naechste fertig ist.
     KartenBild& B = f.big ? M.gross : M.bild; const KartenBild& andere = f.big ? M.bild : M.gross;
     bool bild = !demo && (animate || miniSync) && (M.topDa() || (B.da && !miniSync));
-    KartenSicht sicht;
-    if (bild) {
-        miniSicht(sicht, f);
+    KartenSicht sicht; bool halt = false;
+    if (bild) { miniSicht(sicht, f); halt = kartenHalt(B, sicht, M.stepNext); }
+    if (bild && !halt) {
         const int b0 = B.builds;
         const int64_t nb = kartenSchritt(B, sicht, &andere);
         M.texBuilds += B.builds - b0;
@@ -832,7 +852,7 @@ int64_t Painter::miniView(Canvas& c, const MiniFrame& f, bool animate, bool demo
         if (!M.topDa() && kartenDeckt(&B, sicht) < KARTE_GENUG) bild = false;   // keine Kacheln und das alte Bild liegt woanders
     }
     if (bild) {                                                        // Vollbild: das Ruhebild traegt das Kartenbild
-        mix((uint64_t)B.builds); mix(B.da ? 1 : 0);
+        mix((uint64_t)B.builds); mix(B.da ? 1 : 0); mix(halt ? 1 : 0);
         if (f.big && !B.da) { mix((uint64_t)B.bauStreifen); mix((uint64_t)andere.builds); mix(andere.da ? 1 : 0); }
     } else if (B.ziel || B.vorn) B.resetGl();
     if (!f.big && !bild) { uint64_t kb; double kk = M.cam.k; memcpy(&kb, &kk, 8); mix(kb); }   // ohne Kacheln baut der Massstab neu
@@ -891,7 +911,6 @@ bool Painter::fensterKarte(Canvas& c, float l, float t_, float r, float b, bool 
                              draufsicht::ZOOM, nowU, fensterTop, &si);
     fensterLuecken.swap(si.luecken); s.zoom = si.zoom;
     if (fehlt > 0 && !miniSync && si.naechst != INT64_MAX) next = std::min<int64_t>(next, std::max<int64_t>(250, si.naechst + 20));
-    if (fensterTop.empty()) return false;                              // keine Kachel: der Aufrufer zeigt Himmel und Boden
     s.kacheln = &fensterTop; s.luecken = &fensterLuecken;
     uint64_t la, lo; memcpy(&la, &M.cam.plane.lat0, 8); memcpy(&lo, &M.cam.plane.lon0, 8);
     uint64_t h = 1469598103934665603ull;
@@ -901,7 +920,10 @@ bool Painter::fensterKarte(Canvas& c, float l, float t_, float r, float b, bool 
     mix((uint64_t)s.zoom); mix((uint64_t)fensterTop.size()); mix((uint64_t)fensterLuecken.size());
     for (auto& q : fensterTop) mix((uint64_t)(uintptr_t)q.get());
     s.key = h;
-    next = std::min(next, kartenSchritt(fensterBild, s));
+    if (!kartenHalt(fensterBild, s, next)) {
+        if (fensterTop.empty() && kartenDeckt(&fensterBild, s) < KARTE_GENUG) return false;   // keine Kachel, kein Bild: der Aufrufer zeigt Himmel und Boden
+        next = std::min(next, kartenSchritt(fensterBild, s));
+    }
     c.save(); c.clipRect(l, t_, r, b); kartenZeichne(c, fensterBild, s); c.restore();
     fensterDa = true; fensterX = s.px / 1.25f; fensterY = s.py / 1.25f;
     return true;

@@ -190,7 +190,7 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     // 2.22.1: Das fertige Bild der kleinen Karte bleibt (ohne Zeichenziel) und steht im ersten Bild nach der Rueckkehr wieder da.
     if (mode != HOME && mode != MAP) { mini.reqValid = false; mini.pinch.on = false; mini.panning = false; if (mini.tex || mini.bild.ziel || mini.gross.vorn) mini.sparen(); }
     else if (!mapSwitching) { KartenBild& ruht = mode == HOME ? mini.gross : mini.bild; if (ruht.ziel) ruht.sparen(); }   // die andere Ansicht behaelt nur ihr fertiges Bild
-    if (mode != HOME && fensterBild.ziel) fensterFrei();       // Draufsicht im 3D-Fenster gibt es nur in HOME
+    if (mode != HOME && !mapSwitching && fensterBild.ziel) fensterBild.sparen();   // Draufsicht im 3D-Fenster gibt es nur in HOME; ihr fertiges Bild bleibt (B5)
     if (mode != MAP) mapSources = false;
     mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();

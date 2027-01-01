@@ -436,6 +436,34 @@ static void karte2221Tests(const std::string& tmp) {
         check(da && tb > 0 && q.mini.texBuilds == tb, nm + "B3: Wiederanzeigen ohne Standort baut das Ruhebild der kleinen Karte nicht neu (" + std::to_string(q.mini.texBuilds - tb) + ")"); }
         T.ruhe(); T.sync = true;
     }
+    // ================================================================ B5: Cockpit verborgen und wieder da, auch an einem anderen Ort
+    // Der Worker liest (kein Lesen im Aufruf). In keinem Bild ist die kleine Karte oder die Karte im 3D-Fenster leer.
+    for (int f = 0; f < FAM_COUNT; f++) {
+        const std::string nm = std::string(FAM_NAME[f]) + " 2.22.1 B5: ", fern = tmp + "/k2221/fern";
+        p2::ordner_anlegen(fern + "/omt");
+        for (int x0 : {8192, 8212}) for (int x = x0 - 2; x <= x0 + 2; x++) for (int y = 8189; y <= 8193; y++) schreibe(fern, 14, x, y, x == x0 && y == 8191 ? kachel(60, 0, 2290, 30, 18, false) : LEER);
+        const MiniFrame& mf = miniFrame(f, false); const AstraLayout& L = astraLayout(f); const double weit = 20 * 360.0 / 16384;
+        frisch(fern); T.sync = false; homePosReset(); car().reset(); astraWeltAttrappe = nullptr; c221::weltTex = nullptr;
+        Painter p(g, F); p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.miniSync = false; p.setPreviewClock("06:27");
+        auto kanten = [&](const std::vector<uint8_t>& px, float l, float t, float r, float b) { int n = 0, k = 0; for (int y = (int)t + 34; y < (int)b - 34; y += 2) for (int x = (int)l + 34; x < (int)r - 34; x += 2) { n++; k += abstand(farbe(px, x, y), farbe(px, x + 2, y)) > 10; } return 1000 * k / std::max(1, n); };
+        int kk = 0, kf = 0;
+        auto bild = [&] { { Canvas c(g, 1280, 720, win.get()); p.draw(c, 1280, 720, true, 0); } const auto px = readTarget(win.get());
+            kk = kanten(px, mf.l, mf.t, mf.r, mf.b); kf = kanten(px, L.view.x * 1.25f, L.view.y * 1.25f, (L.view.x + L.view.w) * 1.25f, (L.view.y + L.view.h) * 1.25f); };
+        auto ruhig = [&] { for (int i = 0; i < 300; i++) { bild(); if (i > 3 && p.mini.bild.da && p.fensterBild.da && p.mini.topMissing == 0 && p.mini.bild.key == p.mini.bild.jobKey && !p.mini.bild.bau && !p.fensterBild.bau && !p.mini.bild.haltBis && !p.fensterBild.haltBis) break; c221::nap(3); } };
+        auto ort = [&](double lon) { p.mini.fixAt -= 10000; homePosSet(elapsed(), 0.0020, lon, 0, -1, 3); };
+        homePosSet(elapsed(), 0.0020, 0.0028, 0, -1, 3); ruhig(); const int vk = kk, vf = kf;
+        check(vk > 40 && vf > 40 && p.fensterDa, nm + "Ausgangslage, beide Karten haben Inhalt (" + std::to_string(vk) + "/" + std::to_string(vf) + ")");
+        int mk = 0, mw = 0; auto folge = [&](int n) { mk = mw = 1 << 30; for (int i = 0; i < n; i++) { bild(); mk = std::min(mk, kk); mw = std::min(mw, kf); c221::nap(2); } };
+        auto text = [&] { return " (kleinster Inhalt " + std::to_string(mk) + "/" + std::to_string(mw) + " von " + std::to_string(vk) + "/" + std::to_string(vf) + ")"; };
+        for (int r = 0; r < 3; r++) { p.hidden(); if (r == 2) p.hidden(); folge(20); check(mk * 2 > vk && mw * 2 > vf, nm + "verborgen und wieder da, kein leeres Bild" + text()); }
+        p.hidden(); p.prefs.theme = 1; folge(20); ruhig(); check(kk > 0 && kf > 0 && mk * 2 > kk && mw * 2 > kf && p.fensterBild.haltBis == 0, nm + "im Hintergrund hell geworden, kein leeres Bild" + text() + ", am Ende " + std::to_string(kk) + "/" + std::to_string(kf)); p.prefs.theme = 2; ruhig();
+        p.hidden(); ort(0.0028 + weit); bild(); const bool gehalten = p.mini.bild.haltBis > 0 && p.fensterBild.haltBis > 0; mk = kk; mw = kf; { const int a = mk, b = mw; folge(60); mk = std::min(mk, a); mw = std::min(mw, b); } ruhig();
+        check(gehalten && mk * 2 > vk && mw * 2 > vf, nm + "verborgen 44 km gefahren: das alte Bild steht, bis die Kacheln des neuen Orts da sind" + text());
+        check(!p.mini.bild.haltBis && !p.fensterBild.haltBis && std::fabs(p.mini.bild.E - p.mini.cam.cE) < 500 && std::fabs(p.fensterBild.E - p.mini.toE) < 500 && kk * 2 > vk && kf * 2 > vf, nm + "danach stehen beide Karten am neuen Ort");
+        p.hidden(); ort(0.0028 + 3 * weit); bild(); const bool h2 = p.mini.bild.haltBis > 0 && p.fensterBild.haltBis > 0 && p.fensterDa; p.mini.bild.haltBis = p.fensterBild.haltBis = 1; bild(); bool ab = !p.fensterDa; for (int i = 0; i < 5; i++) { bild(); ab = ab && !p.fensterDa && !p.mini.bild.haltBis && !p.fensterBild.haltBis; }
+        check(h2 && ab, nm + "kommt am neuen Ort keine Kachel, endet das Halten nach der Frist und beginnt nicht von vorn");
+        T.ruhe(); T.sync = true;
+    }
     // Gefuellter Ausschnitt ohne Zeichenaufruf: gleiche Bildpunkte wie ein deckendes Rechteck
     {
         auto male = [&](bool klar, int& n) { Canvas c(g, 1280, 720, win.get()); c.begin(); c.clear(0xFF102030); c.save(); c.clipRect(100, 90, 500, 400); if (klar) c.fillClip(0xFF8A4B21); else c.drawRect(100, 90, 500, 400, Paint(0xFF8A4B21)); c.drawCircle(300, 200, 260, Paint(0xFF20C0A0)); c.restore(); c.drawCircle(900, 300, 90, Paint(0xFFFFFFFF)); c.end(); n = c.drawCalls; return readTarget(win.get()); };
@@ -494,7 +522,10 @@ static void karte2221Tests(const std::string& tmp) {
         check(!p.fensterDa && !p.fensterBild.ziel && !p.fensterBild.vorn, nm + "H1: sobald es ein Weltbild gibt, ist das Ersatzbild weg und sein Speicher frei");
         astraWeltAttrappe = nullptr; c221::weltTex = nullptr;
         bild(); check(p.fensterDa, nm + "H1: faellt das Weltbild wieder weg, ist die Karte im Fenster sofort wieder da");
-        p.hidden(); check(!p.fensterBild.ziel && p.fensterTop.empty(), nm + "H1: verborgenes Cockpit haelt kein Fensterbild");
+        // B5: Verborgen bleibt nur das fertige Fensterbild; das erste Bild danach ist bildpunktgleich, ohne Neubau
+        { const auto vor = bild(); const int fb = p.fensterBild.builds;
+        p.hidden(); check(!p.fensterBild.ziel && p.fensterBild.vorn && p.fensterTop.empty(), nm + "B5: verborgenes Cockpit haelt vom Fensterbild nur die fertige Textur");
+        const auto nach = bild(); check(p.fensterDa && p.fensterBild.builds == fb && diffRegion(vor, nach, vl + 4, vt + 4, vr - 4, vb - 4) == 0, nm + "B5: Wiederanzeigen zeigt die Karte im Fenster ab dem ersten Bild, ohne Neubau"); }
     }
     T.testRoot = nullptr; T.testHolen = nullptr; T.testNetzErlaubt = nullptr; T.trim(); T.sync = false;
     homePosReset(); car().reset();

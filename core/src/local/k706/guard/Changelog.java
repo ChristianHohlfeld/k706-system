@@ -17,7 +17,18 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
-        "@ 2.22.1 | 65 | 2027-01-01 | Karte in jedem Maßstab, Karte von oben im 3D-Fenster",
+        "@ 2.22.1 | 65 | 2027-01-01 | Karte in Fahrtrichtung und ohne Stillstand, in jedem Maßstab",
+        "- Die Karte liegt jetzt in Fahrtrichtung: Was vor dem Auto liegt, ist oben. Das gilt auch für die Vollbildkarte.",
+        "- Bisher lag Norden fest oben. Das N-Zeichen dreht jetzt mit und zeigt, wo Norden ist.",
+        "- Im Stand und beim Rückwärtsfahren mit Rückwärtsgang bleibt die Ausrichtung stehen.",
+        "- Die Streckenkarte im Fahrtenbuch bleibt nach Norden ausgerichtet.",
+        "- In der Fahrt stand die Karte fast immer still und sprang dann bis zu 17 m weiter. Jetzt bewegt sie sich in jedem Bild.",
+        "- Das gilt auch, wenn der Standort nur alle 5 Sekunden kommt.",
+        "- Kam der Standort selten, wechselten Pfeil und Ring, Letzter Standort und der Kompass ständig hin und her.",
+        "- Jetzt schalten sie erst um, wenn 10 Sekunden lang kein Standort kam. Bisher waren es 3 Sekunden.",
+        "- Das 3D-Fenster blieb in der Fahrt oft ein Bild zu lange stehen und lief ungleichmäßig. Das ist behoben.",
+        "- Das Cockpit zeichnet in der Fahrt jetzt bis zu 30 Bilder je Sekunde. Bisher waren es oft nur 20.",
+        "- Verschiebt man die Vollbildkarte in der Fahrt, findet sie nach 20 Sekunden von selbst zum Auto zurück.",
         "- Weit herausgezoomt blieb die Karte leer. Jetzt zeigt sie in jedem Maßstab Straßen, Wasser und Grünflächen.",
         "- Dafür lädt sie bei weitem Maßstab gröbere Kartenausschnitte. Gebäude zeigt sie wie bisher bis zum Stadtmaßstab.",
         "- Bis die groben Ausschnitte geladen sind, zeigt die Karte rund um ihre Mitte die schon geladenen feinen.",
@@ -39,7 +50,7 @@ final class Changelog {
         "- Ist die 3D-Fahrt aus oder in der Wärmepause, steht die Karte im 3D-Fenster nach der Rückkehr in die App sofort wieder da.",
         "- Mussten die ersten Kartenausschnitte geladen werden, blieb das 3D-Fenster im Stand oft leer. Jetzt baut sich die Welt auf.",
         "- Kommt das Netz erst später, holt die 3D-Fahrt fehlende Ausschnitte auch im Stand nach.",
-        "- Die Vollbildkarte braucht im Stand 11 bis 17 statt 23 bis 29 Zeichenaufrufe je Bild. Gemessen am Rechner.",
+        "- Die Vollbildkarte braucht im Stand 15 bis 21 statt 23 bis 29 Zeichenaufrufe je Bild. Gemessen am Rechner.",
         "- Ist ein Kartenausschnitt nicht zu bekommen, fragt das Radio nicht mehr alle vier Sekunden nach.",
         "- Die Pausen wachsen von 4 auf 64 Sekunden, bei einer Ablehnung durch den Kartendienst von 30 Sekunden auf 32 Minuten.",
         "- Ein langsamer Abruf hält das Kartenbild nicht mehr auf. Derselbe Ausschnitt wird nicht mehr doppelt geladen.",

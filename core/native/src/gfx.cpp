@@ -194,6 +194,30 @@ TexRef Gfx::makeTarget(int w, int h, int samples) {
     return t;
 }
 
+TexRef Gfx::makeTwin(const Texture& ziel) {
+    auto t = std::make_shared<Texture>();
+    touch(t.get());
+    t->w = ziel.w; t->h = ziel.h; t->flipY = true;
+    glGenTextures(1, &t->id);
+    glBindTexture(GL_TEXTURE_2D, t->id);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->w, t->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return t;
+}
+
+void Gfx::tausche(Texture* ziel, Texture* zwilling) {
+    if (!ziel || !zwilling || !ziel->fbo || ziel->w != zwilling->w || ziel->h != zwilling->h) return;
+    std::swap(ziel->id, zwilling->id);
+    glBindFramebuffer(GL_FRAMEBUFFER, ziel->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ziel->id, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    touch(ziel); touch(zwilling);
+}
+
 TexRef Gfx::makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter) {
     auto t = std::make_shared<Texture>();
     touch(t.get());
@@ -404,7 +428,10 @@ void Canvas::end() {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, target->msFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target->fbo);
         glDisable(GL_SCISSOR_TEST);
-        glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        if (rsY0 >= 0 && rsY1 > rsY0) {                 // nur ein Streifen (Zeilen von oben; das Ziel zaehlt von unten)
+            const int y0 = std::max(0, H - rsY1), y1 = std::min(H, H - rsY0);
+            glBlitFramebuffer(0, y0, W, y1, 0, y0, W, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        } else glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         GLenum inv[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_STENCIL_ATTACHMENT};
         glBindFramebuffer(GL_FRAMEBUFFER, target->msFbo);
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, inv);

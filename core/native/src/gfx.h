@@ -99,6 +99,10 @@ class Gfx {
      * unvollstaendig -> nullptr und fboError gesetzt (der Renderer schaltet dann auf den Canvas-Rueckfall).
      */
     TexRef makeTarget(int w, int h, int samples);
+    /** 2.22.1: zweite Farbtextur gleicher Groesse fuer ein Zeichenziel. tausche() haengt sie anstelle der bisherigen an das
+     *  Ziel: Das fertige Bild bleibt in `zwilling` sichtbar, waehrend das Ziel das naechste aufbaut (ein MSAA-Puffer fuer beide). */
+    TexRef makeTwin(const Texture& ziel);
+    void tausche(Texture* ziel, Texture* zwilling);
     /** Letzter FBO-Fehler (nur Render-Thread; leer = keiner). */
     std::string fboError;
     TexRef makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter);
@@ -129,6 +133,9 @@ class Canvas {
     Canvas& operator=(const Canvas&) = delete;
     void begin();                    // Ziel binden, Zustand setzen
     void end();                      // Rest zeichnen, ggf. MSAA aufloesen
+    /** 2.22.1: end() loest nur die Zeilen y0 bis y1 (von oben) auf; die uebrigen Zeilen der Zieltextur bleiben, wie sie sind.
+     *  Damit laesst sich ein Bild ueber mehrere Aufrufe streifenweise aufbauen (je Aufruf ein Streifen, mit clipRect). */
+    void resolveRows(int y0, int y1) { rsY0 = y0; rsY1 = y1; }
     int width() const { return W; }
     int height() const { return H; }
     // Zustand
@@ -191,6 +198,7 @@ class Canvas {
      */
     bool skippable = false, skipped = false;
     uint64_t frameHash = 0;
+    int rsY0 = -1, rsY1 = -1;
     /** Bisher Aufgezeichnetes sofort ausfuehren (z. B. vor dem Leeren des Atlas); das Bild ist danach nicht mehr ueberspringbar. */
     void commit();
   private:

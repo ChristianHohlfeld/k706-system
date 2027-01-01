@@ -99,6 +99,8 @@ static void cockpit221Tests() {
         for (int i = 0; i < 40; i++) { c221::nap(15); inject(0, 840); present(p); }   // Balken/Tank ausschwingen lassen (echte Zeit)
         check(c221::weltW == L.fw && c221::weltH == L.fh, std::string(FAM_NAME[f]) + ": Weltbild in der FBO-Groesse des Themes angefordert (" +
               std::to_string(c221::weltW) + "x" + std::to_string(c221::weltH) + ")");
+        // Die Uhr verlangt ihr Bild zur vollen Minute: nicht kurz davor messen, sonst ist die Frist zu Recht kurz.
+        if (const int64_t rest = 60000 - wallMs() % 60000; rest < 3000) { c221::nap((int)rest + 20); inject(0, 840); present(p); }
         int shown = 0; int64_t next = 0;
         for (int i = 0; i < 50; i++) { inject(0, 840); shown += present(p, &next) ? 1 : 0; }
         check(shown == 0, std::string(FAM_NAME[f]) + ": 50 Bilder mit identischen Werten und ruhender Welt -> 0 praesentiert (" + std::to_string(shown) + ")");

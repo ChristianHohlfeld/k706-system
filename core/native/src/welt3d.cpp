@@ -94,8 +94,14 @@ GLuint haltTex=0; int haltW=0,haltH=0; int64_t haltBis=0; double haltDreiecke=0,
 // sie Bilder zeichnet; im Stand blieb die Welt deshalb leer. (1) Hat inzwischen ein anderer Lader (die Karte) eine davon abgelegt,
 // baut die Engine die Sicht neu aus dem Zwischenspeicher auf (in Fahrt nur, wenn bisher nichts als Himmel und Boden steht). (2) Sonst
 // oeffnet der Stand das Ladefenster nach 31, 62, 124 ... hoechstens 300 s noch einmal. Was zu sehen war, steht solange weiter.
-uint32_t fehlend=0; uint64_t nachGesehen=0; int64_t neuAb=0, nachAt=0, nachPause=0, nachRuhe=0, zuletztJetzt=0; bool nachholen=false, leerF=false;
-constexpr int64_t NACH_MS=31000, NACH_MAX_MS=300000, NEU_MS=2000, NACH_RUHE_MS=1500;
+// B7: (3) Zellen ueber einer nachgekommenen Kachel baut die Engine neu, ohne sie als offen zu melden. Solange eine Kachel gefehlt hat
+// (spaet), zeichnet der Stand deshalb weiter, bis NACH_RUHE_MS lang nichts mehr offen war und sich nichts geaendert hat. (4) Haengt
+// ein Abruf laenger als das Ladefenster, sieht der Stand hoechstens bis STAND_LADEN_MAX_MS einmal je Sekunde nach (lauern); danach
+// gilt (2).
+uint32_t fehlend=0, fehlendStart=0, geladenStart=0; uint64_t nachGesehen=0; int64_t neuAb=0, nachAt=0, nachPause=0, nachRuhe=0, zuletztJetzt=0;
+bool nachholen=false, spaet=false, lauern=false, leerF=false;
+constexpr int64_t NACH_MS=31000, NACH_MAX_MS=300000, NEU_MS=2000, NACH_RUHE_MS=3000, LAUER_MS=1000;
+void nachNeu(){offen=fehlend=0;nachAt=nachPause=0;nachholen=spaet=lauern=false;}   // neue Welt: nichts offen, nichts geplant
 constexpr int64_t HALT_MS=3000, HALT_FAHRT_MS=1500;   // laengstens (Stand, Fahrt); danach steht, was die Engine am jetzigen Standort zeigen kann
 void haltWeg(bool erase){if(erase&&haltTex)glDeleteTextures(1,&haltTex);haltTex=0;haltW=haltH=0;haltBis=0;}
 void dropTarget(bool erase){
@@ -149,7 +155,7 @@ void freigeben(){
  State restore;
  if(started)p2::fahrt_freigeben();
  halten();haltBis=0;
- dropTarget(true);lastRender=0;offen=0;
+ dropTarget(true);lastRender=0;nachNeu();
 #endif
 }
 #endif
@@ -186,7 +192,7 @@ void verborgen(){
 }
 void beenden(){netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
- if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;offen=geladen=fehlend=0;nachAt=0;nachholen=false;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;geladen=0;nachNeu();owner=EGL_NO_CONTEXT;
 #endif
  standLaden=false;standBis=standSeit=0;
 }
@@ -204,7 +210,9 @@ Bild letztes(){
 }
 int64_t frist(){
 #ifdef K706_FAHRT
- if(enabled.load()&&!paused&&!warm&&nachAt>zuletztJetzt)return nachAt-zuletztJetzt;
+ if(!enabled.load()||paused||warm)return INT64_MAX;
+ if(lauern)return std::max<int64_t>(1,lastRender+LAUER_MS-zuletztJetzt);
+ if(nachAt>zuletztJetzt)return nachAt-zuletztJetzt;
 #endif
  return INT64_MAX;
 }
@@ -231,7 +239,7 @@ void gl_verloren(){
 #ifdef K706_FAHRT
  // Discard engine names without deleting objects in a replacement context.
  fahrt_gl::lost=true;
- if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;offen=geladen=fehlend=0;nachAt=0;nachholen=false;owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;geladen=0;nachNeu();owner=EGL_NO_CONTEXT;
  fahrt_gl::lost=false;
 #endif
  reason="3D wird vorbereitet";ersatzF=false;
@@ -244,7 +252,11 @@ Bild bild(int look,bool dark,int w,int h){
  bool rueckSignal=!testQuelle&&k706::drive().view(now).reverse==k706::DS_ON;   // echtes Rueckwaertssignal (MCU), nie aus GPS
  if(testQuelle){welt3d_app::Eingang e;if(testQuelle(e)){now=e.now_ms;g2=e.can;canSpeed=e.can_kmh;hp={e.fix_ms,e.lat,e.lon,e.kmh,e.kurs,e.acc,e.seq};rueckSignal=e.rueck;}}
  moving=g2&&canSpeed>0;
- auto no=[&](const char* why,bool dauer=true){reason=why;ersatzF=dauer;netAllowed=false;standLaden=false;messung::zustand(moving,false);return Bild{};};
+ auto no=[&](const char* why,bool dauer=true){reason=why;ersatzF=dauer;netAllowed=false;standLaden=false;
+#ifdef K706_FAHRT
+    lauern=false;
+#endif
+    messung::zustand(moving,false);return Bild{};};
  if(!enabled){
 #ifdef K706_FAHRT
     abbrechen();freigeben();
@@ -300,9 +312,10 @@ Bild bild(int look,bool dark,int w,int h){
  pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};
  moving=!stationary||folger.laeuft_aus(now);
 #if K706_FAHRT_FREIGEBEN
- if(!fehlend)nachGesehen=draufsicht::nachgekommen();
- if(started&&fehlend&&now>=neuAb&&draufsicht::nachgekommen()!=nachGesehen&&!offen&&(!moving||leerF)){
-    nachGesehen=draufsicht::nachgekommen();neuAb=now+NEU_MS;fehlend=0;freigeben();standBis=0;
+ // B7: Ist das Ladefenster zu, stammt "offen" aus dem letzten Bild davor; die Kacheln koennen seither ueber die Karte gekommen sein.
+ if(!fehlend&&!offen)nachGesehen=draufsicht::nachgekommen();
+ if(started&&now>=neuAb&&draufsicht::nachgekommen()!=nachGesehen&&(offen?!moving&&!standLaden&&!lauern:fehlend>0)&&(!moving||leerF)){
+    nachGesehen=draufsicht::nachgekommen();neuAb=now+NEU_MS;freigeben();standBis=0;
  }
 #endif
  const bool same=look==oldLook&&dark==oldDark&&w==width&&h==height&&samplesWant==msaaWunsch[look];
@@ -312,12 +325,21 @@ Bild bild(int look,bool dark,int w,int h){
  auto anders=[&](const welt3d_lage::Lage& a){return a.lon!=lage.lon||a.lat!=lage.lat||a.kurs!=lage.kurs;};
  const bool versetzt=anders(gezeichnet);
  if(moving||!standBis||!same||anders(standOrt)){standSeit=now;standBis=now+STAND_LADEN_MS;standOrt=lage;}
- if(moving||(!fehlend&&!offen)){nachAt=nachPause=0;nachholen=false;}   // waehrend des Versuchs zaehlt die Kachel als offen
- else if(!fehlend){}
- else if(!nachAt){nachPause=NACH_MS;nachAt=now+nachPause;}
- else if(now>=nachAt){nachholen=true;nachRuhe=now;standSeit=now;standBis=now+STAND_LADEN_MS;nachPause=std::min(NACH_MAX_MS,nachPause*2);nachAt=now+nachPause;}
- standLaden=!moving&&(!valid||!same||offen>0||versetzt||nachholen)&&now<standBis;
- const bool arbeiten=moving||standLaden;
+ // Ruhe: nichts offen, und seit NACH_RUHE_MS kam nichts dazu. Ein Versuch endet damit, mit oder ohne Erfolg; hat er etwas gebracht,
+ // folgt der naechste nach NACH_MS, sonst nach der doppelten Pause (gleiche Pause, wenn der Fehlschlag erst jetzt bekannt wurde).
+ const bool ruhig=!offen&&now-nachRuhe>NACH_RUHE_MS;
+ if(moving){nachAt=nachPause=0;nachholen=false;}
+ else if(nachholen&&(ruhig||now>=standSeit+STAND_LADEN_MAX_MS)){
+    nachholen=false;standBis=now;
+    if(fehlend||offen){nachPause=geladen!=geladenStart?NACH_MS:fehlendStart?std::min(NACH_MAX_MS,nachPause*2):nachPause;nachAt=now+nachPause;}
+ }else if(!nachholen&&nachAt&&now>=nachAt){
+    nachholen=true;nachAt=0;nachRuhe=standSeit=now;standBis=now+STAND_LADEN_MS;fehlendStart=fehlend;geladenStart=geladen;
+ }
+ if(!fehlend&&!offen&&!nachholen){nachAt=nachPause=0;if(ruhig)spaet=false;}
+ standLaden=!moving&&(!valid||!same||offen>0||versetzt||nachholen||(spaet&&!ruhig))&&now<standBis;
+ lauern=!moving&&!standLaden&&offen>0&&now<standSeit+STAND_LADEN_MAX_MS;
+ if(!moving&&!nachholen&&!nachAt&&(fehlend||(offen&&!standLaden&&!lauern))){nachPause=NACH_MS;nachAt=now+nachPause;}
+ const bool arbeiten=moving||standLaden||lauern;
  netAllowed=arbeiten;
  // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer. Sobald die Engine den Standort einmal gezeichnet hat, bleibt dieses
  // Bild stehen – auch wenn (noch) keine Kachel geladen ist: dann zeigt es Himmel und Boden ohne Gebaeude, nichts Erfundenes.
@@ -327,7 +349,7 @@ Bild bild(int look,bool dark,int w,int h){
     if(haltTex){if(!steht&&now<haltBis)return Bild{haltTex,haltW,haltH,true,false};haltWeg(true);neu=true;}
     return Bild{tex,width,height,true,neu};
  };
- if(gemalt&&same&&(!arbeiten||now-lastRender<34)){reason="";ersatzF=false;messung::zustand(moving,valid);return zeig(false,!arbeiten);}
+ if(gemalt&&same&&(!arbeiten||now-lastRender<(lauern?LAUER_MS:34))){reason="";ersatzF=false;messung::zustand(moving,valid);return zeig(false,!moving&&!standLaden);}
  if(oldLook==-2-look&&oldDark==dark){moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}
  if(!arbeiten)return no("Keine Kartendaten");
  const double cpu0=cpuMs();p2::FahrtStat st;p2::FahrtBild art=p2::FahrtBild::nichts;bool resolved=false;
@@ -376,14 +398,14 @@ Bild bild(int look,bool dark,int w,int h){
 #else
  offen=st.zellen_wartend;
 #endif
- fehlend=st.kacheln_fehlend;if(changed)leerF=st.dreiecke<=300+2.*st.draws;   // nur Himmel (286 Dreiecke) und leere Bodenplatten (2 je Aufruf)
- // Der neue Versuch ist durch, mit oder ohne Erfolg, wenn 1,5 s nichts mehr offen war: Zellen ueber einer nachgekommenen Kachel
- // baut die Engine noch einmal, ohne sie als offen zu melden. Dann ruht die Welt wieder.
- if(offen)nachRuhe=now;
- if(nachholen&&now-nachRuhe>NACH_RUHE_MS){nachholen=false;standBis=now;}
+ // Die Engine versucht eine Kachel 30 s nach ihrem letzten Fehlschlag wieder: Der geplante Versuch rueckt mit jedem weiteren nach.
+ if(!nachholen&&!moving&&st.kacheln_fehlend>fehlend){nachPause=NACH_MS;nachAt=now+nachPause;}
+ if(offen||changed||st.kacheln_fehlend!=fehlend)nachRuhe=now;
+ fehlend=st.kacheln_fehlend;if(fehlend)spaet=true;
+ if(changed)leerF=st.dreiecke<=300+2.*st.draws;   // nur Himmel (286 Dreiecke) und leere Bodenplatten (2 je Aufruf)
  // Fortschritt im Stand verlaengert das Ladefenster (nie ueber STAND_LADEN_MAX_MS am Stueck).
  const uint32_t jetzt=st.kacheln_netz+st.kacheln_cache;
- if(jetzt!=geladen){geladen=jetzt;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}
+ if(jetzt!=geladen){geladen=jetzt;nachRuhe=now;if(!moving)standBis=std::min(standSeit+STAND_LADEN_MAX_MS,now+STAND_LADEN_MS);}
  if(st.amtliche_gebaeude)attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0\n© LGL BW · dl-de/by-2-0 (vereinfacht)";
  else attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
  if(!gemalt){reason="3D wird vorbereitet";ersatzF=false;return haltTex&&now<haltBis?Bild{haltTex,haltW,haltH,true,false}:Bild{};}

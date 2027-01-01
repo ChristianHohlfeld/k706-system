@@ -20,6 +20,8 @@
 #include "../src/progress.h"
 #include "../src/live.h"
 #include "../src/dedup.h"
+#include "../fahrt/p2_daten.h"
+#include <dirent.h>
 #include <array>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -1081,6 +1083,7 @@ static int g2At(int64_t now, float kmh, int rawTemp = 85) {
 #include "unit_mini.inc"
 #include "unit_cockpit221.inc"
 #include "unit_cockpit222.inc"
+#include "unit_karte2221.inc"
 
 static void carTests() {
     // ---- 05: Zusatzbytes 41/01 nur aus vollstaendigen Paketen
@@ -1290,6 +1293,7 @@ int main(int argc, char** argv) {
     lageTests();
     cockpit221Tests();
     cockpit222Tests(tmp);
+    karte2221Tests(tmp);
     gfxFastPathTests();
     printf("%s: %d Pruefungen, %d Fehler\n", fails ? "FEHLER" : "OK", checks, fails);
     return fails ? 1 : 0;

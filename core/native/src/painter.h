@@ -100,7 +100,7 @@ class Painter {
     void frameCost(float ms);
     /** v2.7: Cockpit verborgen – laufende Effekte verwerfen (nichts nachholen). */
     // v2.11: beim Verbergen auch Stillstandsfreigabe (Befund 08) und Tuerverlauf/Restwinkel (Befund 13) verwerfen
-    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
+    void hidden() { welt3d::pause(true); astraHud.hidden(); mini.pinch.on = false; mini.panning = false; mini.top.clear(); mini.topLuecken.clear(); mini.roh.clear(); mini.roh.shrink_to_fit(); fensterFrei(); TopService::get().trim(); multiTouch = true; fx.hidden(); fxMode = -1; stand.reset(); standOk = false; resetDoors(); if (liveOwner) TripLive::get().setShown(false); tmap.mapWas = false; }
     Flow fx;
     bool flowDrew = false;          // letztes Bild hatte Flow-Effekte (Waechter zaehlt nur diese)
     bool back();
@@ -400,6 +400,15 @@ class Painter {
     void miniMotionCut(FlowMotion& m) const;
     int64_t mapNext = INT64_MAX;
     std::string miniStatus(bool demo);     // leer = Strassen sichtbar; sonst ehrlicher Grund (Tests, Bericht)
+    // ---- 2.22.1 (H1, H2): Draufsicht im 3D-Fenster, solange es kein Weltbild geben kann (3D abgeschaltet, Waermepause,
+    // kein GLES 3). Gleiche Kacheln und Farben wie die kleine Karte, Norden oben, das Auto steht in der Mitte und die Karte
+    // faehrt mit. Nie ein Text. @return true, wenn Kacheln gezeichnet wurden (sonst zeichnet der Aufrufer Himmel und Boden).
+    static constexpr double FENSTER_K = 1.0;              // m je Rasterpunkt
+    static constexpr float FENSTER_RAND = 96;
+    KartenBild fensterBild; std::vector<TopService::Tile> fensterTop; std::vector<TopRect> fensterLuecken;
+    bool fensterDa = false; float fensterX = 0, fensterY = 0;   // Draufsicht steht im Fenster; Lage des Autos darin (RP)
+    bool fensterKarte(Canvas& c, float l, float t, float r, float b, bool animate, int64_t& next);
+    void fensterFrei() { fensterBild.resetGl(); fensterTop.clear(); fensterLuecken.clear(); fensterDa = false; }
   private:
     void mapPage(Canvas& c);
     void miniStep(bool live);
@@ -408,7 +417,11 @@ class Painter {
     void miniTop(const MiniFrame& f, bool live);          // 2.22 Draufsicht aus den Kacheln der 3D-Fahrt
     void miniTopDraw(Canvas& c, const MiniFrame& f);
     void miniAuftrag(TopAuftrag& a, bool big) const;
-    void miniBild(Canvas& c, const MiniFrame& f, uint64_t key);
+    // 2.22.1: Kartenbild in Streifen (kleine Karte, Vollbild, 3D-Fenster ohne Weltbild), siehe KartenBild in minimap.h
+    void miniSicht(KartenSicht& s, const MiniFrame& f);
+    int64_t kartenSchritt(KartenBild& B, const KartenSicht& s);
+    void kartenZeichne(Canvas& c, KartenBild& B, const KartenSicht& s);
+    const KartenSicht* miniKs = nullptr;                  // gesetzt, solange miniPaint das Kartenbild statt der Ecken zeichnet
     int mapLoadLevel() const;
     void miniPaint(Canvas& c, const MiniFrame& f, bool demo);
     void miniToggleIcon(Canvas& c, float x, float y, float w, bool inward);

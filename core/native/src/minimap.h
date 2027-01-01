@@ -76,6 +76,35 @@ MapLook kartenLook(int fam, bool night);
 int kartenStil(int fam);
 bool miniInside(const MiniFrame& f, float x, float y);   // Punkt in der Kartenform (Seitenpixel)
 
+/** 2.22.1 Was ein Kartenbild zeigen soll: Kartenfenster und Kamera, Inhalt und Farben. */
+struct KartenSicht {
+    float l = 0, t = 0, r = 0, b = 0, px = 0, py = 0;    // Kartenfenster und Projektionsmitte (Seitenpixel)
+    double cE = 0, cN = 0, k = 1;                         // Kamera (k in m je RP)
+    float rand = 64;                                      // Verschieberand ringsum (Seitenpixel)
+    uint32_t grund = 0;                                   // Grundfarbe des Bilds; 0 = durchsichtig (der Aufrufer zeichnet den Grund)
+    uint32_t farbe[draufsicht::ARTEN] = {}; bool haeuser = true; int zoom = draufsicht::ZOOM;
+    const std::vector<TopService::Tile>* kacheln = nullptr; const std::vector<TopRect>* luecken = nullptr;
+    uint64_t key = 0;                                     // Inhalt (Kacheln, Stufe, Farben)
+    uint64_t stil = 0;                                    // Farben und Ebene: gleiches stil = vorhandenes Bild laesst sich nachfuehren
+    int kanal = 0;                                        // TopService-Kanal
+    bool sofort = false;                                  // ganzes Bild in einem Zug bauen (Tests, Host-Bilder)
+};
+/** 2.22.1 Kartenbild mit Verschieberand (Draufsicht aus Kacheln). Der Worker rechnet die Ecken; der Zeichenpfad baut daraus je
+ *  Bild einen Streifen in das Zeichenziel und tauscht am Ende die Farbtextur mit der sichtbaren (H3: kein Bild traegt den
+ *  ganzen Neuaufbau). Das sichtbare Bild wird der Kamera nachgefuehrt: verschoben, bei anderem Massstab gestreckt. Gibt es
+ *  noch kein brauchbares Bild (Start, anderes Theme), entsteht es in einem Zug. */
+struct KartenBild {
+    TexRef ziel, vorn; bool da = false;                   // Zeichenziel (Aufbau) und sichtbares Bild
+    double E = 0, N = 0, K = 0; uint64_t key = 0, stil = 0;   // Kamera und Inhalt des sichtbaren Bilds
+    float tl = 0, tt = 0, tr = 0, tb = 0;                 // Rechteck des Bilds in Seitenpixeln (aktuelles Kartenfenster)
+    std::shared_ptr<const TopBild> bau; int bauStreifen = 0; uint64_t bauStil = 0;   // Bild im Aufbau
+    uint64_t nr = 0, jobKey = 0; double jobE = 0, jobN = 0, jobK = 0;
+    float dx = 0, dy = 0;                                 // Versatz des sichtbaren Bilds (Seitenpixel)
+    // Diagnose: fertige Bilder, gezeichnete Streifen, Ecken des letzten und des groessten Streifens, Zeiten des letzten Streifens
+    int builds = 0, streifen = 0, ecken = 0, eckenMax = 0; float kopieMs = 0, glMs = 0;
+    void resetGl() { ziel.reset(); vorn.reset(); da = false; bau.reset(); bauStreifen = 0; nr = 0; jobKey = 0; key = 0; stil = 0; dx = dy = 0; }
+};
+
 /** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */
 struct MiniState {
     MiniCam cam;
@@ -90,28 +119,29 @@ struct MiniState {
     std::shared_ptr<const MapMesh> mesh; MapReq req; bool reqValid = false; uint64_t reqIndexGen = 0, genFloor = 0;
     int mapLv = 0;                                        // Notstufe (nur echte Ueberhitzung): 1 ohne feine, 2 ohne Strassen
     std::vector<uint32_t> argb; const MapMesh* argbFor = nullptr; uint32_t argbKey = 0;
-    // Ruhebild (Karte ohne Fahrzeug) als Textur
+    // Ruhebild (Karte ohne Fahrzeug) als Textur: Vollbild samt Rahmen und Bedienung; kleine Karte ohne Kacheln
     TexRef tex; uint64_t texKey = 0; float tl = 0, tt = 0, tr = 0, tb = 0;
     // 2.22 (Leistung): Das Ruhebild der kleinen Karte traegt ringsum RAND Seitenpixel mehr als das Kartenfenster. Faehrt die
     // Karte dem Auto nach, wird es nur verschoben; neu gebaut wird erst, wenn der Rand aufgebraucht ist.
     static constexpr float RAND = 64;
-    double texE = 0, texN = 0; float texDx = 0, texDy = 0;
+    double texE = 0, texN = 0, texK = 0; float texDx = 0, texDy = 0;
     TexRef grid; uint32_t gridKey = 0;
     int texBuilds = 0, meshReqs = 0;
-    // 2.22 Draufsicht: Kacheln der 3D-Fahrt im Ausschnitt (Gebaeude, Strassen, Wasser, Gruen), Farben je Theme
-    std::vector<TopService::Tile> top; int topMissing = 0; uint64_t topGen = 0; int64_t stepNext = INT64_MAX;
-    // Kartenbild der kleinen Karte: Der Worker rechnet die Ecken, der Zeichenpfad kopiert sie nur. Bis das naechste Bild da
-    // ist, wird das vorhandene der Kamera nachgefuehrt (verschoben, bei anderem Massstab gestreckt).
-    double texK = 0; bool texTop = false; uint64_t texStil = 0, bildNr = 0;
-    uint64_t jobKey = 0; double jobE = 0, jobN = 0, jobK = 0;
-    float bildKopieMs = 0, bildGlMs = 0; int bildEcken = 0;   // Diagnose des letzten Neuaufbaus: App-Anteil (Kopie) und GL-Aufrufe (Thread-CPU)
+    // 2.22 Draufsicht: Kacheln im Ausschnitt (Gebaeude, Strassen, Wasser, Gruen), Farben je Theme. 2.22.1: topZoom ist die
+    // Stufe des Ausschnitts, topLuecken die Rechtecke der dort noch fehlenden Kacheln (Ersatz aus der anderen Stufe fuellt sie).
+    std::vector<TopService::Tile> top; int topMissing = 0; int64_t stepNext = INT64_MAX;
+    std::vector<TopRect> topLuecken; int topZoom = draufsicht::ZOOM; bool topLaedt = false;
+    // Kartenbild (kleine Karte und Vollbild): Der Worker rechnet die Ecken, der Zeichenpfad baut je Bild einen Streifen.
+    KartenBild bild;
     std::vector<GfxVertex> roh;                           // Arbeitsspeicher fuer direkt gezeichnete Ecken (Vollbild, Tests)
     // Gesten
     MiniPinch pinch; bool panning = false, panArmed = false; double panE = 0, panN = 0; float panX = 0, panY = 0;
     bool edgeShown = false, edgeLatched = false; float edgeX = 0, edgeY = 0;   // Randmarke „Auto“ (Seitenpixel)
     // Wechsel HOME <-> Vollbild (150 ms)
     int64_t switchT0 = 0; bool switchOpen = false; float switchFrom = 0;
-    void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; }
+    // 2.22.1 (M2): alles, was am verlorenen Bild haengt, geht mit – auch Auftrag und Bildnummer, sonst bliebe die Karte bei
+    // unveraendertem Inhalt leer, bis sich etwas aendert.
+    void resetGl() { tex.reset(); texKey = 0; grid.reset(); gridKey = 0; bild.resetGl(); }
     bool topDa() const { return !top.empty(); }
 };
 

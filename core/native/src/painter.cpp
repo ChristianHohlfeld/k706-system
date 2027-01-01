@@ -56,7 +56,7 @@ void Painter::dropGl() {
     appIcons.clear(); appIconsGen = ~0ull;
     ck.reset();
     tripLayer.reset(); tripLayerKey = 0;          // v2.19: Fahrtenbuch-Ebene nach Kontextverlust neu backen (kein alter GL-Name)
-    mini.resetGl();                               // 2.21: Ruhebild der Karte
+    mini.resetGl(); fensterBild.resetGl();        // 2.21: Ruhebild der Karte; 2.22.1: Kartenbilder samt Auftrag
 }
 
 void Painter::buildBand() {
@@ -187,7 +187,8 @@ int64_t Painter::draw(Canvas& c, int w, int h, bool animate, int sysTop) {
     liveOwner = animate;                                        // K2: nur der Bildschirm-Painter (nicht /dash.png offscreen) meldet die Karte
     if (!tripLayerOk && tripLayer) { tripLayer.reset(); tripLayerKey = 0; }
     // 2.21 Karte: ausserhalb von HOME/Vollbild keine Kartenarbeit, kein Ruhebild; beim Wiederkommen frisch anfordern
-    if (mode != HOME && mode != MAP) { mini.reqValid = false; mini.pinch.on = false; mini.panning = false; if (mini.tex) mini.resetGl(); }
+    if (mode != HOME && mode != MAP) { mini.reqValid = false; mini.pinch.on = false; mini.panning = false; if (mini.tex || mini.bild.ziel) mini.resetGl(); }
+    if (mode != HOME && fensterBild.ziel) fensterFrei();       // Draufsicht im 3D-Fenster gibt es nur in HOME
     if (mode != MAP) mapSources = false;
     mapNext = INT64_MAX;
     if (mode == DESIGNS) thumbsPending = ensureThumbs();

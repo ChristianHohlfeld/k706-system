@@ -12,7 +12,7 @@ namespace draufsicht {
 // Art je Ecke, in Zeichenreihenfolge (unten zuerst).
 enum Art : uint8_t { WASSER = 0, GRUEN = 1, WEG = 2, STRASSE = 3, HAUPT = 4, HAUS = 5, ARTEN = 6 };
 struct Kachel {
-    int x = 0, y = 0;
+    int z = 14, x = 0, y = 0;
     bool da = false;                 // false: Kachel liegt (noch) nicht im Zwischenspeicher
     std::vector<float> xy;           // Dreiecke: Ost, -Nord in m der lokalen Ebene (Ursprung lat0/lon0), je Ecke 2 Werte
     std::vector<uint8_t> art;        // je Ecke eine Art
@@ -24,13 +24,21 @@ struct Kachel {
     int haeuser = 0, wege = 0;
     float l = 0, t = 0, r = 0, b = 0;   // Rechteck der Kachel in derselben Ebene (Ost, -Nord)
 };
-constexpr int ZOOM = 14;
+// Zoomstufen (2.22.1): ZOOM ist die feinste (Gebaeude, dieselbe wie die 3D-Fahrt). Fuer weite Ausschnitte nimmt die Karte
+// groebere Kacheln desselben Dienstes (weniger Kacheln, weniger Dreiecke, keine Gebaeude); Strassen sind dort breiter gebaut,
+// damit sie im weiten Massstab sichtbar bleiben (breite()).
+constexpr int ZOOM = 14, ZOOM_GROB = 12;
 constexpr int ZELLEN = 32, FAECHER = ZELLEN * ZELLEN + 1;
-void nummer(double lat, double lon, int& x, int& y);
+/** Faktor der Strassenbreiten einer Stufe gegenueber ZOOM. */
+constexpr float breite(int z) { return z >= 14 ? 1.f : z == 13 ? 1.7f : 2.7f; }
+void nummer(double lat, double lon, int z, int& x, int& y);
 /** Rechteck einer Kachel in der Ebene (Ost, -Nord), ohne Dateizugriff. */
-void rechteck(int x, int y, double lat0, double lon0, double radius, float& l, float& t, float& r, float& b);
+void rechteck(int z, int x, int y, double lat0, double lon0, double radius, float& l, float& t, float& r, float& b);
 using Holen = std::function<int(const std::string& url, std::vector<uint8_t>& body, uint64_t& bytes)>;
-/** @return false bei beschaedigter Kachel (out.da = false). radius: Erdradius der Ebene des Aufrufers. holen leer = nur Datei.
- *  Nie im GL-Thread aufrufen (Datei, ggf. Netz). Aufrufe sind untereinander serialisiert. */
-bool lesen(const std::string& ordner, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out);
+/** Ergebnis von lesen(): DA = Kachel gelesen; FEHLT = nicht im Zwischenspeicher (ohne Abruf gefragt); NETZ = Abruf kam nicht
+ *  zustande (keine Verbindung, nicht erlaubt); ABGELEHNT = Dienst liefert die Kachel nicht oder sie ist beschaedigt. */
+enum Stand : uint8_t { DA = 0, FEHLT = 1, NETZ = 2, ABGELEHNT = 3 };
+/** radius: Erdradius der Ebene des Aufrufers. holen leer = nur Datei (nie Netz). Nie im GL-Thread aufrufen. Reine Dateizugriffe
+ *  und Abrufe sind je fuer sich serialisiert; ein langsamer Abruf haelt das Lesen aus dem Zwischenspeicher nicht auf. */
+Stand lesen(const std::string& ordner, int z, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out);
 }  // namespace draufsicht

@@ -2,6 +2,7 @@
 #include "draufsicht.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <mutex>
 #include "../fahrt/p2_daten.h"
 #include "kern/geo/earcut.h"
@@ -46,42 +47,58 @@ struct Abruf : p2::Netz {
     const Holen* holen = nullptr;
     int get(const std::string& url, std::vector<uint8_t>& body, uint64_t& n) override { return holen && *holen ? (*holen)(url, body, n) : -1; }
 };
-std::mutex lese_mu;
+// Zwei Zugaenge zum selben Ordner: einer liest nur Dateien, einer darf abrufen. So wartet das Lesen vorhandener Kacheln
+// nie auf einen langsamen Abruf (M3). Gleichzeitige Abrufe derselben Kachel verhindert der Kachelcache selbst (M4).
+std::mutex platte_mu, netz_mu;
 Abruf abruf;
-p2::Kachelcache cache;
-std::string cache_ordner;
+p2::Kachelcache platte, netz;
+std::string platte_ordner, netz_ordner;
 }  // namespace
 
-void nummer(double lat, double lon, int& x, int& y) { const sc::TileKey k = sc::tile_at(lon, lat, ZOOM); x = k.x; y = k.y; }
+void nummer(double lat, double lon, int z, int& x, int& y) { const sc::TileKey k = sc::tile_at(lon, lat, z); x = k.x; y = k.y; }
 
-void rechteck(int x, int y, double lat0, double lon0, double radius, float& l, float& t, float& r, float& b) {
-    sc::TileKey key; key.z = ZOOM; key.x = x; key.y = y;
+void rechteck(int z, int x, int y, double lat0, double lon0, double radius, float& l, float& t, float& r, float& b) {
+    sc::TileKey key; key.z = z; key.x = x; key.y = y;
     double lon, lat, c = std::cos(lat0 * PI / 180), f = radius * PI / 180;
     sc::tile_lonlat(key, 0, 0, lon, lat); l = static_cast<float>((lon - lon0) * c * f); t = static_cast<float>(-(lat - lat0) * f);
     sc::tile_lonlat(key, 1, 1, lon, lat); r = static_cast<float>((lon - lon0) * c * f); b = static_cast<float>(-(lat - lat0) * f);
 }
 
-bool lesen(const std::string& ordner, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out) {
-    out = Kachel(); out.x = x; out.y = y;
+Stand lesen(const std::string& ordner, int z, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out) {
+    out = Kachel(); out.z = z; out.x = x; out.y = y;
     out.zelle.assign(static_cast<size_t>(ARTEN) * FAECHER + 1, 0);       // auch leere Kacheln (Meer) tragen eine gueltige Ordnung
-    rechteck(x, y, lat0, lon0, radius, out.l, out.t, out.r, out.b);
-    if (x < 0 || y < 0 || x >= (1 << ZOOM) || y >= (1 << ZOOM)) return false;
+    if (z < ZOOM_GROB || z > ZOOM || x < 0 || y < 0 || x >= (1 << z) || y >= (1 << z)) return ABGELEHNT;
+    rechteck(z, x, y, lat0, lon0, radius, out.l, out.t, out.r, out.b);
     std::vector<uint8_t> bytes;
-    {
-        std::lock_guard<std::mutex> l(lese_mu);
-        if (ordner != cache_ordner) { cache.init(ordner, &abruf); cache_ordner = ordner; }
+    int st = -1;
+    if (ordner.empty()) return FEHLT;
+    if (!holen) {
+        std::lock_guard<std::mutex> l(platte_mu);
+        if (ordner != platte_ordner) { platte.init(ordner, nullptr); platte_ordner = ordner; }
+        st = platte.lade(z, x, y, bytes);
+    } else {
+        std::lock_guard<std::mutex> l(netz_mu);
+        if (ordner != netz_ordner) { netz.init(ordner, &abruf); netz_ordner = ordner; }
         abruf.holen = &holen;
-        const int st = ordner.empty() ? -1 : cache.lade(ZOOM, x, y, bytes);
+        st = netz.lade(z, x, y, bytes);
         abruf.holen = nullptr;
-        if (st < 0 || bytes.empty()) return st != -2;                   // fehlt (noch): kein Fehler
     }
+    if (st == -2) return ABGELEHNT;
+    if (st < 0 || bytes.empty()) return holen ? NETZ : FEHLT;
     out.da = true;
-    if (bytes.size() <= 1) return true;                                  // leere Kachel (Meer)
+    if (bytes.size() <= 1) return DA;                                    // leere Kachel (Meer)
     sc::mvt::Tile tile;
-    if (!sc::mvt::decode(kern::Span<const kern::u8>(bytes.data(), bytes.size()), tile, {"building", "transportation", "water", "park", "landcover"})) { out.da = false; return false; }
+    const bool fein = z >= ZOOM;                                         // Gebaeude nur in der feinsten Stufe
+    if (!(fein ? sc::mvt::decode(kern::Span<const kern::u8>(bytes.data(), bytes.size()), tile, {"building", "transportation", "water", "park", "landcover"})
+               : sc::mvt::decode(kern::Span<const kern::u8>(bytes.data(), bytes.size()), tile, {"transportation", "water", "park", "landcover"}))) {
+        // Beschaedigte Datei im Zwischenspeicher: entfernen, damit der naechste Abruf sie ersetzt (sonst bliebe sie fuer immer).
+        std::remove((ordner + "/omt/" + std::to_string(z) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".mvt").c_str());
+        out.da = false; return ABGELEHNT;
+    }
     kern::GeoProjector proj;
-    if (!proj.init(lon0, lat0)) { out.da = false; return false; }
-    sc::TileKey key; key.z = ZOOM; key.x = x; key.y = y;
+    if (!proj.init(lon0, lat0)) { out.da = false; return ABGELEHNT; }
+    sc::TileKey key; key.z = z; key.x = x; key.y = y;
+    const float bf = breite(z);
     sc::MapFeatures f;
     sc::extract(tile, key, proj, f);
     Bau bau; bau.k = static_cast<float>(radius / kern::GeoProjector::kEarthRadius);
@@ -92,13 +109,13 @@ bool lesen(const std::string& ordner, int x, int y, double lat0, double lon0, do
     }
     for (const auto& r : f.roads) {
         if (r.points.size() < 2) continue;
-        if (sc::road_is_water(r.cls)) { bau.band(WASSER, r.points, std::max(3.f, sc::road_width(r.cls)), false); continue; }
+        if (sc::road_is_water(r.cls)) { bau.band(WASSER, r.points, std::max(3.f * bf, sc::road_width(r.cls)), false); continue; }
         const bool gross = r.cls <= sc::RoadClass::secondary, klein = r.cls >= sc::RoadClass::service;
         // Breiten in m: echte Fahrbahnbreite, mindestens so breit, dass die Strasse im Stadtmassstab sichtbar bleibt.
-        bau.band(gross ? HAUPT : klein ? WEG : STRASSE, r.points, std::max(gross ? 9.f : klein ? 3.f : 5.5f, sc::road_width(r.cls)), false);
+        bau.band(gross ? HAUPT : klein ? WEG : STRASSE, r.points, std::max((gross ? 9.f : klein ? 3.f : 5.5f) * bf, sc::road_width(r.cls)), false);
         ++out.wege;
     }
-    for (const auto& h : f.buildings) {
+    if (fein) for (const auto& h : f.buildings) {
         if (h.rings.empty() || h.rings[0].size() < 3) continue;
         bau.flaeche(HAUS, h.rings, ec, c, loch, tri);                  // nur die Flaeche: Umrisse wuerden die Dreieckszahl verdoppeln
         ++out.haeuser;
@@ -132,6 +149,6 @@ bool lesen(const std::string& ordner, int x, int y, double lat0, double lon0, do
     }
     out.start[ARTEN] = static_cast<uint32_t>(out.art.size());
     out.zelle.back() = out.start[ARTEN];
-    return true;
+    return DA;
 }
 }  // namespace draufsicht

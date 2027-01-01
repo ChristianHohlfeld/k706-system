@@ -53,6 +53,11 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     }
     timespec mapT0{},mapT1{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT0);   // 3D-Fahrt (2.21): Karten-CPU fuer die Selbstmessung
     if(!mapSwitching)miniHome(c,animate,demo);   // im Kartenwechsel zeichnet mapSwitch die Karte (Ruhebild der Vollbildkarte bleibt)
+    // 2.22.1 (H1, H2): Kann es kein Weltbild geben (3D abgeschaltet, Waermepause, kein GLES 3), steht im Fenster die Karte von
+    // oben – dieselben Kacheln und Farben wie die kleine Karte, das Auto in der Mitte, die Karte faehrt mit. Nie ein Text.
+    const bool fenster=!demo&&animate&&!(world.da&&world.tex)&&!astraWeltAttrappe&&welt3d::ersatz()
+        &&fensterKarte(c,L.view.x*1.25f,L.view.y*1.25f,(L.view.x+L.view.w)*1.25f,(L.view.y+L.view.h)*1.25f,animate,famNext);
+    if(!fenster&&fensterBild.ziel)fensterFrei();
     clock_gettime(CLOCK_THREAD_CPUTIME_ID,&mapT1);messung::karte(float((mapT1.tv_sec-mapT0.tv_sec)*1000.+(mapT1.tv_nsec-mapT0.tv_nsec)/1e6));
     c.drawTexture(A.plate.get(),0,0,1280,720);
     AstraValues& v=A.values;v.heading=NAN;
@@ -68,8 +73,8 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     DoorSignal doors;
     if(!demo){
         v.noticeKind=homeNotice(v.notice,v.noticeAlpha);
-        // 2.22: Der Waermeschutz bleibt sichtbar benannt (Meldungsfeld), ohne dass im Fenster ein Platzhaltertext steht.
-        if(!v.noticeKind&&welt3d::waermepause()){v.notice="3D pausiert: Gerät warm";v.noticeKind=2;v.noticeAlpha=1;}
+        // 2.22.1 (H2): Auch die Waermepause schreibt nichts ins Fenster. Es zeigt dann die Karte von oben (fensterKarte);
+        // benannt wird die Pause nur noch in den Einstellungen unter 3D-Fahrt und Messung.
         if(v.noticeKind==3)famNext=std::min<int64_t>(famNext,33);                       // Toast blendet ein/aus
         else if(host.toastStart!=0&&nowU<host.toastStart)famNext=std::min<int64_t>(famNext,host.toastStart-nowU+1);
         doors=DoorSignal::read(cd.doors,cd.lastDoors,cd.lastDoor24,nowE);
@@ -119,12 +124,13 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     const char* sources=world.da?welt3d::quellen():"";
     v.credits=sources?sources:"";
     // 2.22: Die Minimap zeigt Gebaeude aus denselben Kacheln wie die 3D-Fahrt -> dieselbe Quellenzeile, auch ohne Weltbild.
-    if(!demo&&mini.topDa()&&v.credits.find("OpenFreeMap")==std::string::npos)v.credits="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
+    if(!demo&&(mini.topDa()||fenster)&&v.credits.find("OpenFreeMap")==std::string::npos)v.credits="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
     if(mini.mesh&&mini.mesh->roads()&&!mini.topDa()&&miniStatus(demo).empty()&&v.credits.find("OpenStreetMap")==std::string::npos){
         if(!v.credits.empty())v.credits+='\n';v.credits+="© OpenStreetMap contributors · ODbL 1.0";
     }
     // 2.22 (Vorgabe 31.12.): Das Fenster ist nie leer und zeigt nie einen Hinweistext. Ohne Weltbild steht dort der Himmel des Themes.
-    v.backdrop=!(world.da&&world.tex);
+    // 2.22.1: Steht dort die Karte von oben, entfaellt der Himmel; er bleibt fuer die kurzen Uebergaenge und ohne jede Kachel.
+    v.backdrop=!(world.da&&world.tex)&&!fenster;
     if(demo){v.speed=108;v.rpm=3390;v.fuel=41;v.temp=6.5;v.clock="06:27";v.capacity=55;v.drive.gearKind=GK_GEAR;v.drive.gear=5;v.drive.stable=true;v.volt=12.4f;v.wifi=v.gps=true;v.heading=48;}
     A.begin();
     // The map stays north-up; only this sprite uses bearing. A stale position is a ring.
@@ -152,6 +158,8 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+3001-nowE));
         if(u<1 || (mini.courseOk&&std::abs(std::remainder(mini.courseTarget-mini.course,360.f))>.5f))famNext=std::min<int64_t>(famNext,33);
     }
+    // Auto in der Draufsicht des Fensters: dieselbe Marke wie in der kleinen Karte, in der Fenstermitte (die Karte faehrt darunter).
+    if(fenster)A.marker(fensterX,fensterY,mini.courseOk?mini.course:0,nowE-mini.fixAt>3000||!mini.courseOk);
     bool moving=A.instruments(v);A.moving=moving;
     // All four actions remain those of the existing launcher. Hit testing on the
     // real slanted shape is repeated at release (see painter.cpp).

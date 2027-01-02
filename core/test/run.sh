@@ -46,6 +46,14 @@ java -cp "$O" local.k706.guard.CpuCapTest
 grep -q 'return Fahrdaten.laeuft();' $S/TripBridge.java && grep -q 'Fenster.schliessen();' $S/DashActivity.java \
   && ! grep -n 'AlertDialog.Builder(c).*show()' $S/*.java | grep -v 'Fenster.merke(' \
   || { echo 'UI-Thread: Rekorder mit Schloss gefragt oder Fenster bleibt bei Home offen'; exit 1; }
+# 2.22.9: nie ein schwarzes Cockpit – gezeichnet wird von onStart bis onStop, Bildprobe und erstes Bild verdrahtet; ruhiges Drehmoment
+javac -encoding UTF-8 -d "$O" $S/BildProbe.java BildProbeTest.java $S/TorqueText.java TorqueTextTest.java
+java -cp "$O" local.k706.guard.BildProbeTest
+java -cp "$O" local.k706.guard.TorqueTextTest
+sed -n '/void onStart()/,/^    }/p' $S/DashActivity.java | grep -q 'v.onShown();' && sed -n '/void onStop()/,/^    }/p' $S/DashActivity.java | grep -q 'v.onHidden();' \
+  && [ "$(sed -n '/void onPause()/,/^    }/p' $S/DashActivity.java | grep -c 'onHidden')" = 0 ] \
+  && grep -q 'surfaceRedrawNeededAsync' $S/GlDashView.java && grep -q 'PixelCopy.request' $S/GlDashView.java && grep -q 'drehmoment.text(' $S/DashView.java \
+  || { echo 'Rueckkehr ins Cockpit: Lebenszyklus, Bildprobe oder Drehmoment nicht verdrahtet'; exit 1; }
 javac -encoding UTF-8 -d "$O" stubs/android/content/SharedPreferences.java $S/Family.java $S/CockpitStyle.java $S/MyDesigns.java $S/GarageBits.java $S/MaximCircuit.java MyDesignsTest.java
 java -Djava.awt.headless=true -cp "$O" local.k706.guard.MyDesignsTest
 # v2.15 (Astra Rev. 3): drei Familien Apex/Maxim/Nitro – 25 Altpaare x drei Helligkeitsmodi, Neuinstallation, defekte Werte,

@@ -57,6 +57,14 @@ final class RenderWatch {
         return WAIT;
     }
 
+    /** 2.22.9: Hat das aktuelle Fenster schon ein Bild? (frisch gefragt, ohne den Waechter weiterzuschalten) */
+    boolean bildDa() {
+        if (!Native.active) return false;
+        long[] s = new long[3];
+        Native.renderState(s);
+        return s[1] > 0;
+    }
+
     private void clear() { armedAt = -1; seenFrames = -1; suspect = false; }
 
     /** true, solange auf das erste Bild gewartet wird oder ein Stillstand droht (dann haeufig pruefen). */

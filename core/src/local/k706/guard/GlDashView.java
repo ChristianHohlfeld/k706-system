@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -40,7 +41,7 @@ import java.util.List;
  * v2.6.2: zusaetzlich Stillstand nach dem ersten Bild (Aktualisierung > 4 s ausstehend, Bildzaehler steht) -> Canvas;
  * Verbergen bzw. Surface-Abbau setzen den Waechter zurueck.
  */
-final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder.Callback, Native.Sink {
+final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder.Callback2, Native.Sink {
     private static final String TAG = "K706Gl";
     static final int ICON = 96;
 
@@ -96,6 +97,67 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     /** DashActivity: Ansicht gegen den Canvas-Renderer tauschen (UI-Thread). */
     void setOnFallback(Runnable r) { onFallback = r; }
 
+    // ------------------------------------------------------------------ 2.22.9 nie ein schwarzes Cockpit
+    /** Wem Fenster und Sichtbarkeit des einen nativen Renderers gerade gehoeren: eine alte Ansicht nimmt sie der neuen nicht mehr weg. */
+    private static GlDashView fensterVon, sichtbarVon;
+    private final BildProbe probe = new BildProbe();
+    private Runnable gezeichnet;             // Android wartet mit dem Zeigen des Fensters auf das erste Bild
+    private long gezeichnetBis;
+    private final Runnable bildDa = new Runnable() {
+        @Override public void run() {
+            ui.removeCallbacks(this);
+            if (gezeichnet == null) return;
+            if (!fellBack && hasSurface && Native.active && !watch.bildDa() && SystemClock.uptimeMillis() < gezeichnetBis) { ui.postDelayed(this, 16); return; }
+            Runnable r = gezeichnet; gezeichnet = null; r.run();
+        }
+    };
+    private final Runnable probeTick = this::pruefeBild;
+
+    @Override public void surfaceRedrawNeeded(SurfaceHolder h) {}
+
+    /** Bis zum ersten Bild (hoechstens 1,5 s) bleibt das vorige Fenster stehen, statt ein leeres, schwarzes zu zeigen. */
+    @Override public void surfaceRedrawNeededAsync(SurfaceHolder h, Runnable fertig) {
+        if (gezeichnet != null) gezeichnet.run();
+        gezeichnet = fertig;
+        gezeichnetBis = SystemClock.uptimeMillis() + 1500;
+        bildDa.run();
+    }
+
+    private void probeStarten() {
+        probe.neu();
+        ui.removeCallbacks(probeTick);
+        ui.postDelayed(probeTick, BildProbe.ERST_MS);
+    }
+
+    /** Liest das Bild der Surface in klein zurueck. Ist es ganz schwarz: Surface neu anlegen, hilft das nicht, Canvas. */
+    private void pruefeBild() {
+        if (fellBack || !shown || !Native.active) return;
+        if (hasSurface && Native.mode() != DashView.Painter.HOME) { probe.ende(); return; }   // Unterseite: nur das Cockpit hat sicher helle Flaechen
+        if (!hasSurface || !watch.bildDa()) { ui.postDelayed(probeTick, BildProbe.ERST_MS); return; }
+        final Bitmap b = Bitmap.createBitmap(BildProbe.W, BildProbe.H, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(this, b, ergebnis -> {
+                int[] px = new int[BildProbe.W * BildProbe.H];
+                b.getPixels(px, 0, BildProbe.W, 0, 0, BildProbe.W, BildProbe.H);
+                b.recycle();
+                if (fellBack || !shown || !hasSurface) return;
+                boolean leer = ergebnis == PixelCopy.ERROR_SOURCE_NO_DATA;
+                if (!leer && ergebnis != PixelCopy.SUCCESS) return;                 // nicht lesbar: kein Urteil
+                switch (probe.urteil(leer || BildProbe.schwarz(px))) {
+                    case BildProbe.NOCHMAL: ui.postDelayed(probeTick, BildProbe.ERST_MS); break;
+                    case BildProbe.NEU:
+                        Log.w(TAG, "Cockpit schwarz: Surface neu");
+                        setVisibility(INVISIBLE);                                   // Android baut die Surface ab ...
+                        ui.postDelayed(() -> setVisibility(VISIBLE), 50);           // ... und legt sie neu an
+                        ui.postDelayed(probeTick, 4 * BildProbe.ERST_MS);
+                        break;
+                    case BildProbe.AUFGEBEN: fallback("Cockpit bleibt schwarz"); break;
+                    default: break;
+                }
+            }, ui);
+        } catch (RuntimeException e) { Log.w(TAG, "Bildprobe", e); }              // z. B. Surface gerade weg
+    }
+
     // ------------------------------------------------------------------ Lebenszyklus
     @Override public void surfaceCreated(SurfaceHolder h) { attachSurface(h); }
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { attachSurface(h); }
@@ -103,7 +165,10 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     private void attachSurface(SurfaceHolder h) {
         if (fellBack) return;
         if (!Native.setSurface(h.getSurface())) { fallback("Render-Thread uebernimmt die Surface nicht"); return; }
+        fensterVon = this;
+        boolean neu = !hasSurface;
         hasSurface = true;
+        if (neu && shown && !probe.laeuft()) probeStarten();
         watchTick.run();
     }
 
@@ -116,6 +181,9 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         hasSurface = false;
         ui.removeCallbacks(watchTick);
         watch.reset();                           // v2.6.2: Fristen neu, sobald wieder eine Surface sichtbar ist
+        bildDa.run();                            // wartet Android noch auf ein Bild: freigeben
+        if (fensterVon != this) return;          // der Renderer zeichnet schon auf dem Fenster einer neueren Ansicht
+        fensterVon = null;
         if (!Native.setSurface(null) && !fellBack) fallback("Surface-Abbau nicht bestaetigt (Render-Thread haengt)");
     }
 
@@ -135,7 +203,9 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     }
 
     @Override public void onShown() {
+        if (!shown) probeStarten();
         shown = true;
+        sichtbarVon = this;
         helper.onShown();
         TiltSensor.start(getContext());          // v2.15: 2D-Tank (eigener Thread, kehrt sofort zurueck)
         Drehsensor.start(getContext());          // 2.22.4: nur, wenn vorhanden
@@ -156,7 +226,10 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         shown = false;
         ui.removeCallbacks(tick);
         ui.removeCallbacks(watchTick);
+        ui.removeCallbacks(probeTick);
         watch.reset();
+        if (sichtbarVon != this) return;         // 2.22.9: eine neuere Ansicht ist schon sichtbar
+        sichtbarVon = null;
         Native.touch(3, 0, 0);
         Fahrt3d.visible(false); // 3D-Fahrt (2.21)
         Native.setVisible(false);

@@ -23,6 +23,7 @@ public class DashActivity extends Activity {
     private DashSurface v;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int reHide;
+    private boolean gestartet;           // 2.22.9: zwischen onStart und onStop
     private final Runnable hide = this::immersive;
 
     @Override protected void onCreate(Bundle b) {
@@ -70,8 +71,24 @@ public class DashActivity extends Activity {
         old.onHidden();
         v = new DashView(this);
         setContentView(v.view());           // GlDashView verlaesst das Fenster -> surfaceDestroyed -> Surface frei
-        if (visible) v.onShown();
+        if (gestartet) v.onShown();
         immersive();
+    }
+
+    /**
+     * 2.22.9 (schwarzer Bildschirm nach YouTube): gezeichnet wird, solange das Cockpit SICHTBAR ist (onStart bis onStop), nicht erst, wenn es
+     * aktiv ist (onResume bis onPause). Bleibt eine andere App im kleinen Fenster aktiv, ist das Cockpit sichtbar, aber pausiert.
+     */
+    @Override protected void onStart() {
+        super.onStart();
+        gestartet = true;
+        v.onShown();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        gestartet = false;
+        v.onHidden();
     }
 
     @Override protected void onResume() {
@@ -97,7 +114,6 @@ public class DashActivity extends Activity {
         visible = false;
         ui.removeCallbacks(hide);
         Prefs.get(this).edit().putBoolean("dashVisible", false).apply();
-        v.onHidden();
         CpuCap.resumed(this, false);         // v2.15.1: andere App vorn / Bildschirm aus -> sofort Originaltakt
     }
 

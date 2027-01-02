@@ -288,7 +288,8 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
     // 2.22.3: Name des Designs statt der frueheren Familien, rechtsbuendig; keine Zielflagge, kein Logozeichen
     static const char* const BRAND[FAM_COUNT] = {"VIOLETT-NEON", "VEKTOR", "FLUTLICHT"};
     const float br = form() == FAM_MAXIM ? 1232 - mk : 1236 - mk;
-    const Face& BF = form() == FAM_APEX ? FB : BI; const float bs = form() == FAM_APEX ? 19.f : 24.f;
+    const Face& BF = form() == FAM_APEX ? FB : BI; float bs = form() == FAM_APEX ? 19.f : 24.f;
+    if (v2) bs *= std::min(1.f, 168.f / measure(c, BRAND[fam], BF, bs, 2.4f));   // hinter dem GPS-Zustand (Trennlinie bei 1056) ist Platz fuer 168, auch mit der Ausweichschrift
     const float by = v2 && form() == FAM_MAXIM ? 40.f : 50.f;              // Fahrtseite Flutlicht: ueber der schraegen Reiterleiste
     text(c, BRAND[fam], br, by, BF, bs, ink, AL_RIGHT, 2.4f);
     if (form() == FAM_NITRO) { if (!v2) ico3(c, br - measure(c, BRAND[fam], BF, bs, 2.4f) - 20, 42, 11 /* IC_BOLT */, 26, light ? p.a : p.tip, 1); }
@@ -665,7 +666,7 @@ void Painter::tripPage(Canvas& c) {
     if (liveMap) {
         const MapLook ML = kartenLook(fam, t.night);
         ln(c, divX, 30, divX, 58, t.divider, 1.4f, CAP_BUTT);
-        if (tmap.hdrLost) {                                              // GPS-Verlust ersetzt die Statusanzeige
+        if (tmap.hdrLost && !big) {                                      // GPS-Verlust ersetzt die Statusanzeige; gross liegt dort der Preis: nur GPS in der Warnfarbe
             int64_t sec = std::max<int64_t>(0, tmap.hdrLostMs / 1000);
             char b[64];
             if (sec < 60) snprintf(b, sizeof b, "GPS-Signal fehlt \xC2\xB7 %lld s", (long long)sec);
@@ -674,11 +675,11 @@ void Painter::tripPage(Canvas& c) {
         } else {
             const TripGeo* G = tmap.geo && tmap.geo->id == tripId ? tmap.geo.get() : nullptr;
             bool fix = G && !G->track.pts.empty() && G->fixAt > 0;
-            uint32_t ic = fix ? ML.ac : p.sub;
+            uint32_t ic = tmap.hdrLost ? p.caution : fix ? ML.ac : p.sub;
             float cx = statusX + 14, cy = 40;
             ring(c, cx, cy, 10, ic, 2.4f); circle(c, cx, cy, 3, ic);
             for (int q = 0; q < 4; q++) { float an = (float)(q * M_PI / 2), co = std::cos(an), si = std::sin(an); ln(c, cx + co * 7, cy + si * 7, cx + co * 15, cy + si * 15, ic, 2.4f, CAP_BUTT); }
-            text(c, "GPS", statusX + 38, 48, F.face[F_INTER_B], 21, fix ? p.ink : p.sub, AL_LEFT);
+            text(c, "GPS", statusX + 38, 48, F.face[F_INTER_B], 21, tmap.hdrLost ? p.caution : fix ? p.ink : p.sub, AL_LEFT);
         }
     }
     if (big) {

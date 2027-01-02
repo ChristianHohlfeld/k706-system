@@ -189,7 +189,7 @@ static void ortungTests() {
       f.lenkung = true; f.lern = "1 -0.025 0.05 0.98"; const auto c = fahre(f); ruhig(c, "ortung Fusion mit allem"); check(c.mittel() < .75 * a.mittel(), fmt("ortung Fusion: mit Handy und Lenkrad deutlich genauer (%.2f statt %.2f m)", c.mittel(), a.mittel()));
       check(c.ruck < .12, fmt("ortung Fusion: gleichmaessige Schritte trotz Werten nur alle 120 ms (%.3f m Unterschied)", c.ruck)); }
     { Ortung o; check(o.gelernt().empty() && !o.lade("") && !o.lade("2 -.02 0 1") && !o.lade("1 -.5 0 1") && !o.lade("1 -.02 0 3") && !o.lade("Unsinn") && o.lenkWirkung() == 0, "ortung Gelerntes: Unmoegliches wird nicht uebernommen");
-      check(o.lade("1 -0.024000 0.030000 0.9700") && std::fabs(o.lenkWirkung() + .024) < 1e-9 && std::fabs(o.faktor() - .97) < 1e-9 && o.gelernt() == "1 -0.024000 0.030000 0.9700", "ortung Gelerntes: geladen wie gespeichert"); }
+      check(o.lade("1 -.024 .03 .97") && std::fabs(o.lenkWirkung() + .024) < 1e-9 && std::fabs(o.faktor() - .97) < 1e-9 && o.gelernt() == "1 -0.024000" " 0.030000 0.9700", "ortung Gelerntes: geladen wie gespeichert"); }
     { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 200; f.lenkung = true; f.lern = "1 0.03 0 1"; const auto w = fahre(f); check(std::fabs(w.o.lenkWirkung() + .025) < .005 || w.o.lenkWirkung() == 0, fmt("ortung Gelerntes: falsches Vorwissen setzt sich nicht fest (%.4f)", w.o.lenkWirkung())); }
     // beide Empfaenger kommen getrennt an: keiner verdeckt den anderen, auch wenn die aeltere Messung spaeter eintrifft
     { homePosReset(); HomePos n[8]; homePosSet(5000, 1, 1, 30, 10, 4, false, 6); homePosSet(4800, 1.0001, 1, 30, 10, 5, true); homePosSet(4700, 1, 1, 30, 10, 4, false); const int z = homePosNeu(0, n, 8);

@@ -24,6 +24,9 @@ class FrameScheduler {
      * Bild laenger als zwei Displaytakte, sinkt die Bildrate wie bisher. Andere Fristen zaehlen ab dem Ende.
      */
     static constexpr int64_t TAKT_MS = 34;
+    /** 2.22.5: Bildwunsch "zu jedem Displaytakt" (Fahrt, bildtakt.h); der Renderer rechnet ihn auf dem Raster des Displays. */
+    static constexpr int64_t JEDER_MS = 17;
+    static constexpr bool jeder(int64_t nextMs) { return nextMs > 0 && nextMs <= 20; }
     static int64_t naechstes(int64_t beginnNs, int64_t endeNs, int64_t nextMs) {
         if (nextMs <= 0) return endeNs;
         if (nextMs > TAKT_MS || nextMs < 16) return endeNs + nextMs * 1000000;

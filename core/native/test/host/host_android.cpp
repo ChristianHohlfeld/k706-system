@@ -46,7 +46,7 @@ int ALooper_pollOnce(int timeoutMillis, int*, int*, void**) {
     std::vector<ALooper::Cb> due, keep;
     for (auto& c : l->frames) (c.due <= now ? due : keep).push_back(c);
     l->frames.swap(keep);
-    for (auto& c : due) c.cb((long)now, c.data);
+    for (auto& c : due) c.cb((long)(c.due + (now - c.due) / 16666667LL * 16666667LL), c.data);   // wie Android: Zeit des Displaytakts
     return r > 0 ? -2 : -3;
 }
 AChoreographer* AChoreographer_getInstance(void) { return &tlc; }

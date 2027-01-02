@@ -1095,6 +1095,7 @@ static int g2At(int64_t now, float kmh, int rawTemp = 85) {
 #include "unit_cockpit221.inc"
 #include "unit_cockpit222.inc"
 #include "unit_formen.inc"
+#include "unit_takt.inc"
 #include "unit_karte2221.inc"
 #include "unit_fahrt2221.inc"
 
@@ -1308,6 +1309,7 @@ int main(int argc, char** argv) {
     cockpit221Tests();
     ohneGpsTests();
     formenTests();
+    taktTests();
     cockpit222Tests(tmp);
     karte2221Tests(tmp);
     fahrt2221Tests(tmp);

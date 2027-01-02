@@ -403,6 +403,7 @@ public class NativeJniTest {
         check(!java.util.Arrays.equals(img[0], img[1]), "Tag und Nacht unterscheiden sich");
         float[] s = Native.stats();
         check(Native.glInfo.length() > 0, "GL: " + Native.glInfo);
+        check(s.length == 17 && s[13] >= 0 && s[14] >= 1 && s[15] >= -1, "Bildtakt in der Statistik: " + s[13] + " Hz, Teiler " + s[14] + ", Verzug " + s[15]);
         // Seitensteuerung (Home-/Zurueck-Taste der Java-Huelle); ohne Fenster zeichnet der Host nur offscreen
         Native.openPage(3, 0);
         check(waitMode(3), "Seite Einstellungen geoeffnet");

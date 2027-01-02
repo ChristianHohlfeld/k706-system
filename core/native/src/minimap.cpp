@@ -9,6 +9,7 @@
 #include "messung.h"
 #include "ortung.h"
 #include "painter.h"
+#include "sched.h"
 #include "welt3d_app.h"
 
 namespace k706 {
@@ -824,9 +825,9 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
     double vx, vy; M.cam.toView(e, n, f.px / 1.25, f.py / 1.25, vx, vy);
     float x = (float)(vx * 1.25), y = (float)(vy * 1.25);
     const bool lost = M.alt(nowE);
-    // Bildtakt nach Bildschirmweg, hoechstens 30 Bilder/s. Seit 2.22.1 bewegt sich die ganze Karte: ein Bild je 0,2 Bildpunkte
+    // Bildtakt nach Bildschirmweg, hoechstens ein Bild je Displaytakt (2.22.5, bildtakt.h). Seit 2.22.1 bewegt sich die ganze Karte: ein Bild je 0,2 Bildpunkte
     // Fahrweg bzw. je 0,15° Drehung (am Rand rund 1 Bildpunkt); im Stand keins.
-    auto takt = [&](double jeMs, double schritt) { if (jeMs > 1e-6) next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>((int64_t)std::lround(schritt / jeMs), 1000))); };
+    auto takt = [&](double jeMs, double schritt) { if (jeMs > 1e-6) next = std::min<int64_t>(next, std::max<int64_t>(FrameScheduler::JEDER_MS, std::min<int64_t>((int64_t)std::lround(schritt / jeMs), 1000))); };
     if (M.faehrt()) takt(M.tempo / 1000 / (M.cam.k / 1.25), 0.2);
     if (M.dreht()) takt(M.drehung / 1000, 0.15);
     if (M.faehrt() || M.dreht()) next = std::min<int64_t>(next, 100);   // die Ortung rechnet weiter, auch wenn sich gerade wenig bewegt

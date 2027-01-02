@@ -153,7 +153,7 @@ Ortung::Ziel Ortung::ziel() const {
     if (nach) return fenster(nachWeg, nachWeg.s);                 // O-10
     if (!kursDa) return {frei, freiKurs};                         // O-9
     if (beste < 0) {                                              // freier Ort von eben (O-8): dort ist die Kurve schon gemessen
-        Ring r{0, frei, freiKurs, weg, 0, 0, 0, 0}; const double w = weg - rest_ + v * VORHALT;
+        Ring r{0, frei, freiKurs, weg, 0, 0, 0, 0}; const double w = weg - rest_ + v * vorhalt;
         if (w > weg) { const double k = freiKurs + (std::isfinite(biegung) ? biegung * (w - weg) : 0), m = (freiKurs + k) / 2 * GR; return {{frei.e + std::sin(m) * (w - weg), frei.n + std::cos(m) * (w - weg)}, k}; }
         for (size_t k = 0; k < ring.size() && r.weg > w; k++) {
             const Ring& q = ring[(ringAn + ring.size() - 1 - k) % ring.size()]; if (q.weg >= r.weg) { if (q.weg > r.weg) break; continue; }
@@ -162,7 +162,7 @@ Ortung::Ziel Ortung::ziel() const {
         }
         const double x = std::max(0.0, r.weg - w); return {{r.p.e - std::sin(r.kurs * GR) * x, r.p.n - std::cos(r.kurs * GR) * x}, r.kurs};   // davor ist nichts gemessen: gerade
     }
-    return fenster(an[beste], an[beste].s - rest_ + v * VORHALT);
+    return fenster(an[beste], an[beste].s - rest_ + v * vorhalt);
 }
 
 Ortung::Ziel Ortung::fenster(const Annahme& a, double hier) const {
@@ -517,7 +517,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
     static const HomePos keine; const HomePos& p = zahl > 0 ? alle[zahl - 1] : keine; const HomePos* const juengster = zahl > 0 ? &p : nullptr;
     while (zahl > 0 && alle->seq <= seq) { alle++; zahl--; }
     if (uhr && now <= uhr && !zahl) return aus;
-    const double dtG = !uhr ? 0 : f.takt >= 0 && std::fabs(f.takt * 1000 - double(now - uhr)) < 20 ? f.takt : double(now - uhr) / 1000;
+    const double dtG = !uhr ? 0 : f.takt >= 0 && std::fabs(f.takt * 1000 - double(now - uhr)) < 34 ? f.takt : double(now - uhr) / 1000;
     // O-12: das zweite Tempo liefert Werte zwischen denen des ersten und springt ein, wenn das erste ausfaellt
     if (f.kmh2 >= 0 && f.kmh2At > tempo2.at && f.kmh2At <= now) {
         tempo2.at = f.kmh2At; if (f.can && canV.at && f.kmh > 5 && f.kmh2At - canV.at < 250 && f.canAt > now - 400) tempo2.neu(f.kmh2, canV.jetzt(f.kmh2At));
@@ -628,6 +628,7 @@ bool Ortung::lade(const std::string& t) {
 
 // ------------------------------------------------------------------ Cockpit
 Ortung& ortung() { static Ortung o; return o; }
+Bildzeit& bildzeit() { static Bildzeit b; return b; }
 Drehsensor& drehsensor() { static Drehsensor d; return d; }
 
 namespace { std::mutex lernMu; std::string lernRein, lernRaus; }
@@ -640,7 +641,7 @@ void ortungBild(int64_t now, bool rueck) {
     const CarData c = car().snapshot();
     Ortung::Fahrzeug f; f.can = c.g2show(now); f.kmh = f.can ? c.speed : 0; f.rueck = rueck && f.kmh < 25; f.lenkung = f.can || c.fresh(c.lastSteer, 3000, now) ? c.steerDeg : NAN; f.canAt = c.lastGroup2; f.lenkAt = c.lastSteer; f.kmh2 = c.speed16; f.kmh2At = c.lastSpeed16; drehsensor().lies(f.gier, f.gierAt);
     if ((!p.seq && o.lage().da) || now < o.zuletzt() - 1000) o.zuruecksetzen();   // Standort geloescht, Uhr zurueckgestellt (nur Tests)
-    static Bildtakt takt; f.takt = takt.schritt(now);
+    static int64_t vor = 0; const Bildzeit& b = bildzeit(); f.takt = b.takt && vor ? double(b.takt - vor) / 1e9 : -1; vor = b.takt; o.vorhalt = b.vorhalt;   // T-1
     { std::lock_guard<std::mutex> g(lernMu); if (!lernRein.empty()) { o.lade(lernRein); lernRein.clear(); } }
     HomePos neue[8]; int zahl = o.lage().da ? homePosNeu(o.stand(), neue, 8) : 0;   // alle Meldungen beider Empfaenger seit dem letzten Bild
     if (zahl) o.schritt(now, neue, zahl, f); else o.schritt(now, p, f);

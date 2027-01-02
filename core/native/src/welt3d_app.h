@@ -33,7 +33,7 @@ void msaa(int look, int proben);
 // true, wenn diese Temperatur den Wärmeschutz umschalten würde (nur dann braucht es ein Bild).
 bool waerme_wechsel(float temp_c);
 // Nur Tests: ersetzt Uhr, CAN-Tempo und Standort-Fix durch eine eigene Quelle (virtuelle Zeit, wiederholbare Fahrten).
-// Die gesamte Produktlogik (Fortschreibung zwischen den Fixen, Stand, 30-Hz-Grenze, Ladefenster) läuft unverändert darauf.
+// Die gesamte Produktlogik (Fortschreibung zwischen den Fixen, Stand, Bildtakt, Ladefenster) läuft unverändert darauf.
 struct Eingang { int64_t now_ms = 0; bool can = false; float can_kmh = 0; int64_t fix_ms = 0; double lat = 0, lon = 0;
                  float kmh = -1, kurs = -1, acc = -1; uint64_t seq = 0; bool rueck = false; };
 void test_quelle(std::function<bool(Eingang&)> quelle);

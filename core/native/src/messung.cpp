@@ -23,12 +23,13 @@ struct S {
     int64_t first=0, last=0, prev=0; uint64_t frames=0, resolves=0, msaa=0, missed=0, gpuUnavailable=0, gpuDiscarded=0, heat=0, net=0, cacheBytes=0, tiles=0, cache=0;
     H gap, frame, worldCpu, cockpitCpu, mapCpu, mapBuildCpu, mapBuildTri, gpu, worldDraw, worldTri, cockpitDraw, cockpitTri, temp, batteryTemp, freq, maxFreq, volts, power;
     double currentSum=0; uint64_t currentN=0;
+    uint64_t missedFull=0, halfFrames=0; float hz=-1, latency=-1; int divisor=1;   // 2.22.5 Bildtakt
 };
 std::mutex mu; S s; std::deque<S> ready; uint64_t lost=0;
 uint64_t net0=0, tiles0=0, cache0=0;
 float lastTemp=NAN;
 double nested=0;   // Welt-/Karten-CPU des laufenden Bildes (cockpit() zieht sie ab)
-void close() { if (s.frames) { if(ready.size()==64) { ready.pop_front(); ++lost; } ready.push_back(s); } int l=s.look; bool d=s.dark,m=s.moving,o=s.on; s=S{}; s.look=l;s.dark=d;s.moving=m;s.on=o; }
+void close() { if (s.frames) { if(ready.size()==64) { ready.pop_front(); ++lost; } ready.push_back(s); } int l=s.look; bool d=s.dark,m=s.moving,o=s.on; const float hz=s.hz,la=s.latency; const int di=s.divisor; s=S{}; s.hz=hz;s.latency=la;s.divisor=di; s.look=l;s.dark=d;s.moving=m;s.on=o; }
 void num(std::ostream& o, double v, bool signedValue=false) { if(std::isfinite(v) && (signedValue||v>=0)) o<<v; else o<<"null"; }
 void hist(std::ostream& o,const char* name,const H& h) {
     o<<",\""<<name<<"\":{\"n\":"<<h.n<<",\"bins\":[";
@@ -40,7 +41,7 @@ std::string json(const S& a,const std::string& version,uint64_t dropped) {
     std::ostringstream o; o.imbue(std::locale::classic()); o<<std::fixed<<std::setprecision(3);
     o<<"{\"schema\":1,\"app\":\""<<version<<"\",\"look\":"<<a.look<<",\"dark\":"<<a.dark<<",\"moving\":"<<a.moving<<",\"world\":"<<a.on
      <<",\"android_thermal_status_max\":";num(o,a.thermal);o<<",\"duration_ms\":"<<(a.last-a.first)/1000000<<",\"frames\":"<<a.frames<<",\"missed_30hz\":"<<a.missed
-     <<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat<<",\"world_resolves\":"<<a.resolves<<",\"world_msaa\":"<<a.msaa
+     <<",\"missed_display\":"<<a.missedFull<<",\"half_rate_frames\":"<<a.halfFrames<<",\"display_hz\":";num(o,a.hz);o<<",\"display_delay_ms\":";num(o,a.latency);o<<",\"gpu_unavailable\":"<<a.gpuUnavailable<<",\"gpu_discarded\":"<<a.gpuDiscarded<<",\"thermal_stops\":"<<a.heat<<",\"world_resolves\":"<<a.resolves<<",\"world_msaa\":"<<a.msaa
      <<",\"network_bytes\":"<<a.net<<",\"cache_bytes\":"<<a.cacheBytes<<",\"network_tiles\":"<<a.tiles<<",\"cache_tiles\":"<<a.cache
      <<",\"dropped_segments\":"<<dropped<<",\"hist_upper_ms\":[";
     for(size_t i=0;i<17;i++){if(i)o<<',';o<<grenzen[i];} o<<",null]";
@@ -58,7 +59,8 @@ void cockpit(int d,int t,float cpu){std::lock_guard<std::mutex> g(mu);s.cockpitD
 void karte(float cpu){std::lock_guard<std::mutex> g(mu);if(std::isfinite(cpu)&&cpu>=0){s.mapCpu.add(cpu);nested+=cpu;}}
 void kartenbild(int t,float cpu){std::lock_guard<std::mutex> g(mu);if(t>=0)s.mapBuildTri.add(t);if(std::isfinite(cpu)&&cpu>=0)s.mapBuildCpu.add(cpu);}
 void welt(int art,int d,double t,double cpu,double gpu){std::lock_guard<std::mutex> g(mu);if(std::isfinite(cpu)&&cpu>0)nested+=cpu;s.worldCpu.add(cpu);s.worldDraw.add(d);s.worldTri.add(t);if(art==2){if(gpu<0)++s.gpuUnavailable;}}
-void bild(int64_t now,float ms){std::lock_guard<std::mutex> g(mu);nested=0;if(!s.frames)s.first=now;s.last=now;++s.frames;s.frame.add(ms);if(s.prev&&now>s.prev){double gap=(now-s.prev)/1e6;s.gap.add(gap);if(s.moving&&gap>50)s.missed+=uint64_t(std::max(0.0,std::round(gap/33.333333)-1));}s.prev=now;}
+void bild(int64_t now,float ms){std::lock_guard<std::mutex> g(mu);nested=0;if(!s.frames)s.first=now;s.last=now;++s.frames;s.frame.add(ms);if(s.prev&&now>s.prev){double gap=(now-s.prev)/1e6;s.gap.add(gap);if(s.moving&&s.hz>0){if(s.divisor>1)++s.halfFrames;else if(gap>1500/s.hz)s.missedFull+=uint64_t(std::max(1.0,std::round(gap*s.hz/1000)-1));}if(s.moving&&gap>50)s.missed+=uint64_t(std::max(0.0,std::round(gap/33.333333)-1));}s.prev=now;}
+void takt(float hz,int teiler,float verzug){std::lock_guard<std::mutex> g(mu);s.hz=hz;s.divisor=teiler;s.latency=verzug;}
 void daten(uint64_t n,uint32_t t,uint32_t c){std::lock_guard<std::mutex> g(mu);s.net+=n>=net0?n-net0:n;s.tiles+=t>=tiles0?t-tiles0:t;s.cache+=c>=cache0?c-cache0:c;net0=n;tiles0=t;cache0=c;}
 void thermal_status(int status){std::lock_guard<std::mutex> g(mu);if(status>=0&&status<=6)s.thermal=std::max(s.thermal,status);}
 void gpu_probe(double ms,bool discarded){std::lock_guard<std::mutex> g(mu);if(discarded)++s.gpuDiscarded;else s.gpu.add(ms);}

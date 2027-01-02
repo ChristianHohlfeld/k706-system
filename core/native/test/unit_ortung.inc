@@ -231,10 +231,6 @@ static void ortungTests() {
     { homePosReset(); HomePos n[8]; homePosSet(5000, 1, 1, 30, 10, 4, false, 6); homePosSet(4800, 1.0001, 1, 30, 10, 5, true); homePosSet(4700, 1, 1, 30, 10, 4, false); const int z = homePosNeu(0, n, 8);
       check(z == 2 && !n[0].handy && n[0].kursAcc == 6 && n[1].handy && n[1].at == 4800 && homePos().at == 5000 && homePosNeu(n[1].seq, n, 8) == 0, "ortung Meldungen: Radio und Handy zaehlen beide, jede einmal");
       check(!homeVomHandy(5100) && !homeVomHandy(10100) && (homePosSet(10000, 1, 1, 30, 10, 5, true), homeVomHandy(10100)), "ortung Meldungen: erst ohne Radio steht dort Handy"); homePosReset(); }
-    // Bildtakt: Zeichenbeginn schwankt um bis zu 5 ms, die Schritte bleiben gleich; eine laengere Pause gilt ganz
-    { Bildtakt b; uint32_t z = 5; double t = 5000000, lo = 1, hi = 0, sum = 0; b.schritt((int64_t)t); for (int i = 0; i < 400; i++) { t += 100.0 / 3; z = 1664525u * z + 1013904223u; const double d = b.schritt((int64_t)(t + (z >> 8) % 6)); sum += d; if (i > 30) { lo = std::min(lo, d); hi = std::max(hi, d); } }
-      check(hi - lo < .0012 && std::fabs(sum - 400 / 30.0) < .02, fmt("ortung Bildtakt: gleichmaessig (%.2f bis %.2f ms)", lo * 1000, hi * 1000));
-      const double lang = b.schritt((int64_t)t + 2000); check(std::fabs(lang - 2) < .02, fmt("ortung Bildtakt: Pause zaehlt ganz (%.3f s)", lang)); }
     // Anfang (O-9) und falsche Angaben
     { Ortung o; HomePos p; Ortung::Fahrzeug f; f.can = true; f.kmh = 50; p.lat = p.lon = 1; p.acc = 4; p.kmh = 50; p.course = 90; p.at = 1000000; p.seq = 1; int64_t t = 1005000;
       check(!o.schritt(t, HomePos(), f).da, "ortung Anfang: ohne Standort keine Lage");

@@ -1,5 +1,6 @@
 // P3.2 HOME adapter. World implementation belongs to strand d; no camera integration here.
 #include "painter.h"
+#include "sched.h"
 #include "welt3d.h"
 #include "messung.h"
 #include <ctime>
@@ -200,7 +201,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         if(dm&&animate)famNext=std::min<int64_t>(famNext,33);
     }
     c.restore();
-    if((moving||welt3d::bewegt())&&animate)famNext=std::min<int64_t>(famNext,33);
+    if((moving||welt3d::bewegt())&&animate)famNext=std::min<int64_t>(famNext,welt3d::faehrt()?FrameScheduler::JEDER_MS:33);
     if(animate&&!demo)famNext=std::min(famNext,welt3d::frist());
     return false;
 }

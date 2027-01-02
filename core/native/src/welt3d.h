@@ -17,9 +17,11 @@ struct Bild { unsigned tex = 0; int w = 0, h = 0; bool da = false; bool neu = fa
 // Danach ist der GL-Zustand (FBO-Bindung, Viewport, Blend, Depth, Scissor, Programm, Texturen) wie vor dem Aufruf.
 Bild bild(int look, bool dunkel, int fbo_w, int fbo_h);
 
-// true, solange die Welt sich bewegt oder nachlädt -> das Cockpit soll weiter Bilder anfordern (30 Hz);
+// true, solange die Welt sich bewegt oder nachlädt -> das Cockpit soll weiter Bilder anfordern (beim Laden 30 je Sekunde, in Fahrt je Displaytakt: faehrt());
 // false: Stand, kein neues Bild nötig (Energie).
 bool bewegt();
+// 2.22.5: true, solange das Fahrzeug faehrt -> ein Bild zu jedem Displaytakt (bildtakt.h)
+bool faehrt();
 
 // 2.22.1 (B6, additiv): Zeit in ms, bis die ruhende Welt fehlende Kacheln noch einmal holen will; INT64_MAX = nichts geplant.
 // Das Cockpit braucht dann ein Bild, sonst sieht im Stand niemand nach.

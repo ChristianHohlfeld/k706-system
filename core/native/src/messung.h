@@ -31,6 +31,9 @@ void welt(int art, int draws, double dreiecke, double cpu_ms, double gpu_ms);
 void zustand(bool faehrt, bool welt_an);
 // Ein getauschtes Bild (eglSwapBuffers) zum Zeitpunkt now_ns (CLOCK_MONOTONIC); bild_ms = verstrichene Zeit des ganzen Bildes.
 void bild(int64_t now_ns, float bild_ms);
+// 2.22.5: Takt des laufenden Bildes (bildtakt.h): gemessene Displayrate, 1 = ein Bild je Displaytakt / 2 = je zweitem, gemessene Zeit
+// bis zum Display in ms (< 0 = nicht gemessen). Verpasste Takte bei vollem Takt zaehlt bild() daraus.
+void takt(float hz, int teiler, float verzug_ms);
 // Datenverbrauch der Kartenkacheln seit Start (absolute Zaehler, die Messung bildet die Differenz).
 void daten(uint64_t netz_bytes, uint32_t kacheln_netz, uint32_t kacheln_cache);
 // Waermeschutz hat die 3D-Fahrt angehalten (jede Ausloesung einmal).

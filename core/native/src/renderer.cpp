@@ -161,6 +161,7 @@ void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
     if (s == EGL_NO_SURFACE) { fail(fmtStr("eglCreateWindowSurface 0x%x", eglGetError())); return; }
     surf = s;
     if (!eglMakeCurrent((EGLDisplay)dpy, s, s, (EGLContext)ctx)) fail(fmtStr("eglMakeCurrent (Fenster) 0x%x", eglGetError()));
+    messbar_();
 }
 
 void Renderer::destroySurface() {
@@ -319,11 +320,18 @@ void Renderer::arm() {
     sched.arm(nanoTime(), active);
 }
 
-void Renderer::onFrame(long, void* data) {
+/** Zeit des Choreographers in ns. Auf 32-Bit-Geraeten ist long zu kurz dafuer: aus dem Alter wiederhergestellt. */
+static int64_t rueckrufZeit(long t, int64_t jetzt) {
+    if (sizeof(long) >= 8) return (int64_t)t;
+    return jetzt - (int64_t)(int32_t)((uint32_t)jetzt - (uint32_t)t);
+}
+
+void Renderer::onFrame(long zeit, void* data) {
     Renderer& r = get();
     // Astra-Blocker 2: ueberholte (veraltete) Rueckrufe verwerfen
     if (!r.sched.onCallback((uint32_t)(uintptr_t)data)) return;
     int64_t now = nanoTime();
+    r.rueckrufNs = rueckrufZeit(zeit, now);
     if (r.visible && r.surf && !r.failed() && r.winGen.load() == r.curWinGen && r.sched.ready(now)) r.frame();
     r.arm();
 }
@@ -345,14 +353,47 @@ bool Renderer::recoverContext() {
     if (win && !stale()) {                          // Fenster im Abbau: keine neue Surface mehr darauf
         EGLSurface s = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr);
         if (s == EGL_NO_SURFACE) { fail(fmtStr("Kontextverlust: eglCreateWindowSurface 0x%x", eglGetError())); return false; }
-        surf = s;
+        surf = s; messbar_();
     }
     winFrames.store(0);
     return true;
 }
 
+// ------------------------------------------------------------------ 2.22.5 Bildtakt (bildtakt.h)
+/** T-4: Kann dieses Fenster sagen, wann ein Bild auf dem Display stand? (Android 8+, sonst bleibt der feste Vorhalt) */
+void Renderer::messbar_() {
+    messbar = false; messbild = Messbild();
+    const char* e = surf ? eglQueryString((EGLDisplay)dpy, EGL_EXTENSIONS) : nullptr;
+    if (!e || !strstr(e, "EGL_ANDROID_get_frame_timestamps")) return;
+    fNaechsteId = (void*)eglGetProcAddress("eglGetNextFrameIdANDROID"); fZeiten = (void*)eglGetProcAddress("eglGetFrameTimestampsANDROID");
+    messbar = fNaechsteId && fZeiten && eglSurfaceAttrib((EGLDisplay)dpy, (EGLSurface)surf, EGL_TIMESTAMPS_ANDROID, EGL_TRUE);
+    if (!messbar) (void)eglGetError();
+}
+/** Zweimal je Sekunde ein Bild verfolgen: Kennung vor dem Tausch merken, Zeit einige Bilder spaeter abholen. */
+void Renderer::messeVor() {
+    if (!messbar || messbild.id || !dicht || takt.takt() < messAb) return;
+    EGLuint64KHR id = 0;
+    if (((PFNEGLGETNEXTFRAMEIDANDROIDPROC)fNaechsteId)((EGLDisplay)dpy, (EGLSurface)surf, &id)) messbild = {(uint64_t)id, takt.takt(), 0}; else { messbar = false; (void)eglGetError(); }
+    messAb = takt.takt() + 500000000LL;
+}
+void Renderer::messeNach() {
+    if (!messbar || !messbild.id || ++messbild.seit < 6) return;
+    const EGLint was = EGL_DISPLAY_PRESENT_TIME_ANDROID; EGLnsecsANDROID wann = EGL_TIMESTAMP_INVALID_ANDROID;
+    if (((PFNEGLGETFRAMETIMESTAMPSANDROIDPROC)fZeiten)((EGLDisplay)dpy, (EGLSurface)surf, messbild.id, 1, &was, &wann)) { if (wann > 0) takt.gezeigt(messbild.takt, wann); } else (void)eglGetError();
+    messbild = Messbild();
+}
+/** Termin des naechsten Bilds: laufende Bewegung auf dem Raster des Displays, alles andere wie bisher. */
+int64_t Renderer::termin(int64_t t0, int64_t t1, int64_t next) {
+    dicht = FrameScheduler::jeder(next);
+    return dicht ? takt.naechstes(t1, takt.teiler()) : FrameScheduler::naechstes(t0, t1, next);
+}
+
 void Renderer::frame() {
     int64_t t0 = nanoTime();
+    takt.temperatur(messung::temperatur());
+    bildzeit() = {takt.beginne(rueckrufNs, t0, dicht && takt.teiler() == 1), takt.vorhalt(), takt.teiler()};
+    messung::takt((float)takt.hz(), takt.teiler(), takt.gemessen() ? (float)(takt.vorhalt() * 1000) : -1);
+    struct Zeitende { ~Zeitende() { bildzeit().takt = 0; } } zeitende;
     // v2.6.2 (Blocker A): ganzes Bild als Surface-Zugriff klammern; ohne gueltige Generation kein Zugriff mehr
     if (!beginAccess()) return;
     int64_t planned = sched.take();
@@ -394,11 +435,11 @@ void Renderer::frame() {
         // oder Aufgaben (Tipp, Seite, Einstellung) werden immer praesentiert – selten, und die Antwort bleibt sichtbar frisch.
         c.skippable = !forcePresent;
         forcePresent = false;
-        // 3D-Fahrt (2.21): page visibility and independent 30 Hz ceiling for the world.
+        // 3D-Fahrt (2.21): page visibility; 2.22.5: in Fahrt ein Weltbild je Displaytakt, beim Laden im Stand 30 je Sekunde.
         welt3d::pause(painter->mode != Painter::HOME);
         if (painter->mode != Painter::HOME) { messung::variante(-1, false); messung::zustand(false, false); }
         next = painter->draw(c, w, h, true, painter->host.sysTop);
-        if (welt3d::bewegt()) next = next <= 0 ? 33 : std::min<int64_t>(next, 33);
+        if (welt3d::bewegt()) { const int64_t w = welt3d::faehrt() ? FrameScheduler::JEDER_MS : 33; next = next <= 0 ? w : std::min<int64_t>(next, w); }
         skipped = c.skipped; fhash = c.frameHash;
     }
     float drawMs = (nanoTime() - d0) / 1e6f;        // v2.7: Zeichenzeit ohne Swap (Flow-Waechter)
@@ -411,7 +452,7 @@ void Renderer::frame() {
         modeMirror.store(painter->mode);
         lastFrameNs = t1; lastDrawStartNs = 0;
         { std::lock_guard<std::mutex> l(smu); st.skipped++; }
-        sched.want(FrameScheduler::naechstes(t0, t1, next));
+        sched.want(termin(t0, t1, next));
         return;
     }
     if (winFrames.load() == 0) {                  // erstes Bild auf diesem Fenster: GL-Fehler sind fatal
@@ -419,6 +460,7 @@ void Renderer::frame() {
         if (e != GL_NO_ERROR) { fail(fmtStr("GL-Fehler 0x%x im ersten Bild", e)); return; }
     }
     if (stale()) return;                            // unmittelbar vor dem Swap: Surface noch gueltig?
+    messeVor();
     int64_t s0 = nanoTime();
     if (eglSwapBuffers((EGLDisplay)dpy, (EGLSurface)surf)) {
         swapFails = 0;
@@ -427,6 +469,7 @@ void Renderer::frame() {
         g->shownHash = fhash; g->shownValid = fhash != 0;   // v2.15: Vergleichsbasis fuer das naechste Bild
         painter->frameCost(drawMs);
         messung::bild(nanoTime(), drawMs); // 3D-Fahrt (2.21), successful presentation only
+        messeNach();
         flowGovernor().swap((nanoTime() - s0) / 1e6f);   // v2.11: Bufferwechsel getrennt von der Zeichenzeit (nur Statistik)
     } else {
         EGLint e = eglGetError();
@@ -448,7 +491,7 @@ void Renderer::frame() {
     bool missed = planned != INT64_MAX && t0 > planned + VSYNC_NS + VSYNC_NS / 2;
     stat(t1 - t0, lastDrawStartNs ? t0 - lastDrawStartNs : -1, missed);
     lastDrawStartNs = t0; lastFrameNs = t1;
-    sched.want(FrameScheduler::naechstes(t0, t1, next));
+    sched.want(termin(t0, t1, next));
 }
 
 void Renderer::stat(int64_t work, int64_t gap, bool missedFrame) {
@@ -460,6 +503,7 @@ void Renderer::stat(int64_t work, int64_t gap, bool missedFrame) {
         if (missedFrame) st.missed++;
     }
     st.frames++;
+    st.hz = (float)takt.hz(); st.verzugMs = (float)(takt.vorhalt() * 1000); st.verzugGemessen = takt.gemessen(); st.teiler = takt.teiler(); st.halbe = takt.halbe();
     int64_t now = nanoTime();
     if (fpsT0 == 0) fpsT0 = now;
     fpsN++;

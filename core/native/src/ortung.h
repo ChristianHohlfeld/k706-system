@@ -27,7 +27,7 @@
 //  O-8 Verzug: Die Anzeige zeigt beim Abbiegen und abseits der Strassen den Ort von eben (hoechstens 0,9 s zurueck; auf der
 //      Strasse ab 8 m/s: von jetzt). Dort ist die Kurve schon gemessen; sonst liefe das Bild erst geradeaus und dann herum.
 //  O-11 Vorausrechnen: Der CAN liefert Tempo und Lenkrad etwa alle 100 ms. Dazwischen laufen beide mit ihrer gemessenen Aenderung
-//      weiter. Die Anzeige zeigt den Ort zu dem Zeitpunkt, an dem das Bild auf dem Display steht (VORHALT), nicht den beim Zeichnen.
+//      weiter. Die Anzeige zeigt den Ort zu dem Zeitpunkt, an dem das Bild auf dem Display steht (T-4, bildtakt.h), nicht den beim Zeichnen.
 //  O-12 Sensorfusion: Alle Quellen zaehlen zugleich, jede nach ihrer Genauigkeit: GPS des Radios und des Handys (Ort, Kurs, Tempo,
 //      mit den gemeldeten Genauigkeiten), Tacho, Lenkrad, Rueckwaertssignal und Strassen. Laengs der Strasse fuehrt ein Kalman-Filter
 //      den Ort: Zwischen den Meldungen zaehlt der Tacho, jede Meldung zieht nach ihrem Gewicht, und in Kurven legt das Lenkrad den Ort
@@ -52,6 +52,7 @@
 #include <string>
 #include <vector>
 #include "standort.h"
+#include "bildtakt.h"
 #include "strassen.h"
 
 namespace k706 {
@@ -84,7 +85,7 @@ class Ortung {
     uint64_t stand() const { return seq; }                        // juengste verarbeitete Meldung
     void netz(const std::shared_ptr<const Strassennetz>& n);      // Ebene des Netzes muss ebene() sein
     const LocalPlane& ebene() const { return ebene_; }
-    static constexpr double VORHALT = .05;                        // s vom Zeichnen bis zum Display (drei Takte bei 60 Hz)
+    double vorhalt = Bildtakt::VORHALT_S;                         // s vom Takt des Bilds bis zum Display (T-4)
     static constexpr int64_t ALT_MS = 10000, STRASSE_MS = 180000; // ohne Meldung: frei hoechstens 10 s weiter, auf der Strasse 3 min
     // Diagnose und Tests
     int spruenge = 0, wechsel = 0; double lenkWirkung() const { return lenkOk ? lenkK : 0; }
@@ -150,19 +151,6 @@ class Ortung {
     void setze(const V& p, double kurs, bool kd);
     void umsetzen(const LocalPlane& n);
     Ring damals(int64_t t) const;
-};
-
-/** Gleichmaessige Bildzeit: Das Display zeigt Bilder in festem Takt, die Uhr beim Zeichenbeginn schwankt um einige ms. Ohne Glaettung
- *  waeren die Schritte der Anzeige bei gleichem Tempo verschieden gross. Abweichungen ueber einem halben Takt gelten sofort. */
-struct Bildtakt {
-    static constexpr double TAKT_MS = 1000.0 / 60;
-    double zeit = 0;
-    /** Sekunden seit dem letzten Bild. */
-    double schritt(int64_t now) {
-        const double alt = zeit, n = std::max(1.0, std::round((double(now) - zeit) / TAKT_MS)), soll = zeit + n * TAKT_MS, ab = double(now) - soll;
-        zeit = alt > 0 && std::fabs(ab) < TAKT_MS * .6 && n < 20 ? soll + .08 * ab : double(now);
-        return alt > 0 ? (zeit - alt) / 1000 : 0;
-    }
 };
 
 /** Drehung des Autos um die Hochachse aus den Rohwerten eines Gyroskops (rad/s) und der Schwerkraft (m/s²), beide in Achsen des Geraets.

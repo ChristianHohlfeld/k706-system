@@ -348,9 +348,10 @@ final class Native {
             CMD_TRIP_LIVE = 15;   // v2.19 Streckenkarte: Zwischenstand der laufenden Fahrt (arg = Anfrage, s = Fahrt-ID), hoechstens 1 Hz
 
     /** Bildstatistik des nativen Renderers: {workP50, workP95, workP99, workMax, gapP50, gapP95, missedPct, fps, frames, missed, timed, msaa,
-     *  skipped} – skipped (v2.15): bitgleiche Bilder ohne GPU-Arbeit und Swap. */
+     *  skipped, hz, teiler, verzugMs, halbe} – skipped (v2.15): bitgleiche Bilder ohne GPU-Arbeit und Swap. 2.22.5 Bildtakt: gemessene
+     *  Displayrate, 1 = Bild je Displaytakt / 2 = je zweitem, gemessene Zeit bis zum Display (-1 = nicht messbar), Wechsel auf halben Takt. */
     static float[] stats() {
-        float[] f = new float[13];
+        float[] f = new float[17];
         if (!active) { java.util.Arrays.fill(f, -1); return f; }
         glInfo = frameStats(f);
         return f;

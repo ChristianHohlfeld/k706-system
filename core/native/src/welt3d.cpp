@@ -35,9 +35,10 @@ bool ersatzF=true;   // 2.22.1: der Grund ist von Dauer -> das Fenster zeigt die
 bool paused=false, moving=false; std::atomic<bool> warm{false};
 // Laden im Stand: nur bis die Sicht steht, hoechstens STAND_LADEN_MS nach dem letzten Fortschritt (nie laenger als
 // STAND_LADEN_MAX_MS am Stueck). Danach ist Stand = keine Arbeit, kein Netz.
-// Die Welt entsteht hoechstens 30-mal je Sekunde. Bis 2.22.0 stand hier 34: Zwei Displaytakte sind 33,3 ms, in ganzen Millisekunden
-// meist 33 – dann blieb das Weltbild ein Bild laenger stehen, waehrend alles andere weiterlief (ungleichmaessige Fahrt).
-constexpr int64_t BILD_MS=30;
+// 2.22.5: In Fahrt entsteht die Welt zu jedem Bild des Cockpits neu (bildtakt.h T-2); den Takt gibt der Renderer vor. Im Stand, waehrend
+// noch Kacheln kommen, genuegen 30 Bilder je Sekunde.
+constexpr int64_t BILD_MS=30, VOLL_MS=6;
+int64_t bildMs(){return moving?VOLL_MS:BILD_MS;}
 constexpr int64_t STAND_LADEN_MS=20000, STAND_LADEN_MAX_MS=90000;
 bool standLaden=false; int64_t standBis=0, standSeit=0;
 int msaaWunsch[3]={0,4,0};
@@ -224,6 +225,7 @@ int64_t frist(){
 }
 const char* quellen(){return attribution.c_str();}
 bool bewegt(){return enabled.load()&&!paused&&!warm&&(moving||standLaden);}
+bool faehrt(){return bewegt()&&moving;}
 void pause(bool an){
  if(an&&!paused){
 #ifdef K706_FAHRT
@@ -340,7 +342,7 @@ Bild bild(int look,bool dark,int w,int h){
     if(haltTex){if(!steht&&now<haltBis)return Bild{haltTex,haltW,haltH,true,false};haltWeg(true);neu=true;}
     return Bild{tex,width,height,true,neu};
  };
- if(gemalt&&same&&(!arbeiten||now-lastRender<(lauern?LAUER_MS:BILD_MS))){reason="";ersatzF=false;messung::zustand(moving,valid);return zeig(false,!moving&&!standLaden);}
+ if(gemalt&&same&&(!arbeiten||now-lastRender<(lauern?LAUER_MS:bildMs()))){reason="";ersatzF=false;messung::zustand(moving,valid);return zeig(false,!moving&&!standLaden);}
  if(oldLook==-2-look&&oldDark==dark){moving=false;return no(look==1?"3D-Profil Vektor fehlt":"3D-Profil fehlt");}
  if(!arbeiten)return no("Keine Kartendaten");
  const double cpu0=cpuMs();p2::FahrtStat st;p2::FahrtBild art=p2::FahrtBild::nichts;bool resolved=false;

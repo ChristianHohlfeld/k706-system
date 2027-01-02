@@ -75,6 +75,24 @@ static GLuint compile(GLenum t, const char* src) {
     return s;
 }
 
+static const char* MARKE_VS = R"(#version 300 es
+void main(){ gl_Position=vec4(gl_VertexID==1?3.0:-1.0, gl_VertexID==2?3.0:-1.0, 0.0, 1.0); }
+)";
+// Drei Punkte je Kachel (Blend ONE, ONE_MINUS_SRC_ALPHA). Ein Punkt allein kann auf einer bestimmten Farbe wirkungslos sein: heller auf
+// Weiss, dunkler auf Schwarz. Zusammen aendert immer mindestens einer etwas: Der erste bliebe nur auf dunklem reinem Rot gleich, der zweite
+// nur auf reinem Gruen, der dritte nur auf Weiss.
+static const char* MARKE_FS = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform int uNr;
+out vec4 o;
+void main(){
+  ivec2 p=ivec2(gl_FragCoord.xy)&15;
+  int c=p.x+p.y*16;
+  o=c==uNr?vec4(3.0,0.0,0.0,4.0)/255.0:c==(uNr^136)?vec4(0.0,3.0,0.0,4.0)/255.0:c==(uNr^85)?vec4(1.0,1.0,1.0,0.0)/255.0:vec4(0.0);
+}
+)";
+
 Texture::~Texture() { release(); }
 void Texture::release() {
     if (fbo) glDeleteFramebuffers(1, &fbo);
@@ -101,6 +119,16 @@ bool Gfx::init() {
     uStops = glGetUniformLocation(prog, "uStops"); uPos = glGetUniformLocation(prog, "uPos");
     uN = glGetUniformLocation(prog, "uN"); uAlpha = glGetUniformLocation(prog, "uAlpha");
     uRect = glGetUniformLocation(prog, "uRect"); uSig = glGetUniformLocation(prog, "uSig");
+    vs = compile(GL_VERTEX_SHADER, MARKE_VS); fs = compile(GL_FRAGMENT_SHADER, MARKE_FS);
+    if (!vs || !fs) return false;
+    markeProg = glCreateProgram();
+    glAttachShader(markeProg, vs); glAttachShader(markeProg, fs);
+    glLinkProgram(markeProg);
+    glDeleteShader(vs); glDeleteShader(fs);
+    glGetProgramiv(markeProg, GL_LINK_STATUS, &ok);
+    if (!ok) { KLOGW("Link: Kachelmarke"); return false; }
+    markeNr = glGetUniformLocation(markeProg, "uNr");
+    glGenVertexArrays(1, &markeVao);
     glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo);
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -132,7 +160,22 @@ void Gfx::destroy() {
     if (vbo) glDeleteBuffers(1, &vbo);
     if (vao) glDeleteVertexArrays(1, &vao);
     if (prog) glDeleteProgram(prog);
-    vbo = vao = prog = 0;
+    if (markeVao) glDeleteVertexArrays(1, &markeVao);
+    if (markeProg) glDeleteProgram(markeProg);
+    vbo = vao = prog = markeVao = markeProg = 0;
+}
+
+void Gfx::kachelmarke(int w, int h) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+    glColorMask(1, 1, 1, 1);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(markeProg);
+    glUniform1i(markeNr, (GLint)(++marke * 37 & 255));   // 37: aufeinanderfolgende Lagen liegen weit auseinander
+    glBindVertexArray(markeVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
 }
 
 void Gfx::uploadAtlas() {

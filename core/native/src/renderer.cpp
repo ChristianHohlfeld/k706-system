@@ -154,6 +154,13 @@ void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
     winFrames.store(0); swapFails = 0;
     if (win && visible) { reqNs.store(nanoTime()); }   // neues Fenster: erstes Bild steht aus (RenderWatch: erstes Bild)
     if (!win || !ctx || failed()) return;
+    neueFlaeche();
+}
+
+/** EGL-Surface des Fensters neu anlegen; alle Bildpuffer beginnen neu (Render-Thread). */
+void Renderer::neueFlaeche() {
+    destroySurface();
+    frisch = FRISCH;
     EGLint fmt = 0;
     eglGetConfigAttrib((EGLDisplay)dpy, (EGLConfig)cfg, EGL_NATIVE_VISUAL_ID, &fmt);
     ANativeWindow_setBuffersGeometry(win, 0, 0, fmt);
@@ -161,7 +168,6 @@ void Renderer::applyWindow(ANativeWindow* w, uint32_t gen) {
     if (s == EGL_NO_SURFACE) { fail(fmtStr("eglCreateWindowSurface 0x%x", eglGetError())); return; }
     surf = s;
     if (!eglMakeCurrent((EGLDisplay)dpy, s, s, (EGLContext)ctx)) fail(fmtStr("eglMakeCurrent (Fenster) 0x%x", eglGetError()));
-    messbar_();
 }
 
 void Renderer::destroySurface() {
@@ -185,6 +191,11 @@ void Renderer::setVisible(bool v) {
         if (!v) { p.release(false); p.clearFade(); p.hidden(); }
         else lastDrawStartNs = 0;
         if (g) g->shownValid = false;               // v2.15: nach dem Wiederanzeigen nie ein Bild auslassen
+        if (!v) warVerborgen = true;
+        else if (warVerborgen) {                    // 2.22.7: Rueckkehr aus einer anderen App nie mit den Bildpuffern von vorher
+            warVerborgen = false; frisch = FRISCH;
+            if (win && surf && ctx && !failed() && winGen.load() == curWinGen) neueFlaeche();
+        }
     });
 }
 
@@ -353,35 +364,13 @@ bool Renderer::recoverContext() {
     if (win && !stale()) {                          // Fenster im Abbau: keine neue Surface mehr darauf
         EGLSurface s = eglCreateWindowSurface((EGLDisplay)dpy, (EGLConfig)cfg, (EGLNativeWindowType)win, nullptr);
         if (s == EGL_NO_SURFACE) { fail(fmtStr("Kontextverlust: eglCreateWindowSurface 0x%x", eglGetError())); return false; }
-        surf = s; messbar_();
+        surf = s; frisch = FRISCH;
     }
     winFrames.store(0);
     return true;
 }
 
 // ------------------------------------------------------------------ 2.22.5 Bildtakt (bildtakt.h)
-/** T-4: Kann dieses Fenster sagen, wann ein Bild auf dem Display stand? (Android 8+, sonst bleibt der feste Vorhalt) */
-void Renderer::messbar_() {
-    messbar = false; messbild = Messbild();
-    const char* e = surf ? eglQueryString((EGLDisplay)dpy, EGL_EXTENSIONS) : nullptr;
-    if (!e || !strstr(e, "EGL_ANDROID_get_frame_timestamps")) return;
-    fNaechsteId = (void*)eglGetProcAddress("eglGetNextFrameIdANDROID"); fZeiten = (void*)eglGetProcAddress("eglGetFrameTimestampsANDROID");
-    messbar = fNaechsteId && fZeiten && eglSurfaceAttrib((EGLDisplay)dpy, (EGLSurface)surf, EGL_TIMESTAMPS_ANDROID, EGL_TRUE);
-    if (!messbar) (void)eglGetError();
-}
-/** Zweimal je Sekunde ein Bild verfolgen: Kennung vor dem Tausch merken, Zeit einige Bilder spaeter abholen. */
-void Renderer::messeVor() {
-    if (!messbar || messbild.id || !dicht || takt.takt() < messAb) return;
-    EGLuint64KHR id = 0;
-    if (((PFNEGLGETNEXTFRAMEIDANDROIDPROC)fNaechsteId)((EGLDisplay)dpy, (EGLSurface)surf, &id)) messbild = {(uint64_t)id, takt.takt(), 0}; else { messbar = false; (void)eglGetError(); }
-    messAb = takt.takt() + 500000000LL;
-}
-void Renderer::messeNach() {
-    if (!messbar || !messbild.id || ++messbild.seit < 6) return;
-    const EGLint was = EGL_DISPLAY_PRESENT_TIME_ANDROID; EGLnsecsANDROID wann = EGL_TIMESTAMP_INVALID_ANDROID;
-    if (((PFNEGLGETFRAMETIMESTAMPSANDROIDPROC)fZeiten)((EGLDisplay)dpy, (EGLSurface)surf, messbild.id, 1, &was, &wann)) { if (wann > 0) takt.gezeigt(messbild.takt, wann); } else (void)eglGetError();
-    messbild = Messbild();
-}
 /** Termin des naechsten Bilds: laufende Bewegung auf dem Raster des Displays, alles andere wie bisher. */
 int64_t Renderer::termin(int64_t t0, int64_t t1, int64_t next) {
     dicht = FrameScheduler::jeder(next);
@@ -433,7 +422,7 @@ void Renderer::frame() {
         Canvas c(*g, w, h, nullptr);
         // v2.15 (Strom): bitgleiches Bild aus Daten-/Animationstakt -> keine GPU-Arbeit, kein Swap. Bilder nach Bedienung
         // oder Aufgaben (Tipp, Seite, Einstellung) werden immer praesentiert – selten, und die Antwort bleibt sichtbar frisch.
-        c.skippable = !forcePresent;
+        c.skippable = !forcePresent && frisch <= 0;
         forcePresent = false;
         // 3D-Fahrt (2.21): page visibility; 2.22.5: in Fahrt ein Weltbild je Displaytakt, beim Laden im Stand 30 je Sekunde.
         welt3d::pause(painter->mode != Painter::HOME);
@@ -460,7 +449,7 @@ void Renderer::frame() {
         if (e != GL_NO_ERROR) { fail(fmtStr("GL-Fehler 0x%x im ersten Bild", e)); return; }
     }
     if (stale()) return;                            // unmittelbar vor dem Swap: Surface noch gueltig?
-    messeVor();
+    g->kachelmarke(w, h);                           // 2.22.7: keine Kachel auslassen (Flackern)
     int64_t s0 = nanoTime();
     if (eglSwapBuffers((EGLDisplay)dpy, (EGLSurface)surf)) {
         swapFails = 0;
@@ -469,7 +458,6 @@ void Renderer::frame() {
         g->shownHash = fhash; g->shownValid = fhash != 0;   // v2.15: Vergleichsbasis fuer das naechste Bild
         painter->frameCost(drawMs);
         messung::bild(nanoTime(), drawMs); // 3D-Fahrt (2.21), successful presentation only
-        messeNach();
         flowGovernor().swap((nanoTime() - s0) / 1e6f);   // v2.11: Bufferwechsel getrennt von der Zeichenzeit (nur Statistik)
     } else {
         EGLint e = eglGetError();
@@ -492,6 +480,7 @@ void Renderer::frame() {
     stat(t1 - t0, lastDrawStartNs ? t0 - lastDrawStartNs : -1, missed);
     lastDrawStartNs = t0; lastFrameNs = t1;
     sched.want(termin(t0, t1, next));
+    if (presented && frisch > 0 && --frisch > 0) sched.want(t1 + 33 * 1000000LL);   // 2.22.7: nach Start und Rueckkehr jeden Bildpuffer fuellen
 }
 
 void Renderer::stat(int64_t work, int64_t gap, bool missedFrame) {

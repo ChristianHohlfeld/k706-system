@@ -90,7 +90,7 @@ class Gfx {
     GlyphAtlas atlas;
     TexRef atlasTex;
     uint32_t atlasGen = ~0u;
-    GLuint prog = 0, vao = 0, vbo = 0;
+    GLuint prog = 0, vao = 0, vbo = 0, markeProg = 0, markeVao = 0; GLint markeNr = -1; uint32_t marke = 0;
     GLint uView, uFlip, uMode, uTex, uM0, uM1, uStops, uPos, uN, uAlpha, uRect, uSig;
     int maxSamples = 4;
     void uploadAtlas();
@@ -106,6 +106,11 @@ class Gfx {
     /** Letzter FBO-Fehler (nur Render-Thread; leer = keiner). */
     std::string fboError;
     TexRef makeTexture(int w, int h, const uint32_t* argb, bool repeat, bool filter);
+    /** 2.22.7: Kachelmarke auf das fertige Fensterbild, direkt vor jedem Swap. Die GPU des K706 (Mali) schreibt eine Kachel (16 x 16)
+     *  nicht, wenn sie der zuletzt gezeichneten gleicht. Auf dem Radio blieb dann in einzelnen Bildpuffern alter oder schwarzer
+     *  Inhalt stehen, und das Display wechselte zwischen den Puffern (Flackern). Die Marke aendert je Kachel drei Bildpunkte um
+     *  hoechstens vier von 255 Stufen, bei jedem Bild an anderer Stelle (256 Lagen): Keine Kachel gleicht der vorigen, jede wird geschrieben. */
+    void kachelmarke(int w, int h);
     static bool hasStencil;
     /** Leinwand-Arbeitsspeicher aus dem Vorrat (nur Render-Thread). */
     CanvasScratch* takeScratch();

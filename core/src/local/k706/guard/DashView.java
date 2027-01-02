@@ -2003,7 +2003,7 @@ public class DashView extends View implements DashSurface {
                 l.add(String.format(Locale.GERMANY, "Render nativ (GL, MSAA %.0fx): p50 %.2f · p95 %.2f · p99 %.2f ms · Abstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %.1f B/s · %.0f Bilder · %.0f gleiche ausgelassen",
                         f[11], f[0], f[1], f[2], f[4], f[5], f[6], f[7], f[8], f[12]));
                 l.add(String.format(Locale.GERMANY, "Bildtakt in Fahrt: Display %.1f Hz · %s · Weg bis zum Display %s · %.0f-mal auf halben Takt gewechselt",   // 2.22.5
-                        f[13], f[14] > 1 ? "jeder zweite Takt" : "jeder Takt", f[15] < 0 ? "nicht messbar" : String.format(Locale.GERMANY, "%.0f ms", f[15]), f[16]));
+                        f[13], f[14] > 1 ? "jeder zweite Takt" : "jeder Takt", f[15] < 0 ? "nicht gemessen" : String.format(Locale.GERMANY, "%.0f ms", f[15]), f[16]));
             } else l.add(String.format(Locale.GERMANY, "Render Canvas: p50 %.2f · p95 %.2f · p99 %.2f ms · Abstand p50 %.1f / p95 %.1f ms · verpasst %.2f %% · %.1f B/s · %d Bilder",
                     workP50, workP95, workP99, gapP50, gapP95, missedPct, fps, framesDrawn));
             l.add("Takt-Sparprofil (nur Cockpit vorn, ohne Video): " + CpuCap.describe());   // v2.15.1

@@ -8,7 +8,8 @@
 //  T-2 In Fahrt entsteht zu jedem Takt ein neues Bild der Welt und der Karte.
 //  T-3 Gelingt das nicht gleichmaessig oder wird das Geraet warm, entsteht gleichmaessig jedes zweite (das ist der Takt bis 2.22.4). Nach
 //      einer Frist wird der volle Takt wieder versucht; scheitert er erneut, verdoppelt sich die Frist.
-//  T-4 Wie lange ein Bild bis aufs Display braucht, misst das Geraet selbst (EGL_ANDROID_get_frame_timestamps). Ohne Messung gelten 50 ms.
+//  T-4 Vom Takt bis aufs Display gelten 50 ms. Die Messung am Fenster (EGL_ANDROID_get_frame_timestamps, 2.22.5 und 2.22.6) ist seit
+//      2.22.7 ausgebaut (Flackern auf dem Radio, docs/v2.22.7-flackern.md); gezeigt() bleibt fuer eine spaetere Messung.
 // Reine Rechnung ohne GL und Uhr; nur der Render-Thread benutzt sie. Test: core/native/test/unit_takt.inc.
 #pragma once
 #include <algorithm>

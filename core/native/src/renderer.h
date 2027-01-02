@@ -138,9 +138,9 @@ class Renderer {
     FrameScheduler sched;
     // 2.22.5 Bildtakt: Zeit des Choreographers fuer das naechste Bild, und ob das vorige Bild es zum naechsten Takt wollte
     Bildtakt takt; int64_t rueckrufNs = 0; bool dicht = false;
-    struct Messbild { uint64_t id = 0; int64_t takt = 0, seit = 0; } messbild; bool messbar = false; int64_t messAb = 0;   // T-4
-    void* fNaechsteId = nullptr; void* fZeiten = nullptr;
-    void messbar_(); void messeVor(); void messeNach();
+    // 2.22.7: so viele Bilder entstehen nach neuem Fenster und nach dem Wiederanzeigen auf jeden Fall (Android haelt drei bis vier Puffer)
+    static constexpr int FRISCH = 8; int frisch = 0; bool warVerborgen = false;
+    void neueFlaeche();
     int64_t termin(int64_t t0, int64_t t1, int64_t next);
     int64_t lastFrameNs = 0, lastDrawStartNs = 0;
     int shownW = 0, shownH = 0;

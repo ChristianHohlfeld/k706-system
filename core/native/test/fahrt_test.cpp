@@ -71,33 +71,38 @@ struct Kaltnetz {std::string root;
  static void ruht(){for(int i=0;i<150&&(welt3d::bewegt()||welt3d::frist()!=INT64_MAX);i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}
    if(welt3d::bewegt()||welt3d_app::netz_erlaubt()||welt3d::frist()!=INT64_MAX)std::cerr<<"ruht nicht: bewegt "<<welt3d::bewegt()<<", Netz "<<welt3d_app::netz_erlaubt()<<", Frist "<<welt3d::frist()<<"\n";assert(!welt3d::bewegt()&&!welt3d_app::netz_erlaubt()&&welt3d::frist()==INT64_MAX);}
 };
+// So lange scheitert eine Kachel, ab ihrem ersten Abruf: laenger, als die zweite Welt unter Last bis zu ihrem Abruf braucht, kuerzer als die 30 s
+// bis zum neuen Versuch der Engine.
+constexpr int64_t AUSFALL_MS=20000;
 static void spaetTest(int teil,const std::string& root,const std::string& cacheRoot){
  const auto asset=[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);};const Kaltnetz kalt{root};
- const auto soll=kalt.bis(nullptr,20000).first;assert(!soll.empty());welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);
+ const auto soll=kalt.bis(nullptr,90000).first;   // Bezugsbild; unter Last dauert allein das erste Uebersetzen der Shader viele Sekunden
+ assert(!soll.empty());welt3d_app::beenden();assert(welt3d::frist()==INT64_MAX);
  auto zeichne=[](int n){for(int i=0;i<n;i++){signal(0,0);welt3d::bild(0,true,640,360);wait();}};
  if(teil==1){   // Bleibt der Abruf ganz aus, plant die ruhende Welt einen neuen Versuch und fordert dafuer ein Bild an.
    std::atomic<bool> netz{false};welt3d_app::einrichten(cacheRoot+"/offline",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){return netz?kalt.quelle(u,b,n):-1;});
-   zeichne(40);assert(welt3d::frist()>25000&&welt3d::frist()<=31000);netz=true;
-   const int ms=kalt.bis(&soll,45000).second;assert(ms>20000);kalt.ruht();std::cout<<"OK spaet 1: Netz erst nach dem Start da, im Stand selbst nachgeholt nach "<<ms/1000<<" s\n";welt3d_app::beenden();
- }else if(teil==2||teil==3){   // B7: Genau eine von mehreren Kacheln scheitert, 3 s lang (die am Standort, eine daneben). Der Ort liegt auf einer
+   // Die Frist laeuft ab dem vergeblichen Abruf. Unter Last dauern die ersten Bilder Sekunden (Shader): mit dem Beginn rechnen, nicht mit dem Rest.
+   const auto t0=k706::elapsed();zeichne(40);const auto rest=welt3d::frist();assert(rest<=31000&&rest+k706::elapsed()-t0>25000);netz=true;
+   const int ms=kalt.bis(&soll,70000).second;assert(ms>=0&&k706::elapsed()-t0>25000);kalt.ruht();std::cout<<"OK spaet 1: Netz erst nach dem Start da, im Stand selbst nachgeholt nach "<<ms/1000<<" s\n";welt3d_app::beenden();
+ }else if(teil==2||teil==3){   // B7: Genau eine von mehreren Kacheln scheitert, AUSFALL_MS lang (die am Standort, eine daneben). Der Ort liegt auf einer
    // Ursprungsgrenze der Engine: zwei Welten fragen dieselbe Kachel, darum nach Zeit und nicht nach Anzahl.
-   const std::string welche=teil==2?"/14/8192/8191":"/14/8191/8191";std::atomic<int> gescheitert{0},andere{0};const auto h0=k706::elapsed();
-   welt3d_app::einrichten(cacheRoot+"/einzeln",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){if(u.size()>welche.size()&&!u.compare(u.size()-welche.size(),welche.size(),welche)){if(k706::elapsed()<h0+3000){++gescheitert;return -1;}}else ++andere;return kalt.quelle(u,b,n);});
-   const int ms=kalt.bis(&soll,45000).second;if(ms<=20000||!gescheitert||andere<3)std::cerr<<"B7 "<<welche<<": "<<ms<<" ms, gescheitert "<<gescheitert<<", andere "<<andere<<"\n";assert(ms>20000&&gescheitert&&andere>=3);
+   const std::string welche=teil==2?"/14/8192/8191":"/14/8191/8191";std::atomic<int> gescheitert{0},andere{0};std::atomic<int64_t> h0{0};
+   welt3d_app::einrichten(cacheRoot+"/einzeln",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){if(u.size()>welche.size()&&!u.compare(u.size()-welche.size(),welche.size(),welche)){int64_t leer=0;h0.compare_exchange_strong(leer,k706::elapsed());if(k706::elapsed()<h0+AUSFALL_MS){++gescheitert;return -1;}}else ++andere;return kalt.quelle(u,b,n);});
+   const int ms=kalt.bis(&soll,80000).second;if(ms<=20000||!gescheitert||andere<3)std::cerr<<"B7 "<<welche<<": "<<ms<<" ms, gescheitert "<<gescheitert<<", andere "<<andere<<"\n";assert(ms>20000&&gescheitert&&andere>=3);
    kalt.ruht();std::cout<<"OK spaet "<<teil<<": eine einzelne Kachel scheitert, nach "<<ms/1000<<" s im Stand im Bild\n";welt3d_app::beenden();
  }else if(teil==5){   // B7: Die fehlende Kachel kommt in der Fahrt nach, und genau dann haelt das Auto an.
-   const std::string welche="/14/8192/8191";std::atomic<bool> nachher{false};const auto h0=k706::elapsed();
-   welt3d_app::einrichten(cacheRoot+"/anhalten",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){const bool die=u.size()>welche.size()&&!u.compare(u.size()-welche.size(),welche.size(),welche);if(die&&k706::elapsed()<h0+3000)return -1;const int st=kalt.quelle(u,b,n);if(die)nachher=true;return st;});
-   while(!nachher&&k706::elapsed()-h0<45000){signal(5,0,0);welt3d::bild(0,true,640,360);schlaf(5);}assert(nachher&&k706::elapsed()-h0>20000);
-   const auto steht=kalt.bis(nullptr,20000).first;assert(!steht.empty());kalt.ruht();
+   const std::string welche="/14/8192/8191";std::atomic<bool> nachher{false};std::atomic<int64_t> h0{0};const auto start=k706::elapsed();
+   welt3d_app::einrichten(cacheRoot+"/anhalten",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){const bool die=u.size()>welche.size()&&!u.compare(u.size()-welche.size(),welche.size(),welche);if(die){int64_t leer=0;h0.compare_exchange_strong(leer,k706::elapsed());if(k706::elapsed()<h0+AUSFALL_MS)return -1;}const int st=kalt.quelle(u,b,n);if(die)nachher=true;return st;});
+   while(!nachher&&k706::elapsed()-start<90000){signal(5,0,0);welt3d::bild(0,true,640,360);schlaf(5);}assert(nachher&&k706::elapsed()-h0>20000);
+   const auto steht=kalt.bis(nullptr,60000).first;assert(!steht.empty());kalt.ruht();
    // Gegenstueck: dieselbe Lage, alle Zellen nach einem Designwechsel neu gebaut
-   for(int i=0;i<400&&(i<3||welt3d::bewegt());i++){signal(0,0);welt3d::bild(0,false,640,360);wait();}const auto neu=kalt.bis(nullptr,20000).first;
+   for(int i=0;i<400&&(i<3||welt3d::bewegt());i++){signal(0,0);welt3d::bild(0,false,640,360);wait();}const auto neu=kalt.bis(nullptr,60000).first;
    assert(steht==neu);std::cout<<"OK spaet 5: Kachel kommt beim Anhalten nach und ist im Stand im Bild\n";welt3d_app::beenden();
  }else if(teil==9){   // Die gespeicherte Kachel am Standort ist beschaedigt (halbe Datei): verwerfen und neu holen statt leerer Welt.
    const std::string ordner=cacheRoot+"/kaputt",datei=ordner+"/omt/14/8192/8191.mvt";std::vector<uint8_t> ganz,jetzt;assert(p2::datei_lesen(root+"/cache/omt/14/8192/8191.mvt",ganz)&&ganz.size()>40);
    for(const char* d:{"","/omt","/omt/14","/omt/14/8192"})mkdir((ordner+d).c_str(),0755);{std::ofstream f(datei,std::ios::binary);f.write((const char*)ganz.data(),std::streamsize(ganz.size()/2));}
    std::atomic<int> geholt{0};welt3d_app::einrichten(ordner,asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){geholt+=u.find("/14/8192/8191")!=std::string::npos;return kalt.quelle(u,b,n);});
-   const int ms=kalt.bis(&soll,15000).second;assert(ms>=0&&geholt==1);assert(p2::datei_lesen(datei,jetzt)&&jetzt==ganz);kalt.ruht();std::cout<<"OK spaet 9: beschaedigte Kachel ersetzt, Welt vollstaendig nach "<<ms<<" ms\n";welt3d_app::beenden();
+   const int ms=kalt.bis(&soll,60000).second;assert(ms>=0&&geholt==1);assert(p2::datei_lesen(datei,jetzt)&&jetzt==ganz);kalt.ruht();std::cout<<"OK spaet 9: beschaedigte Kachel ersetzt, Welt vollstaendig nach "<<ms<<" ms\n";welt3d_app::beenden();
  }else{assert(teil==4);   // B7: Die ersten Abrufe haengen laenger als das Ladefenster (20 s). Der Stand sieht einmal je Sekunde nach.
    std::atomic<int> gehangen{0};const auto h0=k706::elapsed();
    welt3d_app::einrichten(cacheRoot+"/haengt",asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){const auto rest=h0+24000-k706::elapsed();if(rest>0){++gehangen;schlaf(int(rest));return -1;}return kalt.quelle(u,b,n);});
@@ -234,7 +239,7 @@ int main(int argc,char** argv){assert(argc==2||argc==3);const int teil=argc==3?s
  // Himmel und Boden. Ebenso, wenn ihr eigener Abruf scheitert und die Kacheln spaeter ueber die Karte kommen.
  { const auto asset=[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);};
    Kaltnetz kalt{root};auto quelle=[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){return kalt.quelle(u,b,n);};auto bis=[&](const std::vector<uint8_t>* soll,int ms){return kalt.bis(soll,ms);};
-   welt3d_app::beenden();const auto soll=bis(nullptr,20000).first;assert(!soll.empty());int laengste=0;
+   welt3d_app::beenden();const auto soll=bis(nullptr,60000).first;assert(!soll.empty());int laengste=0;
    for(int lauf=0;lauf<8;lauf++){welt3d_app::beenden();std::atomic<unsigned> nr{unsigned(lauf)};
      welt3d_app::einrichten(cacheRoot+"/kalt"+std::to_string(lauf),asset,[&](const std::string& u,std::vector<uint8_t>& b,uint64_t& n){schlaf(40+int(nr++*37%120));return quelle(u,b,n);});
      const int ms=bis(&soll,8000).second;assert(ms>=0);laengste=std::max(laengste,ms);welt3d_app::beenden();for(int i=0;p2::fahrt_lader_aktiv()&&i<200;i++)schlaf(10); }

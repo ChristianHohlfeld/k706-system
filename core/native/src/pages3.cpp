@@ -14,11 +14,8 @@ static const char* const TILE_NAMES[3] = {"Browser", "Grokbot", "YouTube"};
 
 void Painter::cardButton(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool primary, bool enabled, std::function<void()> a) {
     bool pr = pressed == (int)hits.size() && enabled;
-    uint32_t fill = primary ? (pr ? blendColor(t.accent, t.bg, 0.25f) : t.accent) : pr ? t.pressed : t.tile;
-    rrect(c, l, tp, r, b, 16, fill);
-    if (!primary) srrect(c, l + 0.75f, tp + 0.75f, r - 0.75f, b - 0.75f, 16, t.divider, 1.5f);
-    text(c, cut(c, label, r - l - 24, F.face[F_INTER_B], 24), (l + r) / 2, (tp + b) / 2 + 9, F.face[F_INTER_B], 24,
-         !enabled ? t.text2 : primary ? t.bg : t.text, AL_CENTER);
+    const uint32_t col = feld(c, l, tp, r, b, primary ? AKTIV : TASTE, pr);
+    tastenText(c, label, (l + r) / 2, tp, b, 25, enabled || primary ? col : t.text2, r - l - 36);
     if (enabled) hit(l, tp, r, b, std::move(a));
 }
 
@@ -27,8 +24,9 @@ void Painter::settings(Canvas& c) {
     subHeader(c, "Einstellungen", [this] { mode = HOME; });
     {   // v2.18: "Was ist neu" mit installierter Version, rechts in der Kopfzeile
         const float l = 872, tp = 18, r = 1240, b = 78;
-        rrect(c, l, tp, r, b, 18, pressed == (int)hits.size() ? t.pressed : t.tile);
-        text(c, "Was ist neu", l + 24, 57, F.regular, 24, t.text, AL_LEFT);
+        feld(c, l, tp, r, b, TASTE, pressed == (int)hits.size());
+        if (form() == FAM_APEX) text(c, "Was ist neu", l + 24, 57, F.regular, 24, t.text, AL_LEFT);
+        else text(c, "Was ist neu", l + 32, 57, kantig(), form() == FAM_NITRO ? 28.f : 22.f, t.text, AL_LEFT);
         text(c, cut(c, host.version, 150, F.regular, 22), r - 46, 57, F.regular, 22, t.text2, AL_RIGHT);
         ln(c, r - 32, 38, r - 22, 48, t.accent, 3); ln(c, r - 22, 48, r - 32, 58, t.accent, 3);   // Pfeil als Linien (ohne Glyphe)
         hit(l, tp, r, b, [this] { mode = VERSIONS; verScroll = 0; dragKind = 0; });
@@ -38,21 +36,21 @@ void Painter::settings(Canvas& c) {
     static const char* const opts[3] = {"Auto", "Dunkel", "Hell"}; static const int val[3] = {0, 2, 1};
     for (int i = 0; i < 3; i++) {
         float x = 64 + i * 184.f; int v = val[i]; bool on = prefs.theme == v;
-        rrect(c, x, 160, x + 168, 224, 18, on ? t.accent : t.bg);
-        text(c, opts[i], x + 84, 202, F.regular, 28, on ? t.bg : t.text, AL_CENTER);
+        const uint32_t col = feld(c, x, 160, x + 168, 224, on ? AKTIV : form() == FAM_APEX ? TASTE : ZEILE, pressed == (int)hits.size());
+        tastenText(c, opts[i], x + 84, 160, 224, 27, col);
         hit(x, 160, x + 168, 224, [this, v] { edit("i:theme=" + std::to_string(v)); });
     }
-    rrect(c, 64, 248, 608, 328, 18, pressed == (int)hits.size() ? t.pressed : t.bg);
-    rrect(c, 84, 266, 128, 310, 12, P3.a);
-    rrect(c, 140, 266, 184, 310, 12, form() == FAM_NITRO ? P3.tip : P3.b);
+    feld(c, 64, 248, 608, 328, ZEILE, pressed == (int)hits.size());
+    farbFeld(c, 88, 266, 132, 310, P3.a);
+    farbFeld(c, 142, 266, 186, 310, form() == FAM_NITRO ? P3.tip : P3.b);
     text(c, "Design", 204, 284, F.regular, 26, t.text, AL_LEFT);
     text(c, std::string(FAM_NAME[fam]) + " \xC2\xB7 " + (t.night ? "Dunkel" : "Hell") + (prefs.theme == 0 ? " (automatisch)" : ""), 204, 312, F.regular, 20, t.text2, AL_LEFT);
-    text(c, "\xE2\x80\xBA", 584, 302, F.regular, 36, t.accent, AL_RIGHT);
+    text(c, "\xE2\x80\xBA", 580, 302, F.regular, 36, t.accent, AL_RIGHT);
     hit(64, 248, 608, 328, [this] { openDesigns(); });
     group(c, 40, 372, 632, 620, "Startziele");
     for (int i = 0; i < 3; i++) {
         float y = 422 + i * 66.f;
-        rrect(c, 64, y, 608, y + 60, 16, t.bg);
+        feld(c, 64, y, 608, y + 60, ZEILE, pressed == (int)hits.size());
         text(c, TILE_NAMES[i], 88, y + 39, F.regular, 24, t.text2, AL_LEFT);
         const std::string& p = host.target[i];
         std::string lab = p.empty() ? "nicht zugeordnet" : host.targetLabel[i].empty() ? p : host.targetLabel[i];
@@ -68,12 +66,11 @@ void Painter::settings(Canvas& c) {
     {
         float by = y + 144, cy = by - 8, x1 = 1216, x0 = 1148;
         bool v = prefs.dimFollow;
-        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, 14, t.pressed);
+        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, form() == FAM_APEX ? 4.f : 10.f, t.pressed);
         text(c, "Helligkeit", 672, by, F.regular, 22, t.text2, AL_LEFT);
         text(c, cut(c, v ? (host.setDim.empty() ? "Kombi-Dimmer" : host.setDim) : "Android (nicht gekoppelt)", 316, F.regular, 26), 816, by,
              F.regular, 26, v ? t.text : t.text2, AL_LEFT);
-        rrect(c, x0, cy - 16, x1, cy + 16, 16, v ? t.accent : t.track);
-        circle(c, v ? x1 - 16 : x0 + 16, cy, 12, v ? t.bg : t.text2);
+        schalter(c, x0, x1, cy, 16, v);
         hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:dim_follow=") + (v ? "0" : "1")); });
     }
     group(c, 648, 376, 1240, 620, "Datenquellen");
@@ -84,16 +81,19 @@ void Painter::settings(Canvas& c) {
     {
         float by = 546, cy = by - 8, x1 = 1216, x0 = 1148;
         bool v = prefs.weatherFx;
-        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, 14, t.pressed);
+        if (pressed == (int)hits.size()) rrect(c, 660, by - 34, 1232, by + 14, form() == FAM_APEX ? 4.f : 10.f, t.pressed);
         text(c, "Wetter", 672, by, F.regular, 22, t.text2, AL_LEFT);
         std::string st = !v ? "Effekte aus" : prefs.flowCalm ? "aus (Bewegung reduziert)" : host.setWeather.empty() ? "Effekte an" : host.setWeather;
         text(c, cut(c, st, 316, F.regular, 26), 816, by, F.regular, 26, v ? t.text : t.text2, AL_LEFT);
-        rrect(c, x0, cy - 16, x1, cy + 16, 16, v ? t.accent : t.track);
-        circle(c, v ? x1 - 16 : x0 + 16, cy, 12, v ? t.bg : t.text2);
+        schalter(c, x0, x1, cy, 16, v);
         hit(660, by - 34, 1232, by + 14, [this, v] { edit(std::string("b:weather_fx=") + (v ? "0" : "1")); });
     }
-    text(c, "OSM: ODbL 1.0 \xC2\xB7 Wetter: Open-Meteo (CC BY 4.0) \xC2\xB7 Sprit: Tankerk\xC3\xB6nig (CC BY 4.0)", 672, 586, F.regular, 15, t.text2, AL_LEFT);
-    text(c, "Tempolimit = Kartensch\xC3\xA4tzung, Verkehrszeichen gelten.", 672, 610, F.regular, 18, t.text2, AL_LEFT);
+    {   // ganz lesbar, auch mit breiterer Systemschrift
+        const std::string q = "OSM: ODbL 1.0 \xC2\xB7 Wetter: Open-Meteo (CC BY 4.0) \xC2\xB7 Sprit: Tankerk\xC3\xB6nig (CC BY 4.0)"; const Face& FI = F.face[F_INTER];
+        float z = 15; while (z > 12 && measure(c, q, FI, z) > 536) z -= 0.25f;
+        text(c, q, 672, 584, FI, z, t.text2, AL_LEFT);
+    }
+    text(c, "Tempolimit = Kartensch\xC3\xA4tzung, Verkehrszeichen gelten.", 672, 608, F.regular, 18, t.text2, AL_LEFT);
     // v2.15 (Abschnitt 5): vier gleichwertige Schaltflaechen (40 + 304i, 636, 288, 76)
     const float W = 288, Y0 = 636, Y1 = 712;
     button(c, 40, Y0, 40 + W, Y1, "Android", 26, [this] { mode = HOME; if (sink) sink(CMD_ANDROID_SETTINGS, 0, ""); });
@@ -160,21 +160,19 @@ void Painter::designs(Canvas& c, bool headless) {
         bool sel = (i == 1) == effNight;
         bool manual = draftTheme != 0;
         bool pr = pressed == (int)hits.size();
-        rrect(c, l, 112, r, 180, 16, sel && manual ? t.accent : pr ? t.pressed : t.tile);
-        if (!(sel && manual)) srrect(c, l + 0.75f, 112.75f, r - 0.75f, 179.25f, 16, sel ? t.accent : t.divider, sel ? 3.f : 1.5f);
-        text(c, i ? "Dunkel" : "Hell", (l + r) / 2, 156, F.face[F_INTER_B], 26, sel && manual ? t.bg : t.text, AL_CENTER);
+        const uint32_t col = feld(c, l, 112, r, 180, sel && manual ? AKTIV : TASTE, pr);
+        if (sel && !manual) feldRand(c, l, 112, r, 180, t.accent, 3.5f);
+        tastenText(c, i ? "Dunkel" : "Hell", (l + r) / 2, 112, 180, 26, col);
         int v = i ? 2 : 1;
         hit(l, 112, r, 180, [this, v] { draftTheme = v; });
     }
     {
         bool on = draftTheme == 0;
         bool pr = pressed == (int)hits.size();
-        rrect(c, 644, 112, 1240, 180, 16, pr ? t.pressed : t.tile);
-        srrect(c, 644.75f, 112.75f, 1239.25f, 179.25f, 16, t.divider, 1.5f);
-        text(c, "Automatisch", 670, 156, F.face[F_INTER_B], 26, t.text, AL_LEFT);
+        feld(c, 644, 112, 1240, 180, TASTE, pr);
+        text(c, "Automatisch", 676, 156, kopfSchrift(), form() == FAM_NITRO ? 31.f : 25.f, t.text, AL_LEFT);
         text(c, on ? (sysN ? "System: Dunkel" : "System: Hell") : "Aus", 1120, 155, F.regular, 20, t.text2, AL_RIGHT);
-        rrect(c, 1132, 130, 1208, 162, 16, on ? t.accent : t.track);
-        circle(c, on ? 1192.f : 1148.f, 146, 12, on ? t.bg : t.text2);
+        schalter(c, 1132, 1208, 146, 16, on);
         hit(644, 112, 1240, 180, [this, on, sysN] { draftTheme = on ? (sysN ? 2 : 1) : 0; });
     }
     // drei Karten (40 + 408i, 204, 384, 324)
@@ -183,8 +181,8 @@ void Painter::designs(Canvas& c, bool headless) {
     for (int i = 0; i < 3; i++) {
         float x = 40 + 408.f * i, y = 204;
         bool sel = i == draftFam, pr = pressed == (int)hits.size();
-        rrect(c, x, y, x + 384, y + 324, 18, pr ? t.pressed : t.tile);
-        srrect(c, x + 1.5f, y + 1.5f, x + 382.5f, y + 322.5f, 17, sel ? t.accent : t.divider, sel ? 3.f : 1.5f);
+        feld(c, x, y, x + 384, y + 324, FLAECHE, pr);
+        if (sel) feldRand(c, x, y, x + 384, y + 324, form() == FAM_NITRO ? P3.tip : t.accent, 4);
         float px = x + 16, py = y + 16;
         Path clip; clip.addRoundRect(px, py, px + 352, py + 198, 8, 8);
         c.save(); c.clipPath(clip);
@@ -209,7 +207,7 @@ void Painter::designs(Canvas& c, bool headless) {
             fam = sf; fr3 = sr; P3 = sp; t = st;
         }
         c.restore();
-        text(c, FAM_NAME[i], x + 20, y + 262, F.face[F_INTER_B], 34, t.text, AL_LEFT);
+        text(c, FAM_NAME[i], x + 20, y + 262, kopfSchrift(), form() == FAM_NITRO ? 40.f : 33.f, t.text, AL_LEFT);
         text(c, FAM_SIGNATURE[i], x + 20, y + 298, F.regular, 22, t.text2, AL_LEFT);
         if (sel) {
             circle(c, x + 334, y + 262, 22, t.accent);
@@ -261,9 +259,8 @@ void Painter::themeEditor(Canvas& c) {
                                                       {"Fl\xC3\xA4" "che", fp.panel}, {"Grund", fp.bg}};
     for (int i = 0; i < 6; i++) {
         float x = 64 + (i % 3) * 184.f, y = 164 + (i / 3) * 116.f;
-        rrect(c, x, y, x + 168, y + 100, 16, t.bg);
-        rrect(c, x + 14, y + 14, x + 154, y + 54, 12, roles[i].c);
-        srrect(c, x + 14, y + 14, x + 154, y + 54, 12, t.divider, 1);
+        feld(c, x, y, x + 168, y + 100, ZEILE);
+        farbFeld(c, x + 18, y + 14, x + 152, y + 54, roles[i].c);
         text(c, roles[i].n, x + 84, y + 84, F.regular, 18, t.text2, AL_CENTER);
     }
     text(c, prefs.famOn[df] ? "Eigener Akzent aktiv" : "Originalfarben", 64, 434, F.face[F_INTER_B], 22, t.text, AL_LEFT);
@@ -278,19 +275,19 @@ void Painter::themeEditor(Canvas& c) {
         hit(x - 4, 500, x + 48, 554, [this, i] { edit("i:over_color=" + std::to_string(i)); });
     }
     bool onlyOver = prefs.limitSign == 1, strong = prefs.overStyle == 1;
-    rrect(c, 356, 504, 476, 550, 14, pressed == (int)hits.size() ? t.pressed : t.bg);
-    text(c, onlyOver ? "Nur dr\xC3\xBC" "ber" : "Schild ein", 416, 534, F.regular, 20, t.text, AL_CENTER);
+    feld(c, 356, 504, 476, 550, TASTE, pressed == (int)hits.size());
+    tastenText(c, onlyOver ? "Nur dr\xC3\xBC" "ber" : "Schild ein", 416, 504, 550, 20, t.text, 98);
     hit(356, 496, 476, 560, [this] { edit(std::string("i:limit_sign=") + (prefs.limitSign == 1 ? "0" : "1")); });
-    rrect(c, 488, 504, 608, 550, 14, pressed == (int)hits.size() ? t.pressed : t.bg);
-    text(c, strong ? "Deutlich" : "Dezent", 548, 534, F.regular, 20, t.text, AL_CENTER);
+    feld(c, 488, 504, 608, 550, TASTE, pressed == (int)hits.size());
+    tastenText(c, strong ? "Deutlich" : "Dezent", 548, 504, 550, 20, t.text, 98);
     hit(488, 496, 608, 560, [this] { edit(std::string("i:over_style=") + (prefs.overStyle == 1 ? "0" : "1")); });
     text(c, "Warnfarben und Stil gelten f\xC3\xBCr alle Familien.", 64, 596, F.regular, 18, t.text2, AL_LEFT);
     // Akzent (HSV)
     uint32_t custom = prefs.famOn[df] ? prefs.famColor[df] : FAM_BASE[df][t.night ? 0 : 1].a;
     group(c, 648, 108, 1240, 620, "Akzent \xC2\xB7 ersetzt a, b zu 25 % gemischt");
-    rrect(c, 672, 164, 1216, 360, 18, t.bg);
+    feld(c, 672, 164, 1216, 360, ZEILE);
     {
-        rrect(c, 696, 188, 896, 336, 14, fp.bg);
+        rrect(c, 700, 188, 896, 336, form() == FAM_APEX ? 4.f : 8.f, fp.bg);
         rrect(c, 716, 212, 876, 232, 10, fp.rail);
         rrect(c, 716, 212, 816, 232, 10, fp.a);
         circle(c, 816, 222, 9, fp.tip);
@@ -327,16 +324,21 @@ void Painter::themeEditor(Canvas& c) {
     // Originalfarben loescht nur den Override dieser Familie
     cardButton(c, 40, 636, 424, 712, "Originalfarben", false, prefs.famOn[df], [this, df] { edit("b:famon" + std::to_string(df) + "=0"); });
     bool lg = prefs.oemLogo;
-    rrect(c, 448, 636, 832, 712, 16, pressed == (int)hits.size() ? t.pressed : t.tile);
+    feld(c, 448, 636, 832, 712, TASTE, pressed == (int)hits.size());
     drawEmblem(c, 486, 674, 40, t.night ? 0xF6F8F9 : 0x142025, lg ? (t.night ? 0.80f : 0.70f) : 0.25f);
-    text(c, "Herstellerlogo", 520, 683, F.regular, 26, t.text, AL_LEFT);
-    rrect(c, 736, 656, 808, 692, 18, lg ? t.accent : t.track);
-    circle(c, lg ? 790.f : 754.f, 674, 13, lg ? t.bg : t.text2);
+    text(c, "Herstellerlogo", 520, 683, form() == FAM_APEX ? F.regular : kopfSchrift(), form() == FAM_NITRO ? 30.f : 24.f, t.text, AL_LEFT);
+    schalter(c, 732, 804, 674, 18, lg);
     hit(448, 636, 832, 712, [this] { edit(std::string("b:oem_logo=") + (prefs.oemLogo ? "0" : "1")); });
     cardButton(c, 856, 636, 1240, 712, "Fertig", true, true, [this] { mode = DESIGNS; });
 }
 
 // ------------------------------------------------------------------ Meine Designs (Familie + Farboverride, bis zu sechs)
+void Painter::farbFeld(Canvas& c, float l, float tp, float r, float b, uint32_t col) {
+    if (form() == FAM_APEX) { rrect(c, l, tp, r, b, 3, col); srrect(c, l, tp, r, b, 3, t.divider, 1); return; }
+    const float s = (b - tp) * 0.22f; Path p; p.moveTo(l + s, tp); p.lineTo(r, tp); p.lineTo(r - s, b); p.lineTo(l, b); p.close();
+    c.drawPath(p, Paint(col)); c.drawPath(p, Paint::strokeP(t.divider, 1.2f, CAP_BUTT, JOIN_MITER));
+}
+
 void Painter::famSwatch(Canvas& c, float x, float y, int f, bool night, bool colorOn, uint32_t color) {
     FamPal p = famPal(famSanitize(f), night, colorOn, color);
     rrect(c, x, y, x + 44, y + 44, 12, p.bg);
@@ -363,13 +365,12 @@ void Painter::myDesigns(Canvas& c, bool headless) {
         float y = 156 + i * 76.f;
         int df = famSanitize(d.family);
         bool active = df == fam && d.colorOn == prefs.famOn[df] && (!d.colorOn || (d.color | 0xFF000000u) == (prefs.famColor[df] | 0xFF000000u));
-        rrect(c, 64, y, 1216, y + 68, 16, t.bg);
-        if (active) srrect(c, 64, y, 1216, y + 68, 16, t.accent, 2.5f);
+        feld(c, 64, y, 1216, y + 68, ZEILE);
+        if (active) feldRand(c, 64, y, 1216, y + 68, form() == FAM_NITRO ? P3.tip : t.accent, 2.5f);
         famSwatch(c, 78, y + 12, df, t.night, d.colorOn, d.color);
         text(c, cut(c, d.name, 520, F.bold, 24), 140, y + 31, F.bold, 24, t.text, AL_LEFT);
         text(c, std::string(FAM_NAME[df]) + (d.colorOn ? " \xC2\xB7 eigener Akzent" : " \xC2\xB7 Originalfarben"), 140, y + 56, F.regular, 18, t.text2, AL_LEFT);
-        rrect(c, 830, y + 12, 980, y + 56, 14, pressed == (int)hits.size() ? t.pressed : active ? t.tile : t.accent);
-        text(c, active ? "Aktiv" : "Anwenden", 905, y + 41, F.bold, 20, active ? t.accent : t.bg, AL_CENTER);
+        { const uint32_t col = feld(c, 830, y + 12, 980, y + 56, active ? TASTE : AKTIV, pressed == (int)hits.size()); tastenText(c, active ? "Aktiv" : "Anwenden", 905, y + 12, y + 56, 20, active ? t.accent : col, 126); }
         hit(830, y + 4, 980, y + 64, [this, d, df] {
             std::string s = "i:family=" + std::to_string(df) + ";b:famon" + std::to_string(df) + "=" + (d.colorOn ? "1" : "0");
             if (d.colorOn) s += ";i:famc" + std::to_string(df) + "=" + std::to_string((int32_t)d.color);
@@ -378,13 +379,14 @@ void Painter::myDesigns(Canvas& c, bool headless) {
             fxDesignsApplied = true;
             delArm = -1;
         });
-        rrect(c, 992, y + 12, 1092, y + 56, 14, pressed == (int)hits.size() ? t.pressed : t.tile);
-        text(c, "Name", 1042, y + 41, F.regular, 20, t.text, AL_CENTER);
+        feld(c, 992, y + 12, 1092, y + 56, TASTE, pressed == (int)hits.size());
+        tastenText(c, "Name", 1042, y + 12, y + 56, 20, t.text, 78);
         std::string rev = host.myDesignsRev;
         hit(992, y + 4, 1092, y + 64, [this, i, rev] { delArm = -1; if (sink) sink(CMD_DESIGN, DESIGN_RENAME * 1000 + i, rev); });
         bool armed = delArm == i;
-        rrect(c, 1104, y + 12, 1204, y + 56, 14, pressed == (int)hits.size() ? t.pressed : armed ? t.crit : t.tile);
-        text(c, armed ? "Sicher?" : "L\xC3\xB6schen", 1154, y + 41, F.regular, armed ? 19.f : 18.f, armed ? t.bg : t.text, AL_CENTER);
+        feld(c, 1104, y + 12, 1204, y + 56, TASTE, pressed == (int)hits.size());
+        if (armed) rrect(c, 1116, y + 16, 1192, y + 52, 4, t.crit);
+        tastenText(c, armed ? "Sicher?" : "L\xC3\xB6schen", 1154, y + 12, y + 56, 19, armed ? t.bg : t.text, 78);
         hit(1104, y + 4, 1204, y + 64, [this, i, rev] { deleteTap(i, rev); });
     }
     bool full = n >= MY_DESIGNS_MAX;
@@ -491,8 +493,8 @@ void Painter::versionsPage(Canvas& c) {
         y = b + GAP;
         if (b < LY0 || tp > LY1) continue;                                 // nur sichtbare Karten zeichnen
         bool mine = cur == &v;
-        rrect(c, LX0, tp, LX1, b, 21, t.tile);
-        if (mine) srrect(c, LX0 + 1, tp + 1, LX1 - 1, b - 1, 20, t.accent, 2);
+        feld(c, LX0, tp, LX1, b, FLAECHE);
+        if (mine) feldRand(c, LX0, tp, LX1, b, form() == FAM_NITRO ? P3.tip : t.accent, 3);
         float x = LX0 + PAD;
         text(c, v.name, x, tp + 44, FB, 28, mine ? t.accent : t.text, AL_LEFT);
         float xr = LX1 - PAD;

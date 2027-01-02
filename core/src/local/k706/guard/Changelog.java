@@ -17,7 +17,10 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
-        "@ 2.22.4 | 68 | 2027-01-02 | Ort noch genauer, in der 30er-Zone nicht mehr vor dem Auto",
+        "@ 2.22.4 | 68 | 2027-01-02 | Ort noch genauer, Einstellungen in der Form des Designs",
+        "- Einstellungen, Design, Farben, Meine Designs, Apps, Garage und Was ist neu haben jetzt die Form des gewählten Designs.",
+        "- Violett-Neon: schräge Platten mit Rand. Vektor: flach mit feinen Linien. Flutlicht: schräge Bahnen mit roter Kante.",
+        "- In der vorigen Version stimmten dort nur die Farben. Die Kacheln sahen in allen drei Designs gleich aus.",
         "- Zeigte der Tacho etwas zu viel, fuhr das Bild in 30er-Zonen bis zu 11 m vor dem Auto her. Das ist behoben.",
         "- Dafür gleicht das Radio den Tacho jetzt schon ab 9 km/h mit dem GPS ab.",
         "- Ein ungenaues GPS vom Handy zieht den Ort nicht mehr mit: Es zählt so viel, wie es wirklich stimmt.",

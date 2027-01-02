@@ -264,8 +264,8 @@ int main(int argc, char** argv) {
         }
         // Seiten: Einstellungen, Design, Farben, Meine Designs, Fahrtenbuch (synthetische Testfahrten, keine echten Positionen)
         std::string route = "1200,8000 2000,7600 2600,6800 2400,5600 3000,4800 3600,5200 3400,3600 2800,2600 3600,2000 4600,2800 5000,4200 4400,5600 5200,7000 6200,7400 6600,6000 6400,4600 7200,3200 8200,2400";
-        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) for (int pg = 0; pg < 10; pg++) {
-            static const char* pn[10] = {"einstellungen", "design", "farben", "meine", "fahrten", "eintrag", "verlauf", "ereignisse", "messwerte", "sprit"};
+        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) for (int pg = 0; pg < 14; pg++) {
+            static const char* pn[14] = {"einstellungen", "design", "farben", "meine", "fahrten", "eintrag", "verlauf", "ereignisse", "messwerte", "sprit", "garage", "apps", "diagnose", "neu"};
             std::string name = std::string("v215p-") + fn[f] + (n ? "-dunkel-" : "-hell-") + pn[pg];
             if (only && !strstr(name.c_str(), only)) continue;
             p.prefs = Prefs(); p.prefs.family = f; p.prefs.theme = n ? 2 : 1; p.prefs.flow = FLOW_SUBTLE;
@@ -280,7 +280,12 @@ int main(int argc, char** argv) {
             p.host.tripListRev++;
             p.mode = pg == 0 ? Painter::SETTINGS : pg == 1 ? Painter::DESIGNS : pg == 2 ? Painter::THEME : pg == 3 ? Painter::MYDESIGNS : Painter::TRIPS;
             if (pg == 1 || pg == 2) p.openDesigns(), p.mode = pg == 1 ? Painter::DESIGNS : Painter::THEME;
-            if (pg >= 5) {
+            if (pg >= 10) {   // 2.22.4: auch die uebrigen Seiten in allen sechs Varianten
+                p.mode = pg == 10 ? Painter::GARAGE : pg == 11 ? Painter::APPS : pg == 12 ? Painter::DIAG : Painter::VERSIONS;
+                p.prefs.garage = p.prefs.garageSeen = MS_TARGETS | MS_COLOR | MS_DIAG;
+                p.host.changelog = {"# 2.22.4 | 68", "@ 2.22.4 | 68 | 2027-01-02 | Eigene Formen", "- Ein erster Punkt mit etwas mehr Text, damit die Zeile auch einmal umbricht und zwei Zeilen belegt.", "- Ein zweiter Punkt.",
+                    "@ 2.22.3 | 67 | 2027-01-02 | Alle Seiten im gewaehlten Design", "- Ein Punkt.", "- Noch ein Punkt.", "- Und ein dritter."}; p.host.changelogRev++;
+            } else if (pg >= 5) {
                 p.openTrip("A1");
                 std::string buckets;
                 for (int i = 0; i < 512; i++) { float v = 40 + 45 * std::sin(i / 40.f) + 15 * std::sin(i / 7.f); if (v < 0) v = 0; if (i) buckets += ","; if (i > 300 && i < 310) continue; char q[32]; snprintf(q, sizeof q, "%.0f:%.0f", v - 3, v + 3); buckets += q; }

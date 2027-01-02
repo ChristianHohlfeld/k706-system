@@ -24,8 +24,7 @@ void Painter::appGrid(Canvas& c) {
         if (idx >= (int)l->size()) break;
         const AppEntry& ri = (*l)[idx];
         float x = 40 + (i % 5) * 244.f, y = 108 + (i / 5) * 176.f;
-        bool pr = pressed == (int)hits.size();
-        rrect(c, x, y, x + 224, y + 160, 21, pr ? t.pressed : t.tile);
+        feld(c, x, y, x + 224, y + 160, FLAECHE, pressed == (int)hits.size());
         if (ri.iconArgb && ri.iconW > 0 && ri.iconH > 0) {
             if (!appIcons[idx]) appIcons[idx] = g.makeTexture(ri.iconW, ri.iconH, ri.iconArgb->data(), false, true);
             c.drawTexture(appIcons[idx].get(), x + 84, y + 30, x + 140, y + 86, 1, true);
@@ -55,7 +54,7 @@ void Painter::appGrid(Canvas& c) {
 }
 
 void Painter::navBtn(Canvas& c, float x, bool left, bool on, std::function<void()> a) {
-    rrect(c, x, 636, x + 80, 712, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
+    feld(c, x, 636, x + 80, 712, TASTE, pressed == (int)hits.size());
     float cx = x + 40, d = left ? 1.f : -1.f;
     uint32_t col = on ? t.text : t.track;
     ln(c, cx + 6 * d, 662, cx - 6 * d, 674, col, 3.5f);
@@ -65,12 +64,15 @@ void Painter::navBtn(Canvas& c, float x, bool left, bool on, std::function<void(
 
 void Painter::subHeader(Canvas& c, const std::string& title, std::function<void()> back) {
     // v2.15 (Astra Rev. 3): Zurueck-Flaeche (26,12,72,72), Titel ab (112,63), Linie y96 von x40 bis 1240
-    c.drawRect(0, 0, 1280, 96, Paint(t.bg));
-    if (pressed == (int)hits.size()) rrect(c, 26, 12, 98, 84, 18, t.pressed);
+    tripBg(c);                                                         // 2.22.4: derselbe Grund wie im Fahrtenbuch
+    if (pressed == (int)hits.size()) rrect(c, 26, 12, 98, 84, form() == FAM_APEX ? 4.f : 12.f, t.pressed);
     ln(c, 72, 48, 46, 48, t.text, 3.2f); ln(c, 58, 35, 46, 48, t.text, 3.2f); ln(c, 46, 48, 58, 61, t.text, 3.2f);
     hit(20, 8, 104, 88, back);
-    text(c, title, 112, 63, F.face[F_INTER_B], 36, t.text, AL_LEFT);
-    ln(c, 40, 96, 1240, 96, t.divider, 1.5f, CAP_BUTT);
+    const float z = form() == FAM_NITRO ? 44.f : form() == FAM_MAXIM ? 36.f : 34.f;
+    text(c, title, 112, 63, kopfSchrift(), z, t.text, AL_LEFT);
+    if (form() == FAM_MAXIM) ln(c, 112, 78, 112 + measure(c, title, kopfSchrift(), z), 78, rot(), 4, CAP_BUTT);
+    else if (form() == FAM_NITRO) { const float w = measure(c, title, kopfSchrift(), z); if (w > 8) ln(c, 108, 78, 104 + w, 78, P3.a, 3, CAP_BUTT); }
+    else ln(c, 40, 96, 1240, 96, t.divider, 1.4f, CAP_BUTT);
 }
 
 std::string Painter::styleName(int i) const {
@@ -92,18 +94,21 @@ void Painter::deleteTap(int row, const std::string& rev) {
 }
 
 void Painter::group(Canvas& c, float l, float tp, float r, float b, const std::string& title) {
-    rrect(c, l, tp, r, b, 21, t.tile);
-    text(c, title, l + 24, tp + 40, F.regular, 24, t.text2, AL_LEFT);
+    feld(c, l, tp, r, b, FLAECHE);
+    if (title.empty()) return;
+    if (form() == FAM_APEX) { ln(c, l + 24, tp + 19, l + 24, tp + 37, t.accent, 3, CAP_BUTT); text(c, title, l + 36, tp + 36, F.regular, 23, t.text2, AL_LEFT); }
+    else text(c, title, l + 30, tp + 36, kopfSchrift(), form() == FAM_NITRO ? 29.f : 22.f, t.text2, AL_LEFT);
 }
 
 void Painter::line(Canvas& c, float x, float y, const std::string& kk, const std::string& v) {
-    text(c, kk, x, y, F.regular, 22, t.text2, AL_LEFT);
+    float z = 22; while (z > 16 && measure(c, kk, F.regular, z) > 134) z -= 0.5f;
+    text(c, kk, x, y, F.regular, z, t.text2, AL_LEFT);
     text(c, cut(c, v, 400, F.regular, 26), x + 144, y, F.regular, 26, t.text, AL_LEFT);
 }
 
 void Painter::button(Canvas& c, float l, float tp, float r, float b, const std::string& label, float size, std::function<void()> a) {
-    rrect(c, l, tp, r, b, 21, pressed == (int)hits.size() ? t.pressed : t.tile);
-    text(c, label, (l + r) / 2, (tp + b) / 2 + 9, F.regular, size, t.text, AL_CENTER);
+    const uint32_t col = feld(c, l, tp, r, b, TASTE, pressed == (int)hits.size());
+    tastenText(c, label, (l + r) / 2, tp, b, size, col, r - l - 32);
     hit(l, tp, r, b, std::move(a));
 }
 
@@ -120,18 +125,17 @@ void Painter::segmented(Canvas& c, float l, float tp, float r, float b, const ch
         float x = l + i * (w + gap);
         bool s = i == sel;
         bool pr = on && pressed == (int)hits.size();
-        rrect(c, x, tp, x + w, b, 18, s ? (on ? t.accent : t.track) : pr ? t.pressed : t.bg);
-        text(c, labels[i], x + w / 2, (tp + b) / 2 + 10, F.regular, 26, s ? t.bg : on ? t.text : t.text2, AL_CENTER);
+        const uint32_t col = feld(c, x, tp, x + w, b, s && on ? AKTIV : form() == FAM_APEX ? TASTE : ZEILE, pr);
+        tastenText(c, labels[i], x + w / 2, tp, b, 26, on ? col : t.text2, w - 24);
         if (on) hit(x, tp, x + w, b, [a, i] { a(i); });
     }
 }
 
 void Painter::toggle(Canvas& c, float l, float tp, float r, float b, const std::string& label, bool v, bool on, std::function<void()> a) {
-    rrect(c, l, tp, r, b, 18, on && pressed == (int)hits.size() ? t.pressed : t.bg);
+    feld(c, l, tp, r, b, ZEILE, on && pressed == (int)hits.size());
     text(c, label, l + 24, (tp + b) / 2 + 9, F.regular, 24, on ? t.text : t.text2, AL_LEFT);
     float cy = (tp + b) / 2, x1 = r - 20, x0 = x1 - 72;
-    rrect(c, x0, cy - 18, x1, cy + 18, 18, v ? (on ? t.accent : t.text2) : t.track);
-    circle(c, v ? x1 - 18 : x0 + 18, cy, 13, v ? t.bg : t.text2);
+    schalter(c, x0, x1, cy, 18, v, on);
     if (on) hit(l, tp, r, b, std::move(a));
 }
 
@@ -171,7 +175,7 @@ bool Painter::garage(Canvas& c) {
     // Balken 208 × 6 bei y 44 – Displaypixel × 1,25. Nie unter dem Titel, rechts bleibt Platz fuer Uhr und Status.
     {
         const float D = 1.25f;
-        float titleEnd = 112 + measure(c, "Meine Garage", F.face[F_INTER_B], 36);
+        float titleEnd = 112 + measure(c, "Meine Garage", kopfSchrift(), form() == FAM_NITRO ? 44.f : 36.f);
         float px = std::max(348 * D, titleEnd + 24 * D), maxX = 694 * D;
         std::string pg = std::to_string(n) + " von " + std::to_string(MS_COUNT) + " eingerichtet";
         float z = 17 * D;
@@ -226,8 +230,8 @@ bool Painter::garage(Canvas& c) {
             float x0 = 1124, x1 = 1216;
             bool pr = pressed == (int)hits.size();
             text(c, "Tippring", x0 - 14, cy + 7, F.regular, 19, t.text2, AL_RIGHT);
-            rrect(c, x0, cy - 18, x1, cy + 18, 18, act ? t.accent : pr ? t.pressed : t.track);
-            text(c, act ? "An" : "Aus", (x0 + x1) / 2, cy + 8, F.regular, 22, act ? t.bg : t.text, AL_CENTER);
+            const uint32_t col = feld(c, x0, cy - 18, x1, cy + 18, act ? AKTIV : TASTE, pr);
+            text(c, act ? "An" : "Aus", (x0 + x1) / 2, cy + 8, F.regular, 22, col, AL_CENTER);
             int bit = m.bit;
             hit(x0 - 120, cy - 36, x1 + 16, cy + 36, [this, bit] { edit("i:flow_cos_off=" + std::to_string(prefs.flowCosOff ^ bit)); });
         } else if (h) {

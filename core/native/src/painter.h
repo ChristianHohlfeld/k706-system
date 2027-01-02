@@ -178,6 +178,14 @@ private:
     void appGrid(Canvas& c);
     void navBtn(Canvas& c, float x, bool left, bool on, std::function<void()> a);
     void subHeader(Canvas& c, const std::string& title, std::function<void()> back);
+    // 2.22.4 Formen der Nebenseiten je Design (formen.cpp): Flaeche = grosse Gruppe, Zeile = Feld darin
+    enum Feld { FLAECHE, TASTE, ZEILE, AKTIV };
+    uint32_t feld(Canvas& c, float l, float tp, float r, float b, Feld art, bool gedrueckt = false);
+    void farbFeld(Canvas& c, float l, float tp, float r, float b, uint32_t col);
+    void feldRand(Canvas& c, float l, float tp, float r, float b, uint32_t col, float w);
+    void schalter(Canvas& c, float x0, float x1, float cy, float hh, bool an, bool aktiv = true);
+    void tastenText(Canvas& c, const std::string& s, float x, float tp, float b, float size, uint32_t col, float maxW = 0);
+    const Face& kopfSchrift() const;
     void settings(Canvas& c);
     void themeEditor(Canvas& c);
     void designs(Canvas& c, bool headless);

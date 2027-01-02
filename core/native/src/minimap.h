@@ -27,7 +27,7 @@
 
 namespace k706 {
 
-void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy = false, float kursAcc = -1);
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy = false, float kursAcc = -1, float tempoAcc = -1);
 HomePos homePos();                           // der juengste
 /** 2.22.3: alle Meldungen nach seq, aelteste zuerst (hoechstens max). Radio und Handy liefern getrennt, keine verdeckt die andere. */
 int homePosNeu(uint64_t seq, HomePos* aus, int max);

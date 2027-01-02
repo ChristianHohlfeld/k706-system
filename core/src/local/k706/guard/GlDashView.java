@@ -138,6 +138,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         shown = true;
         helper.onShown();
         TiltSensor.start(getContext());          // v2.15: 2D-Tank (eigener Thread, kehrt sofort zurueck)
+        Drehsensor.start(getContext());          // 2.22.4: nur, wenn vorhanden
         pushTargets();
         pushPrefs();
         ui.removeCallbacks(tick);
@@ -160,6 +161,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
         Fahrt3d.visible(false); // 3D-Fahrt (2.21)
         Native.setVisible(false);
         TiltSensor.stop();                       // v2.15
+        Drehsensor.stop();                       // 2.22.4
         TripBridge.cancelAll();                  // v2.15: grosse Lesauftraege beim Verbergen abbrechen
     }
 
@@ -307,6 +309,7 @@ final class GlDashView extends SurfaceView implements DashSurface, SurfaceHolder
     private void pushDiag() {
         List<String> l = new java.util.ArrayList<>(DashView.Painter.diagLines(prefs, helper.versionText, DashView.Painter.updateStatus(getContext())));
         try { for (String t : TiltSensor.describe().split("\n")) if (!t.isEmpty()) l.add(t); } catch (RuntimeException ignored) {}   // v2.15 Tank-Sensor
+        l.add(Drehsensor.describe());
         l.add(FuelPrice.describe());                                                                                                  // v2.17 Sprit
         Native.setLines(0, l.toArray(new String[0]));
     }

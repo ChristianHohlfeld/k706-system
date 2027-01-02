@@ -234,7 +234,7 @@ public class NativeJniTest {
         Native.init(c);
         check(Native.active, "aktiv");
         Native.ortungLaden("1 -0.02 0 1"); check("".equals(Native.ortungGelernt()), "Gelerntes der Ortung: ohne Fahrt nichts zu speichern");
-        Native.homeFix(1, 1, 1, -1, -1, -1, true, -1);
+        Native.homeFix(1, 1, 1, -1, -1, -1, true, -1, -1); Native.onDreh(false, 1, 0, 0, 9.81f); Native.onDreh(true, 1, 0, 0, .1f);
         float[] f = new float[8]; long[] l = new long[13]; int[] i = new int[15]; byte[] v = new byte[48];
         int ev = Native.onMcu(g2(3420, 108.0f, 14.2f, 8.5f, 123456, 38));
         check((ev & Native.EV_CAN) != 0 && (ev & Native.EV_G2) != 0, "Gruppe 2 erkannt (ev=" + ev + ")");

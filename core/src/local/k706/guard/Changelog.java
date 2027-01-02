@@ -17,6 +17,16 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.4 | 68 | 2027-01-02 | Ort noch genauer, in der 30er-Zone nicht mehr vor dem Auto",
+        "- Zeigte der Tacho etwas zu viel, fuhr das Bild in 30er-Zonen bis zu 11 m vor dem Auto her. Das ist behoben.",
+        "- Dafür gleicht das Radio den Tacho jetzt schon ab 9 km/h mit dem GPS ab.",
+        "- Ein ungenaues GPS vom Handy zieht den Ort nicht mehr mit: Es zählt so viel, wie es wirklich stimmt.",
+        "- Kommt eine GPS-Meldung verspätet an, merkt das Radio das beim Bremsen und Anfahren und rechnet es heraus.",
+        "- Ohne Tempo vom Auto und mit GPS nur alle 5 Sekunden liegt das Bild noch rund 21 m zurück, vorher rund 42 m.",
+        "- Nach einer langen GPS-Lücke gleitet das Bild in Fahrt zum richtigen Ort, statt zu springen.",
+        "- Fällt das Tempo vom Auto aus, springt ein zweiter Tempowert ein, sofern das Auto ihn liefert.",
+        "- Hat das Radio einen Drehsensor, hilft er in Kurven mit. Die Diagnoseseite zeigt, ob einer da ist.",
+        "- Gemessen ist das am Rechner mit nachgestellten Fahrten, noch nicht auf der Straße.",
         "@ 2.22.3 | 67 | 2027-01-02 | Alle Seiten im gewählten Design, Ort auch bei seltenem GPS richtig",
         "- Der Ort auf Karte und in der 3D-Fahrt ist genauer: GPS vom Radio, GPS vom Handy, Tacho, Lenkrad und Straßen zählen jetzt zugleich.",
         "- Bisher galt immer nur ein GPS, entweder das vom Radio oder das vom Handy.",

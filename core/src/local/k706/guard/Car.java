@@ -555,7 +555,7 @@ final class Car {
         try {
             gemerkt = StandortMerker.laden(app.getNoBackupFilesDir());
             if (gemerkt != null && letzterKurs < 0) letzterKurs = gemerkt.kurs;
-            if (gemerkt != null && Native.active) Native.homeFix(1, gemerkt.lat, gemerkt.lon, -1, gemerkt.kurs, -1, false, -1);
+            if (gemerkt != null && Native.active) Native.homeFix(1, gemerkt.lat, gemerkt.lon, -1, gemerkt.kurs, -1, false, -1, -1);
         } catch (Throwable e) { Log.w(TAG, "standort gemerkt"); }
     }
 
@@ -590,7 +590,8 @@ final class Car {
         if (!Native.active) return;
         try {
             Native.homeFix(ft, l.getLatitude(), l.getLongitude(), l.hasSpeed() ? l.getSpeed() * 3.6f : -1,
-                    l.hasBearing() ? l.getBearing() : -1, l.hasAccuracy() ? l.getAccuracy() : -1, false, l.hasBearingAccuracy() ? l.getBearingAccuracyDegrees() : -1);
+                    l.hasBearing() ? l.getBearing() : -1, l.hasAccuracy() ? l.getAccuracy() : -1, false, l.hasBearingAccuracy() ? l.getBearingAccuracyDegrees() : -1,
+                    l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1);
         } catch (Throwable e) { Log.w(TAG, "minimap", e); }
     }
 
@@ -617,7 +618,7 @@ final class Car {
     /** 2.22.2: Meldung des Handys, 2.22.3 zugleich mit dem Radio – nur fuer Karte und 3D-Fenster, bleibt im RAM des nativen Kerns. */
     private static void handyOrt(Nmea.Ort o, long at) {
         if (!Native.active || !wahl.handy(at, o.lat, o.lon, o.acc, SystemClock.elapsedRealtime())) return;
-        try { Native.homeFix(at, o.lat, o.lon, o.kmh, o.kurs, o.acc >= 0 ? o.acc : 15, true, -1); } catch (Throwable e) { Log.w(TAG, "minimap", e); }
+        try { Native.homeFix(at, o.lat, o.lon, o.kmh, o.kurs, o.acc >= 0 ? o.acc : 15, true, -1, -1); } catch (Throwable e) { Log.w(TAG, "minimap", e); }
     }
 
     private static void onOrt(Location l) {
@@ -655,7 +656,7 @@ final class Car {
             try { Native.torqueGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
             try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
             Native.onGps(ft, gpsSpeed, gpsAcc, gpsBearing, gpsBearingAcc, latAcc, latAt, spAcc);
-            try { if (wahl.radio(ft, gpsLat, gpsLon, gpsAcc, now)) Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc, false, gpsBearingAcc); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
+            try { if (wahl.radio(ft, gpsLat, gpsLon, gpsAcc, now)) Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc, false, gpsBearingAcc, spAcc); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
             merkeGelerntes(now);
             try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
             return;

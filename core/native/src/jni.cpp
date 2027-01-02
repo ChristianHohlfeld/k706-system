@@ -22,6 +22,7 @@
 #include "torque.h"
 #include "tripmap.h"
 #include "minimap.h"
+#include "ortung.h"
 #include "painter.h"
 
 using namespace k706;
@@ -145,11 +146,13 @@ FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
 }
 
 // 2.21 Minimap: juengster Standort nur im RAM (kein Log, keine Datei); Render-Thread liest ihn nur bei sichtbarer Karte
-FN(void, homeFix)(JNIEnv*, jclass, jlong fixT, jdouble lat, jdouble lon, jfloat kmh, jfloat course, jfloat acc, jboolean handy, jfloat kursAcc) {
+FN(void, homeFix)(JNIEnv*, jclass, jlong fixT, jdouble lat, jdouble lon, jfloat kmh, jfloat course, jfloat acc, jboolean handy, jfloat kursAcc, jfloat tempoAcc) {
     DomainScope ds(DOM_DATA);
-    homePosSet(fixT, lat, lon, kmh, course, acc, handy, kursAcc);
+    homePosSet(fixT, lat, lon, kmh, course, acc, handy, kursAcc, tempoAcc);
     if (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::MAP) Renderer::get().dataChanged();
 }
+/** 2.22.4: Drehsensor, falls vorhanden (eigener Thread in Java). */
+FN(void, onDreh)(JNIEnv*, jclass, jboolean dreh, jlong tMs, jfloat x, jfloat y, jfloat z) { drehsensor().neu(dreh, tMs, x, y, z); }
 /** 2.22.3: Gelerntes der Ortung (Wirkung des Lenkrads, Abgleich des Tachos; kein Ort) laden und lesen. */
 FN(void, ortungLaden)(JNIEnv* e, jclass, jstring s) { ortungLaden(str(e, s)); }
 FN(jstring, ortungGelernt)(JNIEnv* e, jclass) { return jstr(e, ortungGelernt()); }

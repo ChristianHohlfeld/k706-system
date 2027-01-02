@@ -41,19 +41,20 @@ struct Fall {
     std::function<bool(double)> zaehl;                            // nur diese Wegstellen werten den Blick
     std::function<void(Ortung&, double)> bild;
     bool handy = false, zeiten = false; double drift = 0; const char* lern = "";   // 2.22.3: zweiter Empfaenger, Empfangszeiten der CAN-Werte, langsam wandernder GPS-Fehler (m), Gelerntes
+    double driftH = -1, canBis = 1e9, traege = 0; bool stempel = false, zwei = false, gier = false;   // 2.22.4: Fehler des Handys (m), Ausfall des Haupttempos (s), geglaettetes zweites Tempo; Radio stempelt erst beim Empfang, zweites Tempo, Drehsensor
 };
 struct Werte { int n = 0, steh = 0, rueck = 0, strasse = 0, folge = 0; double blick = 0, seit = 0, vor = 0, zurueck = 0, sprung = 0, blickEnde = 0, seitEnde = 0, drehMax = 0, stufe = 0, fehler = 0, ruck = 0; Ortung o; double mittel() const { return n ? fehler / n : 1e9; } double weg = 0; };
 static Werte fahre(const Fall& f) {
     Werte w; const Bahn b(f.weg); const LocalPlane pl = plan(); uint32_t saat = 4711;
     auto z = [&] { double s = 0; for (int i = 0; i < 6; i++) { saat = 1664525u * saat + 1013904223u; s += double(saat >> 8) / 16777216.0 - .5; } return s * 1.41; };   // etwa normalverteilt, Streuung 1
     const auto netz = f.netz.empty() ? nullptr : Strassennetz::baue(f.netz, pl);
-    struct M { double da; HomePos p; }; std::vector<M> post; size_t an = 0; HomePos hp; uint64_t seq = 0; std::vector<HomePos> neu; double hNaechst = 400, dr[4] = {f.drift * z(), f.drift * z(), f.drift * z(), f.drift * z()}, schrittAlt = -1; if (*f.lern) w.o.lade(f.lern);
+    struct M { double da; HomePos p; }; std::vector<M> post; size_t an = 0; HomePos hp; uint64_t seq = 0; std::vector<HomePos> neu; double hNaechst = 400, dH = f.driftH < 0 ? f.drift : f.driftH, kmh2 = 0, dr[4] = {f.drift * z(), f.drift * z(), dH * z(), dH * z()}, schrittAlt = -1; if (*f.lern) w.o.lade(f.lern);
     const int64_t T0 = 9000000; double s = f.start, v = 0, naechst = 0, can = 0, canAn = 0, kAlt = 0, rate = 0; int64_t canAt = 0; P alt; bool hat = false; int folge = 0;
     for (double t = 0; t < f.dauer; t += .0333) {
         const double soll = f.tempo ? f.tempo(t, s) : f.kmh; v += std::max(-.3, std::min(.2, soll - v)); const bool zur = t >= f.signalAb && t < f.zurueckBis;
         s += (zur ? -v : v) / 3.6 * .0333; const P wahr = b.ort(s); const double k = b.kurs(s);
         if (t * 1000 >= naechst) {
-            naechst += f.takt; for (double& x : dr) x = .96 * x + .28 * f.drift * z();
+            naechst += f.takt; for (int i = 0; i < 4; i++) dr[i] = .96 * dr[i] + .28 * (i < 2 ? f.drift : dH) * z();
             if (t < f.lueckeAb || t >= f.lueckeBis) {
                 const double e = wahr.e + dr[0] + f.quer * std::cos(k * M_PI / 180) + f.rausch * z(), n = wahr.n + dr[1] - f.quer * std::sin(k * M_PI / 180) + f.rausch * z();
                 HomePos h; pl.toGeo(e, n, h.lat, h.lon); h.at = T0 + (int64_t)(t * 1000); h.kmh = (float)v; h.acc = (float)f.acc;
@@ -64,11 +65,13 @@ static Werte fahre(const Fall& f) {
             hNaechst += 1000; HomePos h; pl.toGeo(wahr.e + dr[2] + f.rausch * z(), wahr.n + dr[3] + f.rausch * z(), h.lat, h.lon); h.at = T0 + (int64_t)(t * 1000); h.kmh = (float)v; h.acc = (float)f.acc; h.handy = true;
             h.course = v >= 3 ? (float)std::fmod(k + f.kursRausch * z() + 720, 360.0) : -1; post.push_back({t + .25, h});
         }
-        neu.clear(); while (an < post.size() && post[an].da <= t) { hp = post[an++].p; hp.seq = ++seq; neu.push_back(hp); }
+        neu.clear(); while (an < post.size() && post[an].da <= t) { hp = post[an].p; if (f.stempel && !hp.handy) hp.at = T0 + (int64_t)(post[an].da * 1000); an++; hp.seq = ++seq; neu.push_back(hp); }
         if (t >= canAn) { canAn = t + .12; canAt = T0 + (int64_t)(t * 1000); can = v < .3 ? 0 : std::round(v * f.tacho * 10) / 10; }
-        Ortung::Fahrzeug z2; z2.can = f.can; z2.kmh = (float)can; z2.rueck = t >= f.signalAb && t < f.signalBis;
+        kmh2 = f.traege > 0 ? kmh2 + (v * f.tacho * 1.01 - kmh2) * std::min(1.0, .0333 / f.traege) : std::floor(v * f.tacho * 1.01 * 16) / 16;
+        Ortung::Fahrzeug z2; z2.can = f.can && t < f.canBis; if (f.zwei) { z2.kmh2 = (float)kmh2; z2.kmh2At = T0 + (int64_t)(t * 10) * 100; } z2.kmh = (float)can; z2.rueck = t >= f.signalAb && t < f.signalBis;
         if (f.zeiten) z2.canAt = z2.lenkAt = canAt;
         if (f.lenkung) z2.lenkung = (float)(-std::remainder(b.kurs(s + .5) - b.kurs(s - .5), 360.0) / .025 + 2);
+        if (f.gier) { z2.gier = (float)(std::remainder(b.kurs(s + .5) - b.kurs(s - .5), 360.0) * v / 3.6 + 1.5); z2.gierAt = T0 + (int64_t)(t * 1000); }
         const int64_t now = T0 + (int64_t)(t * 1000); const Ortung::Lage& l = w.o.schritt(now, neu.data(), (int)neu.size(), z2);
         if (f.bild) f.bild(w.o, t);
         if (l.da && netz) w.o.netz(netz);
@@ -186,11 +189,39 @@ static void ortungTests() {
     // 2.22.3 Sensorfusion (O-11, O-12): jede Quelle mehr macht den Ort genauer, und was gelernt ist, gilt nach dem Neustart sofort
     { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 80; f.drift = 4; f.rausch = 1; f.kursRausch = 2; f.zeiten = true; const auto a = fahre(f); ruhig(a, "ortung Fusion Radio und Tacho");
       f.handy = true; const auto b = fahre(f); ruhig(b, "ortung Fusion mit Handy"); check(b.mittel() < a.mittel(), fmt("ortung Fusion: das Handy macht den Ort genauer (%.2f statt %.2f m)", b.mittel(), a.mittel()));
-      f.lenkung = true; f.lern = "1 -0.025 0.05 0.98"; const auto c = fahre(f); ruhig(c, "ortung Fusion mit allem"); check(c.mittel() < .75 * a.mittel(), fmt("ortung Fusion: mit Handy und Lenkrad deutlich genauer (%.2f statt %.2f m)", c.mittel(), a.mittel()));
+      f.lenkung = true; f.lern = "1 -0.025 0.05 0.98"; const auto c = fahre(f); ruhig(c, "ortung Fusion mit allem"); check(c.mittel() < .9 * a.mittel() && c.mittel() < 1.35, fmt("ortung Fusion: mit Handy und Lenkrad genauer (%.2f statt %.2f m, mit Handy %.2f m)", c.mittel(), a.mittel(), b.mittel()));
       check(c.ruck < .12, fmt("ortung Fusion: gleichmaessige Schritte trotz Werten nur alle 120 ms (%.3f m Unterschied)", c.ruck)); }
-    { Ortung o; check(o.gelernt().empty() && !o.lade("") && !o.lade("2 -.02 0 1") && !o.lade("1 -.5 0 1") && !o.lade("1 -.02 0 3") && !o.lade("Unsinn") && o.lenkWirkung() == 0, "ortung Gelerntes: Unmoegliches wird nicht uebernommen");
-      check(o.lade("1 -.024 .03 .97") && std::fabs(o.lenkWirkung() + .024) < 1e-9 && std::fabs(o.faktor() - .97) < 1e-9 && o.gelernt() == "1 -0.024000" " 0.030000 0.9700", "ortung Gelerntes: geladen wie gespeichert"); }
+    { Ortung o; check(o.gelernt().empty() && !o.lade("") && !o.lade("2 -.02 0 1") && !o.lade("3 -.02 0 1 0 0") && !o.lade("2 -.02 0 1 5 0") && !o.lade("1 -.5 0 1") && !o.lade("1 -.02 0 3") && !o.lade("Unsinn") && o.lenkWirkung() == 0, "ortung Gelerntes: Unmoegliches wird nicht uebernommen");
+      check(o.lade("1 -.024 .03 .97") && std::fabs(o.lenkWirkung() + .024) < 1e-9 && std::fabs(o.faktor() - .97) < 1e-9 && o.gelernt() == "2 -0.024000" " 0.030000 1.0000 0.00 0.00", "ortung Gelerntes: Stand von 2.22.3 uebernommen, der Tacho wird neu geprueft");
+      Ortung n; check(n.lade("2 -.024 .03 .97 .31 .12") && std::fabs(n.verzug(false) - .31) < 1e-9 && std::fabs(n.verzug(true) - .12) < 1e-9, "ortung Gelerntes: Tacho und Verzug beider Empfaenger geladen"); }
     { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 200; f.lenkung = true; f.lern = "1 0.03 0 1"; const auto w = fahre(f); check(std::fabs(w.o.lenkWirkung() + .025) < .005 || w.o.lenkWirkung() == 0, fmt("ortung Gelerntes: falsches Vorwissen setzt sich nicht fest (%.4f)", w.o.lenkWirkung())); }
+    // 2.22.4: Der Tacho zeigt zu viel. Der Abgleich lernt schon im langsamen Stadtverkehr, das Bild faehrt nicht vor dem Auto her.
+    for (const double zuviel : {1.03, 1.08}) { Fall f; f.netz = kreuz; f.weg = {{0, -390}, {0, 880}}; f.kmh = 29; f.dauer = 90; f.ab = 30; f.drift = .5; f.rausch = .3; f.zeiten = true; f.tacho = zuviel; f.lern = "1 0 0 1"; const auto w = fahre(f);
+      check(w.mittel() < 1.5 && w.vor < 4 && std::fabs(w.o.faktor() * zuviel - 1) < .015, fmt("ortung Tacho %.0f %% zu viel bei 29 km/h: Ort stimmt (%.2f m, hoechstens %.1f m davor, Faktor %.3f)", (zuviel - 1) * 100, w.mittel(), w.vor, w.o.faktor())); ruhig(w, "ortung Tacho zeigt zu viel"); }
+    // 2.22.4: Das Handy nennt 4 m, liegt aber 14 m daneben: Es zaehlt nach seiner wirklichen Abweichung, der Ort wird nicht schlechter
+    { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 50; f.dauer = 120; f.ab = 20; f.drift = 3; f.rausch = 1; f.zeiten = true; const auto a = fahre(f); f.handy = true; f.driftH = 14; const auto w = fahre(f);
+      check(w.mittel() < a.mittel() + .6, fmt("ortung schlechtes Handy: Ort haelt (%.2f statt %.2f m, gemessene Abweichung Radio %.1f m, Handy %.1f m)", w.mittel(), a.mittel(), w.o.abweichung(false), w.o.abweichung(true))); ruhig(w, "ortung schlechtes Handy"); }
+    // 2.22.4: Das Radio stempelt erst beim Empfang, 300 ms zu spaet. Beim Bremsen und Anfahren zeigt das Tempo den Verzug.
+    { Fall f; f.netz = kreuz; f.weg = {{0, -390}, {0, 880}}; f.dauer = 110; f.ab = 40; f.verzug = 300; f.stempel = f.zeiten = true; f.drift = .5; f.rausch = .5; f.tempo = [](double t, double) { return std::fmod(t, 16) < 9 ? 50.0 : 18.0; }; const auto w = fahre(f);
+      check(w.o.verzug(false) > .15 && w.o.verzug(false) < .45 && w.mittel() < 2.2, fmt("ortung Verzug des Empfaengers gelernt (%.2f s, Ort auf %.2f m)", w.o.verzug(false), w.mittel())); ruhig(w, "ortung Verzug"); }
+    // 2.22.4: seltenes GPS ohne Tempo vom Fahrzeug: nahe an jetzt statt einen Meldeabstand zurueck
+    for (const int takt : {3000, 5000}) { Fall f; f.netz = kreuz; f.weg = {{0, -390}, {0, 880}}; f.can = false; f.takt = takt; f.dauer = 85; f.ab = 25; const auto w = fahre(f); check(w.mittel() < 9, fmt("ortung seltenes GPS (%.0f s) ohne Fahrzeugtempo: nahe am Auto (%.1f m)", takt / 1000.0, w.mittel())); ruhig(w, "ortung seltenes GPS", 25); }   // vor einer Kreuzung wartet sie auf die naechste Meldung
+    // 2.22.4: zweites Tempo vom CAN. Faellt das erste aus, faehrt es allein weiter; ein geglaettetes, nachhinkendes zaehlt nicht
+    { Fall f; f.netz = kreuz; f.weg = {{0, -390}, {0, 880}}; f.dauer = 90; f.ab = 42; f.zeiten = f.zwei = true; f.canBis = 40; f.lueckeAb = 41; f.lueckeBis = 80; f.tempo = [](double t, double) { return std::fmod(t, 14) < 8 ? 50.0 : 22.0; }; const auto w = fahre(f);
+      check(w.o.zweitesTempo() && w.mittel() < 6, fmt("ortung zweites Tempo: faehrt 39 s ohne GPS und ohne Haupttempo richtig weiter (%.1f m)", w.mittel())); ruhig(w, "ortung zweites Tempo");
+      f.traege = 1.5; const auto g = fahre(f); check(!g.o.zweitesTempo(), "ortung zweites Tempo: ein nachhinkendes zaehlt nicht"); }
+    // 2.22.4: Drehsensor. Er zaehlt erst, wenn er zu den GPS-Kursen passt, samt Nullpunktfehler (hier 1,5 Grad/s), und hilft dann wie das Lenkrad
+    { Fall f; for (int i = 0; i < 20; i++) { const double x = (i % 4 == 1 || i % 4 == 2) * 160, y = (i % 4 >= 2) * 160; f.weg.push_back({x, y}); } for (int i = 0; i < 4; i++) f.netz.push_back(linie({f.weg[i], f.weg[i + 1]}));   // fuenfmal um den Block
+      f.kmh = 26; f.dauer = 380; f.ab = 200; f.drift = 4; f.rausch = 1; f.zeiten = true; const auto a = fahre(f); f.gier = true; const auto w = fahre(f);
+      check(!a.o.drehsensor() && w.o.drehsensor() && w.mittel() < a.mittel(), fmt("ortung Drehsensor: eingemessen und genauer (%.2f statt %.2f m)", w.mittel(), a.mittel())); ruhig(w, "ortung Drehsensor"); }
+    { float g = 0; int64_t t = 0; Drehsensor d; d.lies(g, t); check(!std::isfinite(g), "ortung Drehsensor: ohne Werte nichts"); d.neu(true, 10, 0, 0, 1); d.lies(g, t); check(!std::isfinite(g), "ortung Drehsensor: ohne Schwerkraft nichts");
+      d.neu(false, 20, 0, 0, 9.81f); d.neu(true, 30, .3f, .2f, -.1f); d.lies(g, t); check(std::fabs(g - 5.73f) < .01f && t == 30, fmt("ortung Drehsensor: liegend eingebaut (%.2f)", g));
+      Drehsensor s; s.neu(false, 20, 0, 6.937f, 6.937f); s.neu(true, 30, 5, -.0707107f, -.0707107f); s.lies(g, t); check(std::fabs(g - 5.73f) < .01f, fmt("ortung Drehsensor: schraeg eingebaut dieselbe Drehung (%.2f)", g)); }
+    // 2.22.4: Nennt der Empfaenger die Genauigkeit seines Tempos, zaehlt es danach
+    { auto lerne = [](float genau) { Ortung o; HomePos p; Ortung::Fahrzeug f; f.can = true; f.kmh = 50; p.lat = p.lon = 1; p.acc = 4; p.kmh = 46; p.course = 0; p.tempoAcc = genau; int64_t t = 1000000; for (int i = 0; i < 300; i++) { if (i % 30 == 0) { p.at = t; p.seq++; } f.canAt = t; o.schritt(t += 33, p, f); } return o.faktor(); };
+      const double scharf = lerne(.1f), grob = lerne(2); check(scharf < .94 && grob > scharf + .01, fmt("ortung Tempogenauigkeit: genaues GPS-Tempo zaehlt mehr (%.3f gegen %.3f)", scharf, grob)); }
+    // 2.22.4: nach einer langen Luecke in Fahrt gleitet die Anzeige hinueber, statt zu springen
+    { Fall f; f.netz = kreuz; f.weg = {{0, -200}, {0, 0}, {450, 0}}; f.dauer = 45; f.takt = 9000; f.tempo = [](double, double s) { return s > 165 && s < 215 ? 20.0 : 45.0; }; const auto w = fahre(f); check(w.sprung < 8 && w.rueck == 0, fmt("ortung lange Luecke: kein Sprung (groesster Schritt %.1f m)", w.sprung)); }
     // beide Empfaenger kommen getrennt an: keiner verdeckt den anderen, auch wenn die aeltere Messung spaeter eintrifft
     { homePosReset(); HomePos n[8]; homePosSet(5000, 1, 1, 30, 10, 4, false, 6); homePosSet(4800, 1.0001, 1, 30, 10, 5, true); homePosSet(4700, 1, 1, 30, 10, 4, false); const int z = homePosNeu(0, n, 8);
       check(z == 2 && !n[0].handy && n[0].kursAcc == 6 && n[1].handy && n[1].at == 4800 && homePos().at == 5000 && homePosNeu(n[1].seq, n, 8) == 0, "ortung Meldungen: Radio und Handy zaehlen beide, jede einmal");

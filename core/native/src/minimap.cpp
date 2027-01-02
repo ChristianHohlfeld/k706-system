@@ -24,12 +24,12 @@ const char* const OSM_TXT = "\xC2\xA9 OpenStreetMap contributors";
 float sat(float x) { return std::max(0.f, std::min(1.f, x)); }
 }  // namespace
 
-void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy, float kursAcc) {
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy, float kursAcc, float tempoAcc) {
     if (!std::isfinite(lat) || !std::isfinite(lon) || std::fabs(lat) > 90 || std::fabs(lon) > 180) return;
     std::lock_guard<std::mutex> g(posMu);
     if (fixAt <= posAt[handy]) return;                               // je Fix und Empfaenger einmal
     posAt[handy] = fixAt;
-    HomePos p; p.at = fixAt; p.lat = lat; p.lon = lon; p.kmh = kmh; p.course = course; p.acc = acc; p.handy = handy; p.kursAcc = kursAcc; p.seq = ++posSeq;
+    HomePos p; p.at = fixAt; p.lat = lat; p.lon = lon; p.kmh = kmh; p.course = course; p.acc = acc; p.handy = handy; p.kursAcc = kursAcc; p.tempoAcc = tempoAcc; p.seq = ++posSeq;
     posRing[p.seq % POS_RING] = p; if (p.at > posV.at) posV = p;
 }
 HomePos homePos() { std::lock_guard<std::mutex> g(posMu); return posV; }

@@ -17,6 +17,15 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.6 | 70 | 2027-01-02 | Kurven live: der Blick dreht mit dem Auto, dazu Fahrbahnmarkierung",
+        "- Hat das Radio dein Lenkrad gelernt, dreht die 3D-Fahrt im selben Moment wie das Auto, auch beim Abbiegen und in Kurven.",
+        "- Bisher folgte die Drehung der Straße auf der Karte. In Kurven lag der Blick dadurch bis zu 40 Grad daneben und kam zu spät.",
+        "- Die Drehung läuft gleichmäßig. Sie springt auch dann nicht mehr, wenn an einer Kreuzung kurz die falsche Straße galt.",
+        "- Breite Straßen haben jetzt Mittellinie und Randlinien wie im Entwurf von Astra, in allen drei Designs, hell und dunkel.",
+        "- Die Markierung ist gezeichnet, nicht gemessen: Auf der echten Straße kann sie anders aussehen.",
+        "- Du schaust jetzt von der rechten Fahrspur aus, nicht mehr von der Mitte der Straße.",
+        "- In den ersten Fahrten, bevor das Lenkrad gelernt ist, folgt die Drehung weiter der Straße und kommt in Kurven später.",
+        "- Gemessen ist das am Rechner. Wie gut es auf dem Radio läuft, zeigt erst die Fahrt.",
         "@ 2.22.5 | 69 | 2027-01-02 | 3D-Fahrt butterweich: doppelt so viele Bilder, im Takt des Displays",
         "- Die 3D-Fahrt und die Karte zeigen in Fahrt zu jedem Takt des Displays ein neues Bild, rund 60 statt 30 je Sekunde.",
         "- Jedes Bild zeigt den Ort für genau den Moment, in dem es auf dem Display steht. Gerechnet wird mit dem Takt des Displays.",

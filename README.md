@@ -21,6 +21,7 @@ Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, C
 | `docs/v2.13-spiel-wetter.md` | v2.13: Spiel-Ebene (Wert-Deltas mit Partikeln, Herzschlag, Echo, Flow-Kette), Wettereffekte an der GPS-Position (Open-Meteo, Schalter in den Einstellungen), Dimmer-Fix |
 | `docs/v2.22-dashboard.md` | 2.22: Dashboard mit 3D-Fenster in der Bildmitte und den Anzeigen ringsum (Bestandsaufnahme aller früheren Anzeigen, Layout je Theme), Gebäude von oben in Minimap und Vollbildkarte aus den Kacheln der 3D-Fahrt, nie ein leeres Fenster oder Hinweistext, letzter Standort über Neustarts, Gesten der Karte |
 | `docs/v2.22.2-ortung.md` | 2.22.2: Ortung für Karte und 3D-Fenster – Straße gerade im Bild, Ort von jetzt, GPS-Lücken, GPS vom Handy |
+| `docs/v2.22.6-drehung-markierung.md` | 2.22.6: Blick dreht mit der gemessenen Drehung des Autos, Kamera auf der rechten Spur, Fahrbahnmarkierung nach Astra, Bildvergleich mit 2.22.0 |
 | `docs/v2.22.5-bildtakt.md` | 2.22.5: ein Bild je Displaytakt, Schritte nach der Zeit des Displays, halber Takt bei Überlast oder Wärme, gemessener Verzug |
 | `docs/v2.22.3-sensorfusion.md` | 2.22.3 und 2.22.4: GPS von Radio und Handy, Tacho, Lenkrad und Straßen zugleich, vorausgerechnet bis zum Display; Messwerte |
 | `docs/v2.22.1-karte.md` | 2.22.1: Karte in jedem Maßstab (zwei Kachelstufen), Karte von oben im 3D-Fenster ohne Weltbild, Laden mit Rückzug, Kartenbild in Streifen, Datenschutz beim Abrufen, Grenzen |

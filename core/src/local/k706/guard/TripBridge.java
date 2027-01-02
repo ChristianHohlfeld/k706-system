@@ -100,7 +100,7 @@ final class TripBridge {
 
     /** Laeuft gerade eine Aufnahme? (Punkt "Läuft" am Fahrtenbuch.) Ohne I/O. */
     static boolean recording() {
-        try { return Fahrdaten.snap().tripId != null; } catch (Throwable t) { return false; }
+        return Fahrdaten.laeuft();      // 2.22.8: kein Warten im UI-Thread (jede Sekunde in den Einstellungen)
     }
 
     /** Seite verlassen/verborgen: grosse Auftraege abbrechen, spaete Ergebnisse verwerfen. */

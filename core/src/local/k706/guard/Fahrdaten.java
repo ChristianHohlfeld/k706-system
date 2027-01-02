@@ -60,7 +60,7 @@ final class Fahrdaten {
     private static final Random rnd = new java.security.SecureRandom();
 
     // Fahrt (unter lock)
-    private static String tripId;
+    private static volatile String tripId;   // geschrieben nur unter lock
     private static long t0E, t0W, lastFlush, lastS, beginFailAt;
     private static FahrdatenStore.Summary sum;
     private static boolean gpsTimeLogged;
@@ -680,6 +680,9 @@ final class Fahrdaten {
             this.confirmedId = confirmedId; this.confirmedLen = confirmedLen; this.recordOn = recordOn; this.gpsOn = gpsOn;
         }
     }
+
+    /** 2.22.8: Laeuft eine Fahrt? Ohne lock, fuer den UI-Thread: unter lock wird auch gerechnet und auf den Speicher zugegriffen. */
+    static boolean laeuft() { return tripId != null; }
 
     static Snap snap() {
         String cid = confId; long clen = confLen;

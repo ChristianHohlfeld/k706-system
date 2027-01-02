@@ -46,7 +46,8 @@ final class Fahrt3d {
     static synchronized void init(Context c) { if (instance == null && Native.active) instance = new Fahrt3d(c); }
     static void visible(boolean value) { Fahrt3d f=instance;if(f!=null){f.visible=value;if(!value){f.cancel();f.worker.post(f::save);}} }
     static void prefs() { Fahrt3d f=instance;if(f!=null){f.enabled=FahrtOption.enabled(Prefs.get(f.app));Native.fahrtEnabled(f.enabled);if(!f.enabled)f.cancel();} }
-    private void cancel(){for(HttpsURLConnection h:connections)h.disconnect();}
+    // 2.22.8: Trennen kann dauern – nie im UI-Thread (Home-Taste, Wechsel zu einer anderen App)
+    private void cancel(){HttpsURLConnection[] alle=connections.toArray(new HttpsURLConnection[0]);worker.post(()->{for(HttpsURLConnection h:alle)h.disconnect();});}
     private boolean allowed(){
         if(!enabled||!visible||!Native.fahrtNetAllowed())return false;
         try {ConnectivityManager cm=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -118,10 +119,10 @@ final class Fahrt3d {
         on.setOnCheckedChangeListener((b,v)->{Prefs.get(c).edit().putBoolean(PREF,v).apply();prefs();});box.addView(on);
         TextView info=new TextView(c);info.setText("Kachelabrufe teilen OpenFreeMap die ungefähre Gegend mit (Stufe z14, für die weit herausgezoomte Karte z12). Die Karte nutzt dieselben Ausschnitte und lädt fehlende, solange sie zu sehen ist; wird sie verschoben, betrifft der Abruf die Gegend des gewählten Ausschnitts. Abgeschaltet lädt nichts mehr nach; Karte und 3D-Fenster zeigen dann, was schon geladen wurde. Standard: an; hier jederzeit abschaltbar. Cache: höchstens 64 MiB im App-Speicher.\n\n"+describe()+"\n\nMessung lokal ohne Positionen: höchstens 1 MiB. Export über den vorhandenen geschützten Diagnosedienst: /fahrt3d/messung.jsonl.\nWärmeschutz pausiert die volle 3D-Ansicht ab 85 °C bis 78 °C (vorläufige Schwellen); das Fenster zeigt solange die Karte von oben.\n\nOpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0");box.addView(info);
         ScrollView scroll=new ScrollView(c);scroll.addView(box);
-        new AlertDialog.Builder(c).setTitle("3D-Fahrt und Messung").setView(scroll).setPositiveButton("Schließen",null).setNeutralButton("Lizenzen",(d,w)->licenses(c)).show();
+        Fenster.merke(new AlertDialog.Builder(c).setTitle("3D-Fahrt und Messung").setView(scroll).setPositiveButton("Schließen",null).setNeutralButton("Lizenzen",(d,w)->licenses(c)).show());
     }
     private static void licenses(Context c){StringBuilder s=new StringBuilder();for(String name:new String[]{"LICENSE","NOTICE","LICENSES.md","third_party/musl_math/COPYRIGHT","third_party/xegtao/LICENSE","third_party/threejs/LICENSE"}){
         try(InputStream in=c.getAssets().open("lizenzen/kern/"+name);ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);s.append(name).append('\n').append(new String(out.toByteArray(),StandardCharsets.UTF_8)).append("\n\n");}catch(IOException e){s.append("Lizenzdatei nicht verfügbar\n");}}
-        TextView t=new TextView(c);t.setText(s);t.setPadding(24,16,24,16);ScrollView v=new ScrollView(c);v.addView(t);new AlertDialog.Builder(c).setTitle("Kern und Drittanteile").setView(v).setPositiveButton("Schließen",null).show();
+        TextView t=new TextView(c);t.setText(s);t.setPadding(24,16,24,16);ScrollView v=new ScrollView(c);v.addView(t);Fenster.merke(new AlertDialog.Builder(c).setTitle("Kern und Drittanteile").setView(v).setPositiveButton("Schließen",null).show());
     }
 }

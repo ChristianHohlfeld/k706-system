@@ -100,6 +100,7 @@ final class MyDesignsUi {
             });
             if (dlg.getWindow() != null) dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
             dlg.show();
+            Fenster.merke(dlg);
             in.requestFocus();
         } catch (RuntimeException e) {
             android.util.Log.w("K706Dash", "Namensdialog", e);

@@ -124,6 +124,7 @@ public class DashActivity extends Activity {
     @Override protected void onNewIntent(android.content.Intent i) {
         super.onNewIntent(i);
         setIntent(i);
+        Fenster.schliessen();                // 2.22.8: Home schliesst auch ein offenes Fenster (3D & Messung, Lizenzen, Designname)
         if (v != null) v.goHome();
         immersive();
     }

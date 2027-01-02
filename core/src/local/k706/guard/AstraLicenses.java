@@ -5,6 +5,6 @@ final class AstraLicenses {
         android.widget.TextView text=new android.widget.TextView(c);
         text.setText(NOTICE);text.setTextSize(15);text.setPadding(24,16,24,16);
         android.widget.ScrollView scroll=new android.widget.ScrollView(c);scroll.addView(text);
-        new android.app.AlertDialog.Builder(c).setTitle("Cockpit · Schriftlizenzen").setView(scroll).setPositiveButton("Schließen",null).show();
+        Fenster.merke(new android.app.AlertDialog.Builder(c).setTitle("Cockpit · Schriftlizenzen").setView(scroll).setPositiveButton("Schließen",null).show());
     }
 }

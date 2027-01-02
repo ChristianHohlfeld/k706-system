@@ -767,10 +767,20 @@ public class NativeJniTest {
         w.reset(); Native.setVisible(false); check(Native.setSurface(null), "Surface-Abbau bestaetigt"); NativeTestHooks.destroyWindow(); sleep(200);
         check(show(1280, 720), "neues Fenster uebernommen");
         kachelLauf("Rueckkehr, neues Fenster", 0);
+        // 2.22.8 (Home und Zurueck wirkungslos, Einstellungen stehen): Taste in den Einstellungen -> Cockpit, ohne Reste der Seite
+        for (int i = 0; i < 4; i++) {
+            Native.openPage(SEITE_EINSTELLUNGEN, 0); sleep(500);
+            boolean da = Native.mode() == SEITE_EINSTELLUNGEN;
+            if (i % 2 == 0) Native.back(); else { Native.setVisible(false); Native.goHome(); Native.setVisible(true); }   // Home: Pause, neuer Intent, Fortsetzen
+            long t0 = now(); while (Native.mode() != 0 && now() - t0 < 1000) sleep(5);
+            check(da && Native.mode() == 0, "Einstellungen, " + (i % 2 == 0 ? "Zurueck" : "Home") + ": Cockpit nach " + (now() - t0) + " ms");
+            kachelLauf("danach", 0);
+        }
         check(Native.setSurface(null) && NativeTestHooks.openRefs() == 0 && NativeTestHooks.violations() == 0, "Fenster freigegeben, kein Zugriff nach dem Abbau");
     }
     /** Mindestens acht Bilder zeichnen lassen; keines davon darf alten oder schwarzen Inhalt zeigen. */
     static long kachelB, kachelF;
+    static final int SEITE_EINSTELLUNGEN = 3;                     // Painter::SETTINGS
     static void kachelLauf(String name, int kmh) {
         long t0 = now(), b0 = kachelB;
         for (int k = 0; (k < 20 || NativeTestHooks.kachelBilder() - b0 < 8) && now() - t0 < 20000; k++) { Native.onMcu(g2(900 + k % 5 * 10, kmh, 14f, 9f, 1, 38)); sleep(40); }

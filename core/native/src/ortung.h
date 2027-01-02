@@ -24,8 +24,10 @@
 //  O-6 Lenkung: Das Lenkrad zaehlt erst, wenn seine Wirkung an GPS-Kursen dieser Fahrt gemessen ist. Dann dreht der freie Ort
 //      schon zwischen zwei Meldungen mit und erkennt das Abbiegen sofort.
 //  O-7 Genauigkeit: Eine Meldung ueber 50 m (oder ohne Angabe) zaehlt nur, solange es keine genaue der letzten 3 s gibt.
-//  O-8 Verzug: Die Anzeige zeigt beim Abbiegen und abseits der Strassen den Ort von eben (hoechstens 0,9 s zurueck; auf der
-//      Strasse ab 8 m/s: von jetzt). Dort ist die Kurve schon gemessen; sonst liefe das Bild erst geradeaus und dann herum.
+//  O-8 Verzug: Auf der Strasse zeigt die Anzeige den Ort von jetzt. Bis 2.22.4 blieb sie unter 29 km/h bis 0,7 s zurueck, um die Kurve
+//      erst zu messen: Beim Bremsen und Losfahren lief das Bild dadurch wie an einem Gummiband (bei 23 km/h 18 statt 23). Seit die
+//      Quellen gemeinsam zaehlen (O-12), bringt das Warten dort nichts mehr. Abseits der Strassen gilt weiter der Ort von eben
+//      (hoechstens 0,9 s zurueck; mit eingemessenem Lenkrad fast nichts): Dort ist die Kurve schon gemessen.
 //  O-11 Vorausrechnen: Der CAN liefert Tempo und Lenkrad etwa alle 100 ms. Dazwischen laufen beide mit ihrer gemessenen Aenderung
 //      weiter. Die Anzeige zeigt den Ort zu dem Zeitpunkt, an dem das Bild auf dem Display steht (T-4, bildtakt.h), nicht den beim Zeichnen.
 //  O-12 Sensorfusion: Alle Quellen zaehlen zugleich, jede nach ihrer Genauigkeit: GPS des Radios und des Handys (Ort, Kurs, Tempo,

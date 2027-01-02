@@ -20,7 +20,7 @@ constexpr double HINTEN = 40, VORN = 90;                          // m Fahrweg h
 constexpr double FREI_JE = 1.6, VERGESSEN = .75, WECHSEL = .8, NEBENAN = 1.6, GEGEN = .5;   // Kosten des freien Orts je Meldung, Gedaechtnis, Hysterese (auf eine Strasse, fuer die der Kurs nicht spricht)
 constexpr double GLEITEN = 200;                                     // m: so weit gleitet die Anzeige nach einer Luecke, darueber springt sie
 constexpr double WEIT = 10;                                        // m: ab hier wird die Anzeige zuegig hinuebergezogen
-constexpr double LAENGS_R = 3, LAENGS_Q = .012, KURVE_R = 100, NF_WEIT = 1.2, NF_BREMS = 6, NF_ZEIT = 1.1, QUER_G = 1.2, NEU_U = .8, ALT_U = .4, LENK_WARTE = .08, NEUSTREU = 25, OHNEQ = 1, TACHO_Q = 1e-9;                  // GPS-Fehler haengen ueber viele Meldungen zusammen; Fehler des Tachos in m^2 je m
+constexpr double LAENGS_R = 3, LAENGS_Q = .012, KURVE_R = 100, NF_WEIT = 1.2, NF_BREMS = 6, NF_ZEIT = 1.1, QUER_G = 1.2, NEU_U = .8, ALT_U = .4, LENK_WARTE = .08, WARTE = .056, NEUSTREU = 25, OHNEQ = 1, TACHO_Q = 1e-9;                  // GPS-Fehler haengen ueber viele Meldungen zusammen; Fehler des Tachos in m^2 je m
 constexpr double TACHO_S = .05, VERZ_S = .2, TEMPO_S = .2, VERZ_MAX = .8;   // Anfangsunsicherheit: Tacho 5 %, GPS-Verzug 0,2 s; GPS-Tempo ohne eigene Angabe auf 0,2 m/s
 constexpr size_t RING = 192, HOECHSTENS = 6;
 }  // namespace
@@ -539,7 +539,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
         return still < std::min(7000.0, 1.8 * abstand + 700) ? gpsV : 0.0;
     };
     // O-8: so weit liegt die Anzeige hinter dem heutigen Ort
-    auto warte = [&] { return (beste >= 0 ? .7 * klemm((8 - v) / 2, 0, 1) : .5 + .4 * klemm((15.5 - v) / 7, 0, 1)) * (drehDa ? LENK_WARTE : 1) * v; };
+    auto warte = [&] { return (beste >= 0 ? WARTE * klemm((8 - v) / 2, 0, 1) : (.5 + .4 * klemm((15.5 - v) / 7, 0, 1)) * (drehDa ? LENK_WARTE : 1)) * v; };
     if (f.can) { if (!f.canAt || f.canAt >= canV.at) canV.neu(f.kmh, f.canAt, .3); } else canV = Messwert();
     if (std::isfinite(f.lenkung)) { canL.neu(f.lenkung, f.lenkAt ? f.lenkAt : f.canAt, .15); lenkJetzt = canL.jetzt(now); } else { canL = Messwert(); lenkJetzt = NAN; }
     if (std::isfinite(f.gier) && now - f.gierAt < 300) gierW.neu(f.gier, f.gierAt, .05); else { gierW = Messwert(); f.gier = NAN; }

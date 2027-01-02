@@ -192,7 +192,7 @@ static void ortungTests() {
       check(o.lade("1 -0.024000 0.030000 0.9700") && std::fabs(o.lenkWirkung() + .024) < 1e-9 && std::fabs(o.faktor() - .97) < 1e-9 && o.gelernt() == "1 -0.024000 0.030000 0.9700", "ortung Gelerntes: geladen wie gespeichert"); }
     { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 200; f.lenkung = true; f.lern = "1 0.03 0 1"; const auto w = fahre(f); check(std::fabs(w.o.lenkWirkung() + .025) < .005 || w.o.lenkWirkung() == 0, fmt("ortung Gelerntes: falsches Vorwissen setzt sich nicht fest (%.4f)", w.o.lenkWirkung())); }
     // beide Empfaenger kommen getrennt an: keiner verdeckt den anderen, auch wenn die aeltere Messung spaeter eintrifft
-    { homePosReset(); HomePos n[8]; homePosSet(5000, 1, 1, 30, 10, 4, false, 6); homePosSet(4800, 1.00001, 1, 30, 10, 5, true); homePosSet(4700, 1, 1, 30, 10, 4, false); const int z = homePosNeu(0, n, 8);
+    { homePosReset(); HomePos n[8]; homePosSet(5000, 1, 1, 30, 10, 4, false, 6); homePosSet(4800, 1.0001, 1, 30, 10, 5, true); homePosSet(4700, 1, 1, 30, 10, 4, false); const int z = homePosNeu(0, n, 8);
       check(z == 2 && !n[0].handy && n[0].kursAcc == 6 && n[1].handy && n[1].at == 4800 && homePos().at == 5000 && homePosNeu(n[1].seq, n, 8) == 0, "ortung Meldungen: Radio und Handy zaehlen beide, jede einmal");
       check(!homeVomHandy(5100) && !homeVomHandy(10100) && (homePosSet(10000, 1, 1, 30, 10, 5, true), homeVomHandy(10100)), "ortung Meldungen: erst ohne Radio steht dort Handy"); homePosReset(); }
     // Bildtakt: Zeichenbeginn schwankt um bis zu 5 ms, die Schritte bleiben gleich; eine laengere Pause gilt ganz

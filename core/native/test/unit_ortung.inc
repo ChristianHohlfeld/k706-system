@@ -122,6 +122,16 @@ static void ortungTests() {
     // Nachbarstrasse 14 m daneben, GPS 4 m zu ihr hin versetzt: kein Wechsel
     { Fall f; f.netz = {linie({{0, -300}, {0, 1500}}), linie({{14, -300}, {14, 1500}})}; f.weg = {{0, -200}, {0, 1400}}; f.quer = 4; f.dauer = 60;
       const auto w = fahre(f); check(w.seit < 1 && w.o.wechsel == 1, "ortung Nachbarstrasse: bleibt auf der eigenen" + satz(w)); }
+    // Abnahme 2.22.2 Punkt 2: knapp 10 m neben der Hauptstrasse laeuft eine Zufahrt, die unter der Bruecke abbiegt; das GPS liegt zu ihr hin.
+    // Das Auto bremst und haelt dort. Der Blick bleibt auf der Hauptstrasse, auch im Stand.
+    for (const double quer : {4.0, 5.0, 6.0}) for (const double halt : {398.0, 406.0, 1e9}) {
+        Fall f; f.netz = {linie({{0, -300}, {0, 1500}}), linie({{0, 240}, {9.5, 262}, {9.5, 400}, {22, 410}, {160, 410}}, 0, 6)}; f.weg = {{0, 0}, {0, 1400}}; f.quer = quer; f.rausch = 1; f.dauer = 50;
+        f.tempo = [halt](double, double s) { return s > halt - 2 ? 0.0 : s > halt - 30 ? 14.0 : 45.0; };
+        const auto w = fahre(f); check(w.blick < 5 && w.seit < 1.5 && w.blickEnde < .5, fmt("ortung Zufahrt neben der Hauptstrasse (GPS %.1f m daneben, Halt %.0f): bleibt auf ihr", quer, halt) + satz(w)); }
+    // Liegt das GPS ganz auf der Zufahrt, darf sie gelten. Biegt sie ab und das Auto nicht, steht das Bild spaetestens im Stand wieder gerade.
+    { Fall f; f.netz = {linie({{0, -300}, {0, 1500}}), linie({{7, -300}, {7, 400}, {9, 402}, {160, 402}}, 0, 4)}; f.weg = {{0, 0}, {0, 1400}}; f.quer = 7; f.rausch = .5; f.kursRausch = 1; f.dauer = 50; f.kmh = 30;
+      for (const double halt : {401.0, 404.0, 408.0, 412.0}) { f.tempo = [halt](double, double s) { return s > halt - 1 ? 0.0 : s > halt - 30 ? 9.0 : 40.0; };
+          const auto w = fahre(f); check(w.blickEnde < 8, fmt("ortung Halt neben einer abbiegenden Strasse (%.0f m): Blick am Ende gerade", halt) + satz(w)); } }
     // Getrennte Fahrbahnen: Einbahnen in beide Richtungen, 9 m auseinander
     { Fall f; f.netz = {linie({{0, -300}, {0, 2500}}, 1, 1), linie({{-9, -300}, {-9, 2500}}, -1, 1)}; f.weg = {{0, -200}, {0, 2400}}; f.quer = -4; f.kmh = 90; f.dauer = 60;
       const auto w = fahre(f); check(w.blick < 1 && w.seitEnde < 1, "ortung getrennte Fahrbahnen: nicht auf der Gegenfahrbahn" + satz(w)); ruhig(w, "ortung getrennte Fahrbahnen"); }
@@ -134,6 +144,18 @@ static void ortungTests() {
       f.netz.clear(); f.bild = nullptr; f.lueckeBis = 1e9; f.dauer = 50; f.ab = 32; const auto o = fahre(f); check(o.weg < .01, "ortung ohne GPS und ohne Strasse: haelt nach 10 s an" + satz(o)); }
     // Seltene Meldungen
     { Fall f; f.netz = {linie({auf(70, -300), auf(70, 2500)})}; f.weg = {auf(70, -200), auf(70, 2400)}; f.takt = 5000; f.dauer = 60; f.ab = 16; const auto w = fahre(f); ruhig(w, "ortung Meldung alle 5 s"); check(w.blick < .5 && w.zurueck < 12 && w.vor < 12, "ortung Meldung alle 5 s: gerade und von jetzt" + satz(w)); }
+    // Abnahme 2.22.2 Punkt 4: zwischen zwei seltenen Meldungen abgebogen. Nach der naechsten Meldung ist die Anzeige in gut 2 s auf der neuen Strasse;
+    // ohne CAN raet sie nicht, sondern faehrt nach und ist nie daneben.
+    for (const bool can : {true, false}) for (const int phase : {0, 15, 30, 45}) {
+        Fall f; f.netz = kreuz; f.weg = {{0, -350.0 - phase}, {0, 0}, {850, 0}}; f.takt = 5000; f.can = can; f.dauer = 70; f.ab = 22; f.kmh = 45;
+        f.tempo = [phase](double, double s) { const double e = 350 + phase; return s > e - 25 && s < e + 12 ? 18.0 : 45.0; }; double falsch = 0, lauf = 0, lang = 0; const Bahn b(f.weg); const LocalPlane pl = plan();
+        f.bild = [&](Ortung& o, double t) { if (t < 15 || !o.lage().da) return; P p; pl.toLocal(o.lage().lat, o.lage().lon, p.e, p.n); double bd = 1e9, bs = 0; for (double q = 0; q < b.laenge(); q += 1) { const P y = b.ort(q); const double d = std::hypot(y.e - p.e, y.n - p.n); if (d < bd) { bd = d; bs = q; } }
+            const double e = 350 + phase; const bool gerade = bs < e - 15 || bs > e + 15; if (bd > 12 || (gerade && winkel(o.lage().kurs, b.kurs(bs)) > 30)) { falsch += .0333; lang = std::max(lang, lauf += .0333); } else lauf = 0; };
+        const auto w = fahre(f); check(lang < (can ? 5.5 : .7) && w.blickEnde < .5 && w.seitEnde < .5, fmt("ortung Abbiegen bei Meldung alle 5 s, %s CAN (%d m): daneben %.1f s, laengstens %.1f s", can ? "mit" : "ohne", phase, falsch, lang) + satz(w));
+        check(w.steh <= 1 || !can, fmt("ortung Abbiegen bei Meldung alle 5 s, %s CAN: kein Stehbild", can ? "mit" : "ohne") + satz(w)); }
+    { Fall f; f.netz = {linie({auf(70, -300), auf(70, 2500)})}; f.weg = {auf(70, -200), auf(70, 2400)}; f.takt = 5000; f.can = false; f.dauer = 90; f.ab = 30; const auto w = fahre(f);
+      check(w.steh == 0 && w.rueck == 0 && w.blick < 1 && w.seit < .5 && w.zurueck < 75, "ortung Meldung alle 5 s ohne CAN: faehrt gleichmaessig nach" + satz(w));
+      f.netz.clear(); const auto o = fahre(f); check(o.rueck == 0 && o.steh == 0 && o.seit < 8 && o.blick < 15, "ortung Meldung alle 5 s ohne CAN und ohne Strasse: folgt den Meldungen" + satz(o)); }
     // Ohne CAN: GPS-Tempo, eine ausgefallene Meldung faellt nicht auf
     { Fall f; f.netz = {linie({auf(70, -300), auf(70, 2500)})}; f.weg = {auf(70, -200), auf(70, 2400)}; f.can = false; f.dauer = 30; f.ab = 12; f.lueckeAb = 14.5; f.lueckeBis = 15.5; const auto w = fahre(f); ruhig(w, "ortung ohne CAN"); check(w.blick < .5 && w.zurueck < 12 && w.vor < 12, "ortung ohne CAN: gerade und von jetzt" + satz(w));
       f.lueckeBis = 1e9; f.ab = 20; const auto o = fahre(f); check(o.weg < .01, "ortung ohne CAN und ohne GPS: haelt an" + satz(o)); }

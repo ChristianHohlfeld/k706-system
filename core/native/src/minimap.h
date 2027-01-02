@@ -19,6 +19,7 @@
 #include <vector>
 #include "gfx.h"
 #include "mapstyle.h"
+#include "ortung.h"
 #include "osmmap.h"
 #include "standort.h"
 #include "topmap.h"
@@ -144,6 +145,9 @@ struct MiniState {
     // Fix). Bis 2.22.0 waren es 3 s: Kamen Fixe alle 4 bis 5 s, schalteten Pfeil, Ring, Zeile und Kompass mit jedem Fix hin und her.
     static constexpr int64_t ALT_MS = 10000;
     bool alt(int64_t now) const { return now - fixAt > ALT_MS && !gefuehrt; }
+    /** ms, bis der Standort als alt gelten kann (fuer das naechste Bild). 2.22.3: Laeuft der Ort ohne Meldung auf der Strasse weiter,
+     *  gilt deren Frist. Die alte lag dann in der Vergangenheit und verlangte ohne GPS staendig neue Bilder, auch im Stand. */
+    int64_t altIn(int64_t now) const { const int64_t seit = now - fixAt; return std::max<int64_t>(1, (seit > ALT_MS ? Ortung::STRASSE_MS : ALT_MS) + 1 - seit); }
     /** Angezeigte Lage des Autos (2.22.2: aus der Ortung, in jedem Bild der heutige Ort). */
     void ort(double& e, double& n) const { e = zeigE; n = zeigN; }
     bool faehrt() const { return hasPos && tempo > 0; }

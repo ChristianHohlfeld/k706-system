@@ -133,6 +133,7 @@ void StrassenDienst::leeren() {
 }
 
 std::shared_ptr<const Strassennetz> StrassenDienst::um(const LocalPlane& ebene, double lat, double lon, int64_t now) {
+    if (testNetz) return testNetz(ebene);
 #ifndef K706_FAHRT
     (void)ebene; (void)lat; (void)lon; (void)now;
     return nullptr;

@@ -11,9 +11,12 @@
 //      entlang. Mehrere Annahmen (Strasse, Richtung, Abzweig) laufen mit; jede Meldung bewertet sie nach seitlichem Abstand,
 //      Abstand laengs und Kurs. Passt keine Strasse (Parkplatz, Hof, Feld), gilt der freie Ort aus GPS, Tempo und Kurs.
 //  O-3 Anzeige: Jede Korrektur wird in Fahrt weich eingearbeitet: laengs mit hoechstens halbem Tempo Unterschied, seitlich als
-//      langsame Spurverschiebung, der Blick dreht in gut einer Sekunde. Nie rueckwaerts, nie ein Sprung – ausser der
+//      langsame Spurverschiebung (ab 10 m zuegig, in gut einer Sekunde), der Blick dreht in gut einer Sekunde. Nie ein Sprung – ausser der
 //      Standort liegt weiter weg, als das Auto gefahren sein kann, oder die Anzeige war unterbrochen.
-//  O-4 Stand: Steht das Auto, steht die Anzeige. GPS-Meldungen im Stand aendern nichts, es sei denn, der Ort war falsch.
+//      Auf eine Strasse daneben wechselt der Ort nur, wenn auch der Kurs dafuer spricht: Ein seitlicher GPS-Fehler allein
+//      genuegt nicht (Zufahrt neben der Hauptstrasse, die unter der Bruecke abbiegt).
+//  O-4 Stand: Steht das Auto, steht die Anzeige. GPS-Meldungen im Stand aendern nichts, es sei denn, der Ort war falsch oder
+//      die Strasse steht quer zum zuletzt gefahrenen Kurs.
 //  O-5 Rueckwaerts: Mit Rueckwaertssignal haelt die Anzeige, der Ort rechnet rueckwaerts weiter. Widersprechen die Meldungen
 //      dem Signal, gilt es als haengen geblieben. Ohne Signal folgt die Anzeige der Bewegung; ein einzelner falscher
 //      Gegenkurs dreht nichts um.
@@ -24,6 +27,9 @@
 //      der Strasse und ab 55 km/h: von jetzt). Dort ist die Kurve schon gemessen; sonst liefe das Bild erst geradeaus und dann herum.
 //  O-9 Anfang: Der erste Standort gilt sofort. Ist er aelter als 3 s, steht die Anzeige dort bis zur ersten frischen Meldung; ist
 //      die Richtung noch unbekannt, steht sie, bis der Kurs oder zwei Orte sie zeigen.
+//  O-10 Seltene Meldungen ohne CAN: Kommen sie in Abstaenden ueber 2,5 s und fehlt das Tempo vom Fahrzeug, weiss niemand, wie weit
+//      das Auto inzwischen ist. Die Anzeige faehrt dann die bekannte Strecke bis zur letzten Meldung nach, gleichmaessig und rund
+//      einen Meldeabstand spaeter, statt geradeaus weiter zu raten.
 // Reine Rechnung ohne GL, Uhr und Fahrzeugzugriff. Test: core/native/test/unit_ortung.inc, unit_lage.inc.
 #pragma once
 #include <algorithm>
@@ -79,13 +85,15 @@ class Ortung {
     uint64_t seq = 0; int64_t meldungAt = 0, genauAt = 0, nutzAt = 0; double abstand = 1000;
     V sehneP; double sehneWeg = 0; bool sehneDa = false; double gegen = -1; V ausreisser; bool ausreisserDa = false;
     V letzteP; bool startOrt = false, neuAn = false, alterOrt = false; int widerlegt = 0; bool signalAlt = false, signalHaengt = false;
-    double kursVor = 0; int64_t kursVorAt = 0; double drehRate = 0; int64_t drehBis = 0;
+    double kursVor = 0; int64_t kursVorAt = 0; double fahrKurs = -1, fahrWeg = 0;   // letzter gemeldeter Kurs der Fahrt und Weg dort
+    double drehRate = 0; int64_t drehBis = 0;
     // Tempo
+    bool nach = false; int selten = 0; Annahme nachWeg; double nachV = 0, nachSoll = 0, nachFest = 0;   // O-10: nachgefahrene Strecke, Ort darauf in nachWeg.s
     double v = 0, gpsV = 0, skala = 1, letztesCan = 0; int64_t uhr = 0;
     // Lenkrad: Drehung = lenkK * (Lenkung * Weg) + lenkN * Weg, laufend angepasst
     double lenkX = 0, lenkS = 0, lenkX0 = 0, lenkS0 = 0, sxx = 0, sxs = 0, sss = 0, sxy = 0, ssy = 0, syy = 0, lenkK = 0, lenkN = 0; bool lenkOk = false, lenkDa = false; int64_t pruefAt = 0;
     // Anzeige
-    V z; double zKurs = 0, dKurs = 0, dRate = 0, uLaengs = 0, uQuer = 0, vFenster = 0, rest_ = 0, restV = 0; bool zDa = false, hart = false, vonVorn = false; Lage aus;
+    V z; double zKurs = 0, dKurs = 0, dRate = 0, uLaengs = 0, uQuer = 0, uZug = 0, vFenster = 0, rest_ = 0, restV = 0; bool zDa = false, hart = false, vonVorn = false; Lage aus;
 
     void meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steht);
     void rechne(double dt, const Fahrzeug& f, bool rueck);
@@ -96,7 +104,8 @@ class Ortung {
     double abgangKurs(int kante, bool vor) const;
     V ort(const Annahme& a, double s) const; double kurs(const Annahme& a, double s) const;
     double neben(const Annahme& a, double s, double ku, double r) const;
-    Ziel ziel() const;
+    Ziel ziel() const; Ziel fenster(const Annahme& a, double hier) const;
+    void nachfahren(const V& o, double seit);
     void setze(const V& p, double kurs, bool kd);
     void umsetzen(const LocalPlane& n);
     Ring damals(int64_t t) const;

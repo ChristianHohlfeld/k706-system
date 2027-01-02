@@ -874,7 +874,7 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
         rrect(c, bx - tw / 2 - 10, by - fs - 4, bx + tw / 2 + 10, by + 8, 8, mapAlpha(L.plate, 0.94f));
         text(c, b, bx, by, FB, fs, L.sub, AL_CENTER);
         next = std::min<int64_t>(next, 1000 - (nowE - M.fixAt) % 1000 + 5);
-    } else if (M.hasPos && !lost) next = std::min<int64_t>(next, std::max<int64_t>(5, MiniState::ALT_MS - (nowE - M.fixAt) + 5));   // Uebergang zu „Letzter Fix“
+    } else if (M.hasPos && !lost) next = std::min<int64_t>(next, M.altIn(nowE) + 4);   // Uebergang zu „Letzter Fix“
     return next;
 }
 

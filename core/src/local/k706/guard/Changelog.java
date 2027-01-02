@@ -17,6 +17,13 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.3 | 67 | 2027-01-02 | Alle Seiten im gewählten Design, Ort auch bei seltenem GPS richtig",
+        "- Liegt neben der Hauptstraße eine Zufahrt, die unter einer Brücke abbiegt, bleibt das Bild jetzt auf der Hauptstraße.",
+        "- In 2.22.2 konnte das Bild dort quer stehen und im Stand quer bleiben. Die GPS-Meldungen berichtigten das im Stand nicht.",
+        "- Kommt der Standort nur alle 5 bis 10 Sekunden, findet das Bild nach dem Abbiegen schneller auf die richtige Straße.",
+        "- Zwischen zwei so seltenen Meldungen kann es nach dem Abbiegen weiterhin einige Sekunden geradeaus laufen.",
+        "- Fehlt dabei auch das Tempo vom Auto, fährt das Bild die bekannte Strecke etwas später nach, statt geradeaus zu raten.",
+        "- Ohne GPS zeichnet das Radio im Stand, etwa in der Tiefgarage, nicht mehr dauernd neu. Das spart Leistung und Wärme.",
         "@ 2.22.2 | 66 | 2027-01-02 | Karte und 3D-Fahrt laufen in Echtzeit, die Straße liegt gerade",
         "- Die Straße, auf der man fährt, liegt im 3D-Fenster jetzt gerade: Der Blick geht die Straße entlang, der Fluchtpunkt liegt geradeaus.",
         "- Bisher richtete sich der Blick nur nach dem GPS. Das liegt oft einige Meter und einige Grad daneben.",

@@ -456,7 +456,8 @@ public class NativeJniTest {
         // Verbesserung 1: Vertex-/Hilfspuffer werden wiederverwendet (keine neue Reservierung je Bild)
         for (int k = 0; k < 10; k++) { Native.onMcu(g2(2000 + k * 10, 50 + k, 14.1f, 9f, 123456, 38)); sleep(20); }
         int a0 = NativeTestHooks.scratchAllocs(); long f0 = winFrames();
-        for (int k = 0; k < 60; k++) { Native.onMcu(g2(2100 + k * 10, 60 + k * 0.5f, 14.1f, 9f, 123456, 38)); sleep(17); }
+        // Gezaehlt wird, bis genug Bilder da sind: Auf einem stark belasteten Rechner braucht das mehr als eine Sekunde.
+        for (int k = 0; k < 60 || (winFrames() - f0 < 10 && k < 900); k++) { Native.onMcu(g2(2100 + k % 300 * 10, 60 + k % 200 * 0.5f, 14.1f, 9f, 123456, 38)); sleep(17); }
         long f1 = winFrames(); int a1 = NativeTestHooks.scratchAllocs();
         check(f1 - f0 >= 10 && a1 == a0 && a1 <= 3, "Leinwand-Puffer wiederverwendet: " + (f1 - f0) + " Bilder, Arbeitsspeicher angelegt " + a0 + " -> " + a1);
         // Verbesserung 2: unsichtbar wecken Fahrzeugdaten den Render-Thread nicht

@@ -47,6 +47,7 @@ class StrassenDienst {
     /** Tests: im Aufruf laden; eigener Cache-Ordner. */
     bool sync = false;
     std::function<std::string()> testOrdner;
+    std::function<std::shared_ptr<const Strassennetz>(const LocalPlane&)> testNetz;   // fertiges Netz statt Kacheln
     void leeren();
     static constexpr double UMKREIS = 600;                        // m: so weit muss das Netz um das Auto reichen
     static constexpr int64_t NACHSEHEN_MS = 1000;                 // fehlende Kachel: nur, wenn im Zwischenspeicher etwas dazukam

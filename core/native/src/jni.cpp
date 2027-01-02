@@ -594,7 +594,7 @@ FN(void, fahrtEnabled)(JNIEnv*,jclass,jboolean an){welt3d_app::aktiviert(an);Ren
 // 2.22.1: Auch die Karte ruft ab (eigene Erlaubnis, siehe welt3d_app.h); der Java-Transport dient beiden.
 FN(jboolean, fahrtNetAllowed)(JNIEnv*,jclass){return welt3d_app::netz_erlaubt()||welt3d_app::karte_netz_erlaubt();}
 FN(void, fahrtDevice)(JNIEnv*,jclass,jfloat t,jfloat b,jint i,jint v,jint f,jint fm,jint thermal){messung::geraet(t,b,i,v,f,fm);messung::thermal_status(thermal);if(welt3d_app::waerme_wechsel(t))Renderer::get().dataChanged();}
-FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.22.2"));}
+FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.22.3"));}
 // 2.22.1 (H2): Die Waermepause steht nicht mehr im Fenster; hier (Einstellungen, 3D-Fahrt und Messung) wird sie benannt.
 FN(jstring, fahrtSummary)(JNIEnv* e,jclass){
     std::string s=messung::anzeige();

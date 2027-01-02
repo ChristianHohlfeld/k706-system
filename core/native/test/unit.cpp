@@ -1296,6 +1296,7 @@ int main(int argc, char** argv) {
     lageTests();
     ortungTests();
     cockpit221Tests();
+    ohneGpsTests();
     cockpit222Tests(tmp);
     karte2221Tests(tmp);
     fahrt2221Tests(tmp);

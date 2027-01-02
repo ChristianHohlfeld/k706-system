@@ -18,6 +18,31 @@ static void ablegen(const char* name, int f, const std::vector<uint8_t>& img) {
 static int abstand(int a, int b) { return std::max({std::abs(((a >> 16) & 255) - ((b >> 16) & 255)), std::abs(((a >> 8) & 255) - ((b >> 8) & 255)), std::abs((a & 255) - (b & 255))}); }
 }  // namespace c222
 
+// Abnahme 2.22.2 Punkt 1: ohne GPS auf einer Strasse (Tiefgarage, Tunnel). Der Ort gilt dort 3 Minuten weiter; im Stand
+// verlangt das keine Bilder, in der Fahrt hoechstens 30 je Sekunde.
+static void ohneGpsTests() {
+    Gfx g; if (!flowGl() || !g.init()) { check(false, "2.22.3 ohne GPS: kein GL-Kontext"); return; }
+    Fonts F; F.loadSystem("/nonexistent-k706-fonts"); TexRef win = g.makeTarget(1280, 720, 0);
+    for (int f = 0; f < FAM_COUNT; f++) for (const bool gross : {false, true}) for (const float kmh : {0.f, 50.f}) {
+        homePosReset(); car().reset(); ortung().zuruecksetzen();
+        LocalPlane eb; std::shared_ptr<const Strassennetz> netz;
+        StrassenDienst::get().testNetz = [&](const LocalPlane& e) { if (!netz || eb.lat0 != e.lat0 || eb.lon0 != e.lon0) { eb = e; draufsicht::Linie l; l.en = {-3000, 0, 9000, 0}; l.klasse = 3; netz = Strassennetz::baue({l}, e); } return netz; };
+        const int64_t jetzt = elapsed(), fix = jetzt - 20000; homePosSet(fix, 1, 1, kmh, 90, 4);
+        const HomePos hp = homePos(); Ortung::Fahrzeug fz; fz.can = true; fz.kmh = kmh;
+        for (int64_t t = fix + 50; t <= jetzt; t += 50) { ortung().schritt(t, hp, fz); ortung().netz(StrassenDienst::get().um(ortung().ebene(), 1, 1, t)); }
+        Painter p(g, F); p.prefs.family = f; p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.tankCap = 55; p.setPreviewClock("06:27");
+        p.hasPreviewDrive = true; p.previewDrive.gearKind = GK_GEAR; p.previewDrive.gear = 3; p.previewDrive.stable = true;
+        int64_t next = 0; auto bild = [&] { CarData d; d.speed = kmh; d.rpm = 1500; d.fuel = 41; d.outTemp = 6.5f; d.volt = 14.1f; d.lastCan = d.lastGroup1 = d.lastGroup2 = d.lastGroup3 = elapsed() - 20; car().testInject(d, nullptr, nullptr, 0); Canvas c(g, 1280, 720, win.get()); next = p.draw(c, 1280, 720, true, 0); };
+        bild(); if (gross) p.openMap();
+        for (int i = 0; i < 40; i++) { c221::nap(15); bild(); }
+        int kurz = 0; int64_t klein = INT64_MAX; for (int i = 0; i < 12; i++) { c221::nap(5); bild(); klein = std::min(klein, next); kurz += next < (kmh > 0 ? 16 : 150); }
+        const std::string was = std::string(FAM_NAME[f]) + (gross ? " Vollbildkarte" : " HOME") + (kmh > 0 ? " in Fahrt" : " im Stand");
+        check(!p.mini.alt(elapsed()) && elapsed() - p.mini.fixAt > MiniState::ALT_MS, "2.22.3 ohne GPS auf der Strasse, " + was + ": der Ort gilt weiter");
+        check(kurz == 0, "2.22.3 ohne GPS auf der Strasse, " + was + ": kein Dauerzeichnen (kuerzeste Frist " + std::to_string((long long)klein) + " ms)");
+    }
+    StrassenDienst::get().testNetz = nullptr; homePosReset(); car().reset(); ortung().zuruecksetzen();
+}
+
 static void cockpit222Tests(const std::string& tmp) {
     using namespace c222;
     // ---- Layout: Fenster in der Mitte, nichts ueberlappt, alles im Bild

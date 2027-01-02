@@ -17,6 +17,15 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.5 | 69 | 2027-01-02 | 3D-Fahrt butterweich: doppelt so viele Bilder, im Takt des Displays",
+        "- Die 3D-Fahrt und die Karte zeigen in Fahrt zu jedem Takt des Displays ein neues Bild, rund 60 statt 30 je Sekunde.",
+        "- Jedes Bild zeigt den Ort für genau den Moment, in dem es auf dem Display steht. Gerechnet wird mit dem Takt des Displays.",
+        "- Bisher galten fest 60 Takte. Bei einem Display mit 58 Takten ruckte das Bild deshalb mehrmals je Sekunde.",
+        "- Beim Bremsen und Losfahren unter 29 km/h hing das Bild wie an einem Gummiband. Jetzt fährt es genau so schnell wie das Auto.",
+        "- Wie lange ein Bild bis aufs Display braucht, misst das Radio jetzt selbst, wenn es das kann.",
+        "- Schafft das Radio den vollen Takt nicht oder wird es warm, läuft das Bild gleichmäßig mit halbem Takt weiter, also wie bisher.",
+        "- Die Diagnoseseite zeigt in der Zeile Bildtakt, wie schnell dein Display läuft und ob jeder Takt ein Bild bekommt.",
+        "- Gemessen ist das am Rechner. Wie gut es auf dem Radio läuft, zeigt erst die Fahrt.",
         "@ 2.22.4 | 68 | 2027-01-02 | Ort noch genauer, Einstellungen in der Form des Designs",
         "- Einstellungen, Design, Farben, Meine Designs, Apps, Garage und Was ist neu haben jetzt die Form des gewählten Designs.",
         "- Violett-Neon: schräge Platten mit Rand. Vektor: flach mit feinen Linien. Flutlicht: schräge Bahnen mit roter Kante.",

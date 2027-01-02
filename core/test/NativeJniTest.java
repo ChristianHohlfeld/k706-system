@@ -265,15 +265,21 @@ public class NativeJniTest {
         long[] sl = new long[4]; float[] sf = new float[2];
         int src = Native.limitSelect(now, sl, sf);
         check(src == 1 && Math.abs(sf[0] - 108.2f) < 0.3f, "Quelle CAN, " + sf[0] + " km/h");
-        int[] st = new int[8]; long[] su = new long[1];
-        for (int k = 0; k < 40; k++) {     // 4 s lang 10 Hz: 108 km/h bei Limit 80 -> Warnung nach Bestaetigung
-            long t = now();
-            Native.onMcu(g2(3420, 108f, 14.2f, 8.5f, 123456, 38));
-            src = Native.limitSelect(t, sl, sf);
-            Native.limitEvaluate(t, src, sf[0], sl[0], sl[1], 80, 80, true, false, false, 1, t + 10_000, "frei", 1);
-            sleep(100);
+        int[] st = new int[8]; long[] su = new long[1]; String why = "";
+        // 2.22.2: CAN-Werte gelten 500 ms. Stockt der Rechner laenger, ist die Messreihe unbrauchbar und wird wiederholt (hoechstens 5-mal).
+        for (int lauf = 0; lauf < 5; lauf++) {
+            long zuletzt = now(), luecke = 0;
+            for (int k = 0; k < 40; k++) {     // 4 s lang 10 Hz: 108 km/h bei Limit 80 -> Warnung nach Bestaetigung
+                long t = now(); luecke = Math.max(luecke, t - zuletzt); zuletzt = t;
+                Native.onMcu(g2(3420, 108f, 14.2f, 8.5f, 123456, 38));
+                src = Native.limitSelect(t, sl, sf);
+                Native.limitEvaluate(t, src, sf[0], sl[0], sl[1], 80, 80, true, false, false, 1, t + 10_000, "frei", 1);
+                sleep(100);
+            }
+            why = Native.limitState(now(), st, su); luecke = Math.max(luecke, now() - zuletzt);
+            if (luecke < 400) break;
+            System.out.println("  Rechner stockte " + luecke + " ms, Messreihe wiederholt");
         }
-        String why = Native.limitState(now(), st, su);
         check(st[1] == 80 && st[0] == 108 && st[3] == 1 && st[2] == 28, "Warnung 108 > 80, Ueberschreitung " + st[2] + " (" + why + ")");
         check(!Native.limitDescribe(now()).isEmpty(), "Beschreibung: " + Native.limitDescribe(now()));
         // Limit nicht nutzbar -> keine Warnung

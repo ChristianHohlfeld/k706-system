@@ -10,6 +10,8 @@
 //      einer Frist wird der volle Takt wieder versucht; scheitert er erneut, verdoppelt sich die Frist.
 //  T-4 Vom Takt bis aufs Display gelten 50 ms. Die Messung am Fenster (EGL_ANDROID_get_frame_timestamps, 2.22.5 und 2.22.6) ist seit
 //      2.22.7 ausgebaut (Flackern auf dem Radio, docs/v2.22.7-flackern.md); gezeigt() bleibt fuer eine spaetere Messung.
+//  T-5 (2.22.8) Auf dem Radio gilt immer jedes zweite Bild (rund 30 je Sekunde, gleichmaessig): Der volle Takt verdoppelt die Last, und das
+//      Radio wurde damit zu langsam (docs/v2.22.8-last.md). T-2 und T-3 gelten nur nach voll(true), derzeit nur im Test.
 // Reine Rechnung ohne GL und Uhr; nur der Render-Thread benutzt sie. Test: core/native/test/unit_takt.inc.
 #pragma once
 #include <algorithm>
@@ -39,7 +41,9 @@ class Bildtakt {
     }
     void temperatur(float c) { if (!std::isfinite(c)) return; if (c >= WARM) warm_ = true; else if (c <= KUEHL) warm_ = false; }
     /** 1: zu jedem Displaytakt ein Bild, 2: zu jedem zweiten (T-3). */
-    int teiler() const { return warm_ || takt_ < langsamBis_ ? 2 : 1; }
+    int teiler() const { return !voll_ || warm_ || takt_ < langsamBis_ ? 2 : 1; }
+    /** 2.22.8: Der volle Takt ist nur auf Wunsch an (T-5). */
+    void voll(bool an) { voll_ = an; }
     /** Termin des naechsten Bilds der laufenden Bewegung: einen halben Takt vor dem Ziel, damit der Rueckruf genau darauf kommt. */
     int64_t naechstes(int64_t ende, int teil) const { return std::max(takt_ + (int64_t)((teil - .5) * periode_), ende); }
     /** Gemessener Weg eines Bilds: fuer den Takt gezeichnet, zu dieser Zeit auf dem Display. */
@@ -72,7 +76,7 @@ class Bildtakt {
         else if (n_ >= FENSTER) n_ = daneben_ = 0;
     }
     double periode_ = P60, fremdP_ = 0, vorhalt_ = VORHALT_S, proben_[PROBEN] = {};
-    int fremd_ = 0, n_ = 0, daneben_ = 0, zahl_ = 0; bool warm_ = false, gemessen_ = false;
+    int fremd_ = 0, n_ = 0, daneben_ = 0, zahl_ = 0; bool warm_ = false, gemessen_ = false, voll_ = false;
     int64_t takt_ = 0, langsamBis_ = 0, frist_ = FRIST0, gutSeit_ = 0, halbe_ = 0;
 };
 

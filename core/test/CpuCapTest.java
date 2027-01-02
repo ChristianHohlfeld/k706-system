@@ -73,6 +73,7 @@ public class CpuCapTest {
             ok(!CpuCap.audioOnly(p), "Wiedergabe aus " + p + " gilt als videofaehig");
         for (String p : new String[]{"com.spotify.music", "com.android.bluetooth", "com.qf.radio", "com.qf.btmusic", "au.com.shiftyjelly.pocketcasts"})
             ok(CpuCap.audioOnly(p), "Wiedergabe aus " + p + " ist reines Audio");
+        ok(CpuCap.disabled(null) && CpuCap.disabled("0") && CpuCap.disabled("") && !CpuCap.disabled("1"), "2.22.8: ohne Schalter kein Deckel");
         ok(CpuCap.want(true, true, true, false, "", false), "Cockpit vorn, Fokus, keine Wiedergabe -> deckeln");
         ok(CpuCap.want(true, true, true, true, "com.qf.radio", false), "Cockpit vorn mit FM-Radio -> deckeln");
         ok(!CpuCap.want(true, true, true, true, "com.google.android.youtube", false), "YouTube spielt (auch Bild-im-Bild) -> nicht deckeln");
@@ -132,6 +133,12 @@ public class CpuCapTest {
         ok(cr.cur.get(P6) == 1600000 && store.exists(), "Deckel gesetzt, Prozess stirbt");
         new CpuCap.Machine(cr, store).recover();
         ok(cr.cur.get(P6) == 2000000 && !store.exists(), "Neustart: liegengebliebener Deckel zurueckgenommen");
+        // 2.22.8: Root beim Start noch nicht da -> Sicherung bleibt, spaeter erneut
+        FakeSys sp = new FakeSys(); CpuCap.Machine c3 = new CpuCap.Machine(sp, store); c3.step(true, 0); c3.step(true, 3000);
+        sp.down = true; CpuCap.Machine c4 = new CpuCap.Machine(sp, store);
+        ok(!c4.recover() && store.exists() && sp.cur.get(P6) == 1600000, "Neustart ohne Root: Deckel bleibt vorgemerkt");
+        sp.down = false;
+        ok(c4.recover() && !store.exists() && sp.cur.get(P6) == 2000000, "sobald Root da ist: voller Takt");
         FakeSys fr = new FakeSys();
         CpuCap.Machine c2 = new CpuCap.Machine(fr, store);
         c2.step(true, 0); c2.step(true, 3000);

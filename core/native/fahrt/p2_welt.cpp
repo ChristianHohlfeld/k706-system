@@ -7,6 +7,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 #include "kern/core/base.h"
 #include "kern/geo/buildings.h"
@@ -318,6 +323,9 @@ void Welt::thema(const Thema& t) {
 }
 
 void Welt::arbeiter() {
+#ifdef __linux__
+  setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);   // 2.22.8: Laden nimmt dem Zeichnen keine Rechenzeit weg
+#endif
   for (;;) {
     Auftrag a;
     {

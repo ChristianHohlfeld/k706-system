@@ -33,6 +33,17 @@ namespace k706 {
 int64_t framePacerDelay(float pxPerMs, float stepsPerMs);
 /** Painter.hyst: angezeigte Stufe wechselt erst jenseits Stufengrenze + band. */
 int hyst(int shown, float v, float step, float band);
+/** 2.22.8 Drehzahlzahl: kleines Schwanken (unter SPRUNG) wird gemittelt, echte Aenderungen gelten sofort. */
+struct DrehzahlRuhe {
+    static constexpr float SPRUNG = 150, TAU_MS = 600;
+    float wert = -1; int64_t at = 0;
+    float schritt(float roh, int64_t now) {
+        if (roh < 0) { wert = -1; return -1; }
+        if (wert < 0 || now < at || now - at > 2000 || std::fabs(roh - wert) >= SPRUNG) wert = roh;
+        else wert += (roh - wert) * (1 - std::exp(-float(now - at) / TAU_MS));
+        at = now; return wert;
+    }
+};
 /** v2.8 Beifahrer-Zuordnung (wie Car.mapped): 1 = Bit aktiv, 0 = nicht, -1 = unbekannt/keine Zuordnung. */
 int mappedBit(int code, int byteVal);
 /** v2.15: Kachelflaeche der Familie (Studio-Geometrie). */
@@ -372,7 +383,7 @@ private:
     bool paceMoving = false; float pacePx = 0, paceSteps = 0;
     void pace(float pxPerMs, float stepsPerMs);
     void paceLive(Track& tr, float pxPerUnit, float stepsPerUnit);
-    float rpmVis = -1;
+    float rpmVis = -1; DrehzahlRuhe rpmRuhe;
     int spHyst = NONE, rpmHyst = NONE, nmHyst = NONE, kwHyst = NONE;
     int rpmKey = NONE, tempKey = NONE, fuelKey = NONE, voltKey = NONE;
     std::string rpmStr, tempStr, fuelStr, voltStr;

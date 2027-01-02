@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
+ * 2.22.8: Standardmaessig AUS. Das Cockpit bekommt den vollen Takt; der Prozessstart nimmt nur noch einen liegengebliebenen Deckel
+ * zurueck. Einschalten (nur zum Messen): "settings put global k706_cpucap 1".
+ *
  * v2.15.1 Cockpit-Sparprofil (Chris: "leicht runtertakten, ohne Performance fuer YouTube und Co. zu sabotieren").
  *
  * Nur solange unser Cockpit vorn ist (DashActivity fortgesetzt UND mit Fensterfokus) und keine moeglicherweise
@@ -27,7 +30,7 @@ import java.util.regex.Pattern;
  *
  * Aufheben sofort (ohne Verzoegerung): andere App vorn (YouTube, Maps, Browser ...), Fokusverlust, Bildschirm aus,
  * Wiedergabe aus einer nicht als reines Audio bekannten App (auch Video im Bild-im-Bild ueber dem Cockpit),
- * Notschalter "settings put global k706_cpucap 0". Setzen erst nach 3 s ruhigem Vordergrund (kein Hin und Her).
+ * Schalter nicht auf 1. Setzen erst nach 3 s ruhigem Vordergrund (kein Hin und Her).
  * Wiederherstellt wird der vorher gelesene Wert – aber nur, wenn noch unser Deckel steht (fremde Aenderungen bleiben).
  * Absicherung: Deckel + Originalwert stehen in files/cpucap.txt; jeder Prozessstart nimmt einen liegengebliebenen
  * Deckel zurueck, bevor neu entschieden wird. Jedes Schreiben wird zurueckgelesen; greift es nicht, bleibt das Profil
@@ -105,6 +108,9 @@ final class CpuCap {
         return p.startsWith("com.qf.") && p.matches(".*(radio|music|audio|bt|a2dp).*") && !p.matches(".*(video|movie|player|tv).*");
     }
 
+    /** 2.22.8: ohne ausdrueckliches "1" bleibt das Profil aus. */
+    static boolean disabled(String setting) { return !"1".equals(setting); }
+
     /** Darf gedeckelt werden? Ohne verbundenen Medien-Listener (Zustand unbekannt) nie. */
     static boolean want(boolean resumed, boolean focus, boolean mediaKnown, boolean playing, String playingPkg, boolean disabled) {
         return !disabled && resumed && focus && mediaKnown && (!playing || audioOnly(playingPkg));
@@ -127,17 +133,19 @@ final class CpuCap {
         long wantSince = -1, retryAt = 0;
         Machine(Shell sh, File store) { this.sh = sh; this.store = store; }
 
-        /** Prozessstart: liegengebliebenen Deckel zuruecknehmen. */
-        void recover() {
-            if (store == null || !store.exists()) return;
+        /** Prozessstart: liegengebliebenen Deckel zuruecknehmen. false = Root nicht erreichbar, der Deckel kann noch stehen (erneut versuchen). */
+        boolean recover() {
+            if (store == null || !store.exists()) return true;
             try {
                 String[] t = new String(Files.readAllBytes(store.toPath()), StandardCharsets.UTF_8).trim().split("\\s+");
                 if (t.length == 3 && POLICY.matcher(t[0]).matches()) {
                     String r = sh.run(restoreCmd(t[0], Long.parseLong(t[1]), Long.parseLong(t[2])));
                     why = "nach Neustart zurueckgesetzt (" + r.trim() + ")";
                 }
-            } catch (IOException | RuntimeException e) { Log.w(TAG, "recover", e); }
+            } catch (IOException e) { why = "Ruecknahme nach Neustart: Root nicht erreichbar"; Log.w(TAG, "recover", e); return false; }
+            catch (RuntimeException e) { Log.w(TAG, "recover", e); }
             store.delete();
+            return true;
         }
 
         /** Ein Schritt; Rueckgabe: in wie vielen ms erneut pruefen (-1 = nicht noetig). */
@@ -200,6 +208,7 @@ final class CpuCap {
     private static volatile Context app;
     private static ScheduledExecutorService ex;
     private static Machine m;
+    private static boolean bereit;   // nur Arbeits-Thread
 
     /** Prozessstart (DashActivity/GuardService): Arbeits-Thread, liegengebliebenen Deckel zuruecknehmen. */
     static synchronized void init(Context c) {
@@ -207,7 +216,13 @@ final class CpuCap {
         app = c.getApplicationContext();
         ex = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "k706-cpucap"); t.setDaemon(true); return t; });
         m = new Machine(Root::sh, new File(app.getFilesDir(), FILE));
-        ex.execute(m::recover);
+        ex.execute(CpuCap::aufraeumen);
+    }
+
+    /** 2.22.8: bis der liegengebliebene Deckel wirklich weg ist; vorher entscheidet evaluate() nichts. */
+    private static void aufraeumen() {
+        if (m.recover()) { bereit = true; evaluate(); }
+        else ex.schedule(CpuCap::aufraeumen, 10, TimeUnit.SECONDS);
     }
 
     static void resumed(Context c, boolean v) { init(c); resumed = v; if (!v) focus = false; kick(); }
@@ -226,11 +241,12 @@ final class CpuCap {
     }
 
     private static void evaluate() {
-        boolean disabled = false;
-        try { disabled = "0".equals(Settings.Global.getString(app.getContentResolver(), OFF_KEY)); } catch (RuntimeException ignored) {}
+        if (!bereit) return;
+        boolean disabled = true;
+        try { disabled = disabled(Settings.Global.getString(app.getContentResolver(), OFF_KEY)); } catch (RuntimeException ignored) {}
         boolean w = want(resumed, focus, mediaKnown, playing, playingPkg, disabled);
         if (!mediaKnown && !m.applied && !disabled) m.why = "wartet auf Medienstatus (Benachrichtigungszugriff)";
-        if (disabled && !m.applied) m.why = "per Schalter aus (settings global " + OFF_KEY + "=0)";
+        if (disabled && !m.applied) m.why = "aus, voller Takt";
         long again = m.step(w, android.os.SystemClock.elapsedRealtime());
         if (again >= 0) ex.schedule(CpuCap::evaluate, again + 20, TimeUnit.MILLISECONDS);
     }

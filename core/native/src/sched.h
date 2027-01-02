@@ -14,6 +14,7 @@ class FrameScheduler {
   public:
     static constexpr int64_t VSYNC_NS = 16666667;
     static constexpr int64_t MAX_DELAY_MS = 2000;   // laengere Wartezeiten in Etappen (Choreographer-Grenze)
+    static constexpr int64_t VERLOREN_NS = 500000000;
     /** Rueckruf stellen: Verzoegerung in ms (0 = naechster Displaytakt), Generation als Rueckruf-Kennung. */
     std::function<void(long delayMs, uint32_t gen)> post;
 
@@ -42,7 +43,8 @@ class FrameScheduler {
         int64_t delayMs = std::min<int64_t>(std::max<int64_t>(0, (due - nowNs) / 1000000), MAX_DELAY_MS);
         int64_t fireAt = nowNs + delayMs * 1000000;
         // laufender Rueckruf kommt rechtzeitig (hoechstens einen halben Takt spaeter): stehen lassen
-        if (armed && armedAt <= fireAt + VSYNC_NS / 2) return false;
+        // 2.22.8: Ist er laengst ueberfaellig, kommt er nicht mehr – neu stellen, sonst stuende das Bild fuer immer
+        if (armed && armedAt <= fireAt + VSYNC_NS / 2 && nowNs - armedAt < VERLOREN_NS) return false;
         gen++;
         if (armed) superseded++;
         armed = true; armedAt = fireAt;

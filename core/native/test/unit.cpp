@@ -1248,6 +1248,10 @@ int main(int argc, char** argv) {
         check(posts.size() == 3 && posts[2].first == FrameScheduler::MAX_DELAY_MS, "lange Wartezeit in 2-s-Etappen");
         size_t n = posts.size(); s.want(now); s.arm(now, false);
         check(posts.size() == n, "unsichtbar/ohne Surface: kein Rueckruf");
+        // 2.22.8: Der gestellte Rueckruf kommt nie (2-s-Etappe ab now): vor der Frist bleibt er stehen, danach wird ein neuer gestellt
+        s.want(now); s.arm(now, true); n = posts.size(); const uint32_t alt = posts.back().second;
+        s.want(now + 1); s.arm(now + 400 * MS, true); check(posts.size() == n, "verspaeteter Rueckruf: noch nicht verloren");
+        s.arm(now + 600 * MS, true); check(posts.size() == n + 1 && !s.onCallback(alt) && s.onCallback(posts.back().second), "verlorener Rueckruf wird neu gestellt, der alte gilt nicht mehr");
     }
     // ---------------------------------------------------------------- v2.6.1 Bildtakt-Planer (Echtzeit, Host-Looper)
     {

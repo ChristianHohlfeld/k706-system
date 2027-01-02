@@ -84,7 +84,12 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     bool g2=cd.g2show(nowE)&&!cd.kombiOff;
     v.speed=cd.displaySpeed(nowE);v.rpm=g2?cd.rpm:-1;v.fuel=g2?cd.fuel:-1;v.temp=g2?cd.outTemp:NAN;v.capacity=prefs.tankCap;
     // Drehzahlzahl in 10er-Stufen mit Hysterese wie 2.20 (Leerlaufzittern erzeugt keine Bilder); der Balken folgt dem Messwert
-    rpmHyst=v.rpm>=0?hyst(rpmHyst,v.rpm,10.f,6.f):NONE;v.rpmShown=rpmHyst==NONE?-1:rpmHyst;
+    // 2.22.8: kleines Schwanken gemittelt; der Balken folgt derselben Zahl und bleibt im Leerlauf stehen (keine Bilder ohne Aenderung)
+    if(animate&&!demo){
+        rpmHyst=v.rpm>=0?hyst(rpmHyst,rpmRuhe.schritt(v.rpm,nowE),10.f,6.f):(rpmRuhe.wert=-1,NONE);
+        if(rpmHyst!=NONE){if(hyst(rpmHyst,v.rpm,10.f,6.f)!=rpmHyst)famNext=std::min<int64_t>(famNext,100);v.rpm=float(rpmHyst);}
+    }else rpmHyst=v.rpm>=0?hyst(rpmHyst,v.rpm,10.f,6.f):NONE;
+    v.rpmShown=rpmHyst==NONE?-1:rpmHyst;
     // Warnfunktionen von 2.20 (Meldungsfeld, Tuerstatus): nicht in Miniaturen; auch mit dauerhafter Systemleiste sichtbar
     v.noticeKind=0;v.door=false;
     DoorSignal doors;

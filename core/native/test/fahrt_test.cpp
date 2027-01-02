@@ -126,6 +126,22 @@ static void kantenTest(const std::string& root,const char* look){
    std::cout<<(aussetzer?"FEHLER":"OK")<<" Kanten "<<look<<(dunkel?" dunkel":" hell")<<": "<<aussetzer<<" von "<<lagen<<" Lagen mit Aussetzer, groesster "<<groesster<<" Bildpunkte\n";fehler+=aussetzer;}
  p2::fahrt_stop();glDeleteFramebuffers(1,&fb);glDeleteTextures(1,&tex);glDeleteRenderbuffers(1,&rb);assert(glGetError()==GL_NO_ERROR);if(fehler)std::exit(1);
 }
+// 2.22.6: Fahrbahnmarkierung nach Astra. Das Auto steht auf der Mitte einer geraden Strasse und rueckt eine halbe Strichlaenge-und-Luecke
+// (4,5 m) vor: Auf breiten Strassen wechselt die Mittellinie Strich und Luecke, auf schmalen gibt es keine.
+static void markTest(const std::string& root,const char* look){
+ GLuint fb,tex,rb;glGenFramebuffers(1,&fb);glBindFramebuffer(GL_FRAMEBUFFER,fb);glGenTextures(1,&tex);glBindTexture(GL_TEXTURE_2D,tex);glTexStorage2D(GL_TEXTURE_2D,1,GL_RGBA8,640,360);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex,0);
+ glGenRenderbuffers(1,&rb);glBindRenderbuffer(GL_RENDERBUFFER,rb);glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,640,360);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,rb);assert(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
+ const double mitte=100*2*3.14159265358979*6378137/16384/4096,grad=3.14159265358979/180*6378137;int zahl[2][2]={};
+ for(int schmal:{0,1}){p2::FahrtStart s;s.asset=[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);};s.cache_ordner=root+(schmal?"/schmal":"/breit");assert(p2::fahrt_start(s,640,360));p2::fahrt_ziel_haelt(true);
+  const p2::FahrtFenster f;p2::FahrtStat st;
+  auto bild=[&](double nord,std::vector<uint8_t>& p){p2::FahrtLage l;l.gueltig=true;l.lon=mitte/grad;l.lat=nord/grad;l.kurs_grad=0;l.kmh=30;p2::fahrt_bild(fb,f,l,false,st);p.resize(640*360*4);glBindFramebuffer(GL_FRAMEBUFFER,fb);glReadPixels(0,0,640,360,GL_RGBA,GL_UNSIGNED_BYTE,p.data());};
+  for(int hell:{0,1}){assert(p2::fahrt_look(look,!hell));std::vector<uint8_t> a,b;int ruhig=0;for(int i=0;i<4000&&ruhig<3;i++){bild(i%2?80:80.003,a);ruhig=st.zellen_offen||st.zellen_wartend?0:ruhig+1;if(!ruhig)schlaf(2);}assert(ruhig==3);
+   for(double n:{80.,82.,84.}){bild(n,a);bild(n+4.5,b);for(int y=0;y<150;y++)for(int x=308;x<332;x++){const size_t i=(size_t(y)*640+x)*4;int d=0;for(int k=0;k<3;k++)d=std::max(d,std::abs(a[i+k]-b[i+k]));zahl[schmal][hell]+=d>24;}}}
+  p2::fahrt_stop();}
+ glDeleteFramebuffers(1,&fb);glDeleteTextures(1,&tex);glDeleteRenderbuffers(1,&rb);assert(glGetError()==GL_NO_ERROR);bool gut=true;
+ for(int h:{0,1}){const bool ok=zahl[0][h]>=250&&zahl[1][h]*4<zahl[0][h];gut=gut&&ok;std::cout<<(ok?"OK":"FEHLER")<<" Markierung "<<look<<(h?" hell":" dunkel")<<": Mittellinie auf breiter Strasse "<<zahl[0][h]<<" Bildpunkte, auf schmaler "<<zahl[1][h]<<"\n";}
+ if(!gut)std::exit(1);
+}
 int main(int argc,char** argv){assert(argc==2||argc==3);const int teil=argc==3?std::atoi(argv[2]):0;std::cout<<std::unitbuf;std::string root=argv[1];std::string cacheRoot=root+"/cache-test-XXXXXX";assert(mkdtemp(&cacheRoot[0]));
  if(!teil){cacheTest(cacheRoot);laderTest(cacheRoot);}
  assert(fahrt_gl::query_plausible(15,100));assert(!fahrt_gl::query_plausible(1000,50));assert(!fahrt_gl::query_plausible(NAN,50));assert(!fahrt_gl::query_plausible(-1,50));
@@ -142,7 +158,7 @@ int main(int argc,char** argv){assert(argc==2||argc==3);const int teil=argc==3?s
  EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};EGLContext ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);assert(ctx!=EGL_NO_CONTEXT);assert(eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,ctx));
  const char* renderer=(const char*)glGetString(GL_RENDERER);assert(renderer&&std::strstr(renderer,"llvmpipe"));std::cout<<"Renderer: "<<renderer<<'\n';
  int gets=0;welt3d_app::einrichten(root+"/cache",[&](const std::string& p,std::vector<uint8_t>& b){return p2::datei_lesen(root+"/assets/"+p,b);},[&](const std::string&,std::vector<uint8_t>&,uint64_t&){++gets;return -1;});welt3d_app::aktiviert(true);
- if(teil>=6&&teil<9){const char* look[]={"violett","vektor","flutlicht"};kantenTest(root,look[teil-6]);return 0;}
+ if(teil>=6&&teil<9){const char* look[]={"violett","vektor","flutlicht"};kantenTest(root,look[teil-6]);markTest(root,look[teil-6]);return 0;}
  if(teil){spaetTest(teil,root,cacheRoot);return 0;}
  // The rejected CRT profile must never be shown. A missing Vektor asset is explicit.
  { std::vector<uint8_t> v;if(!p2::datei_lesen(root+"/assets/themes/astra-vektor-nacht.theme",v)){signal(30);assert(!welt3d::bild(1,true,436,216).da);assert(std::strstr(welt3d::grund(),"Vektor"));} }

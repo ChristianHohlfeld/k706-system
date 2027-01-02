@@ -52,3 +52,12 @@ for tx in range(8190,8194):
             layer+=field(3,b'class')+b''.join(field(4,field(1,c)) for c in (b'minor',b'tertiary',b'service'))+var(40)+var(4096)+var(120)+var(2)
             data=field(3,layer)
         path=out/'kreuzung/omt/14'/str(tx)/(str(ty)+'.mvt');path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
+# 2.22.6 Markierung (fahrt_test Teile 6 bis 8): dieselbe gerade Strasse nach Norden, einmal breit (Hauptstrasse), einmal schmal (Zufahrt).
+for name,klasse in (('breit',b'secondary'),('schmal',b'service')):
+    for tx in range(8190,8194):
+        for ty in range(8189,8194):
+            data=b'\0'
+            if (tx,ty)==(8192,8191):
+                layer=field(1,b'transportation')+field(2,road([(100,y) for y in range(4090,3000,-90)],0,1))+field(3,b'class')+field(4,field(1,klasse))+var(40)+var(4096)+var(120)+var(2)
+                data=field(3,layer)
+            path=out/name/'omt/14'/str(tx)/(str(ty)+'.mvt');path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)

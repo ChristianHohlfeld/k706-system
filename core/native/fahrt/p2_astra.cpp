@@ -129,6 +129,7 @@ const char* kFragOhneDiscard = "#define discard\n";
 // Nebel: k = clamp(0,014 + 0,98 smoothstep(1, 1+R, d)); von 1+R bis R+10 m läuft die Farbe in die Himmelsfarbe
 // derselben Blickrichtung aus (dahinter verwirft die CPU: nichts poppt auf).
 const char* kFragDecl = R"GLSL(
+#define MARK_H 3.9
 flat in highp vec4 vAInfo;
 in highp vec2 vACoord;
 in mediump vec2 vALight;
@@ -195,9 +196,16 @@ vec3 astraFarbe() {
       c = aAsphalt(p, d);
       if (k == 3) {
         highp float side = vAInfo.x - abs(vUV.x);
+        // K706 2.22.6: Markierung nach Astra (World.js): Randlinie 12 cm vor dem Bord, Mitte 3 m je 9 m. Nur wo eine Linie liegt, wird gerechnet.
+        highp vec2 q = max(fwidth(vUV), vec2(.0005));
+        highp float quer = min(abs(side - .53), abs(vUV.x));
+        if (vAInfo.x > MARK_H && quer < .06 + q.x) {
+          float strich = side < .9 ? 1. : clamp((1.5 - abs(fract(vUV.y / 9.) - .5) * 9.) / q.y + .5, 0., 1.) * clamp(1.5 - q.y * .28, 0., 1.);
+          c = mix(c, uAPaint, aBand(quer, .06, q.x) * strich);
+        }
         float frei = 1. - clamp(vUV.x > 0. ? vALight.x : vALight.y, 0., 1.);
         if (frei > 0. && side < .32) {
-          highp float aa = max(fwidth(vUV.x), .0005);
+          highp float aa = q.x;
           highp float x = .285 - side;
           vec3 b = mix(uACurb, uARim, aBand(abs(x - .0675), .0675, aa));
           b = mix(b, uAEdge, aBand(abs(x - .1675), .0275, aa));
@@ -233,6 +241,7 @@ vec3 astraFarbe() {
 //   Markierung (6): Linienfarbe (nur von der Geometrie gelieferte Markierungen, Regel W-0).
 // fwidth wird VOR der periodischen Abbildung genommen; Ausblendbereiche und Distanzgewicht wie in Mesh.frag.
 const char* kFragDeclVektor = R"GLSL(
+#define MARK_H 3.9
 flat in highp vec4 vAInfo;
 in highp vec2 vACoord;
 in mediump vec2 vALight;
@@ -277,6 +286,9 @@ vec3 astraFarbe() {
         highp float side = vAInfo.x - abs(vUV.x);
         float frei = 1. - clamp(vUV.x > 0. ? vALight.x : vALight.y, 0., 1.);
         a = max(a, aRod(side - .07, .060, fx) * frei);
+        highp float fy = fwidth(vUV.y);
+        if (vAInfo.x > MARK_H && abs(vUV.x) < .08 + 1.3 * fx)   // K706 2.22.6: Mittellinie 3 m je 9 m nach Mesh.frag, nur wo sie liegt
+          a = max(a, aRod(vUV.x, .072, fx) * clamp((1.5 - abs(fract((vUV.y - 1.6) / 9. + .5) - .5) * 9.) / max(fy, .0005) + .5, 0., 1.) * clamp(1.5 - fy * .28, 0., 1.));
       }
     } else if (k == 4) {
       highp float fx = fwidth(vUV.x);

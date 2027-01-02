@@ -41,6 +41,15 @@ enum Stand : uint8_t { DA = 0, FEHLT = 1, NETZ = 2, ABGELEHNT = 3 };
 /** radius: Erdradius der Ebene des Aufrufers. holen leer = nur Datei (nie Netz). Nie im GL-Thread aufrufen. Reine Dateizugriffe
  *  und Abrufe sind je fuer sich serialisiert; ein langsamer Abruf haelt das Lesen aus dem Zwischenspeicher nicht auf. */
 Stand lesen(const std::string& ordner, int z, int x, int y, double lat0, double lon0, double radius, const Holen& holen, Kachel& out);
+/** 2.22.2: Mittellinien der befahrbaren Strassen einer z14-Kachel fuer die Ortung (ortung.h), am Kachelrand abgeschnitten. */
+struct Linie {
+    std::vector<double> en;          // Ost, Nord in m der lokalen Ebene, je Ecke 2 Werte
+    uint8_t klasse = 5;              // 0 Autobahn, 1 Schnellstrasse, 2-4 Haupt- und Nebenstrassen, 5 Ortsstrasse, 6 Zufahrt, 7 Feldweg
+    int8_t einbahn = 0;              // 1 in Zeichenrichtung, -1 dagegen, 0 beide Richtungen
+    uint8_t ebene = 0;               // 0 Boden, 1 Bruecke, 2 Tunnel
+};
+/** Nur aus dem Zwischenspeicher (nie Netz), nie im GL-Thread. FEHLT = Kachel liegt (noch) nicht dort. */
+Stand strassen(const std::string& ordner, int x, int y, double lat0, double lon0, double radius, std::vector<Linie>& out);
 /** Waechst mit jeder Datei, die dieser Prozess in einen Kachel-Zwischenspeicher fertig geschrieben hat (Welt-Lader und Karte).
  *  Unveraendert = eine eben noch fehlende Kachel fehlt weiterhin; erneutes Nachsehen waere vergeblich. */
 uint64_t cache_stand();

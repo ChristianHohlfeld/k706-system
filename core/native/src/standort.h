@@ -1,0 +1,7 @@
+// Juengster Standort (Java-GPS-Rueckruf schreibt, Render-Thread liest). at = elapsedRealtime der Messung.
+#pragma once
+#include <cmath>
+#include <cstdint>
+namespace k706 {
+struct HomePos { int64_t at = 0; double lat = NAN, lon = NAN; float kmh = -1, course = -1, acc = -1; uint64_t seq = 0; };
+}  // namespace k706

@@ -116,6 +116,7 @@ static int diffRegion(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 #include "unit_map.inc"
 #include "unit_strecke.inc"
 #include "unit_lage.inc"
+#include "unit_ortung.inc"
 
 static void flowTests() {
     flowAccel().reset();
@@ -1293,6 +1294,7 @@ int main(int argc, char** argv) {
     miniCamTests();
     miniPainterTests(tmp);
     lageTests();
+    ortungTests();
     cockpit221Tests();
     cockpit222Tests(tmp);
     karte2221Tests(tmp);

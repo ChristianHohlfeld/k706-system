@@ -548,6 +548,7 @@ FN(jstring, frameStats)(JNIEnv* e, jclass, jfloatArray out) {
 }
 
 // 3D-Fahrt (2.21): transport is called exclusively by P2's loader thread.
+#include "strassen.h"
 #include "welt3d_app.h"
 #include "messung.h"
 namespace {
@@ -583,6 +584,7 @@ FN(void, fahrtInit)(JNIEnv* e,jclass,jstring cache,jobject bridge){
     fahrtBridge=e->NewGlobalRef(bridge);
     // 2.22: neue Kachel der Draufsicht -> Karte in HOME/Vollbild einmal neu zeichnen
     TopService::get().setOnReady([] { int md = Renderer::get().mode(); Renderer::get().post([](Painter&) {}, md == Painter::HOME || md == Painter::MAP); });
+    StrassenDienst::get().setOnReady([] { int md = Renderer::get().mode(); Renderer::get().post([](Painter&) {}, md == Painter::HOME || md == Painter::MAP); });   // 2.22.2: Strassen fuer die Ortung geladen
     welt3d_app::einrichten(str(e,cache),[](const std::string& name,std::vector<uint8_t>& b){b=fahrtCall(fahrtAsset,name);return !b.empty();},
         [](const std::string& url,std::vector<uint8_t>& b,uint64_t& bytes){auto r=fahrtCall(fahrtGet,url);if(r.size()<12)return -1;
             uint32_t status=0;bytes=0;for(int i=0;i<4;i++)status|=uint32_t(r[i])<<(8*i);for(int i=0;i<8;i++)bytes|=uint64_t(r[i+4])<<(8*i);
@@ -592,7 +594,7 @@ FN(void, fahrtEnabled)(JNIEnv*,jclass,jboolean an){welt3d_app::aktiviert(an);Ren
 // 2.22.1: Auch die Karte ruft ab (eigene Erlaubnis, siehe welt3d_app.h); der Java-Transport dient beiden.
 FN(jboolean, fahrtNetAllowed)(JNIEnv*,jclass){return welt3d_app::netz_erlaubt()||welt3d_app::karte_netz_erlaubt();}
 FN(void, fahrtDevice)(JNIEnv*,jclass,jfloat t,jfloat b,jint i,jint v,jint f,jint fm,jint thermal){messung::geraet(t,b,i,v,f,fm);messung::thermal_status(thermal);if(welt3d_app::waerme_wechsel(t))Renderer::get().dataChanged();}
-FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.22.1"));}
+FN(jstring, fahrtFinish)(JNIEnv* e,jclass){return jstr(e,messung::abschluss("2.22.2"));}
 // 2.22.1 (H2): Die Waermepause steht nicht mehr im Fenster; hier (Einstellungen, 3D-Fahrt und Messung) wird sie benannt.
 FN(jstring, fahrtSummary)(JNIEnv* e,jclass){
     std::string s=messung::anzeige();

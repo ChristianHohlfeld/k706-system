@@ -7,6 +7,7 @@
 #include <functional>
 #include "k706.h"
 #include "messung.h"
+#include "ortung.h"
 #include "painter.h"
 #include "welt3d_app.h"
 
@@ -28,7 +29,7 @@ void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, 
     posV.at = fixAt; posV.lat = lat; posV.lon = lon; posV.kmh = kmh; posV.course = course; posV.acc = acc; posV.seq = ++posSeq;
 }
 HomePos homePos() { std::lock_guard<std::mutex> g(posMu); return posV; }
-void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); }
+void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); ortung().zuruecksetzen(); }   // nur Tests
 
 // ================================================================== Kamera
 void MiniPinch::start(const MiniCam& c, double mx, double my, double d, double px, double py) {
@@ -119,6 +120,8 @@ bool miniInside(const MiniFrame& f, float x, float y) {
 /** Standort uebernehmen (je neuem Fix einmal), Ebene/Kamera beim ersten Standort setzen, Karte dem Fahrzeug nachfuehren. */
 void Painter::miniStep(bool live) {
     MiniState& M = mini;
+    const bool folgt = live && !miniSync;                              // Standbilder (Tests, Vorschau) zeigen die Meldung selbst
+    if (folgt) ortungBild(nowE, (hasPreviewDrive ? previewDrive : drive().view(nowE)).reverse == DS_ON);
     HomePos p = live ? homePos() : HomePos();
     if (live && p.seq != 0 && p.seq != M.seenSeq) {
         M.seenSeq = p.seq;
@@ -134,52 +137,28 @@ void Painter::miniStep(bool live) {
                     double la, lo; M.cam.plane.toGeo(M.cam.cE, M.cam.cN, la, lo);
                     float e, n; np.toLocal(la, lo, e, n); M.cam.cE = e; M.cam.cN = n;
                 }
-                if (M.hasPos) { double la, lo; M.cam.plane.toGeo(M.toE, M.toN, la, lo); float e, n; np.toLocal(la, lo, e, n); M.toE = e; M.toN = n;
-                    M.cam.plane.toGeo(M.fromE, M.fromN, la, lo); np.toLocal(la, lo, e, n); M.fromE = e; M.fromN = n; M.sehneDa = false; }
                 M.cam.plane = np; M.cam.rev++; M.reqValid = false; M.mesh.reset();
             }
             float e, n; M.cam.plane.toLocal(p.lat, p.lon, e, n);
-            const bool erster = !M.cam.set;
-            if (erster) { M.cam.center(e, n); M.cam.set = true; }      // erster Standort setzt C
-            const bool stand = p.kmh >= 0 && p.kmh < 3;
-            const double d = std::hypot(e - M.toE, n - M.toN);
-            const float abstand = (float)std::max<int64_t>(0, std::min(MiniState::ALT_MS, p.at - M.fixAt));
-            // Kommen die Fixe regelmaessig seltener als je Sekunde, dauert die Bewegung entsprechend laenger; ein einzelner Ausfall zaehlt nicht
-            const float laengstens = std::max(1500.f, std::min(abstand, M.abstandVor) * MiniState::GLEIT_ANTEIL); M.abstandVor = abstand;
-            if (!M.hasPos || M.alt(nowE)) {                  // erster Fix / Wiederempfang: keine Linie ueber die Luecke
-                M.fromE = M.toE = e; M.fromN = M.toN = n; M.moveDur = 0; M.hasPos = true; M.sehneDa = false;
-            } else if (!(stand && d < std::max(5.0, (double)p.acc))) {  // Zittern im Stand puffern
-                double e0, n0; M.ort(nowE, e0, n0);
-                M.fromE = e0; M.fromN = n0; M.toE = e; M.toN = n; M.moveT0 = nowE;
-                M.moveDur = miniSync ? 0.f : clampv(abstand * MiniState::GLEIT_ANTEIL, 150.f, laengstens);
-            }
-            M.fixAt = p.at; M.kmh = p.kmh;
-            // Kurs: nur aus echter Fahrt. Im Stand und beim Rueckwaertsfahren (Signal des Fahrzeugs) bleibt der letzte; beim Start
-            // gilt der gemerkte Kurs. Meldet die Quelle keinen, ergibt ihn die Bewegung zwischen zwei Fixen (mindestens 10 m).
-            float kurs = -1;
-            if (p.course >= 0 && p.course <= 360 && (p.kmh >= 5 || (p.kmh < 0 && !M.courseOk))) kurs = p.course;
-            else if (p.course < 0 && !stand && M.sehneDa && std::hypot(e - M.sehneE, n - M.sehneN) >= std::max(10.0, (double)p.acc))
-                kurs = (float)std::fmod(std::atan2(e - M.sehneE, n - M.sehneN) * 180 / M_PI + 360, 360);
-            if (kurs >= 0 || stand || !M.sehneDa) { M.sehneE = e; M.sehneN = n; M.sehneDa = true; }
-            if (kurs >= 0 && M.courseOk && p.kmh < 25 && (hasPreviewDrive ? previewDrive : drive().view(nowE)).reverse == DS_ON) kurs = -1;
-            if (kurs >= 0 && M.courseOk && p.kmh < 15 && std::fabs(winkelWeg(M.courseTarget, kurs)) > 120 &&
-                !(M.gegenKurs >= 0 && std::fabs(winkelWeg(M.gegenKurs, kurs)) < 60)) { M.gegenKurs = kurs; kurs = -1; }
-            else if (kurs >= 0) M.gegenKurs = -1;
-            if (kurs >= 0 && (miniSync || (erster && !M.courseOk))) { M.course = M.courseFrom = M.courseTarget = kurs; M.courseDur = 0; M.courseOk = true; }
-            else if (kurs >= 0 && (!M.courseOk || std::fabs(winkelWeg(M.courseTarget, kurs)) >= MiniState::KURS_RUHE)) {
-                M.courseFrom = M.courseOk ? M.course : (float)M.cam.w; M.courseTarget = kurs; M.courseT = nowE; M.courseOk = true;
-                M.courseDur = clampv(abstand * MiniState::GLEIT_ANTEIL, 300.f, laengstens);
+            M.toE = e; M.toN = n; M.hasPos = true; M.fixAt = p.at; M.kmh = p.kmh;
+            if (!folgt) {
+                M.zeigE = e; M.zeigN = n;
+                if (p.course >= 0 && p.course <= 360 && (p.kmh >= 5 || (p.kmh < 0 && !M.courseOk))) { M.course = p.course; M.courseOk = true; }
             }
         }
     }
-    if (M.courseOk) {                                                  // kuerzester Winkelweg, gleichmaessig wie der Standort
-        const float u = M.courseDur > 0 ? sat((nowE - M.courseT) / M.courseDur) : 1.f;
-        M.course = u >= 1 ? M.courseTarget : (float)std::fmod(M.courseFrom + winkelWeg(M.courseFrom, M.courseTarget) * u + 720, 360);
+    M.tempo = M.drehung = 0; M.gefuehrt = false;
+    if (folgt && M.hasPos) {                                           // 2.22.2: Ort und Richtung kommen in jedem Bild aus der Ortung
+        const Ortung::Lage& L = ortung().lage();
+        M.cam.plane.toLocal(L.lat, L.lon, M.zeigE, M.zeigN);
+        M.course = L.kurs; M.courseOk = L.kursDa; M.gefuehrt = ortung().aktuell(nowE);
+        if (!L.steht) { M.tempo = std::max(L.tempo, .01f); M.drehung = L.drehung; }
     }
+    if (M.hasPos && !M.cam.set) { M.cam.center(M.zeigE, M.zeigN); M.cam.set = true; }   // erster Standort setzt C
     // 2.22: Nach einer Geste in HOME findet die Karte von selbst zum Auto zurueck (weich, ohne Sprung). Im Vollbild bleibt der
     // gewaehlte Ausschnitt bis zum Tipp auf das Fadenkreuz oder die Randmarke „Auto“; 2.22.1: in der Fahrt hoechstens RUECK_FAHRT_MS.
     M.stepNext = INT64_MAX;
-    double zE = M.toE, zN = M.toN; M.ort(nowE, zE, zN);
+    double zE, zN; M.ort(zE, zN);
     const bool gross = mode == MAP && M.kmh >= 5 && !M.alt(nowE);
     if (live && M.cam.frei && (mode == HOME || gross) && !mapSwitching && !M.pinch.on && !M.panning && M.hasPos) {
         const int64_t rest = M.cam.handAt + (gross ? MiniCam::RUECK_FAHRT_MS : MiniCam::RUECK_MS) - nowU;
@@ -319,7 +298,7 @@ void Painter::miniSicht(KartenSicht& s, const MiniFrame& f) {
     const MiniState& M = mini;
     s.l = f.l; s.t = f.t; s.r = f.r; s.b = f.b; s.px = f.px; s.py = f.py;
     s.cE = M.cam.cE; s.cN = M.cam.cN; s.k = M.cam.k; s.w = M.cam.w; s.rand = MiniState::RAND;
-    s.u = umkreis(f.l, f.t, f.r, f.b, f.px, f.py); s.ruht = s.w == 0 && !M.faehrt(nowE) && !M.cam.gleitet;
+    s.u = umkreis(f.l, f.t, f.r, f.b, f.px, f.py); s.ruht = s.w == 0 && !M.faehrt() && !M.cam.gleitet;
     s.grund = f.big ? 0u : astraColors(fam, t.night).map;
     uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, f.big, own);
     for (int i = 0; i < draufsicht::ARTEN; i++) s.farbe[i] = col[i];
@@ -779,7 +758,7 @@ bool Painter::miniTex(const MiniFrame& f, uint64_t key, bool demo) {
         // Versatz der Kamera gegen die Bildmitte des Ruhebilds (stehend auf ganze Displaypixel gerundet, in der Fahrt stufenlos)
         const double dx = -(M.cam.cE - M.texE) / M.cam.k * 1.25, dy = (M.cam.cN - M.texN) / M.cam.k * 1.25;
         if (std::fabs(dx) <= rand - 2 && std::fabs(dy) <= rand - 2) {
-            const bool ruht = M.cam.w == 0 && !M.faehrt(nowE) && !M.cam.gleitet;
+            const bool ruht = M.cam.w == 0 && !M.faehrt() && !M.cam.gleitet;
             M.texDx = (float)(ruht ? std::round(dx * ks) / ks : dx); M.texDy = (float)(ruht ? std::round(dy * ks) / ks : dy);
             return true;
         }
@@ -831,18 +810,16 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
         return next;
     }
     if (!M.hasPos || !M.cam.set) return next;
-    double e, n; M.ort(nowE, e, n);
+    double e, n; M.ort(e, n);
     double vx, vy; M.cam.toView(e, n, f.px / 1.25, f.py / 1.25, vx, vy);
     float x = (float)(vx * 1.25), y = (float)(vy * 1.25);
     const bool lost = M.alt(nowE);
     // Bildtakt nach Bildschirmweg, hoechstens 30 Bilder/s. Seit 2.22.1 bewegt sich die ganze Karte: ein Bild je 0,2 Bildpunkte
     // Fahrweg bzw. je 0,15° Drehung (am Rand rund 1 Bildpunkt); im Stand keins.
-    auto takt = [&](double jeMs, double schritt, double restMs) {
-        const int64_t rest = (int64_t)std::ceil(restMs) + 1, iv = jeMs > 1e-6 ? (int64_t)std::lround(schritt / jeMs) : rest;
-        next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>({iv, rest, 1000})));
-    };
-    if (M.faehrt(nowE) && !lost) takt(std::hypot(M.toE - M.fromE, M.toN - M.fromN) / M.moveDur / (M.cam.k / 1.25), 0.2, M.moveT0 + M.moveDur - nowE);
-    if (M.dreht(nowE)) takt(std::fabs(winkelWeg(M.courseFrom, M.courseTarget)) / M.courseDur, 0.15, M.courseT + M.courseDur - nowE);
+    auto takt = [&](double jeMs, double schritt) { if (jeMs > 1e-6) next = std::min<int64_t>(next, std::max<int64_t>(33, std::min<int64_t>((int64_t)std::lround(schritt / jeMs), 1000))); };
+    if (M.faehrt()) takt(M.tempo / 1000 / (M.cam.k / 1.25), 0.2);
+    if (M.dreht()) takt(M.drehung / 1000, 0.15);
+    if (M.faehrt() || M.dreht()) next = std::min<int64_t>(next, 100);   // die Ortung rechnet weiter, auch wenn sich gerade wenig bewegt
     const float in = f.inset;
     const bool inside = x >= f.l + in && x <= f.r - in && y >= f.t + in && y <= f.b - in && miniInside(f, x - in * 0.7f, y) && miniInside(f, x, y);
     const bool edgeWas = M.edgeLatched;
@@ -904,7 +881,7 @@ int64_t Painter::miniMarker(Canvas& c, const MiniFrame& f, bool demo) {
 void Painter::miniRecenter() {
     MiniState& M = mini;
     if (!M.hasPos) return;
-    double e, n; M.ort(elapsed(), e, n);
+    double e, n; M.ort(e, n);
     M.cam.center(e, n);                                                // k bleibt
     if (M.courseOk) M.cam.drehe(M.course);
     M.cam.frei = false; M.cam.gleitet = false;                         // 2.21.1: die Karte folgt wieder dem Fahrzeug
@@ -988,8 +965,8 @@ bool Painter::fensterKarte(Canvas& c, float l, float t_, float r, float b, bool 
     // angezeigte Lage des Autos (zwischen den Fixen interpoliert, nie darueber hinaus) = Kartenmitte
     KartenSicht s;
     s.l = l; s.t = t_; s.r = r; s.b = b; s.px = (l + r) / 2; s.py = (t_ + b) / 2;
-    M.ort(nowE, s.cE, s.cN); s.k = FENSTER_K; s.rand = FENSTER_RAND;
-    s.w = M.courseOk ? M.course : 0; s.u = umkreis(l, t_, r, b, s.px, s.py); s.ruht = s.w == 0 && !M.faehrt(nowE);   // wie die kleine Karte: Fahrtrichtung oben
+    M.ort(s.cE, s.cN); s.k = FENSTER_K; s.rand = FENSTER_RAND;
+    s.w = M.courseOk ? M.course : 0; s.u = umkreis(l, t_, r, b, s.px, s.py); s.ruht = s.w == 0 && !M.faehrt();   // wie die kleine Karte: Fahrtrichtung oben
     s.grund = astraColors(fam, t.night).map;
     uint32_t own[draufsicht::ARTEN]; const uint32_t* col = topColors(fam, t.night, false, own);
     for (int i = 0; i < draufsicht::ARTEN; i++) s.farbe[i] = col[i];

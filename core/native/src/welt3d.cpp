@@ -1,7 +1,7 @@
 // 3D-Fahrt (2.21): owns an isolated target; the engine knows no application/UI state.
 #include "welt3d.h"
 #include "welt3d_app.h"
-#include "welt3d_lage.h"
+#include "ortung.h"
 #include "drive.h"
 #include "messung.h"
 #include "minimap.h"
@@ -42,8 +42,13 @@ constexpr int64_t STAND_LADEN_MS=20000, STAND_LADEN_MAX_MS=90000;
 bool standLaden=false; int64_t standBis=0, standSeit=0;
 int msaaWunsch[3]={0,4,0};
 std::function<bool(welt3d_app::Eingang&)> testQuelle;
-welt3d_lage::Folger folger;   // Kamerafahrt zwischen den Standortproben, Regeln L-1 bis L-7 in welt3d_lage.h
-welt3d_lage::Lage gezeichnet, standOrt;   // Lage des letzten Weltbilds; Lage, fuer die das Ladefenster im Stand laeuft
+// 2.22.2: Ort und Blick kommen aus der Ortung (ortung.h), derselben wie fuer die Karte. Ersetzt ein Test Uhr und Standort
+// (test_quelle), rechnet eine eigene Ortung auf dessen Zeit.
+k706::Ortung testOrtung;
+k706::Ortung& ort(){return testQuelle?testOrtung:k706::ortung();}
+void ortNeu(){if(testQuelle)testOrtung.zuruecksetzen();else k706::ortung().aufsetzen();}
+struct Lage{double lon=0,lat=0;float kurs=0;};
+Lage gezeichnet, standOrt;   // Lage des letzten Weltbilds; Lage, fuer die das Ladefenster im Stand laeuft
 unsigned testTextur=0;   // je Look: 0 = ohne; Vektor 4x nach Astras P3.2 §3 (Silhouetten der Linien)
 std::string attribution="OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors · ODbL 1.0";
 bool wechselF=false;   // welt3d::kartenwechsel
@@ -87,9 +92,7 @@ struct State {
 GLuint fb=0,tex=0,depth=0,msFb=0,msColor=0,msDepth=0; int width=0,height=0,samples=0,samplesWant=-1,oldLook=-1;bool oldDark=false,started=false,valid=false;
 int64_t lastRender=0; EGLContext owner=EGL_NO_CONTEXT;
 bool gemalt=false;   // 2.22: die Textur traegt ein Weltbild des aktuellen Looks (auch ohne Gebaeude: Himmel und Boden am Standort)
-p2::FahrtLage pose; uint64_t seq=0;
-int64_t genauAt=0;   // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
-float lastCourse=-1; uint32_t offen=0, geladen=0;
+p2::FahrtLage pose; uint32_t offen=0, geladen=0;
 // 2.22.1 (B2): Beim Pausieren gibt die Engine die Welt frei und braucht danach einige Bilder, bis Gebaeude und Strassen wieder
 // stehen. So lange zeigt das Fenster das letzte fertige Weltbild weiter (nur die Farbtextur, kein Ziel, keine Tiefe).
 GLuint haltTex=0; int haltW=0,haltH=0; int64_t haltBis=0; double haltDreiecke=0, dreieckeZuletzt=0;
@@ -183,8 +186,8 @@ bool ist_aktiviert(){return enabled.load();}
 bool netz_erlaubt(){return netAllowed.load()&&enabled.load();}
 void test_quelle(std::function<bool(Eingang&)> q){testQuelle=std::move(q);}
 void test_textur(unsigned t){testTextur=t;}
-void lage_neu(){folger.zuruecksetzen();}
-bool lage(double& lat,double& lon,float& kurs){const auto l=folger.lage();if(!l.gueltig)return false;lat=l.lat;lon=l.lon;kurs=l.kurs;return true;}
+void lage_neu(){ort().aufsetzen(true);}
+bool lage(double& lat,double& lon,float& kurs){const auto& l=ort().lage();if(!l.da)return false;lat=l.lat;lon=l.lon;kurs=l.kurs;return true;}
 void msaa(int look,int n){if(look>=0&&look<3)msaaWunsch[look]=n<2?0:n;}
 bool waerme_wechsel(float t){return std::isfinite(t)&&enabled.load()&&(warm.load()?t<=78:t>=85);}
 void verborgen(){
@@ -195,7 +198,7 @@ void verborgen(){
 }
 void beenden(){netAllowed=false;karteBis=0;
 #ifdef K706_FAHRT
- if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;lastCourse=-1;geladen=0;nachNeu();owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(true);haltWeg(true);oldLook=-1;pose={};lage_neu();lastRender=0;geladen=0;nachNeu();owner=EGL_NO_CONTEXT;
 #endif
  standLaden=false;standBis=standSeit=0;
 }
@@ -227,7 +230,7 @@ void pause(bool an){
     abbrechen();
 #endif
  }
- if(!an&&paused){standBis=0;folger.zuruecksetzen();}   // Rueckkehr: Stand darf die Sicht einmal vervollstaendigen; die Kamera setzt am aktuellen Standort neu auf (kein Flug)
+ if(!an&&paused){standBis=0;ortNeu();}   // Rueckkehr: Stand darf die Sicht einmal vervollstaendigen; die Kamera setzt am aktuellen Standort neu auf (kein Flug)
  paused=an;
  if(an){netAllowed=false;karteBis=0;moving=false;standLaden=false;
 #ifdef K706_FAHRT
@@ -242,7 +245,7 @@ void gl_verloren(){
 #ifdef K706_FAHRT
  // Discard engine names without deleting objects in a replacement context.
  fahrt_gl::lost=true;
- if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};folger.zuruecksetzen();seq=0;lastRender=0;geladen=0;nachNeu();owner=EGL_NO_CONTEXT;
+ if(started)p2::fahrt_stop();started=false;dropTarget(false);haltWeg(false);oldLook=-1;pose={};ortNeu();lastRender=0;geladen=0;nachNeu();owner=EGL_NO_CONTEXT;
  fahrt_gl::lost=false;
 #endif
  reason="3D wird vorbereitet";ersatzF=false;
@@ -280,40 +283,25 @@ Bild bild(int look,bool dark,int w,int h){
 #else
  zuletztJetzt=now;
  if(wechselF&&haltTex){reason="";ersatzF=false;netAllowed=false;return {haltTex,haltW,haltH,true,false};}
- // 2.21.1: "Kein GPS" steht nur, wenn es gar keinen Standort gibt. Bis 2.21.0 verschwand die Welt schon, wenn der juengste
- // Fix aelter als 3 s oder ungenauer als 50 m war (auch ohne Genauigkeitsangabe), obwohl ein Standort bekannt war.
- // Jetzt bleibt sie am letzten bekannten Standort stehen; die Kamera faehrt erst mit frischen Fixen weiter (keine Blindfahrt).
+ // 2.21.1: "Kein GPS" steht nur, wenn es gar keinen Standort gibt; sonst zeigt die Welt den letzten bekannten.
  if(!hp.at||!std::isfinite(hp.lat)||!std::isfinite(hp.lon))return no("Kein GPS",false);
- const bool frisch=welt3d_lage::frisch(hp.at,now);
  if(w<=0||h<=0||w>2048||h>2048)return no("3D-Größe ungültig");
  if(eglGetCurrentContext()==EGL_NO_CONTEXT)return no("Kein GLES 3");
  if(owner!=EGL_NO_CONTEXT&&owner!=eglGetCurrentContext())return no("3D-Kontext nicht freigegeben");
  if(!started){const char* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
  if(!version||!std::strstr(version,"OpenGL ES 3"))return no("Kein GLES 3");}
  if(look<0||look>2)return no("3D-Profil fehlt");
- // Regel W-Kurs: Ein Fix ohne Kurs (Stand, Schritttempo) behaelt den letzten echten Kurs; gab es noch keinen, blickt die
- // Kamera nach Norden, bis der erste echte Kurs kommt. Die Position ist immer die echte.
- if(hp.course>=0&&hp.course<=360)lastCourse=hp.course;
- const float course=lastCourse>=0?lastCourse:0;
- // Stand: CAN meldet 0 km/h; ohne CAN gilt GPS-Tempo unter 3 km/h als Stand (GPS-Rauschen bewegt die Welt nicht).
- // 2.21.1: Ein alter Standort (kein frischer Fix) gilt fuer die Kamera als Stand.
- const bool stationary=!frisch||(g2?canSpeed==0:(hp.kmh>=0&&hp.kmh<3));
- const float kmh=frisch?std::max(0.f,g2?canSpeed:hp.kmh):0.f, vms=kmh/3.6f;
- // Kamerafahrt (welt3d_lage.h): Die Standortproben kommen einmal je Sekunde und legen nur den Weg fest; das Tempo
- // auf dem Weg kommt vom Fahrzeug. Die Kamera laeuft nie rueckwaerts. Sie haelt nur mit echtem Rueckwaertssignal an;
- // ohne Signal folgt sie der Bewegung und steht in Vorwaertsfahrt nur fuer die kurze Drehung nach einem Neuansatz
- // (Abnahme B-1, B-3, B-4, B-5). Bleibt das Signal haengen, steht sie, bis eine Fahrprobe es widerlegt oder der
- // Tacho 25 km/h zeigt. Ein Kurs zaehlt als Fahrtrichtung erst ab 5 km/h GPS-Tempo.
- // 2.21.1: Ein ungenauer Fix fuehrt die Kamera nur als Rueckfall (noch kein genauer oder der letzte ueber 3 s aelter).
- if(!folger.gueltig()||hp.seq!=seq){
-    const bool nimm=welt3d_lage::brauchbar(hp.acc,hp.at,genauAt)||!folger.gueltig();
-    if(welt3d_lage::genau(hp.acc))genauAt=std::max(genauAt,hp.at);
-    seq=hp.seq;
-    if(nimm)folger.probe(hp.lat,hp.lon,course,hp.course>=0&&hp.course<=360&&hp.kmh>=5,std::min(hp.at,now),stationary?0:vms);   // im Stand zaehlt keine Probe (L-6)
- }
- const auto lage=folger.schritt(now,vms,stationary,rueckSignal&&kmh<25);
- pose={true,lage.lon,lage.lat,lage.kurs,stationary?0:kmh};
- moving=!stationary||folger.laeuft_aus(now);
+ // 2.22.2: Ort und Blick von jetzt (ortung.h). Ohne jeden Kurs blickt die Kamera nach Norden, bis der erste kommt.
+ k706::Ortung& O=ort();
+ if(testQuelle){
+    k706::Ortung::Fahrzeug f;f.can=g2;f.kmh=canSpeed;f.rueck=rueckSignal&&!(g2&&canSpeed>=25);O.schritt(now,hp,f);
+    if(O.lage().da)O.netz(k706::StrassenDienst::get().um(O.ebene(),O.lage().lat,O.lage().lon,now));
+ }else k706::ortungBild(now,rueckSignal);
+ const auto& L=O.lage();
+ if(!L.da)return no("Kein GPS",false);
+ const Lage lage{L.lon,L.lat,L.kurs};
+ pose={true,lage.lon,lage.lat,lage.kurs,L.steht?0:L.tempo*3.6f};
+ moving=!L.steht;
 #if K706_FAHRT_FREIGEBEN
  // B7: Ist das Ladefenster zu, stammt "offen" aus dem letzten Bild davor; die Kacheln koennen seither ueber die Karte gekommen sein.
  if(!fehlend&&!offen)nachGesehen=draufsicht::nachgekommen();
@@ -325,7 +313,7 @@ Bild bild(int look,bool dark,int w,int h){
  // Stand: laden, bis die Sicht steht (begrenzt); danach keine Arbeit und kein Netz bis zur naechsten Bewegung.
  // Setzt die Kamera im Stand neu auf (erster Standort, Rueckkehr nach HOME, Sprung), zeigt die ruhende Textur einen
  // anderen Ort: Sie entsteht einmal neu, und das Ladefenster beginnt fuer diesen Ort von vorn.
- auto anders=[&](const welt3d_lage::Lage& a){return a.lon!=lage.lon||a.lat!=lage.lat||a.kurs!=lage.kurs;};
+ auto anders=[&](const Lage& a){return a.lon!=lage.lon||a.lat!=lage.lat||a.kurs!=lage.kurs;};
  const bool versetzt=anders(gezeichnet);
  if(moving||!standBis||!same||anders(standOrt)){standSeit=now;standBis=now+STAND_LADEN_MS;standOrt=lage;}
  // Ruhe: nichts offen, und seit NACH_RUHE_MS kam nichts dazu. Ein Versuch endet damit, mit oder ohne Erfolg; hat er etwas gebracht,

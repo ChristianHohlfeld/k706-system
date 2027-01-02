@@ -153,7 +153,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
     mini.edgeShown=false;
     if(mini.hasPos&&mini.cam.set&&!mapSwitching){
         const auto& m=miniFrame(fam,false);double xx,yy;
-        double oe,on;mini.ort(nowE,oe,on);mini.cam.toView(oe,on,m.px/1.25,m.py/1.25,xx,yy);
+        double oe,on;mini.ort(oe,on);mini.cam.toView(oe,on,m.px/1.25,m.py/1.25,xx,yy);
         bool lost=mini.alt(nowE);
         // 40 includes the transparent sprite fringe; preserve N and Expand areas. 2.22: Ist der Standort alt, bleibt der
         // Streifen der Zeile „Letzter Standort“ frei (Ring und Schrift ueberdecken sich nie).
@@ -171,7 +171,7 @@ bool Painter::astraHome(Canvas& c,bool animate,bool headless) {
         }
         if(lost)A.text(7,"Letzter Standort",L.map.x+L.map.w/2,L.map.y+L.map.h-12,1,C.ink);   // 2.21.1: Karte bleibt am letzten bekannten Standort
         else famNext=std::min<int64_t>(famNext,std::max<int64_t>(1,mini.fixAt+MiniState::ALT_MS+1-nowE));
-        if(mini.faehrt(nowE)||mini.dreht(nowE))famNext=std::min<int64_t>(famNext,33);
+        if(mini.faehrt()||mini.dreht())famNext=std::min<int64_t>(famNext,33);
     }
     // Auto in der Draufsicht des Fensters: dieselbe Marke wie in der kleinen Karte, in der Fenstermitte (die Karte faehrt darunter).
     if(fenster)A.marker(fensterX,fensterY,0,mini.alt(nowE)||!mini.courseOk);

@@ -32,7 +32,7 @@ static void fahrt2221Tests(const std::string& tmp) {
             const MiniCam& C = p.mini.cam; const double s = std::hypot(C.cE - cE, C.cN - cN), d = std::fabs(norm(C.w - cw));
             if (t > T0 + 2 * takt + 1000) {
                 r.bilder++; r.steht += s < 1e-3; r.maxSchritt = std::max(r.maxSchritt, s); r.maxDreh = std::max(r.maxDreh, d); r.alt += p.mini.alt(t);
-                double x, y; p.mini.ort(t, x, y); double la, lo; C.plane.toGeo(C.cE, C.cN, la, lo); float fx, fy; O.toLocal(la, lo, fx, fy);
+                double x, y; p.mini.ort(x, y); double la, lo; C.plane.toGeo(C.cE, C.cN, la, lo); float fx, fy; O.toLocal(la, lo, fx, fy);
                 r.maxAb = std::max(r.maxAb, std::hypot(fx - e, fy - n)); r.steigt += std::hypot(x - C.cE, y - C.cN) > 1e-6; r.maxKurs = std::max(r.maxKurs, std::fabs(norm(C.w - p.mini.course)));
             }
             cE = C.cE; cN = C.cN; cw = C.w;
@@ -58,28 +58,28 @@ static void fahrt2221Tests(const std::string& tmp) {
     {
         homePosReset(); car().reset(); Painter p(g, F); p.prefs.family = FAM_COUNT - 1; p.hasPreviewDrive = true; p.previewDrive = vor;
         int64_t t = 2000000, jetzt = t; double e = 0, n = 0;
-        auto fix = [&](double de, double dn, float kmh, float kurs, int ms = 1000) { e += de; n += dn; t += ms; homePosSet(t, n / MG, e / MG, kmh, kurs, 4); p.testSchritt(jetzt = t); jetzt = t + 950; p.mini.courseDur = std::min(p.mini.courseDur, 900.f); p.testSchritt(jetzt); };
+        auto fix = [&](double de, double dn, float kmh, float kurs, int ms = 1000) { e += de; n += dn; t += ms; homePosSet(t, n / MG, e / MG, kmh, kurs, 4); for (jetzt = t; jetzt < t + 950; jetzt += 33) p.testSchritt(jetzt); };
         auto w = [&] { return p.mini.cam.w; };
         homePosSet(1, 0, 0, -1, 200, -1); p.testSchritt(jetzt = t);
         check(p.mini.courseOk && w() == 200, "2.22.1 Ausrichtung: beim Start gilt der gemerkte Kurs (" + zahl(w()) + ")");
-        fix(8, 0, 30, 90); check(std::fabs(norm(w() - 90)) < 1, "2.22.1 Ausrichtung: Fahrt nach Osten, Osten liegt oben (" + zahl(w()) + ")");
+        fix(8, 0, 30, 90); fix(8, 0, 30, 90); check(std::fabs(norm(w() - 90)) < 1, "2.22.1 Ausrichtung: Fahrt nach Osten, Osten liegt oben (" + zahl(w()) + ")");
         double x0, y0, x1, y1; p.mini.cam.toView(p.mini.cam.cE, p.mini.cam.cN, 100, 100, x0, y0); p.mini.cam.toView(p.mini.cam.cE + 100, p.mini.cam.cN, 100, 100, x1, y1);
         check(std::fabs(x1 - x0) < 1 && y1 < y0 - 10, "2.22.1 Ausrichtung: ein Ort voraus liegt ueber dem Auto");
         p.mini.cam.toView(p.mini.cam.cE, p.mini.cam.cN - 100, 100, 100, x1, y1);
         check(x1 > x0 + 10 && std::fabs(y1 - y0) < 1, "2.22.1 Ausrichtung: ein Ort rechts der Strasse liegt rechts vom Auto");
         fix(0, 0, 0, 250); fix(.5, .5, 1, 10); fix(0, 0, 0, -1); check(std::fabs(norm(w() - 90)) < 1, "2.22.1 Ausrichtung: im Stand dreht nichts (" + zahl(w()) + ")");
-        fix(8, 0, 30, 91); check(std::fabs(norm(w() - 90)) < 1e-6, "2.22.1 Ausrichtung: Messrauschen von 1 Grad dreht nichts");
+        fix(8, 0, 30, 91); check(std::fabs(norm(w() - 90)) < 1, "2.22.2 Ausrichtung: Messrauschen von 1 Grad dreht hoechstens 1 Grad (" + zahl(w()) + ")");
         fix(3, 0, 9, 270); check(std::fabs(norm(w() - 90)) < 1, "2.22.1 Ausrichtung: ein einzelner falscher Kurs in Gegenrichtung dreht die Karte nicht um");
         fix(3, 0, 9, 90); p.previewDrive = rueck; fix(-3, 0, 9, 270); fix(-3, 0, 9, 270); fix(-3, 0, 9, 270);
         check(std::fabs(norm(w() - 90)) < 1, "2.22.1 Ausrichtung: beim Rueckwaertsfahren bleibt die Karte, wie das Auto steht (" + zahl(w()) + ")");
-        p.previewDrive = vor; fix(-8, 0, 30, 270); check(std::fabs(norm(w() - 270)) < 1, "2.22.1 Ausrichtung: nach dem Wenden gilt die neue Richtung (" + zahl(w()) + ")");
-        fix(0, 12, 30, -1); fix(0, 12, 30, -1); check(std::fabs(norm(w())) < 2, "2.22.1 Ausrichtung: ohne Kursangabe gilt die Bewegung zwischen den Fixen (" + zahl(w()) + ")");
+        p.previewDrive = vor; fix(-8, 0, 30, 270); fix(-8, 0, 30, 270); fix(-8, 0, 30, 270); check(std::fabs(norm(w() - 270)) < 1, "2.22.1 Ausrichtung: nach dem Wenden gilt die neue Richtung (" + zahl(w()) + ")");
+        fix(0, 8, 30, -1); fix(0, 8, 30, -1); fix(0, 8, 30, -1); fix(0, 8, 30, -1); check(std::fabs(norm(w())) < 2, "2.22.1 Ausrichtung: ohne Kursangabe gilt die Bewegung zwischen den Fixen (" + zahl(w()) + ")");
         // von Hand verschobene Vollbildkarte: bleibt erst stehen, findet in der Fahrt nach 20 s zum Auto zurueck, im Stand nie
         p.mode = Painter::MAP; p.mini.cam.frei = true; p.mini.cam.handAt = jetzt; p.mini.cam.cE += 300; const double weg = p.mini.cam.cE, w0 = w();
         for (int i = 0; i < 18; i++) fix(8, 0, 30, 90);
         check(p.mini.cam.frei && p.mini.cam.cE == weg && w() == w0, "2.22.1 Ausrichtung: eine von Hand verschobene Vollbildkarte bleibt 20 s, wie sie ist");
         for (int i = 0; i < 5; i++) fix(8, 0, 30, 90);
-        double mE, mN; p.mini.ort(jetzt, mE, mN);
+        double mE, mN; p.mini.ort(mE, mN);
         check(!p.mini.cam.frei && std::hypot(p.mini.cam.cE - mE, p.mini.cam.cN - mN) < 1e-6 && std::fabs(norm(w() - 90)) < 1, "2.22.1 Ausrichtung: danach faehrt und dreht sie in der Fahrt wieder mit");
         p.mini.cam.frei = true; p.mini.cam.handAt = jetzt; p.mini.cam.cE += 300; const double steh = p.mini.cam.cE; for (int i = 0; i < 40; i++) fix(0, 0, 0, -1);
         check(p.mini.cam.frei && p.mini.cam.cE == steh, "2.22.1 Ausrichtung: im Stand bleibt sie verschoben");

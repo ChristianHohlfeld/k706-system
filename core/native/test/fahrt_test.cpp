@@ -155,7 +155,7 @@ int main(int argc,char** argv){assert(argc==2||argc==3);const int teil=argc==3?s
     assert(b.da&&b.tex);auto image=pixels(b);assert(!early.empty()&&early!=image);size_t varied=0;for(size_t i=4;i<image.size();i+=4)if(image[i]!=image[0])++varied;assert(varied>1000);
     // Stand holds exact pixels despite fresh noisy course, and restores caller GL state.
     // Stand: warten, bis das Nachladen im Stand fertig ist (unter Last dauert der Lader laenger als acht Bilder).
-    signal(0);for(int i=0;i<8||(welt3d::bewegt()&&i<600);i++){b=welt3d::bild(look,dark,640,360);wait();}
+    signal(0);for(int i=0;i<8||(welt3d::bewegt()&&i<600);i++){if(i==4)signal(0);b=welt3d::bild(look,dark,640,360);wait();}   // der Ort springt 108 m: gilt ab der zweiten Meldung
     auto still=pixels(b);glViewport(3,5,71,79);glScissor(7,9,65,66);glEnable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE,GL_ONE,GL_ZERO);glActiveTexture(GL_TEXTURE3);
     signal(0,90);b=welt3d::bild(look,dark,640,360);GLint v[4];glGetIntegerv(GL_VIEWPORT,v);assert(v[0]==3&&v[1]==5&&v[2]==71&&v[3]==79);GLint active;glGetIntegerv(GL_ACTIVE_TEXTURE,&active);assert(active==GL_TEXTURE3);assert(glIsEnabled(GL_BLEND)&&glIsEnabled(GL_SCISSOR_TEST));glDisable(GL_SCISSOR_TEST);assert(pixels(b)==still);assert(!welt3d::bewegt());
     std::vector<std::vector<uint8_t>> turn;
@@ -236,7 +236,7 @@ int main(int argc,char** argv){assert(argc==2||argc==3);const int teil=argc==3?s
  { static uint64_t nr=1u<<30;
    auto zeigt=[&](float can,int64_t alter,float acc,double north){
      welt3d_app::beenden();const auto t=k706::elapsed();k706::pos={t-alter,north/111319.49,0,can,-1,acc,++nr};welt3d::Bild b;
-     for(int i=0;i<800;i++){k706::CarData d;d.speed=can;d.lastGroup2=k706::elapsed();k706::car().testInject(d,nullptr,nullptr,0);b=welt3d::bild(0,true,640,360);if(b.da&&!welt3d::bewegt())break;wait();}
+     for(int i=0;i<800;i++){k706::CarData d;d.speed=can;d.lastGroup2=k706::elapsed();k706::car().testInject(d,nullptr,nullptr,0);b=welt3d::bild(0,true,640,360);if(b.da&&(!welt3d::bewegt()||(can>0&&!alter&&i>60)))break;wait();}   // 2.22.2: in der Fahrt laeuft die Welt weiter
      return b.da; };
    double la=1,lo=1;float ku=0;
    assert(zeigt(50,10000,2,0));assert(!*welt3d::grund());                       // Tacho 50 km/h, Fix 10 s alt

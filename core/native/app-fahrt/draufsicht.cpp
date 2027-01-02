@@ -152,4 +152,51 @@ Stand lesen(const std::string& ordner, int z, int x, int y, double lat0, double 
     out.zelle.back() = out.start[ARTEN];
     return DA;
 }
+
+Stand strassen(const std::string& ordner, int x, int y, double lat0, double lon0, double radius, std::vector<Linie>& out) {
+    out.clear();
+    if (ordner.empty()) return FEHLT;
+    std::vector<uint8_t> bytes; int st = -1;
+    {
+        std::lock_guard<std::mutex> l(platte_mu);
+        if (ordner != platte_ordner) { platte.init(ordner, nullptr); platte_ordner = ordner; }
+        st = platte.lade(ZOOM, x, y, bytes);
+    }
+    if (st < 0 || bytes.empty()) return FEHLT;
+    if (bytes.size() <= 1) return DA;
+    sc::mvt::Tile tile;
+    if (!sc::mvt::decode(kern::Span<const kern::u8>(bytes.data(), bytes.size()), tile, {"transportation"})) return ABGELEHNT;
+    const int at = tile.layer("transportation");
+    if (at < 0) return DA;
+    const sc::mvt::Layer& l = tile.layers[static_cast<size_t>(at)];
+    const double ext = l.extent ? l.extent : 4096, c = std::cos(lat0 * PI / 180), f = radius * PI / 180;
+    sc::TileKey key; key.z = ZOOM; key.x = x; key.y = y;
+    static const char* const NAMEN[] = {"motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track"};
+    for (const auto& m : l.features) {
+        if (m.type != sc::mvt::GeomType::line) continue;
+        const std::string_view cls = l.text(m, "class");
+        int k = -1; for (int i = 0; i < 8; ++i) if (cls == NAMEN[i]) k = i;
+        if (k < 0) continue;                                             // Fusswege, Bahn, Faehre, Baustelle: dort faehrt kein Auto
+        const std::string_view b = l.text(m, "brunnel");
+        Linie v; v.klasse = static_cast<uint8_t>(k); v.ebene = b == "bridge" ? 1 : b == "tunnel" ? 2 : 0;
+        const double ein = l.number(m, "oneway", 0); v.einbahn = ein > 0 ? 1 : ein < 0 ? -1 : 0;
+        // Kacheln wiederholen Linien 26 m in die Nachbarn hinein: je Kachel zaehlt nur ihr eigenes Quadrat.
+        auto punkt = [&](double px, double py) { double lon, lat; sc::tile_lonlat(key, px / ext, py / ext, lon, lat); v.en.push_back((lon - lon0) * c * f); v.en.push_back((lat - lat0) * f); };
+        auto ende = [&] { if (v.en.size() >= 4) out.push_back(v); v.en.clear(); };
+        for (const auto& teil : m.parts) {
+            for (size_t i = 0; i + 1 < teil.size(); ++i) {
+                const double ax = teil[i].x, ay = teil[i].y, dx = teil[i + 1].x - ax, dy = teil[i + 1].y - ay;
+                double u0 = 0, u1 = 1;
+                auto schnitt = [&](double p, double q) { if (p == 0) { if (q < 0) u1 = -1; } else if (p < 0) u0 = std::max(u0, q / p); else u1 = std::min(u1, q / p); };
+                schnitt(-dx, ax); schnitt(dx, ext - ax); schnitt(-dy, ay); schnitt(dy, ext - ay);
+                if (u0 > u1 || (u0 == u1 && (dx != 0 || dy != 0))) { ende(); continue; }
+                if (v.en.empty()) punkt(ax + dx * u0, ay + dy * u0);
+                punkt(ax + dx * u1, ay + dy * u1);
+                if (u1 < 1) ende();
+            }
+            ende();
+        }
+    }
+    return DA;
+}
 }  // namespace draufsicht

@@ -548,10 +548,9 @@ static void karte2221Tests(const std::string& tmp) {
         // nichts ragt aus dem Fenster
         int raus = diffRegion(ohneOrt, img, vl - 9, vt, vl - 3, vb) + diffRegion(ohneOrt, img, vr + 3, vt, vr + 9, vb);
         check(raus == 0, nm + "H1: die Karte im Fenster bleibt im Fenster (" + std::to_string(raus) + ")");
-        // beim Losfahren faehrt sie mit: 30 m nach Norden verschieben den Inhalt, ohne das Bild neu zu bauen
+        // beim Losfahren faehrt sie mit: 47 m nach Norden (im Stand korrigierter Ort) verschieben den Inhalt, ohne das Bild neu zu bauen
         const int b0 = p.fensterBild.builds;
-        homePosSet(elapsed() + 5, 0.0009 + 0.00027, 0.0012, 0, -1, 3); std::vector<uint8_t> weiter = bild();
-        p.mini.moveDur = 0; weiter = bild();                             // Gleiten der Marke zum neuen Fix ist abgeschlossen
+        homePosSet(elapsed() + 5, 0.0009 + 0.00042, 0.0012, 0, -1, 3); std::vector<uint8_t> weiter = bild();
         check(p.fensterDa && p.fensterBild.builds == b0 && diffRegion(img, weiter, vl + 4, vt + 4, vr - 4, vb - 4) > 500, nm + "H1: beim Fahren faehrt die Karte im Fenster mit (verschoben, kein Neuaufbau)");
         // M2 fuer das Fenster
         // (das neue Bild entsteht an der aktuellen Lage; das alte war um einen Bruchteil eines Bildpunkts versetzt verschoben,

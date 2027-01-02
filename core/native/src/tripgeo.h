@@ -28,6 +28,7 @@ struct LocalPlane {
         double e = GEO_R * cos0 * dlon(lon, lon0) * M_PI / 180.0, n = GEO_R * (lat - lat0) * M_PI / 180.0;
         E = (float)e; N = (float)n;
     }
+    void toLocal(double lat, double lon, double& E, double& N) const { E = GEO_R * cos0 * dlon(lon, lon0) * M_PI / 180.0; N = GEO_R * (lat - lat0) * M_PI / 180.0; }
     void toGeo(double E, double N, double& lat, double& lon) const {
         lat = lat0 + N / GEO_R * 180.0 / M_PI;
         lon = lon0 + (cos0 > 1e-9 ? E / (GEO_R * cos0) * 180.0 / M_PI : 0);

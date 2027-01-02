@@ -1,0 +1,173 @@
+// 2.22.2 Ortung (ortung.h) auf erfundenen Strassen: gerade im Bild, Abbiegen, Nachbarstrasse, GPS-Luecke, seltene Meldungen, Stand,
+// Rueckwaerts, Lenkrad, Anfang. Alle Strecken sind ausgedacht (Ebene um 1 Grad / 1 Grad); keine echten Fahrten, keine Kartendaten.
+#include <cstdarg>
+#include "../src/ortung.h"
+#include "../src/strassen.h"
+
+namespace ortungtest {
+using P = WegPunkt;
+using Linien = std::vector<draufsicht::Linie>;
+static std::string fmt(const char* f, ...) { char b[500]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); return b; }
+static LocalPlane plan() { LocalPlane p; p.set(1, 1); return p; }
+static draufsicht::Linie linie(std::initializer_list<P> p, int einbahn = 0, int klasse = 4) {
+    draufsicht::Linie l; for (const P& q : p) { l.en.push_back(q.e); l.en.push_back(q.n); } l.einbahn = (int8_t)einbahn; l.klasse = (uint8_t)klasse; return l;
+}
+static double winkel(double a, double b) { return std::fabs(std::remainder(a - b, 360.0)); }
+
+/** Weg des Autos: Ecken, an denen es im Bogen (Radius 7 m) abbiegt, in 0,25-m-Schritten. */
+struct Bahn {
+    std::vector<P> p; static constexpr double JE = .25;
+    explicit Bahn(const std::vector<P>& e, double radius = 7) {
+        std::vector<P> roh{e[0]};
+        for (size_t i = 1; i + 1 < e.size(); i++) {
+            const P a = e[i - 1], b = e[i], c = e[i + 1]; const double la = std::hypot(b.e - a.e, b.n - a.n), lc = std::hypot(c.e - b.e, c.n - b.n);
+            const double w = std::acos(std::max(-1.0, std::min(1.0, ((b.e - a.e) * (c.e - b.e) + (b.n - a.n) * (c.n - b.n)) / (la * lc)))), t = std::min({radius * std::tan(w / 2), la / 2, lc / 2});
+            const P x{b.e - (b.e - a.e) / la * t, b.n - (b.n - a.n) / la * t}, y{b.e + (c.e - b.e) / lc * t, b.n + (c.n - b.n) / lc * t};
+            for (int k = 0; k <= 24; k++) { const double u = k / 24.0, v = 1 - u; roh.push_back({v * v * x.e + 2 * u * v * b.e + u * u * y.e, v * v * x.n + 2 * u * v * b.n + u * u * y.n}); }
+        }
+        roh.push_back(e.back()); double rest = 0; p.push_back(roh[0]);
+        for (size_t i = 1; i < roh.size(); i++) { const double l = std::hypot(roh[i].e - roh[i - 1].e, roh[i].n - roh[i - 1].n); double s = JE - rest; for (; s <= l; s += JE) { const double u = s / l; p.push_back({roh[i - 1].e + (roh[i].e - roh[i - 1].e) * u, roh[i - 1].n + (roh[i].n - roh[i - 1].n) * u}); } rest = l - (s - JE); }
+    }
+    double laenge() const { return (double)(p.size() - 1) * JE; }
+    P ort(double s) const { const double x = std::max(0.0, std::min(s / JE, (double)p.size() - 1.001)); const size_t i = (size_t)x; const double u = x - (double)i; return {p[i].e + (p[i + 1].e - p[i].e) * u, p[i].n + (p[i + 1].n - p[i].n) * u}; }
+    double kurs(double s) const { s = std::max(.5, std::min(s, laenge() - .6)); const P a = ort(s - .5), b = ort(s + .5); return std::atan2(b.e - a.e, b.n - a.n) * 180 / M_PI; }
+};
+struct Fall {
+    Linien netz; std::vector<P> weg; double kmh = 50, start = 0, dauer = 30;
+    std::function<double(double, double)> tempo;                  // km/h aus Zeit (s) und Weg (m), statt kmh
+    int takt = 1000, verzug = 150; double quer = 0, rausch = 1.5, kursRausch = 3, acc = 4;
+    double lueckeAb = 1e9, lueckeBis = 1e9; bool can = true, lenkung = false; double signalAb = 1e9, signalBis = 1e9, zurueckBis = -1; double tacho = 1.02;
+    double ab = 8;                                                // s, ab denen gemessen wird (Anfahren aus dem Stand, erster Ort neben der Strasse)
+    std::function<bool(double)> zaehl;                            // nur diese Wegstellen werten den Blick
+    std::function<void(Ortung&, double)> bild;
+};
+struct Werte { int n = 0, steh = 0, rueck = 0, strasse = 0, folge = 0; double blick = 0, seit = 0, vor = 0, zurueck = 0, sprung = 0, blickEnde = 0, seitEnde = 0, drehMax = 0, stufe = 0; Ortung o; double weg = 0; };
+static Werte fahre(const Fall& f) {
+    Werte w; const Bahn b(f.weg); const LocalPlane pl = plan(); uint32_t saat = 4711;
+    auto z = [&] { double s = 0; for (int i = 0; i < 6; i++) { saat = 1664525u * saat + 1013904223u; s += double(saat >> 8) / 16777216.0 - .5; } return s * 1.41; };   // etwa normalverteilt, Streuung 1
+    const auto netz = f.netz.empty() ? nullptr : Strassennetz::baue(f.netz, pl);
+    struct M { double da; HomePos p; }; std::vector<M> post; size_t an = 0; HomePos hp; uint64_t seq = 0;
+    const int64_t T0 = 9000000; double s = f.start, v = 0, naechst = 0, can = 0, canAn = 0, kAlt = 0, rate = 0; P alt; bool hat = false; int folge = 0;
+    for (double t = 0; t < f.dauer; t += .0333) {
+        const double soll = f.tempo ? f.tempo(t, s) : f.kmh; v += std::max(-.3, std::min(.2, soll - v)); const bool zur = t >= f.signalAb && t < f.zurueckBis;
+        s += (zur ? -v : v) / 3.6 * .0333; const P wahr = b.ort(s); const double k = b.kurs(s);
+        if (t * 1000 >= naechst) {
+            naechst += f.takt;
+            if (t < f.lueckeAb || t >= f.lueckeBis) {
+                const double e = wahr.e + f.quer * std::cos(k * M_PI / 180) + f.rausch * z(), n = wahr.n - f.quer * std::sin(k * M_PI / 180) + f.rausch * z();
+                HomePos h; pl.toGeo(e, n, h.lat, h.lon); h.at = T0 + (int64_t)(t * 1000); h.kmh = (float)v; h.acc = (float)f.acc; h.seq = ++seq;
+                h.course = v >= 3 ? (float)std::fmod(k + (zur ? 180 : 0) + f.kursRausch * z() + 720, 360.0) : -1; post.push_back({t + f.verzug / 1000.0, h});
+            }
+        }
+        while (an < post.size() && post[an].da <= t) hp = post[an++].p;
+        if (t >= canAn) { canAn = t + .12; can = v < .3 ? 0 : std::round(v * f.tacho * 10) / 10; }
+        Ortung::Fahrzeug z2; z2.can = f.can; z2.kmh = (float)can; z2.rueck = t >= f.signalAb && t < f.signalBis;
+        if (f.lenkung) z2.lenkung = (float)(-std::remainder(b.kurs(s + .5) - b.kurs(s - .5), 360.0) / .025 + 2);
+        const int64_t now = T0 + (int64_t)(t * 1000); const Ortung::Lage& l = w.o.schritt(now, hp, z2);
+        if (f.bild) f.bild(w.o, t);
+        if (l.da && netz) w.o.netz(netz);
+        if (!l.da) continue;
+        P p; pl.toLocal(l.lat, l.lon, p.e, p.n);
+        double bd = 1e9, bs = s; for (double q = std::max(0.0, s - 90); q < s + 40; q += .5) { const P y = b.ort(q); const double d = std::hypot(y.e - p.e, y.n - p.n); if (d < bd) { bd = d; bs = q; } }
+        const double bl = winkel(l.kurs, b.kurs(bs)), si = std::sin(l.kurs * M_PI / 180), co = std::cos(l.kurs * M_PI / 180);
+        if (hat && t >= f.ab) {
+            const double de = p.e - alt.e, dn = p.n - alt.n, vo = de * si + dn * co, r = std::remainder(l.kurs - kAlt, 360.0) / .0333;
+            w.n++; w.strasse += l.strasse; w.sprung = std::max(w.sprung, std::hypot(de, dn) - v / 3.6 * .0333); w.weg += std::hypot(de, dn);
+            if (vo < -1e-3) w.rueck++;
+            if (v > 5 && std::hypot(de, dn) < .2 * v / 3.6 * .0333) { w.steh++; w.folge = std::max(w.folge, ++folge); } else folge = 0;
+            if (!f.zaehl || f.zaehl(bs)) { w.blick = std::max(w.blick, bl); w.seit = std::max(w.seit, bd); }
+            if (v > 5) { w.zurueck = std::max(w.zurueck, s - bs); w.vor = std::max(w.vor, bs - s); }
+            w.drehMax = std::max(w.drehMax, std::fabs(r)); w.stufe = std::max(w.stufe, std::fabs(r - rate)); rate = r;
+        }
+        w.blickEnde = bl; w.seitEnde = bd; alt = p; kAlt = l.kurs; hat = true;
+    }
+    return w;
+}
+static std::string satz(const Werte& w) { return fmt(" (Blick %.2f am Ende %.2f, seitlich %.2f am Ende %.2f, zurueck %.1f voraus %.1f m, Stehbilder %d, rueckwaerts %d, Sprung %.2f m, Drehung %.0f Grad/s, Strasse %d von %d, Spruenge %d, Wechsel %d)",
+    w.blick, w.blickEnde, w.seit, w.seitEnde, w.zurueck, w.vor, w.steh, w.rueck, w.sprung, w.drehMax, w.strasse, w.n, w.o.spruenge, w.o.wechsel); }
+static void ruhig(const Werte& w, const char* was, int steh = 0) { check(w.steh <= steh && w.rueck == 0 && w.o.spruenge == 0, std::string(was) + ": laeuft in jedem Bild, nie rueckwaerts, kein Sprung" + satz(w)); }
+
+static void netzTests() {
+    // T-Kreuzung: die Nebenstrasse endet mitten auf einem Abschnitt der Hauptstrasse; zwei Kachelstuecke stossen auf 30 cm genau aneinander
+    const auto n = Strassennetz::baue({linie({{0, 0}, {0, 200}}), linie({{0, 200.3}, {0, 400}}), linie({{0, 120}, {80, 120}}), linie({{-50, 300}, {50, 300}}, 0, 4)}, plan());
+    auto grad = [&](double e, double no) { size_t g = 0; double b = 3; for (size_t i = 0; i < n->knoten.size(); i++) for (const auto& a : n->knoten[i]) { const auto& k = n->kanten[a.kante]; const P& p = n->punkte[a.vor ? k.ab : k.ab + k.zahl - 1]; const double d = std::hypot(p.e - e, p.n - no); if (d < b) { b = d; g = n->knoten[i].size(); } } return g; };
+    check(grad(0, 120) == 3, fmt("ortung Netz: Einmuendung verbindet drei Abgaenge (%zu)", grad(0, 120)));
+    check(grad(0, 200) == 2, fmt("ortung Netz: Stuecke zweier Kacheln haengen zusammen (%zu)", grad(0, 200)));
+    std::vector<Strassennetz::Treffer> t; n->nahe(4, 60, 10, t);
+    check(t.size() == 1 && std::fabs(t[0].abstand - 4) < 1e-6 && std::fabs(t[0].s - 60) < 1e-3 && winkel(t[0].kurs, 0) < 1e-3, fmt("ortung Netz: Lot auf die Strasse (%zu Treffer)", t.size()));
+    n->nahe(500, 500, 30, t); check(t.empty(), "ortung Netz: fern der Strassen kein Treffer");
+}
+}  // namespace ortungtest
+
+static void ortungTests() {
+    using namespace ortungtest;
+    netzTests();
+    const double GR = M_PI / 180; auto auf = [&](double k, double l, double e = 0, double n = 0) { return P{e + std::sin(k * GR) * l, n + std::cos(k * GR) * l}; };
+    // Die Meldung von Chris: gerade Strasse, das GPS liegt 4 m daneben und sein Kurs schwankt. Die Strasse steht trotzdem gerade im Bild.
+    { Fall f; f.netz = {linie({auf(37, -300), auf(37, 1500)})}; f.weg = {auf(37, -200), auf(37, 1400)}; f.quer = 4; f.kursRausch = 5;
+      const auto w = fahre(f); check(w.blick < .3 && w.seit < .3 && w.zurueck < 8 && w.vor < 8, "ortung gerade Strasse: Blick laengs, Auto auf der Strasse, Ort von jetzt" + satz(w)); ruhig(w, "ortung gerade Strasse");
+      check(w.strasse == w.n, "ortung gerade Strasse: immer auf der Strasse"); check(w.stufe < 3, fmt("ortung gerade Strasse: kein Zittern des Blicks (%.2f Grad/s je Bild)", w.stufe));
+      f.netz.clear(); const auto o = fahre(f); check(o.blick > .8 && o.seit > 2, "ortung Gegenprobe: ohne Strassen zeigt der Test das Rauschen" + satz(o)); ruhig(o, "ortung ohne Strassen"); }
+    // Kreuzung: geradeaus bleibt gerade, Abbiegen dreht einmal herum und steht dann wieder gerade
+    const Linien kreuz{linie({{0, -400}, {0, 0}}), linie({{0, 0}, {0, 900}}), linie({{-500, 0}, {0, 0}}), linie({{0, 0}, {900, 0}})};
+    { Fall f; f.netz = kreuz; f.weg = {{0, -350}, {0, 800}}; f.kmh = 50; const auto w = fahre(f); check(w.blick < 1 && w.seit < .5, "ortung Kreuzung geradeaus: Blick bleibt" + satz(w)); ruhig(w, "ortung Kreuzung geradeaus"); }
+    for (const int sinn : {1, -1}) {
+        Fall f; f.netz = kreuz; f.weg = {{0, -200}, {0, 0}, {450.0 * sinn, 0}}; f.dauer = 40;
+        f.tempo = [](double, double s) { return s > 165 && s < 215 ? 20.0 : 45.0; }; f.zaehl = [](double s) { return s < 180 || s > 240; };
+        const auto w = fahre(f); const std::string n = sinn > 0 ? "rechts" : "links";
+        check(w.blick < 12 && w.blickEnde < .5 && w.seitEnde < .3, "ortung Abbiegen " + n + ": davor und 40 m danach gerade" + satz(w)); ruhig(w, ("ortung Abbiegen " + n).c_str());
+        check(w.drehMax < 200, "ortung Abbiegen " + n + ": Blick schwenkt, springt nicht" + satz(w));
+        f.lenkung = true; const auto l = fahre(f); ruhig(l, ("ortung Abbiegen mit Lenkrad " + n).c_str()); check(l.blickEnde < .5, "ortung Abbiegen mit Lenkrad " + n + satz(l));
+    }
+    // Nachbarstrasse 14 m daneben, GPS 4 m zu ihr hin versetzt: kein Wechsel
+    { Fall f; f.netz = {linie({{0, -300}, {0, 1500}}), linie({{14, -300}, {14, 1500}})}; f.weg = {{0, -200}, {0, 1400}}; f.quer = 4; f.dauer = 60;
+      const auto w = fahre(f); check(w.seit < 1 && w.o.wechsel == 1, "ortung Nachbarstrasse: bleibt auf der eigenen" + satz(w)); }
+    // Getrennte Fahrbahnen: Einbahnen in beide Richtungen, 9 m auseinander
+    { Fall f; f.netz = {linie({{0, -300}, {0, 2500}}, 1, 1), linie({{-9, -300}, {-9, 2500}}, -1, 1)}; f.weg = {{0, -200}, {0, 2400}}; f.quer = -4; f.kmh = 90; f.dauer = 60;
+      const auto w = fahre(f); check(w.blick < 1 && w.seitEnde < 1, "ortung getrennte Fahrbahnen: nicht auf der Gegenfahrbahn" + satz(w)); ruhig(w, "ortung getrennte Fahrbahnen"); }
+    // Kurvige Strasse
+    std::vector<P> kurve{{0, 0}}; Linien kurv; { draufsicht::Linie l; l.klasse = 3; double k = 0; for (int i = 0; i < 160; i++) { const P& q = kurve.back(); k = 50 * std::sin(i * .16); kurve.push_back({q.e + 12 * std::sin(k * GR), q.n + 12 * std::cos(k * GR)}); } for (const P& q : kurve) { l.en.push_back(q.e); l.en.push_back(q.n); } kurv.push_back(l); }
+    { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 80; const auto w = fahre(f); check(w.blick < 8 && w.seit < 1.2, "ortung Kurven: Blick folgt der Strasse" + satz(w)); ruhig(w, "ortung Kurven");
+      // GPS faellt 25 s aus (Tunnel): Tacho und Strasse fuehren weiter
+      f.lueckeAb = 20; f.lueckeBis = 45; int fremd = 0; f.bild = [&](Ortung& o, double t) { if (t > 21 && t < 45 && !o.aktuell(9000000 + (int64_t)(t * 1000))) fremd++; };
+      const auto g = fahre(f); ruhig(g, "ortung 25 s ohne GPS"); check(g.blick < 9 && g.seit < 1.5 && g.zurueck < 14 && g.vor < 14 && !fremd, "ortung 25 s ohne GPS: faehrt auf der Strasse weiter, gilt als aktuell" + satz(g));
+      f.netz.clear(); f.bild = nullptr; f.lueckeBis = 1e9; f.dauer = 50; f.ab = 32; const auto o = fahre(f); check(o.weg < .01, "ortung ohne GPS und ohne Strasse: haelt nach 10 s an" + satz(o)); }
+    // Seltene Meldungen
+    { Fall f; f.netz = {linie({auf(70, -300), auf(70, 2500)})}; f.weg = {auf(70, -200), auf(70, 2400)}; f.takt = 5000; f.dauer = 60; f.ab = 16; const auto w = fahre(f); ruhig(w, "ortung Meldung alle 5 s"); check(w.blick < .5 && w.zurueck < 12 && w.vor < 12, "ortung Meldung alle 5 s: gerade und von jetzt" + satz(w)); }
+    // Ohne CAN: GPS-Tempo, eine ausgefallene Meldung faellt nicht auf
+    { Fall f; f.netz = {linie({auf(70, -300), auf(70, 2500)})}; f.weg = {auf(70, -200), auf(70, 2400)}; f.can = false; f.dauer = 30; f.ab = 12; f.lueckeAb = 14.5; f.lueckeBis = 15.5; const auto w = fahre(f); ruhig(w, "ortung ohne CAN"); check(w.blick < .5 && w.zurueck < 12 && w.vor < 12, "ortung ohne CAN: gerade und von jetzt" + satz(w));
+      f.lueckeBis = 1e9; f.ab = 20; const auto o = fahre(f); check(o.weg < .01, "ortung ohne CAN und ohne GPS: haelt an" + satz(o)); }
+    // Halt: GPS wandert, die Anzeige steht; danach geht es ohne Sprung weiter
+    { Fall f; f.netz = kreuz; f.weg = {{0, -390}, {0, 800}}; f.rausch = 5; f.acc = 6; f.dauer = 70; f.tempo = [](double t, double) { return t > 15 && t < 50 ? 0.0 : 40.0; }; double lat = 0, lon = 0; float ku = 0; int anders = 0;
+      f.bild = [&](Ortung& o, double t) { const auto& l = o.lage(); if (t < 24 || t > 49) return; if (lat != 0 && (l.lat != lat || l.lon != lon || l.kurs != ku || !l.steht)) anders++; lat = l.lat; lon = l.lon; ku = l.kurs; };
+      const auto w = fahre(f); check(anders == 0, fmt("ortung Halt: 25 s bildgenau still (%d Bilder anders)", anders)); ruhig(w, "ortung Anfahren nach dem Halt", 12); check(w.blick < 2 && w.seitEnde < .5, "ortung Anfahren nach dem Halt: sofort gerade" + satz(w)); }
+    // Parkplatz 70 m neben der Strasse: bleibt frei
+    { Fall f; f.netz = {linie({{0, -300}, {0, 900}})}; f.weg = {{70, 0}, {70, 60}, {130, 60}, {130, 0}, {70, 0}}; f.kmh = 12; f.dauer = 50; const auto w = fahre(f); check(w.strasse == 0 && w.seit < 7, "ortung Parkplatz: nicht auf die ferne Strasse gezogen" + satz(w)); }
+    // Rueckwaerts mit Signal: Anzeige haelt; danach vorwaerts weiter
+    { Fall f; f.netz = kreuz; f.weg = {{0, -390}, {0, 800}}; f.dauer = 45; f.signalAb = 14; f.signalBis = f.zurueckBis = 22; f.tempo = [](double t, double) { return t < 10 ? 30.0 : t < 15 ? 0.0 : t < 20 ? 6.0 : t < 25 ? 0.0 : 30.0; };
+      P an; bool hat = false; double weg = 0; f.bild = [&](Ortung& o, double t) { if (t < 14.5 || t > 21.5) return; P p; plan().toLocal(o.lage().lat, o.lage().lon, p.e, p.n); if (hat) weg = std::max(weg, std::hypot(p.e - an.e, p.n - an.n)); else { an = p; hat = true; } };
+      const auto w = fahre(f); check(weg < .01 && w.rueck == 0 && w.blick < 2 && w.blickEnde < .5, fmt("ortung Rueckwaertsgang: Anzeige haelt (%.3f m)", weg) + satz(w)); }
+    // Rueckwaerts aus einer Ecke heraus, ohne Strasse: auch der Blick haelt
+    { Fall f; f.weg = {{0, 0}, {0, 60}, {80, 60}}; f.dauer = 40; f.signalAb = 20; f.signalBis = f.zurueckBis = 34; f.lenkung = true; f.tempo = [](double t, double s) { return t < 20 ? (s < 75 ? 20.0 : 0.0) : 7.0; };
+      float ku = -1; double weit = 0; f.bild = [&](Ortung& o, double t) { if (t < 20.5 || t > 33.5) return; if (ku < 0) ku = o.lage().kurs; weit = std::max(weit, winkel(o.lage().kurs, ku)); };
+      fahre(f); check(weit < .01, fmt("ortung Rueckwaerts um die Ecke: Blick haelt (%.2f Grad)", weit)); }
+    // Lenkrad: Wirkung wird aus den GPS-Kursen gelernt (hier -0,025 Grad je Grad und Meter), verschobene Mitte stoert nicht
+    { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 110; f.lenkung = true; const auto w = fahre(f); check(std::fabs(w.o.lenkWirkung() + .025) < .004, fmt("ortung Lenkrad: Wirkung gelernt (%.4f)", w.o.lenkWirkung()));
+      f.lenkung = false; const auto o = fahre(f); check(o.o.lenkWirkung() == 0, "ortung Lenkrad: ohne Lenkrad nichts gelernt"); }
+    // Bildtakt: Zeichenbeginn schwankt um bis zu 5 ms, die Schritte bleiben gleich; eine laengere Pause gilt ganz
+    { Bildtakt b; uint32_t z = 5; double t = 5000000, lo = 1, hi = 0, sum = 0; b.schritt((int64_t)t); for (int i = 0; i < 400; i++) { t += 100.0 / 3; z = 1664525u * z + 1013904223u; const double d = b.schritt((int64_t)(t + (z >> 8) % 6)); sum += d; if (i > 30) { lo = std::min(lo, d); hi = std::max(hi, d); } }
+      check(hi - lo < .0012 && std::fabs(sum - 400 / 30.0) < .02, fmt("ortung Bildtakt: gleichmaessig (%.2f bis %.2f ms)", lo * 1000, hi * 1000));
+      const double lang = b.schritt((int64_t)t + 2000); check(std::fabs(lang - 2) < .02, fmt("ortung Bildtakt: Pause zaehlt ganz (%.3f s)", lang)); }
+    // Anfang (O-9) und falsche Angaben
+    { Ortung o; HomePos p; Ortung::Fahrzeug f; f.can = true; f.kmh = 50; p.lat = p.lon = 1; p.acc = 4; p.kmh = 50; p.course = 90; p.at = 1000000; p.seq = 1; int64_t t = 1005000;
+      check(!o.schritt(t, HomePos(), f).da, "ortung Anfang: ohne Standort keine Lage");
+      for (int i = 0; i < 60; i++) o.schritt(t += 33, p, f);
+      check(o.lage().da && std::fabs(o.lage().lat - 1) < 1e-9 && o.lage().steht && winkel(o.lage().kurs, 90) < .01, "ortung Anfang: alter Standort steht");
+      p.at = t; p.seq = 2; for (int i = 0; i < 60; i++) o.schritt(t += 33, p, f); check(!o.lage().steht && o.lage().lon > 1.0001, "ortung Anfang: mit frischer Meldung faehrt es");
+      const double lon = o.lage().lon; p.lat = NAN; p.seq = 3; p.at = t; o.schritt(t += 33, p, f); check(std::isfinite(o.lage().lat) && o.lage().lon >= lon, "ortung: kaputte Meldung zaehlt nicht"); }
+    { Ortung o; HomePos p; Ortung::Fahrzeug f; f.can = true; f.kmh = 50; p.lat = p.lon = 1; p.acc = 4; p.kmh = 50; p.course = -1; p.at = 1000000; p.seq = 1; int64_t t = 1000000; for (int i = 0; i < 90; i++) o.schritt(t += 33, p, f);
+      check(std::fabs(o.lage().lat - 1) < 1e-9 && std::fabs(o.lage().lon - 1) < 1e-9 && !o.lage().kursDa, "ortung Anfang: ohne Richtung faehrt nichts nach Norden los"); }
+    // Falscher Ort im Stand: gilt nach der naechsten Meldung, ohne Flug
+    { Ortung o; HomePos p; Ortung::Fahrzeug f; f.can = true; p.lat = p.lon = 1; p.acc = 5; p.kmh = 0; p.course = 10; p.at = 1000000; p.seq = 1; int64_t t = 1000000; for (int i = 0; i < 9; i++) o.schritt(t += 33, p, f);
+      p.lat = 1.002; p.at = t; p.seq++; o.schritt(t += 33, p, f); check(std::fabs(o.lage().lat - 1.002) < 1e-9 && o.lage().steht, "ortung Stand: falscher Ort wird auf einmal berichtigt"); }
+}

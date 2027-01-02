@@ -20,13 +20,12 @@
 #include "gfx.h"
 #include "mapstyle.h"
 #include "osmmap.h"
+#include "standort.h"
 #include "topmap.h"
 #include "tripgeo.h"
 
 namespace k706 {
 
-/** Juengster Standort (Java-GPS-Rueckruf schreibt, Render-Thread liest). at = elapsedRealtime des Fixes. */
-struct HomePos { int64_t at = 0; double lat = NAN, lon = NAN; float kmh = -1, course = -1, acc = -1; uint64_t seq = 0; };
 void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc);
 HomePos homePos();
 void homePosReset();                         // Tests
@@ -133,30 +132,22 @@ struct KartenBild {
 /** Zustand von Minimap und Vollbildkarte (nur Render-Thread). Eine Kamera, eine Kartendarstellung. */
 struct MiniState {
     MiniCam cam;
-    // Fahrzeug (angezeigte Lage interpoliert zwischen qualifizierten Fixen, nie ueber den juengsten hinaus)
+    // Fahrzeug
     uint64_t seenSeq = 0; int64_t fixAt = 0;
     int64_t genauAt = 0;                                  // 2.21.1: Messzeit des letzten genauen Fixes (<= 50 m), 0 = noch keiner
     bool hasPos = false;
-    double fromE = 0, fromN = 0, toE = 0, toN = 0; int64_t moveT0 = 0; float moveDur = 0, abstandVor = 0;
-    // Kurs: dreht wie der Standort gleichmaessig zwischen zwei Fixen (courseFrom -> courseTarget in courseDur)
-    float course = 0, courseFrom = 0, courseTarget = 0, courseDur = 0; bool courseOk = false; int64_t courseT = 0;
-    float gegenKurs = -1;                                 // einzelner Kurs in Gegenrichtung: gilt erst mit dem naechsten
-    bool sehneDa = false; double sehneE = 0, sehneN = 0;  // letzter Ort fuer den Kurs aus der Bewegung (Fixe ohne Kursangabe)
-    // 2.22.1: Ein Fix braucht GLEIT_ANTEIL seines Abstands bis zur Anzeige. Mit 1,0 (bis 2.22.0: hoechstens 950 ms) stand die
-    // Karte jede Sekunde, sobald der naechste Fix spaeter kam; so ueberbrueckt sie ueblichen Verzug ohne Halt und ohne Schaetzung.
+    double toE = 0, toN = 0;                              // juengste Meldung, wie gemessen
+    double zeigE = 0, zeigN = 0; float tempo = 0, drehung = 0;   // angezeigte Lage (Ortung), m/s und Grad/s
+    float course = 0; bool courseOk = false;              // angezeigte Fahrtrichtung
+    bool gefuehrt = false;                                // Ortung laeuft ohne Meldung auf der Strasse weiter (Tunnel)
     // 2.22.1: Erst ohne Fix seit ALT_MS gilt der Standort als alt (Ring, „Letzter Standort“, kein Kompass, Karte springt zum naechsten
     // Fix). Bis 2.22.0 waren es 3 s: Kamen Fixe alle 4 bis 5 s, schalteten Pfeil, Ring, Zeile und Kompass mit jedem Fix hin und her.
     static constexpr int64_t ALT_MS = 10000;
-    bool alt(int64_t now) const { return now - fixAt > ALT_MS; }
-    static constexpr float GLEIT_ANTEIL = 1.3f, KURS_RUHE = 2.f;   // Kurs: kleinere Aenderungen (Messrauschen) drehen nichts
-    /** Angezeigte Lage des Autos: zwischen den Fixen interpoliert, nie ueber den juengsten hinaus. */
-    void ort(int64_t jetzt, double& e, double& n) const {
-        const double a = moveDur > 0 ? (double)(jetzt - moveT0) / moveDur : 1.0;
-        if (a >= 1) { e = toE; n = toN; return; }
-        e = fromE + (toE - fromE) * std::max(0.0, a); n = fromN + (toN - fromN) * std::max(0.0, a);
-    }
-    bool faehrt(int64_t jetzt) const { return hasPos && moveDur > 0 && jetzt < moveT0 + (int64_t)moveDur; }
-    bool dreht(int64_t jetzt) const { return courseOk && courseDur > 0 && jetzt < courseT + (int64_t)courseDur; }
+    bool alt(int64_t now) const { return now - fixAt > ALT_MS && !gefuehrt; }
+    /** Angezeigte Lage des Autos (2.22.2: aus der Ortung, in jedem Bild der heutige Ort). */
+    void ort(double& e, double& n) const { e = zeigE; n = zeigN; }
+    bool faehrt() const { return hasPos && tempo > 0; }
+    bool dreht() const { return courseOk && drehung > 0; }
     float kmh = -1;
     // Strassen
     std::shared_ptr<const MapMesh> mesh; MapReq req; bool reqValid = false; uint64_t reqIndexGen = 0, genFloor = 0;

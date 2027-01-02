@@ -44,7 +44,7 @@ void Painter::settings(Canvas& c) {
     }
     rrect(c, 64, 248, 608, 328, 18, pressed == (int)hits.size() ? t.pressed : t.bg);
     rrect(c, 84, 266, 128, 310, 12, P3.a);
-    rrect(c, 140, 266, 184, 310, 12, fam == FAM_NITRO ? P3.tip : P3.b);
+    rrect(c, 140, 266, 184, 310, 12, form() == FAM_NITRO ? P3.tip : P3.b);
     text(c, "Design", 204, 284, F.regular, 26, t.text, AL_LEFT);
     text(c, std::string(FAM_NAME[fam]) + " \xC2\xB7 " + (t.night ? "Dunkel" : "Hell") + (prefs.theme == 0 ? " (automatisch)" : ""), 204, 312, F.regular, 20, t.text2, AL_LEFT);
     text(c, "\xE2\x80\xBA", 584, 302, F.regular, 36, t.accent, AL_RIGHT);
@@ -342,7 +342,7 @@ void Painter::famSwatch(Canvas& c, float x, float y, int f, bool night, bool col
     rrect(c, x, y, x + 44, y + 44, 12, p.bg);
     srrect(c, x, y, x + 44, y + 44, 12, t.night ? 0x40FFFFFF : 0x30000000, 1.5f);
     rrect(c, x + 7, y + 27, x + 37, y + 35, 4, p.a);
-    rrect(c, x + 7, y + 9, x + 25, y + 19, 4, f == FAM_NITRO ? p.tip : p.panel);
+    rrect(c, x + 7, y + 9, x + 25, y + 19, 4, kartenStil(f) == FAM_NITRO ? p.tip : p.panel);
 }
 
 void Painter::myDesigns(Canvas& c, bool headless) {

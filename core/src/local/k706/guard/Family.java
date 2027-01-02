@@ -69,14 +69,14 @@ final class Family {
     /** Rollen in der Reihenfolge der Spezifikationstabelle. */
     static final int R_BG = 0, R_PANEL = 1, R_PRESS = 2, R_EDGE = 3, R_INK = 4, R_SUB = 5, R_A = 6, R_B = 7, R_TIP = 8,
             R_RAIL = 9, R_KEY = 10, R_SKY = 11, R_CAUTION = 12, R_DANGER = 13, R_TRAIL = 14, ROLES = 15;
-    /** Spalten Apex D, Apex H, Maxim D, Maxim H, Nitro D, Nitro H. */
+    /** Zeilen Violett-Neon D, H, Vektor D, H, Flutlicht D, H (2.22.3: Farben aus Astra P3.2, wie das Cockpit). */
     private static final int[][] PAL = {
-            {0xFF060A0E, 0xFF0C1419, 0xFF15232B, 0xFF34414D, 0xFFF6FAFC, 0xFFA7B4BF, 0xFF83FF32, 0xFF09CF84, 0xFFBAFF59, 0xFF28353D, 0xFF071018, 0xFF192228, 0xFFF6B955, 0xFFFF7479, 0xFFBEFF83},
-            {0xFFE6E9E9, 0xFFFFFFFF, 0xFFCDD4D8, 0xFFA6B0B5, 0xFF10171A, 0xFF42515D, 0xFF136736, 0xFF09944B, 0xFFA6FF27, 0xFFB8C2C5, 0xFF071018, 0xFFFFFFFF, 0xFF8A4600, 0xFFBD153A, 0xFF176533},
-            {0xFF160816, 0xFF280D23, 0xFF4D1821, 0xFF88415A, 0xFFFFFFF9, 0xFFEBCEDC, 0xFFFF5973, 0xFFC20A45, 0xFFFFE05D, 0xFF65304D, 0xFF200918, 0xFF4D1821, 0xFFFFB65C, 0xFFFF777D, 0xFFFFAC96},
-            {0xFFFFF5E9, 0xFFFFFDF7, 0xFFF4DCCE, 0xFFBA8D8B, 0xFF430E26, 0xFF723047, 0xFFAF0033, 0xFFD72C4B, 0xFFFFD84E, 0xFFD8ABA8, 0xFF1D0920, 0xFFFFE6DD, 0xFF864011, 0xFFA80B25, 0xFF93213C},
-            {0xFF14154A, 0xFF2A2875, 0xFF4937B8, 0xFF7872DE, 0xFFFFFEFF, 0xFFD8DEFF, 0xFF52F6FF, 0xFFB06BFF, 0xFFFFDA32, 0xFF474091, 0xFF0A0C35, 0xFF4822A8, 0xFFFFCE69, 0xFFFF7C91, 0xFFFFD941},
-            {0xFFE7F5FF, 0xFFFFFFFF, 0xFFCDEBFF, 0xFF78A0E0, 0xFF101545, 0xFF35497B, 0xFF0044B8, 0xFF7134E8, 0xFFFFDB39, 0xFFAECDF5, 0xFF0A0C35, 0xFFBCDFFF, 0xFF8A4300, 0xFFB60936, 0xFF5329BB}};
+            {0xFF1C1049, 0xFF3B2D84, 0xFF5143A1, 0xFF7F6FD0, 0xFFFFFFFF, 0xFFD9D1FF, 0xFF6BF9FF, 0xFF9A66FF, 0xFFFFD43A, 0xFF4A3C96, 0xFF100B33, 0xFF2A1A6B, 0xFFFFCE69, 0xFFFF9AA8, 0xFFFFD43A},
+            {0xFFEDE8FF, 0xFFFCFBFF, 0xFFDED1FF, 0xFFA899DC, 0xFF211344, 0xFF51447E, 0xFF511DA7, 0xFF7A3FE0, 0xFFFFD43A, 0xFFC9BEEB, 0xFF20134A, 0xFFDED1FF, 0xFF8A4300, 0xFFB60936, 0xFF511DA7},
+            {0xFF081813, 0xFF102920, 0xFF1A3B2E, 0xFF2D5444, 0xFFEFFBF3, 0xFFB6D7C6, 0xFF66FFAD, 0xFF2FB877, 0xFF66FFAD, 0xFF26634C, 0xFF051811, 0xFF0C211A, 0xFFF6B955, 0xFFFF7479, 0xFF69FFAF},
+            {0xFFF4F9F5, 0xFFE2EFE7, 0xFFC9DFD2, 0xFF9EBCAE, 0xFF102D24, 0xFF254D3C, 0xFF00673B, 0xFF2E8B5E, 0xFF00673B, 0xFFB4CDBF, 0xFF051811, 0xFFFAFDFB, 0xFF8A4600, 0xFFBD153A, 0xFF006336},
+            {0xFF051328, 0xFF0E263F, 0xFF18395A, 0xFF2B5270, 0xFFF9FCFF, 0xFFC4D6E8, 0xFF60EDFF, 0xFFF74151, 0xFF60EDFF, 0xFF22425F, 0xFF041128, 0xFF081A30, 0xFFFFC063, 0xFFFF7C85, 0xFFFF4659},
+            {0xFFECF4FB, 0xFFD8E5F0, 0xFFBFD2E3, 0xFF94ADBF, 0xFF081D36, 0xFF3A536D, 0xFF00627B, 0xFFBA1638, 0xFF00627B, 0xFFB7C9D8, 0xFF0D2034, 0xFFF7FBFF, 0xFF8A4600, 0xFFB00F31, 0xFFDE1533}};
 
     /** 15 Rollen bg panel press edge ink sub a b tip rail key sky caution danger trail (Kopie). */
     static int[] palette(int fam, boolean night) { return PAL[safe(fam) * 2 + (night ? 0 : 1)].clone(); }
@@ -84,8 +84,8 @@ final class Family {
     /**
      * Palette mit eigenem Akzent (Abschnitt 1, Farben): der Akzent ersetzt a, b wird zu 25 % mit ihm gemischt.
      * a wird in linearem sRGB aufgehellt (Dunkel) bzw. abgedunkelt (Hell), bis er auf bg und panel mindestens 3:1
-     * erreicht (grafische Hinweise); ist das nicht erreichbar, ink. Alle anderen Rollen bleiben (Burgundgrund bei
-     * Maxim, goldene Flaeche bei Nitro, Warnfarben).
+     * erreicht (grafische Hinweise); ist das nicht erreichbar, ink. Alle anderen Rollen bleiben (Grund, Flaechen,
+     * goldene Flaeche bei Violett-Neon, Warnfarben).
      */
     static int[] palette(int fam, boolean night, boolean colorOn, int color) {
         int[] p = palette(fam, night);

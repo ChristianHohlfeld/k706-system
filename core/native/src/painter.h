@@ -120,7 +120,7 @@ private:
     int64_t nowU = 0, nowE = 0;
     CarData cd;
     // ---- Hilfen
-    TextStyle ts(const Face& f, float size, Align a, float spacing = 0) const { TextStyle s; s.face = &f; s.size = size; s.align = a; s.spacing = spacing; return s; }
+    TextStyle ts(const Face& f, float size, Align a, float spacing = 0) const { TextStyle s; s.face = &f; s.size = size * f.zoom; s.align = a; s.spacing = spacing; return s; }
     void text(Canvas& c, const std::string& s, float x, float y, const Face& f, float size, uint32_t col, Align a, float spacing = 0);
     float measure(Canvas& c, const std::string& s, const Face& f, float size, float spacing = 0);
     std::string cut(Canvas& c, const std::string& s, float max, const Face& f, float size);
@@ -229,7 +229,7 @@ private:
     void tripValues(Canvas& c);
     void tripFuel(Canvas& c);
     void tripAskWindow(int64_t ms);
-    float tripB() const { return fam == FAM_MAXIM ? 1005.f : 1160.f; }
+    float tripB() const { return form() == FAM_MAXIM ? 1005.f : 1160.f; }
     // ---- v2.19 Streckenkarte (Astra-Vorgabe Stufe 1): gemeinsamer Kartenrenderer in Displaypixeln (tripmap.cpp)
   public:
     /** Geometriepaket (JNI tripGeo / Live-Ring); fremde Fahrt oder Anfrage wird verworfen. */
@@ -242,7 +242,7 @@ private:
     void tripData(Canvas& c, bool live);
     void tripBigHead(Canvas& c, float l, float tp, float w, float h);
     void tripThumb(Canvas& c, const std::string& enc, float l, float tp, float w, float h, uint32_t col, uint32_t halo);
-    float tripRowH() const { return fam == FAM_APEX ? 166.f : 182.5f; }
+    float tripRowH() const { return form() == FAM_APEX ? 166.f : 182.5f; }
     bool tripIsLive() const;
     int64_t tripNext = 1000, tripLiveAsk = 0;
     // Trefferflaechen in einem verkleinerten Seitenbehaelter (Systemleiste) und in Displaypixeln
@@ -285,6 +285,10 @@ private:
     // ---- v2.15 Familien (Astra Rev. 3): HOME Apex/Maxim/Nitro, Fahrfluss, 2D-Tank
   public:
     int fam = FAM_APEX;
+    /** 2.22.3: Form der Seiten (Karten, Reiter, Schrift) passend zum Cockpit-Theme: Violett-Neon kantige Platten, Vektor flache Linien, Flutlicht Schraegen. */
+    int form() const { return kartenStil(fam); }
+    uint32_t rot() const { return t.night ? 0xFFF74151 : 0xFFBA1638; }   // Flutlicht: rote Kante des Cockpits
+    const Face& kantig() const { return form() == FAM_MAXIM ? F.flut : F.face[F_BARLOW_BI]; }
     FamResolved fr3; FamPal P3{};
     FlowMotion motion;
     FluidState fluid; FluidMask fmask; FluidView fview;

@@ -117,7 +117,7 @@ static void streckeTests(const std::string& tmp) {
     for (int night = 0; night < 2; night++) {
         Painter p(g, F);
         p.interactive = true;
-        p.prefs.theme = night ? 2 : 1; p.prefs.flow = FLOW_OFF; p.prefs.family = FAM_APEX;
+        p.prefs.theme = night ? 2 : 1; p.prefs.flow = FLOW_OFF; p.prefs.family = FAM_MAXIM;   // Vektor: Kartenfeld 664 breit
         const std::string nm = night ? " (dunkel)" : " (hell)";
         // ------------------------------------------------------------ Spur 25/40/25 im Zeichenpuffer: gruen, kein blau
         {
@@ -174,7 +174,7 @@ static void streckeTests(const std::string& tmp) {
             p.prefs.family = fam; frame(p);
             check(p.tmap.legendFits && p.tmap.legendCellMin > 0, "Strecke v2: Legende ohne Kuerzung (" + std::string(FAM_NAME[fam]) + ")" + nm);
         }
-        p.prefs.family = FAM_APEX;
+        p.prefs.family = FAM_MAXIM;
     }
     // ---------------------------------------------------------------- Live: aktive Zelle, Richtungswinkel >= 32 RP vom Fahrzeug,
     // Akzent beim ersten Fix (30 Bilder/s nur waehrend des Akzents), Kartennachweis ohne Kuerzung
@@ -191,7 +191,7 @@ static void streckeTests(const std::string& tmp) {
         MapService::get().setIndex(root, 1, "2026-01-01");
         Painter p(g, F);
         p.interactive = true;
-        p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.family = FAM_APEX;
+        p.prefs.theme = 2; p.prefs.flow = FLOW_OFF; p.prefs.family = FAM_MAXIM;
         p.openTrip("S4");
         p.host.tripDetail = {"D\t" + std::to_string(p.tripReq) + "\tS4\tok", "H\t29.12.2026 / seit 16:12", "S\tL\xC3\xA4uft\t0\t", "O\tDauer\t2 min",
                              "FB\t12.345,15\xE2\x80\x93" "12.399,32 \xE2\x82\xAC\tVorl\xC3\xA4ufig", "O\tLiter\tca. 2,78 L"};

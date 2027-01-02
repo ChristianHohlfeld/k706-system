@@ -96,6 +96,7 @@ struct Fonts {
     std::vector<FontRef> extra;    // Symbole/CJK
     Face face[F_COUNT];
     Face regular, bold, medium;
+    Face flut;                     // 2.22.3 Flutlicht: Inter Bold an den Stellen der schmalen Barlow
     int gen = 0;
     // v2.9 Maxim: Rennstrecken-Hintergrund (Astra, 960 x 540 ARGB, aus Java dekodiert); fehlt -> Ersatzflaeche bg
     std::shared_ptr<const std::vector<uint32_t>> circuit; int circuitW = 0, circuitH = 0;

@@ -185,7 +185,7 @@ public final class FamilyTest {
             p = new Mem(); p.m.put(Family.colorOnKey(Family.NITRO), true);
             t(!Family.colorOn(p, Family.NITRO), "Aktivbit ohne Farbe = aus");
             p.m.put(Family.colorOnKey(Family.NITRO), false); p.m.put(Family.colorKey(Family.NITRO), 0xFF00FF00);
-            t(!Family.colorOn(p, Family.NITRO) && Family.palette(p, Family.NITRO, true)[Family.R_A] == 0xFF52F6FF, "Farbe ohne Aktivbit = Originalfarben");
+            t(!Family.colorOn(p, Family.NITRO) && Family.palette(p, Family.NITRO, true)[Family.R_A] == 0xFF60EDFF, "Farbe ohne Aktivbit = Originalfarben");
         }
 
         // ---- Sicherung der Altschluessel
@@ -224,12 +224,12 @@ public final class FamilyTest {
         // ---- Paletten exakt nach Tabelle (Stichproben je Spalte) und Override
         {
             t(Family.palette(Family.APEX, true).length == Family.ROLES, "15 Rollen");
-            t(Family.palette(Family.APEX, true)[Family.R_BG] == 0xFF060A0E && Family.palette(Family.APEX, false)[Family.R_TRAIL] == 0xFF176533, "Apex");
-            t(Family.palette(Family.MAXIM, true)[Family.R_SKY] == 0xFF4D1821 && Family.palette(Family.MAXIM, false)[Family.R_INK] == 0xFF430E26, "Maxim");
-            t(Family.palette(Family.NITRO, true)[Family.R_A] == 0xFF52F6FF && Family.palette(Family.NITRO, false)[Family.R_KEY] == 0xFF0A0C35, "Nitro");
-            t(Family.palette(Family.NITRO, false)[Family.R_DANGER] == 0xFFB60936 && Family.palette(Family.MAXIM, true)[Family.R_CAUTION] == 0xFFFFB65C, "Warnrollen");
+            t(Family.palette(Family.APEX, true)[Family.R_BG] == 0xFF1C1049 && Family.palette(Family.APEX, false)[Family.R_TRAIL] == 0xFF511DA7, "Violett-Neon");
+            t(Family.palette(Family.MAXIM, true)[Family.R_A] == 0xFF66FFAD && Family.palette(Family.MAXIM, false)[Family.R_INK] == 0xFF102D24, "Vektor");
+            t(Family.palette(Family.NITRO, true)[Family.R_A] == 0xFF60EDFF && Family.palette(Family.NITRO, false)[Family.R_KEY] == 0xFF0D2034, "Flutlicht");
+            t(Family.palette(Family.NITRO, false)[Family.R_DANGER] == 0xFFB00F31 && Family.palette(Family.MAXIM, true)[Family.R_CAUTION] == 0xFFF6B955, "Warnrollen");
             int[] x = Family.palette(Family.APEX, true); x[0] = 0;
-            t(Family.palette(Family.APEX, true)[0] == 0xFF060A0E, "Kopie, Tabelle unveraendert");
+            t(Family.palette(Family.APEX, true)[0] == 0xFF1C1049, "Kopie, Tabelle unveraendert");
             for (int f = 0; f < 3; f++) for (boolean night : new boolean[]{true, false}) {
                 int[] base = Family.palette(f, night);
                 int[] o = Family.palette(f, night, true, night ? 0xFF101010 : 0xFFF0F0F0);   // kaum sichtbarer Akzent
@@ -238,7 +238,7 @@ public final class FamilyTest {
                 t(Arrays.equals(Family.palette(f, night, false, 0xFF00FF00), base), "Override aus");
             }
             int[] o = Family.palette(Family.MAXIM, true, true, 0xFFFFFFFF);
-            t(o[Family.R_A] == 0xFFFFFFFF && o[Family.R_B] == Family.mix(0xFFFFFFFF, 0xFFC20A45, 0.25f), "b zu 25 % gemischt");
+            t(o[Family.R_A] == 0xFFFFFFFF && o[Family.R_B] == Family.mix(0xFFFFFFFF, 0xFF2FB877, 0.25f), "b zu 25 % gemischt");
         }
 
         // ---- Tankmasken: waagerechte Oberflaeche mit Volumenerhalt (Restfehler < 0,1 Prozentpunkte)

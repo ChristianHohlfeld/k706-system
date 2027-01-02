@@ -61,6 +61,7 @@ void Fonts::rebuild() {
         }
         face[i] = chain(emb[i] ? emb[i] : fb, fb);
     }
+    flut = face[F_INTER_B]; flut.zoom = .80f;
     gen++;
 }
 

@@ -399,7 +399,7 @@ bool Painter::logo(Canvas& c, float target) {
     float step = dt / 220.f;
     if (logoVis < target) logoVis = std::min(target, logoVis + step); else if (logoVis > target) logoVis = std::max(target, logoVis - step);
     if (logoVis > 0.001f) {
-        uint32_t col = fam == FAM_MAXIM ? (t.night ? 0xFFFFFFFF : 0xFF54102D) : P3.ink;
+        uint32_t col = P3.ink;
         vw3(c, 640, fam == FAM_APEX ? 39.f : fam == FAM_MAXIM ? 36.f : 41.f, col, logoVis);
     }
     return logoVis != target;

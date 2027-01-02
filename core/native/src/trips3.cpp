@@ -23,6 +23,7 @@ static std::vector<std::string> split(const std::string& s, char sep) {
 }
 static const char* const TAB_NAME[5] = {"\xC3\x9C" "bersicht", "Verlauf", "Ereignisse", "Messwerte", "Sprit"};
 static const char* const DASH = "\xE2\x80\x94";
+static const uint32_t ROT_VOLL = 0xFFCC1B36;   // Flutlicht: rote Flaeche mit weisser Schrift (Kontrast 5:1)
 static const float D = 1.25f;                 // Displaypixel -> logische Einheiten
 
 /** v2.19: Text am Wort, bei URLs an Schraegstrichen, zuletzt an Zeichengrenzen umbrechen (echte Fontbreite). */
@@ -210,19 +211,13 @@ void Painter::tripBg(Canvas& c) {
 void Painter::tripBgDraw(Canvas& c) {
     const FamPal& p = P3; bool light = !t.night;
     Path full; full.addRect(-200, -200, 1480, 920);
-    if (fam == FAM_MAXIM && !light) {
-        Shader s = Shader::linear(0, 0, 0, 720, {0xFF2A0A1E, 0xFF1A0816, 0xFF11081B});
-        Paint q(0xFF000000); q.shader = &s; c.drawPath(full, q);
-    } else {
-        Shader s = Shader::linear(0, 0, 0, 720, {p.sky, p.bg, p.bg});
-        Paint q(0xFF000000); q.shader = &s; c.drawPath(full, q);
-    }
-    if (fam == FAM_APEX) {
+    { Shader s = Shader::linear(0, 0, 0, 720, {p.sky, p.bg, p.bg}); Paint q(0xFF000000); q.shader = &s; c.drawPath(full, q); }
+    if (form() == FAM_APEX) {
         for (int i = 0; i < 15; i++) {
             Path w; w.moveTo(-140, 230 + i * 18.f); w.quadTo(310, 50 + i * 15.f, 625, 340 + i * 17.f); w.quadTo(940, 630 + i * 19.f, 1450, 198 + i * 12.f);
             c.drawPath(w, Paint::strokeP(A(p.a, light ? 0.035f : 0.05f), 1, CAP_BUTT, JOIN_ROUND));
         }
-    } else if (fam == FAM_NITRO) {
+    } else if (form() == FAM_NITRO) {
         for (int i = 0; i < 26; i++) {
             float ang = (float)(i * M_PI / 13), X = std::cos(ang), Y = std::sin(ang);
             Path w; w.moveTo(640 + X * 185, 370 + Y * 160); w.lineTo(640 + X * 1200, 370 + Y * 1100);
@@ -262,7 +257,7 @@ void Painter::tripDeleteTap() {
 
 void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void()> back, float right, const std::string& sub, bool stacked) {
     const FamPal& p = P3; bool light = !t.night;
-    const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI]; const Face& FI = F.face[F_INTER];
+    const Face& FB = F.face[F_INTER_B]; const Face& BI = kantig(); const Face& FI = F.face[F_INTER];
     uint32_t ink = p.ink;
     // 2.21: Fahrtseite nach Astra §2 (Zurueck bei (39,32) RP, Titel ab x 76 RP mit Grundlinie 42 RP); Liste unveraendert
     const bool v2 = mode == TRIP;
@@ -270,10 +265,10 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
     if (v2) { ln(c, 63, 40, 35, 40, ink, 3.2f); ln(c, 49, 26, 35, 40, ink, 3.2f); ln(c, 35, 40, 49, 54, ink, 3.2f); }
     else { ln(c, 70, 42, 44, 42, ink, 3.2f); ln(c, 56, 29, 44, 42, ink, 3.2f); ln(c, 44, 42, 56, 55, ink, 3.2f); }
     hit(20, 8, 98, 76, std::move(back));
-    const Face& TF = fam == FAM_APEX ? FB : BI;
-    float x0 = v2 ? 76 * D : 110.f, ts = v2 ? (fam == FAM_APEX ? 26 * D : 31 * D) : fam == FAM_APEX ? 32.f : fam == FAM_MAXIM ? 34.f : 36.f;
-    float maxW = (right > 0 ? right : fam == FAM_MAXIM ? 860.f : 1060.f) - x0;
-    uint32_t tc = fam == FAM_NITRO && !light ? 0xFFFFFFFF : ink;
+    const Face& TF = form() == FAM_APEX ? FB : BI;
+    float x0 = v2 ? 76 * D : 110.f, ts = v2 ? (form() == FAM_APEX ? 26 * D : 31 * D) : form() == FAM_APEX ? 32.f : form() == FAM_MAXIM ? 34.f : 36.f;
+    float maxW = (right > 0 ? right : form() == FAM_MAXIM ? 860.f : 1060.f) - x0;
+    uint32_t tc = ink;
     if (stacked) {                                       // v2.19: "Wirklich löschen?" – Datum und Uhrzeit zweizeilig, nie uebermalt
         text(c, cut(c, title, maxW, TF, ts * 0.78f), x0, 38, TF, ts * 0.78f, tc, AL_LEFT);
         text(c, cut(c, sub, maxW, FI, 21), x0, 70, FI, 21, p.sub, AL_LEFT);
@@ -288,28 +283,19 @@ void Painter::tripHeader(Canvas& c, const std::string& title, std::function<void
             }
         } else if (!sub.empty() && tw + 30 + measure(c, sub, FI, 22) <= maxW) text(c, sub, x0 + tw + 30, 52, FI, 22, p.sub, AL_LEFT);
     }
-    const float mk = v2 ? (fam == FAM_NITRO ? 25.f : 38.f) : 0.f;     // 2.21: Familienzeichen rechts nach Astra, Trennstrich davor
+    const float mk = v2 ? (form() == FAM_NITRO ? 25.f : 38.f) : 0.f;     // 2.21: Familienzeichen rechts nach Astra, Trennstrich davor
     c.save(); c.translate(mk, 0);
-    if (fam == FAM_APEX) {
-        for (int i = 0; i < 3; i++) { Path s; float x = 1082 + 10.f * i; s.moveTo(x, 50); s.lineTo(x + 7, 36); s.lineTo(x + 13, 36); s.lineTo(x + 6, 50); s.close(); c.drawPath(s, Paint(light ? 0xFF23813F : p.a)); }
-        text(c, "APEX", 1124, 50, FB, 19, ink, AL_LEFT, 2.4f);
-        c.restore(); c.save();
-        ln(c, v2 ? 27.5f : 40.f, v2 ? 62 * D : 84.f, v2 ? 1252.5f : 1240.f, v2 ? 62 * D : 84.f, t.divider, 1.4f, CAP_BUTT);
-    } else if (fam == FAM_MAXIM) {
-        for (int i = 0; i < 3; i++) { Path s; float x = 892 + 14.f * i; s.moveTo(x, 52); s.lineTo(x + 11, 25); s.lineTo(x + 20, 25); s.lineTo(x + 9, 52); s.close(); c.drawPath(s, Paint(i == 2 ? ink : 0xFFFF3B5D)); }
-        text(c, "MAXIM", 949, 52, BI, 34, ink, AL_LEFT, 4);
-        c.restore(); c.save();
-        c.save(); c.clipRect(1110, 0, 1280, 50);
-        for (int row = 0; row < 6; row++) for (int col = -2; col < 22; col++) if ((row + col) % 2 == 0) {
-            float y0 = row * 9.f, xq = 1110 + col * 9.f - y0 * 0.3057f;
-            Path q; q.moveTo(xq, y0); q.lineTo(xq + 9, y0); q.lineTo(xq + 9 - 9 * 0.3057f, y0 + 9); q.lineTo(xq - 9 * 0.3057f, y0 + 9); q.close();
-            c.drawPath(q, Paint(light ? 0xFF280A30 : 0xFFFFFFFF));
-        }
-        c.restore();
-    } else {
-        ico3(c, 1100, 43, 11 /* IC_BOLT */, 28, light ? p.a : p.tip, 1);
-        text(c, "NITRO", 1128, 51, BI, 22, ink, AL_LEFT, 2.4f);
-    }
+    // 2.22.3: Name des Designs statt der frueheren Familien, rechtsbuendig; keine Zielflagge, kein Logozeichen
+    static const char* const BRAND[FAM_COUNT] = {"VIOLETT-NEON", "VEKTOR", "FLUTLICHT"};
+    const float br = form() == FAM_MAXIM ? 1232 - mk : 1236 - mk;
+    const Face& BF = form() == FAM_APEX ? FB : BI; const float bs = form() == FAM_APEX ? 19.f : 24.f;
+    const float by = v2 && form() == FAM_MAXIM ? 40.f : 50.f;              // Fahrtseite Flutlicht: ueber der schraegen Reiterleiste
+    text(c, BRAND[fam], br, by, BF, bs, ink, AL_RIGHT, 2.4f);
+    if (form() == FAM_NITRO) { if (!v2) ico3(c, br - measure(c, BRAND[fam], BF, bs, 2.4f) - 20, 42, 11 /* IC_BOLT */, 26, light ? p.a : p.tip, 1); }
+    else if (form() == FAM_APEX) { const float x1 = br - measure(c, BRAND[fam], BF, bs, 2.4f) - 14; ln(c, x1, 34, x1, 50, p.a, 3, CAP_BUTT); }
+    else ln(c, br - measure(c, BRAND[fam], BF, bs, 2.4f), by + 11, br, by + 11, rot(), 3, CAP_BUTT);
+    c.restore(); c.save();
+    if (form() == FAM_APEX) ln(c, v2 ? 27.5f : 40.f, v2 ? 62 * D : 84.f, v2 ? 1252.5f : 1240.f, v2 ? 62 * D : 84.f, t.divider, 1.4f, CAP_BUTT);
     c.restore();
 }
 
@@ -371,19 +357,19 @@ void Painter::tripsPage(Canvas& c) {
     tripContainer(c, ly0, hs, hox, hoy);
     tripBg(c);
     const FamPal& p = P3; bool light = !t.night;
-    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = F.face[F_BARLOW_BI];
-    uint32_t acc = fam == FAM_APEX && light ? 0xFF23813F : p.a;
+    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = kantig();
+    uint32_t acc = p.a;
     // Zeilengeometrie je Familie (v2.19 Abschnitt 9.4: Maxim/Nitro ab y 84 mit 146 px, Clip oberhalb y 528, Fuss 48 px)
     float rowY0, rowH = tripRowH();
-    if (fam == FAM_APEX) rowY0 = 156;
+    if (form() == FAM_APEX) rowY0 = 156;
     else rowY0 = 84 * D;
-    float clipT = fam == FAM_APEX ? 157.f : 96.f, clipB = fam == FAM_APEX ? 656.f : 528 * D;
+    float clipT = form() == FAM_APEX ? 157.f : 96.f, clipB = form() == FAM_APEX ? 656.f : 528 * D;
     int total = std::max(tripTotal, (int)tripRows.size() + tripOffset);
     float maxScroll = std::max(0.f, (total - 3) * rowH);
     tripScroll = std::max(0.f, std::min(maxScroll, tripScroll));
     int first = (int)(tripScroll / rowH);
     float sub = tripScroll - first * rowH;
-    if (fam == FAM_APEX) {
+    if (form() == FAM_APEX) {
         static const char* const H[5] = {"FAHRT", "STRECKE", "DAUER", "\xC3\x98 FAHRT", "SPRIT"};
         static const float HX[5] = {54, 487, 674, 851, 1042};
         for (int i = 0; i < 5; i++) text(c, H[i], HX[i], 137, FB, 16, p.sub, AL_LEFT, 1.9f);
@@ -414,7 +400,7 @@ void Painter::tripsPage(Canvas& c) {
             float z = fitSize(this, size, minS, maxW, [&](float q) { return measure(c, s, f, q); });
             text(c, cut(c, s, maxW, f, z), x, yb, f, z, col, al);
         };
-        if (fam == FAM_APEX) {
+        if (form() == FAM_APEX) {
             if (pr) c.drawRect(40, y + 1, 1240, y + rowH - 1, Paint(t.pressed));
             if (gpsRoute) tripThumb(c, r.thumb, 40, y + 22, 150, 118, acc, P3.bg);
             else tripNoGps(c, 112, y + 80, 46, acc);
@@ -435,25 +421,25 @@ void Painter::tripsPage(Canvas& c) {
             ln(c, 1213, y + 72, 1221, y + 80, acc, 2.4f); ln(c, 1221, y + 80, 1213, y + 88, acc, 2.4f);
             ln(c, 40, y + rowH, 1240, y + rowH, t.divider, 1.2f, CAP_BUTT);
             hit(40, std::max(157.f, y), 1240, std::min(656.f, y + rowH), [this, id = r.id] { openTrip(id); });
-        } else if (fam == FAM_MAXIM) {
+        } else if (form() == FAM_MAXIM) {
             float x0 = 31, w = 1219, h = 170;
             Path card; card.moveTo(x0 + 48, y); card.lineTo(x0 + w, y); card.lineTo(x0 + w - 48, y + h); card.lineTo(x0, y + h); card.close();
-            c.drawPath(card, Paint(pr ? t.pressed : light ? 0xFFFFFDF7 : 0xFF3A1428));
+            c.drawPath(card, Paint(pr ? t.pressed : light ? p.sky : p.panel));
             Path wedge; wedge.moveTo(x0 + 48, y); wedge.lineTo(x0 + 350, y); wedge.lineTo(x0 + 302, y + h); wedge.lineTo(x0, y + h); wedge.close();
-            Shader ws = Shader::linear(0, y, 0, y + h, {0xFF5A0C2A, 0xFF1A0718});
+            Shader ws = Shader::linear(0, y, 0, y + h, light ? std::initializer_list<uint32_t>{p.press, p.panel} : std::initializer_list<uint32_t>{p.press, p.bg});
             Paint wp(0xFF000000); wp.shader = &ws; c.drawPath(wedge, wp);
             Path cut1; cut1.moveTo(x0 + 350, y); cut1.lineTo(x0 + 378, y); cut1.lineTo(x0 + 330, y + h); cut1.lineTo(x0 + 302, y + h); cut1.close();
-            Shader cs = Shader::linear(0, y, 0, y + h, {0xFFFFAA74, 0xFFDD0F43});
+            Shader cs = Shader::linear(0, y, 0, y + h, {rot(), mapMix(rot(), p.bg, 0.35f)});
             Paint cp(0xFF000000); cp.shader = &cs; c.drawPath(cut1, cp);
-            if (gpsRoute) tripThumb(c, r.thumb, x0 + 60, y + 22, 230, 126, 0xFFFF7F72, 0xFF2A0A1E);
-            else tripNoGps(c, x0 + 175, y + 85, 46, 0xFFFF7F72);
-            uint32_t ink = light ? 0xFF430E26 : 0xFFFFFFFF;
+            if (gpsRoute) tripThumb(c, r.thumb, x0 + 60, y + 22, 230, 126, p.a, light ? p.sky : p.key);
+            else tripNoGps(c, x0 + 175, y + 85, 46, p.a);
+            uint32_t ink = p.ink;
             text(c, cut(c, r.date, 250, BI, 40), 424, y + 72, BI, 40, ink, AL_LEFT);
-            text(c, cut(c, r.span, 250, FI, 22), 424, y + 118, FI, 22, light ? p.sub : 0xFFEBCEDC, AL_LEFT);
+            text(c, cut(c, r.span, 250, FI, 22), 424, y + 118, FI, 22, p.sub, AL_LEFT);
             text(c, r.km, 695, y + 72, BI, 40, ink, AL_LEFT);
-            text(c, cut(c, r.dur + " / " + stLabel, 250, FI, 21), 695, y + 118, FI, 21, caution ? p.caution : light ? p.sub : 0xFFEBCEDC, AL_LEFT);
+            text(c, cut(c, r.dur + " / " + stLabel, 250, FI, 21), 695, y + 118, FI, 21, caution ? p.caution : p.sub, AL_LEFT);
             fitText(noCost ? DASH : r.cost, 960, y + 76, BI, 44, 30, 205, p.a, AL_LEFT);
-            fitText(liters, 960, y + 118, FI, 21, 15, 205, light ? p.sub : 0xFFEBCEDC, AL_LEFT);
+            fitText(liters, 960, y + 118, FI, 21, 15, 205, p.sub, AL_LEFT);
             ln(c, 1173, y + 74, 1181, y + 82, p.a, 2.4f); ln(c, 1181, y + 82, 1173, y + 90, p.a, 2.4f);
             hit(x0, std::max(clipT, y), x0 + w, std::min(clipB, y + h), [this, id = r.id] { openTrip(id); });
         } else {
@@ -461,7 +447,7 @@ void Painter::tripsPage(Canvas& c) {
             Path sh; sh.moveTo(x0 + 22, y); sh.lineTo(x0 + w - 10, y); sh.lineTo(x0 + w, y + 13); sh.lineTo(x0 + w - 22, y + h - 10);
             sh.lineTo(x0 + w - 35, y + h); sh.lineTo(x0 + 12, y + h); sh.lineTo(x0, y + h - 14); sh.close();
             c.save(); c.translate(0, 6); c.drawPath(sh, Paint(p.key)); c.restore();
-            Shader bs = light ? Shader::linear(0, y, 0, y + h, {0xFFFFFFFF, 0xFFF0F6FF, 0xFFCDDFFF}) : Shader::linear(0, y, 0, y + h, {0xFF5045B6, 0xFF292575, 0xFF1A1952});
+            Shader bs = light ? Shader::linear(0, y, 0, y + h, {0xFFFFFFFF, p.panel, p.press}) : Shader::linear(0, y, 0, y + h, {p.press, p.panel, mapMix(p.panel, p.bg, 0.6f)});
             Paint bp(0xFF000000); bp.shader = &bs; c.drawPath(sh, bp);
             if (pr) c.drawPath(sh, Paint(A(0xFFFFFFFF, 0.18f)));
             c.drawPath(sh, Paint::strokeP(p.key, 6, CAP_ROUND, JOIN_ROUND));
@@ -481,7 +467,7 @@ void Painter::tripsPage(Canvas& c) {
             const float safeL = 710 * D, safeR = 955 * D, cxm = 832 * D, safeW = safeR - safeL - 8;
             std::string amt = noCost ? std::string(DASH) : r.cost;
             float az = fitSize(this, 34 * D, 28 * D, safeW, [&](float q) { return measure(c, amt, BI, q) + q * 0.12f; });
-            const uint32_t navy = 0xFF0A0C35;
+            const uint32_t navy = p.key;
             if (measure(c, amt, BI, az) + az * 0.12f <= safeW) {
                 text(c, amt, cxm, y + 60 * D, BI, az, navy, AL_CENTER);
                 fitText(liters, cxm, y + 92 * D, FB, 16 * D, 13 * D, safeW, navy, AL_CENTER);
@@ -502,7 +488,7 @@ void Painter::tripsPage(Canvas& c) {
     else if (!tripHint.empty()) foot = tripHint;
     else foot = std::to_string(tripTotal) + (tripTotal == 1 ? " Fahrt" : " Fahrten") + " \xC2\xB7 Lokal gespeichert";
     if (tripRows.empty() && !tripHint.empty()) text(c, cut(c, tripHint, 1100, FB, 26), 640, 380, FB, 26, p.ink, AL_CENTER);
-    if (fam == FAM_APEX) text(c, cut(c, foot, 900, FI, 18), 1230, 700, FI, 18, p.sub, AL_RIGHT);
+    if (form() == FAM_APEX) text(c, cut(c, foot, 900, FI, 18), 1230, 700, FI, 18, p.sub, AL_RIGHT);
     else {                                                                  // Fuss: Inter 15, rechtsbuendig, 32 px Rand, kein Lauftext
         auto lines = wrapText(foot, 900 * D, [&](const std::string& s) { return measure(c, s, FI, 15 * D); });
         if (lines.size() <= 1) text(c, foot, 992 * D, 558 * D, FI, 15 * D, p.sub, AL_RIGHT);
@@ -518,7 +504,7 @@ void Painter::tripsPage(Canvas& c) {
 // ================================================================== Fahrt
 void Painter::tripTabs(Canvas& c) {
     const FamPal& p = P3; bool light = !t.night;
-    const Face& FB = F.face[F_INTER_B]; const Face& BI = F.face[F_BARLOW_BI];
+    const Face& FB = F.face[F_INTER_B]; const Face& BI = kantig();
     // 2.21: Reiter mit Zeichen aus dem Vektorbestand; Apex/Nitro unten ab y 502 RP, Maxim rechte Schraegleiste
     static Path ICO[5]; static bool init = false;
     if (!init) {
@@ -534,28 +520,28 @@ void Painter::tripTabs(Canvas& c) {
     for (int i = 0; i < 5; i++) {
         bool on = i == tripTab, pr = pressed == (int)hits.size();
         float l, tp, r, b;
-        if (fam == FAM_APEX) {
+        if (form() == FAM_APEX) {
             l = 27.5f + 245.f * i; tp = 627.5f; r = l + 245; b = 720;
-            uint32_t col = on ? (light ? 0xFF23813F : p.a) : p.sub;
-            if (on) { Shader g = Shader::linear(0, tp, 0, b, {A(light ? 0xFF23813F : p.a, 0.10f), A(light ? 0xFF23813F : p.a, 0.0f)}); Paint q(0xFF000000); q.shader = &g; c.drawRect(l, tp, r, b, q); }
+            uint32_t col = on ? (p.a) : p.sub;
+            if (on) { Shader g = Shader::linear(0, tp, 0, b, {A(p.a, 0.10f), A(p.a, 0.0f)}); Paint q(0xFF000000); q.shader = &g; c.drawRect(l, tp, r, b, q); }
             if (pr) c.drawRect(l, tp, r, b, Paint(t.pressed));
             ln(c, l + 2, tp, r - 2, tp, on ? col : t.divider, on ? 4.f : 1.2f, CAP_BUTT);
             float tw = measure(c, TAB_NAME[i], FB, 24), x = (l + r) / 2 - (tw + 36) / 2;
             icon(i, x + 13, 671, 26, col);
             text(c, TAB_NAME[i], x + 36, 680, FB, 24, on ? col : p.ink, AL_LEFT);
-        } else if (fam == FAM_MAXIM) {
+        } else if (form() == FAM_MAXIM) {
             l = 1110; tp = 53 + 132.f * i; r = 1280; b = tp + 132;
             Path k2; k2.moveTo(l, tp + 21); k2.lineTo(r, tp); k2.lineTo(r, b - 4); k2.lineTo(l, b + 17 - 4); k2.close();
-            c.drawPath(k2, Paint(on ? 0xFFD61C43 : pr ? 0xFF6A2032 : 0xFF4D1821));
-            if (on) { Path f; f.moveTo(l, b + 13); f.lineTo(r, b - 8); f.lineTo(r, b - 4); f.lineTo(l, b + 17); f.close(); c.drawPath(f, Paint(0xFFFFD84E)); }
-            icon(i, (l + r) / 2, tp + 52, 30, 0xFFFFF5EC);
-            text(c, TAB_NAME[i], (l + r) / 2, tp + 100, BI, 26, 0xFFFFF5EC, AL_CENTER, 0.4f);
+            c.drawPath(k2, Paint(on ? ROT_VOLL : pr ? p.press : p.panel));
+            if (on) { Path f; f.moveTo(l, b + 13); f.lineTo(r, b - 8); f.lineTo(r, b - 4); f.lineTo(l, b + 17); f.close(); c.drawPath(f, Paint(light ? p.sky : p.a)); }
+            icon(i, (l + r) / 2, tp + 52, 30, on ? 0xFFFFFFFF : p.a);
+            text(c, TAB_NAME[i], (l + r) / 2, tp + 100, BI, 26, on ? 0xFFFFFFFF : p.ink, AL_CENTER, 0.4f);
         } else {
             l = 27.5f + 245.f * i; tp = 627.5f; r = l + 237; b = tp + 70;
             Path s2; s2.moveTo(l + 20, tp); s2.lineTo(r - 8, tp); s2.lineTo(r, tp + 11); s2.lineTo(r - 20, b - 8); s2.lineTo(r - 30, b); s2.lineTo(l + 10, b); s2.lineTo(l, b - 12); s2.close();
             c.save(); c.translate(0, 6); c.drawPath(s2, Paint(p.key)); c.restore();
             if (on) { Shader g = Shader::linear(0, tp, 0, b, {0xFFFFF9C5, 0xFFFFC52A, 0xFFFF7A06}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
-            else if (light) { Shader g = Shader::linear(0, tp, 0, b, {0xFFFFFFFF, 0xFFE9E6FF, 0xFFD2CCFA}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
+            else if (light) { Shader g = Shader::linear(0, tp, 0, b, {0xFFFFFFFF, p.panel, p.press}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
             else { Shader g = Shader::linear(0, tp, 0, b, {0xFF995CFF, 0xFF5A2BD9, 0xFF2F218D}); Paint q(0xFF000000); q.shader = &g; c.drawPath(s2, q); }
             if (pr) c.drawPath(s2, Paint(A(0xFFFFFFFF, 0.2f)));
             c.drawPath(s2, Paint::strokeP(p.key, 4, CAP_ROUND, JOIN_ROUND));
@@ -570,41 +556,41 @@ void Painter::tripTabs(Canvas& c) {
 
 /** Grosser Kopf (Abschnitt 3): Betrag und Preisstatus, nie gekuerzt; bei Platzmangel Status in die zweite Zeile. */
 void Painter::tripBigHead(Canvas& c, float l, float tp, float w, float h) {
-    const FamPal& p = P3; bool light = !t.night;
-    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = F.face[F_BARLOW_BI];
+    const FamPal& p = P3;
+    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = kantig();
     std::string amt = trip.fbAmount.empty() ? std::string(DASH) : trip.fbAmount, st = priceState(trip.fbAmount, trip.fbQuality);
     bool pr = pressed == (int)hits.size();
     uint32_t ink, subc;
-    const Face& AF = fam == FAM_APEX ? FB : BI;
-    if (fam == FAM_NITRO) {
+    const Face& AF = form() == FAM_APEX ? FB : BI;
+    if (form() == FAM_NITRO) {
         Path pl; pl.moveTo(l + 10, tp); pl.lineTo(l + w, tp); pl.lineTo(l + w - 10, tp + h); pl.lineTo(l, tp + h); pl.close();
-        c.save(); c.translate(0, 4); c.drawPath(pl, Paint(0xFF0A0C35)); c.restore();
+        c.save(); c.translate(0, 4); c.drawPath(pl, Paint(p.key)); c.restore();
         Shader g = Shader::linear(0, tp, 0, tp + h, {0xFFFFF9C5, 0xFFFFC52A, 0xFFFF7A06}); Paint q(0xFF000000); q.shader = &g; c.drawPath(pl, q);
-        c.drawPath(pl, Paint::strokeP(0xFF0A0C35, 3, CAP_ROUND, JOIN_ROUND));
-        ink = subc = 0xFF0A0C35;
-    } else if (fam == FAM_MAXIM) {
+        c.drawPath(pl, Paint::strokeP(p.key, 3, CAP_ROUND, JOIN_ROUND));
+        ink = subc = p.key;
+    } else if (form() == FAM_MAXIM) {
         Path pl; pl.moveTo(l + 14, tp); pl.lineTo(l + w, tp); pl.lineTo(l + w - 14, tp + h); pl.lineTo(l, tp + h); pl.close();
-        Shader g = Shader::linear(l, 0, l + w, 0, {0xFF5E1431, 0xFFA71A3C}); Paint q(0xFF000000); q.shader = &g; c.drawPath(pl, q);
-        ln(c, l + 14, tp, l, tp + h, 0xFFFF7F72, 3, CAP_BUTT);
-        ink = 0xFFFFFFF9; subc = 0xFFFFD7DF;
+        Shader g = Shader::linear(l, 0, l + w, 0, {p.panel, p.press}); Paint q(0xFF000000); q.shader = &g; c.drawPath(pl, q);
+        ln(c, l + 14, tp, l, tp + h, rot(), 4, CAP_BUTT);
+        ink = p.ink; subc = p.sub;
     } else {
         rrect(c, l, tp, l + w, tp + h, 14, pr ? t.pressed : t.tile);
-        ink = light ? 0xFF136736 : p.a; subc = p.sub;
+        ink = p.a; subc = p.sub;
     }
-    if (pr && fam != FAM_APEX) c.drawRect(l, tp, l + w, tp + h, Paint(A(0xFFFFFFFF, 0.15f)));
+    if (pr && form() != FAM_APEX) c.drawRect(l, tp, l + w, tp + h, Paint(A(0xFFFFFFFF, 0.15f)));
     float pad = 16 * D;
     ico3(c, l + pad + 4, tp + h / 2, 7 /* IC_TANK */, 22 * D, ink, 1.8f);
     float x = l + pad + 34, avail = w - (x - l) - pad;
-    float stW = st.empty() ? 0 : measure(c, st, fam == FAM_APEX ? FI : FB, 15 * D) + 14;
-    float az = fitSize(this, 28 * D, 23 * D, avail - stW, [&](float z) { return measure(c, amt, AF, z) + (fam == FAM_APEX ? 0 : z * 0.12f); });
+    float stW = st.empty() ? 0 : measure(c, st, form() == FAM_APEX ? FI : FB, 15 * D) + 14;
+    float az = fitSize(this, 28 * D, 23 * D, avail - stW, [&](float z) { return measure(c, amt, AF, z) + (form() == FAM_APEX ? 0 : z * 0.12f); });
     bool two = !st.empty() && measure(c, amt, AF, az) + stW > avail;
     if (two) {
-        az = fitSize(this, 24 * D, 23 * D, avail, [&](float z) { return measure(c, amt, AF, z) + (fam == FAM_APEX ? 0 : z * 0.12f); });
+        az = fitSize(this, 24 * D, 23 * D, avail, [&](float z) { return measure(c, amt, AF, z) + (form() == FAM_APEX ? 0 : z * 0.12f); });
         text(c, amt, x, tp + h * 0.52f, AF, az, ink, AL_LEFT);
         text(c, st, x, tp + h * 0.52f + 16 * D, FI, 13 * D, subc, AL_LEFT);
     } else {
         text(c, amt, x, tp + h / 2 + az * 0.36f, AF, az, ink, AL_LEFT);
-        if (!st.empty()) text(c, st, l + w - pad, tp + h / 2 + 6 * D, fam == FAM_APEX ? FI : FB, 15 * D, subc, AL_RIGHT);
+        if (!st.empty()) text(c, st, l + w - pad, tp + h / 2 + 6 * D, form() == FAM_APEX ? FI : FB, 15 * D, subc, AL_RIGHT);
     }
     hit(l, tp, l + w, tp + h, [this] { tripTab = 4; tripBig = false; });
 }
@@ -629,9 +615,9 @@ void Painter::tripPage(Canvas& c) {
         tripLiveAsk = nowU; sink(CMD_TRIP_LIVE, tripReq, tripId);
     }
     if (loaded && trip.state == "gone") {
-        text(c, "Diese Fahrt ist nicht mehr gespeichert.", fam == FAM_MAXIM ? 560.f : 640.f, 360, F.face[F_INTER_B], 28, p.sub, AL_CENTER);
+        text(c, "Diese Fahrt ist nicht mehr gespeichert.", form() == FAM_MAXIM ? 560.f : 640.f, 360, F.face[F_INTER_B], 28, p.sub, AL_CENTER);
     } else if (!loaded) {
-        text(c, "Fahrt wird gelesen \xE2\x80\xA6", fam == FAM_MAXIM ? 560.f : 640.f, 360, F.face[F_INTER_B], 28, p.sub, AL_CENTER);
+        text(c, "Fahrt wird gelesen \xE2\x80\xA6", form() == FAM_MAXIM ? 560.f : 640.f, 360, F.face[F_INTER_B], 28, p.sub, AL_CENTER);
     } else if (tripTab == 0 && tmap.sources) tripMapSources(c);
     else if (tripTab == 0) tripOverview(c);
     else if (tripTab == 1) tripPlot(c);
@@ -645,13 +631,13 @@ void Painter::tripPage(Canvas& c) {
     bool del = tripDeletable() && !big;
     if (!tripDelId.empty() && (tripDelId != tripId || nowU - tripDelT > DEL_ARM_MS || !del)) tripDelId.clear();
     bool armed = del && tripDelId == tripId;
-    float dr = fam == FAM_APEX ? 1060.f : fam == FAM_MAXIM ? 860.f : 1070.f, dl = dr - 260;
+    float dr = form() == FAM_APEX ? 1060.f : form() == FAM_MAXIM ? 860.f : 1070.f, dl = dr - 260;
     // 2.21 Kopf (Astra §2): GPS-Zustand bei x 765 RP (Maxim 627) vor dem Familienzeichen; Grossansicht mit Preis und GPS-Tempo
     const bool liveMap = live && tripTab == 0 && !tmap.sources;
-    const float statusX = (fam == FAM_MAXIM ? 627 : 765) * D, divX = (fam == FAM_MAXIM ? 707 : 845) * D;
-    const float bigR = liveMap ? statusX - 14 * D : (fam == FAM_MAXIM ? 700 : 850) * D, bigW = (fam == FAM_MAXIM ? 252 : 290) * D, bigL = bigR - bigW;
-    const Face& SF = fam == FAM_APEX ? F.face[F_INTER_B] : F.face[F_BARLOW_BI];
-    const float sz = (fam == FAM_APEX ? 24 : 28) * D;
+    const float statusX = (form() == FAM_MAXIM ? 627 : 765) * D, divX = (form() == FAM_MAXIM ? 707 : 845) * D;
+    const float bigR = liveMap ? statusX - 14 * D : (form() == FAM_MAXIM ? 700 : 850) * D, bigW = (form() == FAM_MAXIM ? 252 : 290) * D, bigL = bigR - bigW;
+    const Face& SF = form() == FAM_APEX ? F.face[F_INTER_B] : kantig();
+    const float sz = (form() == FAM_APEX ? 24 : 28) * D;
     std::string spd;
     float spL = bigL;
     if (big && live) {
@@ -668,7 +654,7 @@ void Painter::tripPage(Canvas& c) {
         if (span.size() == 5 && isdigit((unsigned char)span[0]) && span[2] == ':') sub = "seit " + span;
     }
     else if (armed) { size_t q = title.find(" / "); if (q != std::string::npos) { sub = title.substr(q + 3); title = title.substr(0, q); stacked = true; } }
-    if (big && fam == FAM_MAXIM) sub.clear();                            // enger Maxim-Kopf: "seit …" ausblenden
+    if (big && form() == FAM_MAXIM) sub.clear();                            // enger Maxim-Kopf: "seit …" ausblenden
     tripHeader(c, title, [this] {
         tripDelId.clear();
         if (tmap.sources) tmap.sources = false;
@@ -677,14 +663,14 @@ void Painter::tripPage(Canvas& c) {
         else { mode = TRIPS; tripScroll = tripTop * tripRowH(); TripLive::get().close(); MapService::get().cancel(); if (sink) sink(CMD_TRIP_LIST, std::max(0, tripTop - 1), ""); }
     }, right, sub, stacked);
     if (liveMap) {
-        const MapLook ML = mapLook(fam, t.night);
+        const MapLook ML = kartenLook(fam, t.night);
         ln(c, divX, 30, divX, 58, t.divider, 1.4f, CAP_BUTT);
         if (tmap.hdrLost) {                                              // GPS-Verlust ersetzt die Statusanzeige
             int64_t sec = std::max<int64_t>(0, tmap.hdrLostMs / 1000);
             char b[64];
             if (sec < 60) snprintf(b, sizeof b, "GPS-Signal fehlt \xC2\xB7 %lld s", (long long)sec);
             else snprintf(b, sizeof b, "GPS-Signal fehlt \xC2\xB7 %lld min", (long long)(sec / 60));
-            text(c, b, divX - 20, 50, F.face[F_INTER_B], 21, t.night ? 0xFFFFD467 : 0xFF8A4600, AL_RIGHT);
+            text(c, b, divX - 20, 50, F.face[F_INTER_B], 21, p.caution, AL_RIGHT);
         } else {
             const TripGeo* G = tmap.geo && tmap.geo->id == tripId ? tmap.geo.get() : nullptr;
             bool fix = G && !G->track.pts.empty() && G->fixAt > 0;
@@ -717,8 +703,8 @@ void Painter::tripPage(Canvas& c) {
  */
 void Painter::tripData(Canvas& cv, bool live) {
     const bool night = t.night;
-    const MapLook ML = mapLook(fam, night);
-    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = F.face[F_BARLOW_BI];
+    const MapLook ML = kartenLook(fam, night);
+    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = kantig();
     const TripGeo* G = tmap.geo && tmap.geo->id == tripId ? tmap.geo.get() : nullptr;
     std::string km = trip.kBig.empty() ? std::string(DASH) : trip.kBig;
     std::string dauer = kvOf(trip.O, "Dauer"), fahr = kvOf(trip.O, "Fahrzeit"), avg = kvOf(trip.O, "\xC3\x98 in Bewegung"), vmax = kvOf(trip.O, "Spitze");
@@ -736,22 +722,22 @@ void Painter::tripData(Canvas& cv, bool live) {
     if (live) rows = {{"Strecke", km, 0}, {"Dauer", dauer, 1}, {"\xC3\x98 in Bewegung", avg, 2}, {"Spitze", vmax, 3}};
     else rows = {{"Dauer", dauer, 1}, {"Fahrzeit", fahr, 1}, {"\xC3\x98 in Bewegung", avg, 2}, {"Spitze", vmax, 3}};
     // Akzent am Instrument (gleiche Uhr wie die Fahrzeugmarke)
-    const float accDur = fam == FAM_MAXIM ? 180.f : fam == FAM_NITRO ? 200.f : 220.f;
+    const float accDur = form() == FAM_MAXIM ? 180.f : form() == FAM_NITRO ? 200.f : 220.f;
     const float au = prefs.flowCalm || tmap.accentAt == 0 ? 1.f : std::min(1.f, (nowU - tmap.accentAt) / accDur);
     const bool accent = live && ik >= 0 && au < 1;
     const float frac = ik < 0 ? 0.f : std::min(1.f, ik / 160.f);       // ueber 160 nur die Skala am Anschlag, Ziffern vollstaendig
     // Geometrie je Theme (Astra §2): Infofeld, Zeilenbeginn, Zeilenhoehe, Preisflaeche
     float X, Y, Wd, Hd, rowY, rowH, priceY;
-    if (fam == FAM_MAXIM) { X = 644; Y = 70; Wd = 242; Hd = 484; rowY = 182; rowH = 47; priceY = 387; }
-    else if (fam == FAM_NITRO) { X = 702; Y = 70; Wd = 300; Hd = 414; rowY = 152; rowH = 41; priceY = 328; }
+    if (form() == FAM_MAXIM) { X = 644; Y = 70; Wd = 242; Hd = 484; rowY = 182; rowH = 47; priceY = 387; }
+    else if (form() == FAM_NITRO) { X = 702; Y = 70; Wd = 300; Hd = 414; rowY = 152; rowH = 41; priceY = 328; }
     else { X = 708; Y = 70; Wd = 294; Hd = 414; rowY = 175; rowH = 39; priceY = 341; }
     // 2.21: Inhalt ohne Akzent; zeichnet in die Ebene (Rasterpunkte) oder direkt, liefert die Trefferflaeche des Preisfelds
     auto draw = [&](Canvas& c, bool pr, float& hl, float& ht, float& hr, float& hb) {
         // Preis: Betrag vor dem Zeichnen messen, zuerst auf 22/26/24 reduzieren, sonst kompakt zweizeilig (Flaeche waechst nach oben)
-        const Face& AF = fam == FAM_APEX ? FB : BI;
-        const float aBig = fam == FAM_MAXIM ? 37.f : fam == FAM_NITRO ? 31.f : 29.f, aMin = fam == FAM_MAXIM ? 26.f : fam == FAM_NITRO ? 24.f : 22.f;
-        const float slantA = fam == FAM_APEX ? 0.f : 0.12f;
-        const float amtX = fam == FAM_MAXIM ? 30.f : fam == FAM_NITRO ? 68.f : 52.f, amtR = fam == FAM_MAXIM ? 40.f : fam == FAM_NITRO ? 44.f : 36.f;
+        const Face& AF = form() == FAM_APEX ? FB : BI;
+        const float aBig = form() == FAM_MAXIM ? 37.f : form() == FAM_NITRO ? 31.f : 29.f, aMin = form() == FAM_MAXIM ? 26.f : form() == FAM_NITRO ? 24.f : 22.f;
+        const float slantA = form() == FAM_APEX ? 0.f : 0.12f;
+        const float amtX = form() == FAM_MAXIM ? 30.f : form() == FAM_NITRO ? 68.f : 52.f, amtR = form() == FAM_MAXIM ? 40.f : form() == FAM_NITRO ? 44.f : 36.f;
         const float amtAvail = Wd - amtX - amtR;
         auto amtW = [&](const std::string& s, float z) { return measure(c, s, AF, z) + z * slantA; };
         float az = fitSize(this, aBig, aMin, amtAvail, [&](float z) { return amtW(amount, z); });
@@ -776,7 +762,7 @@ void Painter::tripData(Canvas& cv, bool live) {
         };
         auto chevron = [&](float x, float y, uint32_t col) { ln(c, x - 3.5f, y - 7, x + 3.5f, y, col, 2.2f); ln(c, x + 3.5f, y, x - 3.5f, y + 7, col, 2.2f); };
 
-        if (fam == FAM_APEX) {
+        if (form() == FAM_APEX) {
             const uint32_t acc = ML.ac, ink = ML.ink, sub = ML.sub;
             const float cx = X + Wd / 2, cy = Y + 111, R = 101;
             if (live) {
@@ -792,7 +778,7 @@ void Painter::tripData(Canvas& cv, bool live) {
                     c.drawPath(fill, Paint::strokeP(mapAlpha(acc, night ? 0.18f : 0.14f), 15, CAP_ROUND, JOIN_ROUND));
                     c.drawPath(fill, Paint::strokeP(acc, 7, CAP_ROUND, JOIN_ROUND));
                     float an = (float)((167 + 206 * frac) * M_PI / 180);
-                    circle(c, cx + std::cos(an) * R, cy + std::sin(an) * R, 6, night ? 0xFFE4FFB8 : 0xFFFFFFFF);         // hellgruene Spitze
+                    circle(c, cx + std::cos(an) * R, cy + std::sin(an) * R, 6, mapMix(acc, 0xFFFFFFFFu, night ? 0.6f : 1.f));         // hellgruene Spitze
                     ring(c, cx + std::cos(an) * R, cy + std::sin(an) * R, 6, acc, 2);
                 }
                 text(c, "0", cx + std::cos(167 * M_PI / 180) * R + 4, cy + std::sin(167 * M_PI / 180) * R + 24, FB, 13, sub, AL_CENTER);
@@ -823,16 +809,16 @@ void Painter::tripData(Canvas& cv, bool live) {
             text(c, litLine, X + amtX, by + 23, FI, lz, sub, AL_LEFT);
             chevron(X + Wd - 20, (pTop + pBot) / 2, acc);
             hl = X; ht = pTop; hr = X + Wd; hb = pBot;
-        } else if (fam == FAM_MAXIM) {
-            const uint32_t ink = ML.ink, sub = ML.sub, acc = night ? 0xFFFF5267 : 0xFFB00035, warm = night ? 0xFFFFB347 : 0xFFC2560E;
+        } else if (form() == FAM_MAXIM) {
+            const uint32_t ink = ML.ink, sub = ML.sub, acc = ML.ac, warm = rot();
             const float ph = 130;
-            { Shader g2 = night ? Shader::linear(0, Y, 0, Y + ph, {0xFF33101F, 0xFF230B18}) : Shader::linear(0, Y, 0, Y + ph, {0xFFFCEFF0, 0xFFF6E1E3});
+            { Shader g2 = Shader::linear(0, Y, 0, Y + ph, {night ? P3.press : P3.sky, P3.panel});
               Paint q(0xFF000000); q.shader = &g2; c.drawRect(X, Y, X + Wd, Y + ph, q); }
             for (int i = 0; i < 6; i++) {                                    // statische Schraegstreifen oben rechts
                 float x0 = X + 150 + 15.f * i; Path p; p.moveTo(x0 + 26, Y); p.lineTo(x0 + 34, Y); p.lineTo(x0 + 8, Y + 62); p.lineTo(x0, Y + 62); p.close();
                 c.drawPath(p, Paint(mapAlpha(acc, night ? 0.10f : 0.07f)));
             }
-            ln(c, X, Y + 1.5f, X + 56, Y + 1.5f, acc, 3, CAP_BUTT);
+            ln(c, X, Y + 1.5f, X + 56, Y + 1.5f, acc, 3, CAP_BUTT); ln(c, X + Wd - 40, Y + 1.5f, X + Wd, Y + 1.5f, rot(), 3, CAP_BUTT);
             text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", X + 12, Y + 24, BI, 15, sub, AL_LEFT, 1);
             float vz = fitSize(this, 100, 48, 149, [&](float z) { return measure(c, mainV, BI, z) + z * 0.12f; });
             if (none) vz = 52;
@@ -860,37 +846,37 @@ void Painter::tripData(Canvas& cv, bool live) {
                 text(c, rows[i].v, X + Wd - 2, y + rowH / 2 + 8, BI, z, ink, AL_RIGHT);
             }
             Path pl; pl.moveTo(X + 16, pTop); pl.lineTo(X + Wd + 4, pTop); pl.lineTo(X + Wd - 12, pBot); pl.lineTo(X, pBot); pl.close();
-            { Shader g2 = night ? Shader::linear(X, 0, X + Wd, 0, {0xFF5E1431, 0xFFC4153E}) : Shader::linear(X, 0, X + Wd, 0, {0xFFA0002F, 0xFFD81B45});
+            { Shader g2 = Shader::linear(X, 0, X + Wd, 0, {P3.panel, P3.press});
               Paint q(0xFF000000); q.shader = &g2; c.drawPath(pl, q); }
             Path edge; edge.moveTo(X + 16, pTop); edge.lineTo(X + 22, pTop); edge.lineTo(X + 6, pBot); edge.lineTo(X, pBot); edge.close();
-            { Shader eg = Shader::linear(0, pTop, 0, pBot, {0xFFFFAA74, 0xFFDD0F43}); Paint ep(0xFF000000); ep.shader = &eg; c.drawPath(edge, ep); }
+            { Shader eg = Shader::linear(0, pTop, 0, pBot, {rot(), mapMix(rot(), P3.bg, 0.35f)}); Paint ep(0xFF000000); ep.shader = &eg; c.drawPath(edge, ep); }
             if (pr) c.drawPath(pl, Paint(mapAlpha(0xFFFFFFFFu, 0.14f)));
-            ico3(c, X + 38, pTop + 20, 7 /* IC_TANK */, 17, 0xFFFFFFF9, 1.6f);
-            text(c, "SPRITKOSTEN", X + 54, pTop + 26, BI, 15, 0xFFFFFFF9, AL_LEFT, 1.2f);
+            ico3(c, X + 38, pTop + 20, 7 /* IC_TANK */, 17, ink, 1.6f);
+            text(c, "SPRITKOSTEN", X + 54, pTop + 26, BI, 15, ink, AL_LEFT, 1.2f);
             float by = pTop + 64;
-            text(c, a1, X + amtX, by, BI, az, 0xFFFFFFF9, AL_LEFT);
-            if (!a2.empty()) { by += az + 2; text(c, a2, X + amtX, by, BI, az, 0xFFFFFFF9, AL_LEFT); }
+            text(c, a1, X + amtX, by, BI, az, ink, AL_LEFT);
+            if (!a2.empty()) { by += az + 2; text(c, a2, X + amtX, by, BI, az, ink, AL_LEFT); }
             float lz = fitSize(this, 15.5f, 9, Wd - amtX - 26, [&](float z) { return measure(c, litLine, FI, z); });
-            text(c, litLine, X + amtX, by + 22, FI, lz, 0xFFFFD7DF, AL_LEFT);
-            chevron(X + Wd - 30, (pTop + pBot) / 2 + 4, 0xFFFFFFF9);
+            text(c, litLine, X + amtX, by + 22, FI, lz, sub, AL_LEFT);
+            chevron(X + Wd - 30, (pTop + pBot) / 2 + 4, ink);
             hl = X; ht = pTop; hr = X + Wd + 4; hb = pBot;
         } else {
-            const uint32_t ink = night ? 0xFFFFFFFF : 0xFF161048, sub = ML.sub, dark = 0xFF120F3E;
-            const uint32_t cyan = night ? 0xFF52F6FF : 0xFF154AB5;
+            const uint32_t ink = ML.ink, sub = ML.sub, dark = P3.key;
+            const uint32_t cyan = ML.ac;
             Path sh; const float k2 = 14;
             sh.moveTo(X + k2, Y); sh.lineTo(X + Wd - k2, Y); sh.lineTo(X + Wd, Y + k2); sh.lineTo(X + Wd, Y + Hd - k2); sh.lineTo(X + Wd - k2, Y + Hd);
             sh.lineTo(X + k2, Y + Hd); sh.lineTo(X, Y + Hd - k2); sh.lineTo(X, Y + k2); sh.close();
-            { Shader bs = night ? Shader::linear(0, Y, 0, Y + Hd, {0xFF3C2FA3, 0xFF2A2080, 0xFF1D175C}) : Shader::linear(0, Y, 0, Y + Hd, {0xFFFFFFFF, 0xFFF1F3FF, 0xFFE2E6FF});
+            { Shader bs = Shader::linear(0, Y, 0, Y + Hd, {night ? P3.press : 0xFFFFFFFFu, P3.panel, night ? mapMix(P3.panel, P3.bg, 0.6f) : P3.press});
               Paint bp(0xFF000000); bp.shader = &bs; c.drawPath(sh, bp); }
             { Path beam; beam.moveTo(X + Wd - 110, Y); beam.lineTo(X + Wd - k2, Y); beam.lineTo(X + Wd, Y + k2); beam.lineTo(X + Wd, Y + 120); beam.lineTo(X + 150, Y + 210); beam.close();
-              c.drawPath(beam, Paint(night ? mapAlpha(0xFFFFFFFFu, 0.06f) : mapAlpha(0xFF7B5CFFu, 0.07f))); }
+              c.drawPath(beam, Paint(night ? mapAlpha(0xFFFFFFFFu, 0.06f) : mapAlpha(P3.b, 0.07f))); }
             for (int r = 0; r < 4; r++) for (int q = 0; q < 6; q++) {           // statisches Halbtonmuster
                 float s2 = 2.6f - 0.45f * r, x = X + Wd - 70 + q * 9.f, y = Y + 12 + r * 9.f;
-                c.drawRect(x - s2 / 2, y - s2 / 2, x + s2 / 2, y + s2 / 2, Paint(mapAlpha(night ? 0xFFFFFFFFu : 0xFF5523B8u, 0.22f)));
+                c.drawRect(x - s2 / 2, y - s2 / 2, x + s2 / 2, y + s2 / 2, Paint(mapAlpha(night ? 0xFFFFFFFFu : P3.a, 0.22f)));
             }
             c.drawPath(sh, Paint::strokeP(dark, 3, CAP_ROUND, JOIN_MITER));
             Path tab; tab.moveTo(X + 16, Y + 14); tab.lineTo(X + 182, Y + 14); tab.lineTo(X + 172, Y + 46); tab.lineTo(X + 6, Y + 46); tab.close();
-            c.drawPath(tab, Paint(night ? 0xFF15103F : 0xFF5523B8));
+            c.drawPath(tab, Paint(night ? P3.bg : P3.a));
             ico3(c, X + 28, Y + 30, 11 /* IC_BOLT */, 17, 0xFFFFD43A, 1);
             text(c, live ? "GPS-TEMPO" : "GESAMTSTRECKE", X + 44, Y + 37, BI, 17, 0xFFFFFFFF, AL_LEFT, 0.6f);
             // grosser goldener Blitz rechts (statisch), zwei kleine Lichtkanten als Akzent
@@ -936,12 +922,12 @@ void Painter::tripData(Canvas& cv, bool live) {
     // Akzent zuoberst (liegt in keinem Theme ueber anderem Inhalt; dieselben Pixel wie vorher an seiner Stelle)
     auto accentDraw = [&](Canvas& c) {
         if (!accent) return;
-        if (fam == FAM_APEX) {                                           // 28°-Lichtbogen oben an der Skala
+        if (form() == FAM_APEX) {                                           // 28°-Lichtbogen oben an der Skala
             const float cx = X + Wd / 2, cy = Y + 111, R = 101;
             float a = (float)std::sin(M_PI * au);
             Path la; la.arcTo(cx - R, cy - R, cx + R, cy + R, 256, 28, true);
-            c.drawPath(la, Paint::strokeP(mapAlpha(night ? 0xFFF2FFE0u : ML.ac, 0.6f * a), 9, CAP_ROUND, JOIN_ROUND));
-        } else if (fam == FAM_MAXIM) {                                   // schmaler diagonaler Reflex, hoechstens 24 % Weiss
+            c.drawPath(la, Paint::strokeP(mapAlpha(night ? mapMix(ML.ac, 0xFFFFFFFFu, 0.7f) : ML.ac, 0.6f * a), 9, CAP_ROUND, JOIN_ROUND));
+        } else if (form() == FAM_MAXIM) {                                   // schmaler diagonaler Reflex, hoechstens 24 % Weiss
             const float ph = 130;
             float a = (float)std::sin(M_PI * au), x0 = X - 40 + (Wd + 80) * au;
             c.save(); c.clipRect(X, Y, X + Wd, Y + ph);
@@ -983,11 +969,11 @@ void Painter::tripOverview(Canvas& c) {
     struct Lay { float x, y, w, h, leg, bw, dur; };
     // 2.21 (Astra §2): Hoehe einschliesslich Legende 54; Kartenbreite gross 980 / 866 / 980
     static const Lay LAY[3] = {{22, 70, 664, 414, 54, 980, 220}, {18, 70, 608, 484, 54, 866, 180}, {22, 70, 660, 414, 54, 980, 200}};
-    const Lay& L = LAY[fam];
+    const Lay& L = LAY[form()];
     bool live = tripIsLive();
     // Groessenwechsel: Apex 220 ms weich auslaufend, Maxim 180 ms geradlinig abbremsend, Nitro 200 ms
     float u = prefs.flowCalm || tmap.bigT0 == 0 ? 1.f : std::min(1.f, (nowU - tmap.bigT0) / L.dur);
-    float e = fam == FAM_MAXIM ? 1 - (1 - u) * (1 - u) : 1 - (1 - u) * (1 - u) * (1 - u);
+    float e = form() == FAM_MAXIM ? 1 - (1 - u) * (1 - u) : 1 - (1 - u) * (1 - u) * (1 - u);
     float w0 = tripBig ? L.w : L.bw, w1 = tripBig ? L.bw : L.w;
     float w = w0 + (w1 - w0) * e;
     float leg = L.leg;
@@ -1007,9 +993,9 @@ void Painter::tripOverview(Canvas& c) {
 }
 
 void Painter::tripPlot(Canvas& c) {
-    const FamPal& p = P3; bool light = !t.night;
+    const FamPal& p = P3;
     const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER];
-    uint32_t acc = fam == FAM_APEX && light ? 0xFF23813F : p.a;
+    uint32_t acc = p.a;
     float B = tripB(), px = 82, py = 211, pw = B - 52, ph = 213;
     if (trip.P.empty()) { text(c, "Keine Messreihen in dieser Fahrt", 80 + B / 2, 330, FB, 26, p.sub, AL_CENTER); return; }
     const TripSeries& s = trip.P[clampv(tripSeries, 0, (int)trip.P.size() - 1)];
@@ -1070,9 +1056,9 @@ void Painter::tripPlot(Canvas& c) {
 }
 
 void Painter::tripEvents(Canvas& c) {
-    const FamPal& p = P3; bool light = !t.night;
+    const FamPal& p = P3;
     const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER];
-    uint32_t acc = fam == FAM_APEX && light ? 0xFF23813F : p.a;
+    uint32_t acc = p.a;
     float B = tripB();
     bool raw = tripRaw;
     const std::vector<TripEv>& L = raw ? trip.X : trip.E;
@@ -1156,14 +1142,14 @@ void Painter::tripValues(Canvas& c) {
 
 void Painter::tripFuel(Canvas& c) {
     const FamPal& p = P3; bool light = !t.night;
-    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = F.face[F_BARLOW_BI];
-    uint32_t acc = fam == FAM_APEX && light ? 0xFF23813F : p.a;
+    const Face& FB = F.face[F_INTER_B]; const Face& FI = F.face[F_INTER]; const Face& BI = kantig();
+    uint32_t acc = p.a;
     float B = tripB();
     // v2.19 (9.4): Quellenfuss je Familie – volle Breite, Inter 14–15 px, Zeilenabstand 18–20 px, nie abgeschnitten.
     // Passt der Rechenweg nicht mehr, steht er als ganze Zeile in der Preisquelle.
     float fl, fr, ft, fbm;
-    if (fam == FAM_MAXIM) { fl = 32 * D; fr = 864 * D; ft = 426 * D; fbm = 556 * D; }
-    else if (fam == FAM_NITRO) { fl = 32 * D; fr = 992 * D; ft = 386 * D; fbm = 466 * D; }
+    if (form() == FAM_MAXIM) { fl = 32 * D; fr = 864 * D; ft = 426 * D; fbm = 556 * D; }
+    else if (form() == FAM_NITRO) { fl = 32 * D; fr = 992 * D; ft = 386 * D; fbm = 466 * D; }
     else { fl = 48; fr = 1240; ft = 470; fbm = 598; }
     const float fz = 14.5f * D, lh = 19 * D;
     auto measureF = [&](const std::string& s) { return measure(c, s, FI, fz); };
@@ -1230,8 +1216,8 @@ void Painter::tripFuel(Canvas& c) {
         return;
     }
     std::string amount = trip.fbAmount.empty() ? DASH : trip.fbAmount;
-    float lx = fam == FAM_MAXIM ? 40 * D : 60.f, rx = fam == FAM_MAXIM ? 480 * D : 640.f, rw = 80 + B - rx;
-    if (fam == FAM_NITRO) {
+    float lx = form() == FAM_MAXIM ? 40 * D : 60.f, rx = form() == FAM_MAXIM ? 480 * D : 640.f, rw = 80 + B - rx;
+    if (form() == FAM_NITRO) {
         // Stern und Verbrauchsquelle oberhalb des Fusses (Abschnitt 9.4)
         float lim = ft - 12;
         Path star = svgP("M40 120L240 160L300 90L400 160L570 120L520 260L640 290L520 350L590 470L400 440L370 555L250 450L95 500L150 380L10 330L140 260Z");
@@ -1249,13 +1235,13 @@ void Painter::tripFuel(Canvas& c) {
         textOutline(c, amount, 0, 0, BI, 90, 0xFFFFFFFF, p.key, 6.5f, AL_CENTER, -2);
         c.restore();
         text(c, cut(c, trip.fbQuality, 420, BI, 22), 316, 364, BI, 22, 0xFFFFFFFF, AL_CENTER);
-    } else if (fam == FAM_MAXIM) {
+    } else if (form() == FAM_MAXIM) {
         // 9.2: durchlaufende Linie entfernt; 6 px schraeger roter Akzent links (x 12–24, y 112–246), Text ab x 40,
         // Betrag hoechstens 398 px sichtbar, 12 px Abstand zu jeder Dekoration, bis 36 px einpassen, dann zweizeilig
-        uint32_t ink = light ? 0xFF430E26 : 0xFFFFFFFF;
+        uint32_t ink = p.ink;
         Path accent; accent.moveTo(18 * D, 112 * D); accent.lineTo(24 * D, 112 * D); accent.lineTo(18 * D, 246 * D); accent.lineTo(12 * D, 246 * D); accent.close();
-        c.drawPath(accent, Paint(0xFFF44064));
-        text(c, "SPRITKOSTEN", lx, 170, BI, 24, light ? p.sub : 0xFFEBCEDC, AL_LEFT, 1.6f);
+        c.drawPath(accent, Paint(rot()));
+        text(c, "SPRITKOSTEN", lx, 170, BI, 24, p.sub, AL_LEFT, 1.6f);
         const float maxW = std::min(398 * D, rx - 12 * D - lx);
         auto wid = [&](const std::string& s, float z) { return measure(c, s, BI, z, -2) + z * 0.14f; };
         float z = fitSize(this, 100 * D, 36 * D, maxW, [&](float q) { return wid(amount, q); });
@@ -1268,7 +1254,7 @@ void Painter::tripFuel(Canvas& c) {
             text(c, a2, lx, 296, BI, z2, ink, AL_LEFT, -2);
         }
         auto ql = wrapText(trip.fbQuality, rx - 12 * D - lx, [&](const std::string& s) { return measure(c, s, FI, 22); });
-        for (size_t i = 0; i < ql.size() && i < 2; i++) text(c, ql[i], lx, 340 + 26.f * i, FI, 22, light ? p.sub : 0xFFEBCEDC, AL_LEFT);
+        for (size_t i = 0; i < ql.size() && i < 2; i++) text(c, ql[i], lx, 340 + 26.f * i, FI, 22, p.sub, AL_LEFT);
     } else {
         text(c, "SPRITKOSTEN", lx, 160, FB, 16, acc, AL_LEFT, 1.9f);
         float tw = measure(c, amount, FB, 82), sc = tw > 500 ? 500 / tw : 1.f;
@@ -1278,30 +1264,30 @@ void Painter::tripFuel(Canvas& c) {
     }
     // v2.16 Verbrauchsquelle (automatisch aus den Motordaten, am Tank abgeglichen) – keine Eingabe; Tippen -> Details
     {
-        float y = fam == FAM_NITRO ? std::min(420.f, ft - 74) : fam == FAM_MAXIM ? 430.f : 400.f, x = lx + (fam == FAM_NITRO ? 60.f : 0.f);
+        float y = form() == FAM_NITRO ? std::min(420.f, ft - 74) : form() == FAM_MAXIM ? 430.f : 400.f, x = lx + (form() == FAM_NITRO ? 60.f : 0.f);
         std::string v = trip.fm.empty() ? std::string(DASH) : trip.fm;
-        if (fam == FAM_NITRO) {   // eigene Platte, damit die Schrift nicht halb auf dem Stern steht
+        if (form() == FAM_NITRO) {   // eigene Platte, damit die Schrift nicht halb auf dem Stern steht
             Path pl; float x0 = x - 18, y0 = y - 34, x1 = x + 450, y1 = y + 58;
             pl.moveTo(x0 + 12, y0); pl.lineTo(x1, y0); pl.lineTo(x1 - 12, y1); pl.lineTo(x0, y1); pl.close();
-            c.drawPath(pl, Paint(0xFF231A6E)); c.drawPath(pl, Paint::strokeP(p.key, 4, CAP_ROUND, JOIN_ROUND));
+            c.drawPath(pl, Paint(light ? 0xFF4A25B8 : p.bg)); c.drawPath(pl, Paint::strokeP(p.key, 4, CAP_ROUND, JOIN_ROUND));
         }
         bool pr = pressed == (int)hits.size();
         if (pr) rrect(c, x - 12, y - 30, x + 440, y + 52, 10, t.pressed);
-        text(c, "Verbrauchsquelle", x, y, FI, 20, fam == FAM_NITRO ? 0xFFFFFFFF : p.sub, AL_LEFT);
-        text(c, cut(c, v, 430, FB, 22), x, y + 34, FB, 22, fam == FAM_NITRO ? 0xFFFFFFFF : p.ink, AL_LEFT);
+        text(c, "Verbrauchsquelle", x, y, FI, 20, form() == FAM_NITRO ? 0xFFFFFFFF : p.sub, AL_LEFT);
+        text(c, cut(c, v, 430, FB, 22), x, y + 34, FB, 22, form() == FAM_NITRO ? 0xFFFFFFFF : p.ink, AL_LEFT);
         hit(x - 12, y - 30, x + 440, y + 52, [this] { tripSheet = 1; tripSheetScroll = 0; });
     }
     // rechte Seite: F-Zeilen (Tippen auf Verbrauch -> Verbrauchsquelle, auf Preis -> Preisquelle); Abstand >= 48 px, ueber dem Fuss
     float ry = 190, step = 75;
-    if (fam == FAM_NITRO) {
+    if (form() == FAM_NITRO) {
         Path sh; float x = 640, y = 110, w = 610, h = std::max(300.f, ft - 12 - 110);
         sh.moveTo(x + 24, y); sh.lineTo(x + w - 10, y); sh.lineTo(x + w, y + 13); sh.lineTo(x + w - 24, y + h - 10); sh.lineTo(x + w - 37, y + h); sh.lineTo(x + 12, y + h); sh.lineTo(x, y + h - 14); sh.close();
         c.save(); c.translate(0, 7); c.drawPath(sh, Paint(p.key)); c.restore();
-        Shader bs = light ? Shader::linear(0, y, 0, y + h, {0xFFFFFFFF, 0xFFF0F6FF, 0xFFCDDFFF}) : Shader::linear(0, y, 0, y + h, {0xFF5045B6, 0xFF292575, 0xFF1A1952});
+        Shader bs = light ? Shader::linear(0, y, 0, y + h, {0xFFFFFFFF, p.panel, p.press}) : Shader::linear(0, y, 0, y + h, {p.press, p.panel, mapMix(p.panel, p.bg, 0.6f)});
         Paint bp(0xFF000000); bp.shader = &bs; c.drawPath(sh, bp); c.drawPath(sh, Paint::strokeP(p.key, 6, CAP_ROUND, JOIN_ROUND));
         rx = 698; rw = 1180 - rx; ry = 180; step = std::min(70.f, (h - 90) / 4);
-    } else if (fam == FAM_MAXIM) { rw = 80 + B - rx - 10; step = 75; }
-    const Face& VF = fam == FAM_APEX ? FB : BI;
+    } else if (form() == FAM_MAXIM) { rw = 80 + B - rx - 10; step = 75; }
+    const Face& VF = form() == FAM_APEX ? FB : BI;
     int shown = 0;
     for (const auto& f : trip.F) {
         if (shown >= 4) break;
@@ -1310,11 +1296,11 @@ void Painter::tripFuel(Canvas& c) {
         bool pr = pressed == (int)hits.size();
         if (pr) rrect(c, rx - 10, y - 46, rx + rw + 10, y + 20, 10, t.pressed);
         text(c, cut(c, f.k, rw * 0.45f, FI, 22), rx, y, FI, 22, p.sub, AL_LEFT);
-        float vs = fam == FAM_APEX ? 28.f : 34.f;
+        float vs = form() == FAM_APEX ? 28.f : 34.f;
         std::string v = f.v;
         float maxW = rw * 0.62f, w2 = measure(c, v, VF, vs);
         if (w2 > maxW) vs *= maxW / w2;                                  // Preis/Einheit nie abschneiden: einpassen
-        text(c, v, rx + rw, y, VF, vs, f.accent ? (fam == FAM_NITRO && !light ? p.a : acc) : p.ink, AL_RIGHT);
+        text(c, v, rx + rw, y, VF, vs, f.accent ? (form() == FAM_NITRO && !light ? p.a : acc) : p.ink, AL_RIGHT);
         ln(c, rx, y + 22, rx + rw, y + 22, A(p.edge, 0.7f), 1.2f, CAP_BUTT);
         int sheet = f.k == "Verbrauch" ? 1 : f.accent ? 2 : 0;
         if (sheet) hit(rx - 10, y - 46, rx + rw + 10, y + 24, [this, sheet] { tripSheet = sheet; tripSheetScroll = 0; });
@@ -1322,11 +1308,11 @@ void Painter::tripFuel(Canvas& c) {
         shown++;
     }
     // Quellenfuss
-    if (fam == FAM_NITRO) {
+    if (form() == FAM_NITRO) {
         Path pl; pl.moveTo(fl - 8, ft - 6); pl.lineTo(fr + 8, ft - 6); pl.lineTo(fr + 8, fbm + 6); pl.lineTo(fl - 8, fbm + 6); pl.close();
-        c.drawPath(pl, Paint(light ? A(0xFFFFFFFF, 0.92f) : A(0xFF0A0C35, 0.88f)));
+        c.drawPath(pl, Paint(light ? A(0xFFFFFFFF, 0.92f) : A(p.key, 0.88f)));
     }
-    uint32_t fc = fam == FAM_NITRO ? (light ? 0xFF35497B : 0xFFD8DEFF) : fam == FAM_MAXIM && !light ? 0xFFEBCEDC : p.sub;
+    uint32_t fc = p.sub;
     for (size_t i = 0; i < foot.size(); i++) text(c, foot[i], fl, ft + lh * (i + 1) - 5 * D, FI, fz, fc, AL_LEFT);
 }
 

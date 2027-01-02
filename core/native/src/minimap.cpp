@@ -243,7 +243,7 @@ void Painter::miniRoads(const MiniFrame& f, bool live) {
 // ================================================================== 2.22 Draufsicht: Gebaeude von oben
 /** Farben je Art (draufsicht::Art) im Stil des Themes: Wasser, Gruen, Weg, Strasse, Hauptstrasse, Haus. */
 static const uint32_t* topColors(int fam, bool night, bool big, uint32_t* own) {
-    if (big) {   // Vollbildkarte: aus der Palette ihrer Seite (mapLook), damit Gebaeude und Navi-Rahmen zusammenpassen
+    if (big) {   // Vollbildkarte: aus der Palette ihrer Seite (kartenLook), damit Gebaeude und Navi-Rahmen zusammenpassen
         const MapLook L = kartenLook(fam, night);
         own[draufsicht::WASSER] = mapMix(L.land, 0xFF2A5CA8, 0.45f); own[draufsicht::GRUEN] = mapMix(L.land, 0xFF2E7D4F, 0.30f);
         own[draufsicht::WEG] = L.fine; own[draufsicht::STRASSE] = L.mid; own[draufsicht::HAUPT] = L.main;

@@ -6,33 +6,6 @@
 
 namespace k706 {
 
-MapLook mapLook(int fam, bool night) {
-    MapLook L{};
-    L.night = night;
-    auto set = [&L](std::initializer_list<uint32_t> v) {
-        const uint32_t* p = v.begin();
-        L.land = p[0]; L.land2 = p[1]; L.fine = p[2]; L.mid = p[3]; L.main = p[4]; L.sep = p[5]; L.rim = p[6];
-        L.ac = p[7]; L.hi = p[8]; L.bg = p[9]; L.plate = p[10]; L.ink = p[11]; L.sub = p[12]; L.line = p[13]; L.control = p[14]; L.route = p[15];
-    };
-    if (fam == FAM_MAXIM) {
-        if (night) set({0xFF211420, 0xFF392331, 0xFF513044, 0xFF7A4B5E, 0xFFBA8090, 0xFF130B14, 0xFF170B16, 0xFFFF5267, 0xFFFA274C,
-                        0xFF150813, 0xFF411021, 0xFFFFFBFC, 0xFFE8BECB, 0xFF753146, 0xFF361021, 0xFFFF5C76});
-        else set({0xFFEADDD9, 0xFFFAF3EE, 0xFFD4BEBB, 0xFFBB989A, 0xFFFFFFFF, 0xFFAB8184, 0xFFFFF9F5, 0xFFB00035, 0xFFCE123C,
-                  0xFFF5E9E6, 0xFFFFF9F3, 0xFF340D20, 0xFF724051, 0xFFD4A6A7, 0xFFFFF5F2, 0xFFAF0033});
-    } else if (fam == FAM_NITRO) {
-        if (night) set({0xFF17153F, 0xFF282458, 0xFF3B376C, 0xFF5E5795, 0xFF9D94DB, 0xFF0C0D2B, 0xFF0C0C30, 0xFF5BF7FF, 0xFFFFDB39,
-                        0xFF161245, 0xFF352586, 0xFFFFFFFF, 0xFFDFD9FF, 0xFF6F50C0, 0xFF201450, 0xFF52F6FF});
-        else set({0xFFDFE2F8, 0xFFF2F4FF, 0xFFBFC4E4, 0xFF979BCD, 0xFFFFFFFF, 0xFF8384BD, 0xFFFBFAFF, 0xFF154AB5, 0xFF5523B8,
-                  0xFFD8E4FF, 0xFFF6F7FF, 0xFF161048, 0xFF473F80, 0xFF9A9DD3, 0xFFF1F1FF, 0xFF004DD3});
-    } else {
-        if (night) set({0xFF131D27, 0xFF1F3241, 0xFF334551, 0xFF506674, 0xFF869EAC, 0xFF0B1119, 0xFF051117, 0xFFA1FF38, 0xFF8EEE30,
-                        0xFF090E12, 0xFF172026, 0xFFF2F9FB, 0xFFADBDC6, 0xFF33424C, 0xFF1A252F, 0xFF93FF46});
-        else set({0xFFDDE5E6, 0xFFF5FAF8, 0xFFC0CFD2, 0xFF97AEB4, 0xFFFFFFFF, 0xFF81969B, 0xFFFFFFFF, 0xFF146A34, 0xFF208243,
-                  0xFFEBF1EF, 0xFFFFFFFF, 0xFF101F23, 0xFF465C64, 0xFFB4C7C4, 0xFFFDFEFE, 0xFF087333});
-    }
-    return L;
-}
-
 uint32_t mapMix(uint32_t a, uint32_t b, float t) {
     t = std::max(0.f, std::min(1.f, t));
     auto ch = [&](int s) { float x = ((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t; return (uint32_t)std::lround(x) << s; };
@@ -119,9 +92,9 @@ void mapEdgeFade(Canvas& c, const MapLook& L, float l, float tp, float r, float 
 
 // ------------------------------------------------------------------ Fahrzeugmarke (Vektor nach K706-Marker.png)
 void mapArrowColors(int fam, uint32_t& lite, uint32_t& dark, uint32_t& edge) {
-    if (fam == FAM_MAXIM) { lite = 0xFFFF5A70; dark = 0xFFD81F45; edge = 0xFF2A0716; }
-    else if (fam == FAM_NITRO) { lite = 0xFF38EBFF; dark = 0xFF1A86D6; edge = 0xFF120F3E; }
-    else { lite = 0xFFB4FF4A; dark = 0xFF5DB22A; edge = 0xFF0C1A1E; }
+    if (fam == FAM_MAXIM) { lite = 0xFFFF5A6A; dark = 0xFFDE1533; edge = 0xFF041128; }
+    else if (fam == FAM_NITRO) { lite = 0xFF4BF7FF; dark = 0xFF1A9AD6; edge = 0xFF100B33; }
+    else { lite = 0xFF8DFFC4; dark = 0xFF2FB877; edge = 0xFF051811; }
 }
 
 static void ringP(Canvas& c, float r, uint32_t col, float w) { c.drawCircle(0, 0, r, Paint::strokeP(col, w, CAP_BUTT)); }
@@ -140,28 +113,28 @@ static void bolt(Canvas& c, float x, float y, float s, float rot, uint32_t fill,
 void mapMarkerBase(Canvas& c, int fam, bool night, float sc, bool halo) {
     c.save(); c.scale(sc, sc);
     if (fam == FAM_MAXIM) {
-        const uint32_t red = night ? 0xFFFF4D66 : 0xFFE0234A, pale = night ? 0xFFFF8A9A : 0xFF8E1736;
+        const uint32_t red = night ? 0xFFF74151 : 0xFFDE1533, pale = night ? 0xFF60EDFF : 0xFF00627B;
         if (halo) { Shader h = Shader::radial(0, 0, 62, mapAlpha(0xFFFF3B5C, night ? 0.26f : 0.16f), 0x00FF3B5C); Paint p(0xFF000000); p.shader = &h; c.drawCircle(0, 0, 62, p); }
         arcP(c, 31.5f, 200, 140, pale, 2.6f);                         // obere Teilbogen
         arcP(c, 31.5f, 20, 140, pale, 2.6f);                          // untere Teilbogen
         c.drawCircle(0, 0, 27.5f, Paint(red));
-        c.drawCircle(0, 0, 25, Paint(0xFF290D1A));
+        c.drawCircle(0, 0, 25, Paint(0xFF0A1B33));
         // Rennstreifen oben und unten (zwei Schraegbalken, aufrecht)
         for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 2; i++) {
             float x = -6 + i * 7.f, y = s * 36.f;
             Path q; q.moveTo(x, y - 3.5f); q.lineTo(x + 4.5f, y - 3.5f); q.lineTo(x + 1.5f, y + 3.5f); q.lineTo(x - 3, y + 3.5f); q.close();
-            c.drawPath(q, Paint(i ? (night ? 0xFFFFFFFF : 0xFF5E0B24) : red));
+            c.drawPath(q, Paint(i ? (night ? 0xFFFFFFFF : 0xFF0D2034) : red));
         }
     } else if (fam == FAM_NITRO) {
         if (halo) { Shader h = Shader::radial(0, 0, 62, mapAlpha(0xFF7B5CFF, night ? 0.30f : 0.18f), 0x007B5CFF); Paint p(0xFF000000); p.shader = &h; c.drawCircle(0, 0, 62, p); }
-        c.drawCircle(0, 0, 29, Paint(0xFF120F3E));
-        c.drawCircle(0, 0, 27, Paint(0xFF4BEFFF));
-        c.drawCircle(0, 0, 24.5f, Paint(0xFF15103F));
-        bolt(c, -21, -26, 1.15f, -18, 0xFFFFD43A, 0xFF120F3E);
-        bolt(c, 21, 26, 1.15f, -18, 0xFFFFD43A, 0xFF120F3E);
+        c.drawCircle(0, 0, 29, Paint(0xFF100B33));
+        c.drawCircle(0, 0, 27, Paint(0xFF4BF7FF));
+        c.drawCircle(0, 0, 24.5f, Paint(0xFF201353));
+        bolt(c, -21, -26, 1.15f, -18, 0xFFFFD43A, 0xFF100B33);
+        bolt(c, 21, 26, 1.15f, -18, 0xFFFFD43A, 0xFF100B33);
     } else {
-        const uint32_t acc = night ? 0xFFA1FF38 : 0xFF1C7A3A, soft = night ? 0xFF8EEE30 : 0xFF2E8B4B;
-        if (halo) { Shader h = Shader::radial(0, 0, 64, mapAlpha(night ? 0xFFA1FF38 : 0xFF6FCB3A, night ? 0.22f : 0.14f), 0x00A1FF38); Paint p(0xFF000000); p.shader = &h; c.drawCircle(0, 0, 64, p); }
+        const uint32_t acc = night ? 0xFF66FFAD : 0xFF00673B, soft = night ? 0xFF79C49C : 0xFF2E7052;
+        if (halo) { Shader h = Shader::radial(0, 0, 64, mapAlpha(night ? 0xFF66FFAD : 0xFF2E8B5E, night ? 0.22f : 0.14f), 0x0066FFAD); Paint p(0xFF000000); p.shader = &h; c.drawCircle(0, 0, 64, p); }
         if (!night) c.drawCircle(0, 0, 31, Paint(0xFFE4EBE6));
         ringP(c, 31, mapAlpha(acc, 0.85f), 1.3f);
         arcP(c, 35, 300, 60, soft, 2.2f);                              // Teilbogen rechts oben / links unten
@@ -171,7 +144,7 @@ void mapMarkerBase(Canvas& c, int fam, bool night, float sc, bool halo) {
             c.drawLine(co * 30, si * 30, co * 40, si * 40, Paint::strokeP(acc, 2.2f, CAP_BUTT));
         }
         c.drawCircle(0, 0, 26.5f, Paint(acc));
-        c.drawCircle(0, 0, 25, Paint(0xFF0B1A1F));
+        c.drawCircle(0, 0, 25, Paint(0xFF081813));
     }
     c.restore();
 }

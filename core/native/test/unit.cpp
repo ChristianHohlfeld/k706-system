@@ -450,9 +450,18 @@ static void flowTests() {
               "Familien: Alt-IDs adressieren nie ein Dreier-Array");
         check(famParse("apex") == 0 && famParse("maxim") == 1 && famParse("nitro") == 2 && famParse("clubsport") == -1 && famParse("") == -1,
               "Familien: Kennungen apex/maxim/nitro");
-        check(FAM_BASE[0][0].a == 0xFF83FF32 && FAM_BASE[1][0].a == 0xFFFF5973 && FAM_BASE[2][0].a == 0xFF52F6FF &&
-              FAM_BASE[0][1].a == 0xFF136736 && FAM_BASE[1][1].a == 0xFFAF0033 && FAM_BASE[2][1].a == 0xFF0044B8,
-              "Familien: Akzente Dunkel/Hell exakt aus K706-Tokens.json");
+        check(FAM_BASE[0][0].a == 0xFF6BF9FF && FAM_BASE[1][0].a == 0xFF66FFAD && FAM_BASE[2][0].a == 0xFF60EDFF &&
+              FAM_BASE[0][1].a == 0xFF511DA7 && FAM_BASE[1][1].a == 0xFF00673B && FAM_BASE[2][1].a == 0xFF00627B,
+              "Familien: Akzente Dunkel/Hell exakt aus Astra P3.2 (Profile.json)");
+        // 2.22.3: Seiten und Cockpit tragen dasselbe Design – gleiche Akzente, Schrift lesbar, Hinweise sichtbar
+        for (int f = 0; f < 3; f++) for (int n = 0; n < 2; n++) {
+            const FamPal& q = FAM_BASE[f][n]; const AstraColors& co = astraColors(f, n == 0); const std::string nm = std::string(FAM_NAME[f]) + (n ? " hell" : " dunkel");
+            check(q.a == co.accent && (n ? q.ink == co.ink : famLuma(q.ink) > 0.9f), "Seiten " + nm + ": Akzent und Schrift wie im Cockpit");
+            float text = 99, hinweis = 99;
+            for (uint32_t g : {q.bg, q.panel, q.sky}) { text = std::min({text, famContrast(q.ink, g), famContrast(q.sub, g)}); hinweis = std::min({hinweis, famContrast(q.a, g), famContrast(q.caution, g), famContrast(q.danger, g)}); }
+            char b[96]; snprintf(b, sizeof b, " (Schrift %.1f, Hinweise %.1f)", text, hinweis);
+            check(text >= 4.5f && hinweis >= 4.5f && famContrast(q.bg, q.a) >= 4.5f, "Seiten " + nm + ": Kontrast" + b);
+        }
         bool lightDark = true, contrast = true, revs = true;
         for (int f = 0; f < 3; f++) {
             lightDark &= famLuma(FAM_BASE[f][0].bg) < 0.05f && famLuma(FAM_BASE[f][1].bg) > 0.6f;
@@ -909,7 +918,7 @@ static void flowTests() {
             auto frame = [&]() { Canvas c(g, 1280, 720, tex.get()); return p.draw(c, 1280, 720, true, 0); };
             auto tap = [&](float x, float y) { p.down(x, y); p.release(p.pressed >= 0 && p.hitIndex(x, y) == p.pressed); };
             auto deletes = [&]() { int n = 0; for (auto& c : cmds) if (c.first == CMD_TRIP_DELETE) n++; return n; };
-            const float DX = fam == FAM_APEX ? 1000.f : fam == FAM_MAXIM ? 800.f : 1010.f, DY = 42;
+            const int form = kartenStil(fam); const float DX = form == FAM_APEX ? 1000.f : form == FAM_MAXIM ? 800.f : 1010.f, DY = 42;   // 2.22.3: die Form des gewaehlten Designs
             frame(); cmds.clear();
             std::string nm = FAM_NAME[fam];
             tap(DX, DY);

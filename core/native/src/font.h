@@ -35,6 +35,7 @@ using FontRef = std::shared_ptr<Font>;
 /** Schriftschnitt: Kette aus Hauptschrift und Ausweichschriften (fehlende Zeichen). */
 struct Face {
     std::vector<FontRef> chain;
+    float zoom = 1;                // Groesse gegen die Vorlage (breite Schrift im Platz einer schmalen)
     bool valid() const { return !chain.empty() && chain[0]; }
     /** Zeichen -> (Schrift, Glyph). Fehlt es ueberall: Schrift 0, Glyph 0. */
     void lookup(uint32_t cp, const Font*& f, int& gid) const;

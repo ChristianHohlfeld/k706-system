@@ -18,7 +18,6 @@ struct MapLook {
     uint32_t route;                       // Navigationslinie (Minimap, nur bei bestaetigter Route – derzeit nie)
     bool night;
 };
-MapLook mapLook(int fam, bool night);
 
 /** Deckende Mischung a -> b mit Anteil t (0..1), Alpha von a. */
 uint32_t mapMix(uint32_t a, uint32_t b, float t);

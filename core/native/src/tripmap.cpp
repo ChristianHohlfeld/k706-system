@@ -545,7 +545,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     auto tc0 = std::chrono::steady_clock::now();
     const TripGeo* G = tmap.geo && tmap.geo->id == tripId && tmap.geo->req == tripReq ? tmap.geo.get() : nullptr;
     const bool night = t.night;
-    const MapLook ML = mapLook(fam, night);
+    const MapLook ML = kartenLook(fam, night);
     const TrackLook TK = trackLook(ML);
     const Face& FI = F.face[F_INTER]; const Face& FB = F.face[F_INTER_B];
     const float W = B.w, H = B.h - B.legend;
@@ -566,7 +566,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     tmap.hdrKmh = live && hasPts && !lost ? G->gpsKmh : NAN;
     const float ppd = k * 1.25f * hs;                                     // echte Bildpunkte je Rasterpunkt
     // Akzent (erster Fix, Wiederempfang, stabiler Klassenwechsel): Dauer je Theme, Endbild bei "Bewegung reduzieren"
-    const float accDur = fam == FAM_MAXIM ? 180.f : fam == FAM_NITRO ? 200.f : 220.f;
+    const float accDur = form() == FAM_MAXIM ? 180.f : form() == FAM_NITRO ? 200.f : 220.f;
     const float au = plain || tmap.accentAt == 0 ? 1.f : std::min(1.f, (nowU - tmap.accentAt) / accDur);
     const bool accent = live && hasPts && !lost && au < 1;
     if (accent) { anim = true; fast = true; }
@@ -687,7 +687,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     // ---------------------------------------------------------------- Flaeche
     c.save();
     c.translate(B.x, B.y);
-    Path block = mapShape(fam, W, B.h), top = mapTop(fam, W, H);
+    Path block = mapShape(form(), W, B.h), top = mapTop(form(), W, H);
     const uint32_t legBg = night ? mapMix(ML.bg, ML.plate, 0.55f) : ML.plate;
     c.drawPath(block, Paint(legBg));
     // ---------------------------------------------------------------- bildfeste Stuecke (eine Ebene, s. MapSprites)
@@ -695,8 +695,8 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     // Groessenwechsels (Breite aendert sich je Bild) direkt.
     const uint32_t plateC = mapAlpha(ML.plate, night ? 0.9f : 0.94f);
     auto plate = [this, plateC](Canvas& c, float l, float tp, float r, float b, float rad) {
-        if (fam == FAM_MAXIM) { Path p; p.moveTo(l + 5, tp); p.lineTo(r, tp); p.lineTo(r - 5, b); p.lineTo(l, b); p.close(); c.drawPath(p, Paint(plateC)); }
-        else if (fam == FAM_NITRO) { Path p; const float k2 = 5; p.moveTo(l + k2, tp); p.lineTo(r - k2, tp); p.lineTo(r, tp + k2); p.lineTo(r, b - k2); p.lineTo(r - k2, b); p.lineTo(l + k2, b); p.lineTo(l, b - k2); p.lineTo(l, tp + k2); p.close(); c.drawPath(p, Paint(plateC)); }
+        if (form() == FAM_MAXIM) { Path p; p.moveTo(l + 5, tp); p.lineTo(r, tp); p.lineTo(r - 5, b); p.lineTo(l, b); p.close(); c.drawPath(p, Paint(plateC)); }
+        else if (form() == FAM_NITRO) { Path p; const float k2 = 5; p.moveTo(l + k2, tp); p.lineTo(r - k2, tp); p.lineTo(r, tp + k2); p.lineTo(r, b - k2); p.lineTo(r - k2, b); p.lineTo(l + k2, b); p.lineTo(l, b - k2); p.lineTo(l, tp + k2); p.close(); c.drawPath(p, Paint(plateC)); }
         else rrect(c, l, tp, r, b, rad, plateC);
     };
     MapSprites& CS = tmap.chromeSp;
@@ -708,7 +708,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
     const std::string mkey = mk;
     int spBase = -1, spNorth = -1, spOsm = -1, spTog = -1, spLeg = -1;
     if (cam && live && !lost)
-        spBase = CS.add(c, ax - 70, ay - 70, ax + 70, ay + 70, "base|" + mkey, [=](Canvas& c) { c.save(); c.translate(ax, ay); mapMarkerBase(c, fam, night, 1, true); c.restore(); });
+        spBase = CS.add(c, ax - 70, ay - 70, ax + 70, ay + 70, "base|" + mkey, [=](Canvas& c) { c.save(); c.translate(ax, ay); mapMarkerBase(c, form(), night, 1, true); c.restore(); });
     if (cam) {
         // Nordzeichen (44,44) r 29, fester Buchstabe N, Nadel nach Norden
         spNorth = CS.add(c, 12, 12, 76, 76, "north|" + mkey, [=, &ML, &FB](Canvas& c) {
@@ -720,7 +720,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 float r0 = i % 2 == 0 ? 22.f : 24.5f;
                 ln(c, kx + co * r0, ky + si * r0, kx + co * 27, ky + si * 27, mapAlpha(ML.sub, i % 2 == 0 ? 0.9f : 0.5f), 1.1f, CAP_BUTT);
             }
-            uint32_t needle = fam == FAM_MAXIM ? (night ? 0xFFFF5267 : 0xFFB00035) : fam == FAM_NITRO ? (night ? 0xFFFFD43A : 0xFF5523B8) : ML.ac;
+            uint32_t needle = form() == FAM_MAXIM ? rot() : form() == FAM_NITRO ? (night ? 0xFFFFD43A : 0xFF511DA7) : ML.ac;
             Path nd; nd.moveTo(kx, ky - 6); nd.lineTo(kx + 6.5f, ky + 14); nd.lineTo(kx, ky + 10); nd.lineTo(kx - 6.5f, ky + 14); nd.close();
             c.drawPath(nd, Paint(needle));
             text(c, "N", kx, ky - 11, FB, 13, ML.ink, AL_CENTER);
@@ -744,9 +744,9 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
         const bool big = B.big;
         char tk[48]; snprintf(tk, sizeof tk, "tog|%.2f|%d|%d|", W, pr ? 1 : 0, big ? 1 : 0);
         spTog = CS.add(c, tx - 24, ty - 24, tx + 24, ty + 24, tk + mkey, [=, &ML](Canvas& c) {
-            plate(c, tx - 22, ty - 22, tx + 22, ty + 22, fam == FAM_APEX ? 9.f : 4.f);
-            if (pr) rrect(c, tx - 22, ty - 22, tx + 22, ty + 22, fam == FAM_APEX ? 9.f : 4.f, mapAlpha(ML.ink, 0.12f));
-            if (fam == FAM_APEX) { Path p; p.addRoundRect(tx - 22, ty - 22, tx + 22, ty + 22, 9, 9); c.drawPath(p, Paint::strokeP(mapAlpha(ML.line, 0.8f), 1, CAP_BUTT)); }
+            plate(c, tx - 22, ty - 22, tx + 22, ty + 22, form() == FAM_APEX ? 9.f : 4.f);
+            if (pr) rrect(c, tx - 22, ty - 22, tx + 22, ty + 22, form() == FAM_APEX ? 9.f : 4.f, mapAlpha(ML.ink, 0.12f));
+            if (form() == FAM_APEX) { Path p; p.addRoundRect(tx - 22, ty - 22, tx + 22, ty + 22, 9, 9); c.drawPath(p, Paint::strokeP(mapAlpha(ML.line, 0.8f), 1, CAP_BUTT)); }
             float o = 11, k2 = 6.5f, d = big ? -1.f : 1.f;
             for (int q = 0; q < 4; q++) {
                 float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
@@ -766,8 +766,8 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
         spLeg = CS.add(c, 0, H, W, H + BL, lk + mkey, [=, &ML, &TK, &FB](Canvas& c) {
             static const char* const LB[5] = {"0\xE2\x80\x93" "29", "30\xE2\x80\x93" "59", "60\xE2\x80\x93" "99", "100+", "ohne Wert"};
             const float ly = H + BL / 2, base = ly + 5.5f, pr = 12;
-            const float unit0 = fam == FAM_MAXIM ? 62.f : 69.f;
-            const float swW = fam == FAM_APEX ? 17.f : 18.f;
+            const float unit0 = form() == FAM_MAXIM ? 62.f : 69.f;
+            const float swW = form() == FAM_APEX ? 17.f : 18.f;
             float fs = 15.5f, unit = unit0, cell = 0, last = 0, need[5];
             for (int guard = 0;; guard++) {                             // nie abschneiden: erst Einheitenbreite, dann Schrift
                 for (int i = 0; i < 5; i++) need[i] = swW + 8 + measure(c, LB[i], FB, fs) + 18;
@@ -789,13 +789,13 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 if (i == act) {
                     float l = std::max(x + 2, cx0 - 12), r = std::min(x + w - 2, cx0 + cw + 12), t0 = ly - 18, b0 = ly + 18;
                     uint32_t fill = mapAlpha(col, night ? 0.13f : 0.09f), edge = mapAlpha(col, night ? 0.95f : 0.85f);
-                    if (fam == FAM_APEX) { rrect(c, l, t0, r, b0, 8, fill); Path p; p.addRoundRect(l, t0, r, b0, 8, 8); c.drawPath(p, Paint::strokeP(edge, 1.3f, CAP_BUTT)); }
-                    else { const float k2 = fam == FAM_MAXIM ? 7.f : 8.f; Path p; p.moveTo(l + k2, t0); p.lineTo(r, t0); p.lineTo(r - k2, b0); p.lineTo(l, b0); p.close();
+                    if (form() == FAM_APEX) { rrect(c, l, t0, r, b0, 8, fill); Path p; p.addRoundRect(l, t0, r, b0, 8, 8); c.drawPath(p, Paint::strokeP(edge, 1.3f, CAP_BUTT)); }
+                    else { const float k2 = form() == FAM_MAXIM ? 7.f : 8.f; Path p; p.moveTo(l + k2, t0); p.lineTo(r, t0); p.lineTo(r - k2, b0); p.lineTo(l, b0); p.close();
                            c.drawPath(p, Paint(fill)); c.drawPath(p, Paint::strokeP(edge, 1.3f, CAP_BUTT, JOIN_MITER)); }
                 }
                 float sy = ly - 0.5f;
                 if (i == 4) { for (int q = 0; q < 2; q++) c.drawRoundRect(cx0 + q * 9.5f, sy - 2.5f, cx0 + q * 9.5f + 7.5f, sy + 2.5f, 2.5f, 2.5f, Paint(col)); }
-                else if (fam == FAM_APEX) c.drawRoundRect(cx0, sy - 3, cx0 + swW, sy + 3, 3, 3, Paint(col));
+                else if (form() == FAM_APEX) c.drawRoundRect(cx0, sy - 3, cx0 + swW, sy + 3, 3, 3, Paint(col));
                 else { Path p; p.moveTo(cx0 + 4, sy - 3.5f); p.lineTo(cx0 + swW, sy - 3.5f); p.lineTo(cx0 + swW - 4, sy + 3.5f); p.lineTo(cx0, sy + 3.5f); p.close(); c.drawPath(p, Paint(col)); }
                 uint32_t tc = i == act ? (night ? col : mapMix(col, 0xFF000000u, 0.1f)) : i == 4 ? ML.sub : ML.ink;
                 text(c, LB[i], cx0 + swW + 8, base, FB, fs, tc, AL_LEFT);
@@ -888,7 +888,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
         }
         // 5 Marker: Start / Ende (Archiv) bzw. Fahrzeug (live) mit fester Basis und drehendem Pfeil
         const uint32_t white = 0xFFFFFFFF, dark = night ? 0xFF0B1116 : 0xFF1B2228;
-        uint32_t aLite, aDark, aEdge; mapArrowColors(fam, aLite, aDark, aEdge);
+        uint32_t aLite, aDark, aEdge; mapArrowColors(form(), aLite, aDark, aEdge);
         auto ringMark = [&](float x, float y, float r) { circle(c, x, y, r, dark); ring(c, x, y, r - 4.5f, white, 3); circle(c, x, y, r - 8.5f, aLite); };
         auto squareMark = [&](float x, float y) { c.drawRect(x - 12, y - 12, x + 12, y + 12, Paint(dark)); c.drawRect(x - 9, y - 9, x + 9, y + 9, Paint(white)); c.drawRect(x - 4.5f, y - 4.5f, x + 4.5f, y + 4.5f, Paint(aDark)); };
         if (!live) {
@@ -907,13 +907,13 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                 c.save(); c.translate(ax, ay);
                 if (accent) {                                               // einmaliger Akzent je Theme (gemeinsame Uhr)
                     float e = smooth(au), a = 1 - e;
-                    if (fam == FAM_APEX) {
+                    if (form() == FAM_APEX) {
                         c.drawCircle(0, 0, 36 + 13 * e, Paint::strokeP(mapAlpha(ML.ac, 0.85f * a), 1.6f, CAP_BUTT));
                         for (int q = 0; q < 2; q++) {
                             float an = (float)((q ? 135 : -45) * M_PI / 180), co = std::cos(an), si = std::sin(an), r0 = 46 - 5 * e;
                             c.drawLine(co * r0, si * r0, co * (r0 + 6), si * (r0 + 6), Paint::strokeP(mapAlpha(ML.ac, a), 2.2f, CAP_ROUND));
                         }
-                    } else if (fam == FAM_MAXIM) {
+                    } else if (form() == FAM_MAXIM) {
                         for (int q = 0; q < 3; q++) {
                             float x0 = 33 + 6.5f * q + 4 * (1 - e);
                             Path n2; n2.moveTo(x0 + 3, -6); n2.lineTo(x0 + 6.5f, -6); n2.lineTo(x0 + 3.5f, 6); n2.lineTo(x0, 6); n2.close();
@@ -928,7 +928,7 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
                     }
                 }
                 bool arrow = tmap.cam.arrow && !std::isnan(tmap.cam.markerDeg);
-                mapMarkerArrow(c, fam, night, 1, arrow, tmap.cam.markerDeg);   // Nordkarte: Pfeilwinkel = (geglaetteter) Kurs
+                mapMarkerArrow(c, form(), night, 1, arrow, tmap.cam.markerDeg);   // Nordkarte: Pfeilwinkel = (geglaetteter) Kurs
             }
             c.restore();
         }
@@ -1019,13 +1019,13 @@ bool Painter::tripMap(Canvas& c, const MapBox& B) {
         }
     }
     // Rahmen und Trennlinie zur Legende
-    if (fam == FAM_NITRO) {
-        c.drawPath(block, Paint::strokeP(0xFF120F3E, 3, CAP_BUTT, JOIN_MITER));
-        uint32_t cA = night ? 0xFF4BEFFF : 0xFF154AB5, cB = night ? 0xFF7B5CFF : 0xFF8384BD, cC = night ? 0xFFFFD43A : 0xFF5523B8;
+    if (form() == FAM_NITRO) {
+        c.drawPath(block, Paint::strokeP(P3.key, 3, CAP_BUTT, JOIN_MITER));
+        uint32_t cA = P3.a, cB = P3.b, cC = night ? P3.tip : P3.edge;
         ln(c, 16, 1.5f, 104, 1.5f, cA, 2.5f, CAP_BUTT); ln(c, W * 0.33f, 1.5f, W * 0.59f, 1.5f, cB, 2.5f, CAP_BUTT); ln(c, W - 120, 1.5f, W - 16, 1.5f, cC, 2.5f, CAP_BUTT);
-    } else if (fam == FAM_MAXIM) {
+    } else if (form() == FAM_MAXIM) {
         c.drawPath(block, Paint::strokeP(mapAlpha(ML.line, 0.95f), 1.6f, CAP_BUTT, JOIN_MITER));
-        uint32_t red = night ? 0xFFFF4D66 : 0xFFD81F45;
+        uint32_t red = rot();
         Path tl; tl.moveTo(0, 32); tl.lineTo(0, 16); tl.lineTo(16, 0); tl.lineTo(64, 0);
         c.drawPath(tl, Paint::strokeP(red, 3, CAP_BUTT, JOIN_MITER));
         Path br; br.moveTo(W, B.h - 32); br.lineTo(W, B.h - 16); br.lineTo(W - 16, B.h); br.lineTo(W - 64, B.h);

@@ -22,11 +22,11 @@ const char* const OSM_TXT = "\xC2\xA9 OpenStreetMap contributors";
 float sat(float x) { return std::max(0.f, std::min(1.f, x)); }
 }  // namespace
 
-void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc) {
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy) {
     if (!std::isfinite(lat) || !std::isfinite(lon) || std::fabs(lat) > 90 || std::fabs(lon) > 180) return;
     std::lock_guard<std::mutex> g(posMu);
     if (fixAt <= posV.at) return;                                    // je Fix einmal
-    posV.at = fixAt; posV.lat = lat; posV.lon = lon; posV.kmh = kmh; posV.course = course; posV.acc = acc; posV.seq = ++posSeq;
+    posV.at = fixAt; posV.lat = lat; posV.lon = lon; posV.kmh = kmh; posV.course = course; posV.acc = acc; posV.handy = handy; posV.seq = ++posSeq;
 }
 HomePos homePos() { std::lock_guard<std::mutex> g(posMu); return posV; }
 void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); ortung().zuruecksetzen(); }   // nur Tests
@@ -1111,7 +1111,7 @@ void Painter::mapPage(Canvas& c) {
     hit(zx - 35, (zy0 + zy1) / 2, zx + 35, zy1, [this] { miniZoom(1.6); });
     std::string ds = MapService::get().datenstand();
     const MiniState& M = mini;
-    std::string gps = !M.hasPos ? std::string("sucht") : M.alt(nowE) ? std::string("letzter Standort") : std::string("Empfang");
+    std::string gps = !M.hasPos ? std::string("sucht") : M.alt(nowE) ? std::string("letzter Standort") : homePos().handy ? std::string("Empfang vom Handy") : std::string("Empfang");
     const std::pair<std::string, std::string> rows[] = {
         // 2.22.1 (M1): "werden geladen" steht nur, solange wirklich etwas eingereiht oder unterwegs ist.
         {"Kartendaten", M.topDa() ? std::string(M.topMissing > 0 && M.topLaedt ? "Kartenausschnitte, weitere laden" : "Kartenausschnitte")

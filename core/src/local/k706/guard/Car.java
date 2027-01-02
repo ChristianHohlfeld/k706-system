@@ -214,6 +214,7 @@ final class Car {
                 if (mcu != null) tx.onSlowTick(tick, acc, !canVersion.isEmpty());
                 txMirror();
                 gpsWatchdog();
+                HandyGps.takt(app, acc, (o, at) -> h.post(() -> handyOrt(o, at)));   // 2.22.2: GPS des Handys im WLAN
                 if (++secs % 30 == 1) { loadPassengerMap(app); loadDriveCfg(app); }   // v2.8 Beifahrer, 2.20 Bremse/Gang-Freischaltung
                 driveLink();                                       // 2.20: ACC/Verbindung fuer die Gueltigkeit von MCU 0x28
                 Fahrdaten.tick();                                 // v2.8: privates Fahrtenbuch (1 Hz)
@@ -554,7 +555,7 @@ final class Car {
         try {
             gemerkt = StandortMerker.laden(app.getNoBackupFilesDir());
             if (gemerkt != null && letzterKurs < 0) letzterKurs = gemerkt.kurs;
-            if (gemerkt != null && Native.active) Native.homeFix(1, gemerkt.lat, gemerkt.lon, -1, gemerkt.kurs, -1);
+            if (gemerkt != null && Native.active) Native.homeFix(1, gemerkt.lat, gemerkt.lon, -1, gemerkt.kurs, -1, false);
         } catch (Throwable e) { Log.w(TAG, "standort gemerkt"); }
     }
 
@@ -589,8 +590,16 @@ final class Car {
         if (!Native.active) return;
         try {
             Native.homeFix(ft, l.getLatitude(), l.getLongitude(), l.hasSpeed() ? l.getSpeed() * 3.6f : -1,
-                    l.hasBearing() ? l.getBearing() : -1, l.hasAccuracy() ? l.getAccuracy() : -1);
+                    l.hasBearing() ? l.getBearing() : -1, l.hasAccuracy() ? l.getAccuracy() : -1, false);
         } catch (Throwable e) { Log.w(TAG, "minimap", e); }
+    }
+
+    private static final Standort.Wahl wahl = new Standort.Wahl();
+
+    /** 2.22.2: Meldung des Handys – nur fuer Karte und 3D-Fenster, bleibt im RAM des nativen Kerns. */
+    private static void handyOrt(Nmea.Ort o, long at) {
+        if (!Native.active || !wahl.handy(at, o.lat, o.lon, o.acc, SystemClock.elapsedRealtime())) return;
+        try { Native.homeFix(at, o.lat, o.lon, o.kmh, o.kurs, o.acc >= 0 ? o.acc : 15, true); } catch (Throwable e) { Log.w(TAG, "minimap", e); }
     }
 
     private static void onOrt(Location l) {
@@ -598,6 +607,7 @@ final class Car {
         long ft = Standort.zeit(l.getElapsedRealtimeNanos(), now);   // 2.21.1: nie in der Zukunft (sonst verwirft die Einmal-Regel alle Fixe danach)
         if (!LocationManager.GPS_PROVIDER.equals(l.getProvider())) {
             // 2.21.1 Rueckfall: andere Quelle nur ohne frischen GPS-Fix und nur fuer die Anzeige
+            if (wahl.handyGilt(now)) return;    // 2.22.2: das Handy liefert genauer
             if (Standort.rueckfall(now, lastFix)) zeigeOrt(l, ft);
             return;
         }
@@ -627,7 +637,7 @@ final class Car {
             try { Native.torqueGps(ft, gpsAlt, gpsVAcc); } catch (Throwable e) { Log.w(TAG, "torque gps", e); }
             try { SpeedLimit.onFix(app, l, ft); } catch (Throwable e) { Log.w(TAG, "limit", e); }
             Native.onGps(ft, gpsSpeed, gpsAcc, gpsBearing, gpsBearingAcc, latAcc, latAt, spAcc);
-            try { Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
+            try { if (wahl.radio(ft, gpsLat, gpsLon, gpsAcc, now)) Native.homeFix(ft, gpsLat, gpsLon, gpsSpeed, gpsBearing, gpsAcc, false); } catch (Throwable e) { Log.w(TAG, "minimap", e); }   // 2.21
             try { LimitWarn.nativeEvaluate(); } catch (Throwable e) { Log.w(TAG, "limitwarn", e); }
             return;
         }

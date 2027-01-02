@@ -26,7 +26,7 @@
 
 namespace k706 {
 
-void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc);
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy = false);
 HomePos homePos();
 void homePosReset();                         // Tests
 

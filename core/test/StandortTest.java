@@ -30,6 +30,22 @@ public class StandortTest {
         check(Standort.besser(1_000, true, 500_000, false), "GPS-Standort schlaegt einen bis 10 min juengeren Netz-Standort");
         check(!Standort.besser(1_000, true, 700_000, false) && Standort.besser(700_000, false, 1_000, true), "ein ueber 10 min juengerer Standort einer anderen Quelle gewinnt");
         check(Standort.besser(2_000, true, 1_000, true) && !Standort.besser(1_000, false, 2_000, false) && !Standort.besser(1_000, true, 1_000, true), "gleiche Quelle: der juengere");
+        // 2.22.2: Radio oder Handy (erfundene Orte um 1 Grad / 1 Grad)
+        { Standort.Wahl w = new Standort.Wahl(); boolean r = true, h = false;
+          for (long t = 1_000_000; t < 1_030_000; t += 1000) { r &= w.radio(t, 1, 1, 5, t); h |= w.handy(t + 400, 1.0001, 1, 5, t + 450); }
+          check(r && !h, "Wahl: gleich gut – das GPS des Radios bleibt");
+          check(!w.handy(1_031_000, 1.0001, 1, 5, 1_031_000), "Wahl: eine ausgefallene Meldung des Radios wechselt nicht");
+          check(w.handy(1_033_000, 1.0001, 1, 5, 1_033_000) && w.handyGilt(1_033_100), "Wahl: Radio stumm – das Handy zaehlt");
+          check(!w.handyGilt(1_043_000) && w.radio(1_043_000, 1, 1, 5, 1_043_000), "Wahl: Handy stumm – das Radio zaehlt sofort wieder"); }
+        { Standort.Wahl w = new Standort.Wahl(); int wechsel = 0; boolean alt = false; java.util.Random z = new java.util.Random(4);
+          for (long t = 1_000_000; t < 1_120_000; t += 1000) { if (t % 5000 == 0) w.radio(t, 1, 1, 4 + z.nextInt(5), t); w.handy(t + 400, 1.0001, 1, 4 + z.nextInt(5), t + 450); boolean n = w.handyGilt(t + 500); if (n != alt) wechsel++; alt = n; }
+          check(alt && wechsel == 1, "Wahl: Radio nur alle 5 s – das Handy fuehrt, ohne Hin und Her (" + wechsel + ")"); }
+        { Standort.Wahl w = new Standort.Wahl(); boolean h = false; for (long t = 1_000_000; t < 1_010_000; t += 1000) { w.radio(t, 1, 1, 30, t); h = w.handy(t + 100, 1, 1, 5, t + 100); }
+          check(h, "Wahl: Radio 30 m ungenau, Handy 5 m – das Handy zaehlt"); }
+        { Standort.Wahl w = new Standort.Wahl(); w.radio(1_000_000, 1, 1, 5, 1_000_000);
+          check(!w.handy(1_010_000, 1.1, 1, 3, 1_010_000), "Wahl: 11 km entfernt ist nicht dieses Auto");
+          check(w.handy(1_010_000, 1.005, 1, 3, 1_010_000), "Wahl: 560 m in 10 s ohne Radio sind moeglich");
+          check(new Standort.Wahl().handy(5_000, 1, 1, 5, 5_000), "Wahl: ohne jeden Radio-Standort zaehlt das Handy"); }
         if (fails > 0) { System.out.println(fails + " Fehler"); System.exit(1); }
         System.out.println("OK StandortTest");
     }

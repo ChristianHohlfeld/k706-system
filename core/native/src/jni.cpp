@@ -145,9 +145,9 @@ FN(jint, onMcu)(JNIEnv* e, jclass, jbyteArray b) {
 }
 
 // 2.21 Minimap: juengster Standort nur im RAM (kein Log, keine Datei); Render-Thread liest ihn nur bei sichtbarer Karte
-FN(void, homeFix)(JNIEnv*, jclass, jlong fixT, jdouble lat, jdouble lon, jfloat kmh, jfloat course, jfloat acc) {
+FN(void, homeFix)(JNIEnv*, jclass, jlong fixT, jdouble lat, jdouble lon, jfloat kmh, jfloat course, jfloat acc, jboolean handy) {
     DomainScope ds(DOM_DATA);
-    homePosSet(fixT, lat, lon, kmh, course, acc);
+    homePosSet(fixT, lat, lon, kmh, course, acc, handy);
     if (Renderer::get().mode() == Painter::HOME || Renderer::get().mode() == Painter::MAP) Renderer::get().dataChanged();
 }
 FN(void, onGps)(JNIEnv*, jclass, jlong fixT, jfloat kmh, jfloat acc, jfloat bearing, jfloat bearingAcc, jfloat latAcc, jlong latAt, jfloat speedAcc) {

@@ -133,13 +133,21 @@ grep -q 'Native.setLines(8, Changelog.lines())' $S/GlDashView.java && grep -q 'k
 # 3D-Fahrt (2.21): bounded local measurement storage.
 # 2.21.1: Standortquelle – GPS zuerst, andere Quellen als Rueckfall, Neuanmeldung auch ohne Satelliten, letzter bekannter
 # Standort beim Start, Kartenindex ab dem Start. Rueckfall-Standorte gehen nur an die Anzeige (kein Fahrtenbuch, kein Limit).
-javac -encoding UTF-8 -d "$O" $S/Standort.java StandortTest.java
+javac -encoding UTF-8 -d "$O" $S/Standort.java $S/StandortMerker.java StandortTest.java
 java -cp "$O" local.k706.guard.StandortTest
 grep -q 'Standort.neuAnmelden(live, satsUsed, now, lastGpsKick)' $S/Car.java && ! grep -q 'satsUsed < 4' $S/Car.java \
   && grep -q 'if (fixTime == 0) letzterOrt(lm);' $S/Car.java && grep -q 'lm.getLastKnownLocation(p)' $S/Car.java \
   && grep -q 'TripBridge.mapIndex(app);' $S/Car.java && grep -q 'if (Standort.rueckfall(now, lastFix)) zeigeOrt(l, ft);' $S/Car.java \
   && [ "$(sed -n '/private static void zeigeOrt/,/^    }/p' $S/Car.java | grep -cE 'gpsLat|gpsLon|fixTime|lastFix|SpeedLimit|Fahrdaten|FuelPrice|sendFrame')" = 0 ] \
   || { echo 'Standort: Watchdog, letzter Standort, Kartenindex oder Rueckfall nicht verdrahtet'; exit 1; }
+# 2.22.2: GPS des Handys (NMEA ueber TCP vom Zugangspunkt des WLANs) – nur lesend, kein offener Port, kein Ort in Log oder Datei, nur
+# fuer Karte und 3D-Fenster
+javac -encoding UTF-8 -d "$O" $S/Nmea.java NmeaTest.java
+java -cp "$O" local.k706.guard.NmeaTest
+! grep -nE 'ServerSocket|DatagramSocket|getOutputStream|FileOutputStream|Http|sendFrame|CanTx|Fahrdaten|Log\.[a-z]\([^;]*(lat|lon|getHostAddress|, e\))' $S/HandyGps.java $S/Nmea.java \
+  && grep -q 'isSiteLocalAddress' $S/HandyGps.java && grep -q 'HandyGps.takt(app, acc' $S/Car.java && grep -q 'if (wahl.radio(ft, gpsLat, gpsLon, gpsAcc, now)) Native.homeFix' $S/Car.java \
+  && [ "$(sed -n '/private static void handyOrt/,/^    }/p' $S/Car.java | grep -cE 'gpsLat|gpsLon|gpsSpeed|fixTime|lastFix|SpeedLimit|Fahrdaten|FuelPrice|onGps|sendFrame')" = 0 ] \
+  || { echo 'GPS vom Handy: nicht verdrahtet oder nicht auf Karte und 3D-Fenster begrenzt'; exit 1; }
 # 2.22: letzter bekannter Standort ueber Neustarts – ein Standort in einer privaten Datei (kein Verlauf), nur fuer Karte und
 # 3D-Fenster: kein Netz, kein Log mit Werten, kein Export, nicht im Fahrtenbuch; beim Start gezeigt, je GPS-Fix selten geschrieben
 javac -encoding UTF-8 -d "$O" $S/StandortMerker.java StandortMerkerTest.java

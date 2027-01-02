@@ -27,8 +27,11 @@
 
 namespace k706 {
 
-void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy = false);
-HomePos homePos();
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy = false, float kursAcc = -1);
+HomePos homePos();                           // der juengste
+/** 2.22.3: alle Meldungen nach seq, aelteste zuerst (hoechstens max). Radio und Handy liefern getrennt, keine verdeckt die andere. */
+int homePosNeu(uint64_t seq, HomePos* aus, int max);
+bool homeVomHandy(int64_t now);              // die Ortung stuetzt sich nur auf das Handy
 void homePosReset();                         // Tests
 
 /** Kartenkamera. Einheiten: Bild in RP (1024er Raster), Welt in m der lokalen Ebene, Drehung w in Grad (0 = Norden oben). */

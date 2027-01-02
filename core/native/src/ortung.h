@@ -1,4 +1,4 @@
-// 2.22.2 Ortung: wo das Auto JETZT ist und wohin es schaut – eine Quelle fuer Karte und 3D-Fenster.
+// 2.22.2 Ortung, 2.22.3 Sensorfusion: wo das Auto JETZT ist und wohin es schaut – eine Quelle fuer Karte und 3D-Fenster.
 //
 // Bis 2.22.1 fuhren Karte und Kamera den GPS-Meldungen hinterher (rund 1,3 Meldeabstaende, bei 50 km/h 18 m) und kannten keine
 // Strasse: Rauschen von Ort und Kurs stellte die Strasse schraeg ins Bild, und blieb das GPS aus, blieb alles stehen.
@@ -25,6 +25,13 @@
 //  O-7 Genauigkeit: Eine Meldung ueber 50 m (oder ohne Angabe) zaehlt nur, solange es keine genaue der letzten 3 s gibt.
 //  O-8 Verzug: Die Anzeige zeigt beim Abbiegen und abseits der Strassen den Ort von eben (hoechstens 0,9 s zurueck, geradeaus auf
 //      der Strasse und ab 55 km/h: von jetzt). Dort ist die Kurve schon gemessen; sonst liefe das Bild erst geradeaus und dann herum.
+//  O-11 Vorausrechnen: Der CAN liefert Tempo und Lenkrad etwa alle 100 ms. Dazwischen laufen beide mit ihrer gemessenen Aenderung
+//      weiter. Die Anzeige zeigt den Ort zu dem Zeitpunkt, an dem das Bild auf dem Display steht (VORHALT), nicht den beim Zeichnen.
+//  O-12 Sensorfusion: Alle Quellen zaehlen zugleich, jede nach ihrer Genauigkeit: GPS des Radios und des Handys (Ort, Kurs, Tempo,
+//      mit den gemeldeten Genauigkeiten), Tacho, Lenkrad, Rueckwaertssignal und Strassen. Laengs der Strasse fuehrt ein Kalman-Filter
+//      den Ort: Zwischen den Meldungen zaehlt der Tacho, jede Meldung zieht nach ihrem Gewicht, und in Kurven legt das Lenkrad den Ort
+//      auf den Meter fest (das Auto dreht dort, wo die Strasse dreht). Was ueber das Lenkrad und den Tacho gelernt ist, bleibt ueber
+//      den Neustart erhalten und wird weiter geprueft.
 //  O-9 Anfang: Der erste Standort gilt sofort. Ist er aelter als 3 s, steht die Anzeige dort bis zur ersten frischen Meldung; ist
 //      die Richtung noch unbekannt, steht sie, bis der Kurs oder zwei Orte sie zeigen.
 //  O-10 Seltene Meldungen ohne CAN: Kommen sie in Abstaenden ueber 2,5 s und fehlt das Tempo vom Fahrzeug, weiss niemand, wie weit
@@ -36,6 +43,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 #include "standort.h"
 #include "strassen.h"
@@ -44,7 +52,7 @@ namespace k706 {
 
 class Ortung {
   public:
-    struct Fahrzeug { bool can = false; float kmh = 0; bool rueck = false; float lenkung = NAN; double takt = -1; };   // Tempo nur, wenn can; Lenkrad in Grad; takt: s seit dem letzten Bild, <0: aus now
+    struct Fahrzeug { bool can = false; float kmh = 0; bool rueck = false; float lenkung = NAN; double takt = -1; int64_t canAt = 0, lenkAt = 0; };   // Tempo nur, wenn can; Lenkrad in Grad; takt: s seit dem letzten Bild, <0: aus now; canAt, lenkAt: Empfang der Werte (0: unbekannt)
     struct Lage {
         bool da = false; double lat = 0, lon = 0;
         float kurs = 0; bool kursDa = false;       // Blickrichtung in Grad; kursDa: aus Fahrt, Strasse oder gemerktem Kurs bekannt
@@ -53,7 +61,11 @@ class Ortung {
         float tempo = 0, drehung = 0;              // m/s und Grad/s der Anzeige
     };
     /** Ein Bild weiter. now = elapsedRealtime in ms; p = juengster Standort (seq unterscheidet neue Meldungen). */
-    const Lage& schritt(int64_t now, const HomePos& p, const Fahrzeug& f);
+    const Lage& schritt(int64_t now, const HomePos& p, const Fahrzeug& f) { return schritt(now, &p, 1, f); }
+    /** Dasselbe mit allen Standorten seit dem letzten Bild (GPS des Radios und des Handys), aeltester zuerst. */
+    const Lage& schritt(int64_t now, const HomePos* p, int zahl, const Fahrzeug& f);
+    /** Gelerntes dieses Autos (Wirkung des Lenkrads, Abgleich des Tachos) als Text; enthaelt keinen Ort. */
+    std::string gelernt() const; bool lade(const std::string& s);
     const Lage& lage() const { return aus; }
     /** Meldung ist frisch, oder der Ort laeuft mit gemessenem Tempo auf einer Strasse weiter (Tunnel): kein "Letzter Standort". */
     bool aktuell(int64_t now) const { return now - meldungAt <= ALT_MS || (gefuehrt && now - meldungAt <= STRASSE_MS); }
@@ -61,9 +73,11 @@ class Ortung {
     void aufsetzen(bool neu = false) { hart = true; vonVorn = vonVorn || neu; }
     void zuruecksetzen() { *this = Ortung(); }
     int64_t zuletzt() const { return uhr; }
-    bool neu(const HomePos& p) const { return p.seq != seq; }
+    bool neu(const HomePos& p) const { return p.seq > seq; }
+    uint64_t stand() const { return seq; }                        // juengste verarbeitete Meldung
     void netz(const std::shared_ptr<const Strassennetz>& n);      // Ebene des Netzes muss ebene() sein
     const LocalPlane& ebene() const { return ebene_; }
+    static constexpr double VORHALT = .05;                        // s vom Zeichnen bis zum Display (drei Takte bei 60 Hz)
     static constexpr int64_t ALT_MS = 10000, STRASSE_MS = 180000; // ohne Meldung: frei hoechstens 10 s weiter, auf der Strasse 3 min
     // Diagnose und Tests
     int spruenge = 0, wechsel = 0; double lenkWirkung() const { return lenkOk ? lenkK : 0; }
@@ -87,6 +101,11 @@ class Ortung {
     V letzteP; bool startOrt = false, neuAn = false, alterOrt = false; int widerlegt = 0; bool signalAlt = false, signalHaengt = false;
     double kursVor = 0; int64_t kursVorAt = 0; double fahrKurs = -1, fahrWeg = 0;   // letzter gemeldeter Kurs der Fahrt und Weg dort
     double drehRate = 0; int64_t drehBis = 0;
+    // Messwert vom CAN, auf jetzt vorausgerechnet (O-11)
+    struct Messwert { double w = 0, rate = 0; int64_t at = 0; void neu(double x, int64_t t, double traege); double jetzt(int64_t now) const; };
+    Messwert canV, canL; double lenkJetzt = NAN;
+    double streu = 25;                                            // Varianz des Orts laengs der Strasse in m^2 (O-12)
+    int kursQuelle = 0;
     // Tempo
     bool nach = false; int selten = 0; Annahme nachWeg; double nachV = 0, nachSoll = 0, nachFest = 0;   // O-10: nachgefahrene Strecke, Ort darauf in nachWeg.s
     double v = 0, gpsV = 0, skala = 1, letztesCan = 0; int64_t uhr = 0;
@@ -97,7 +116,7 @@ class Ortung {
 
     void meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steht);
     void rechne(double dt, const Fahrzeug& f, bool rueck);
-    void bewerte(const V& ort, double kurs, double sigKurs, double sig, double rueckWeg, bool start);
+    void bewerte(const V& ort, double kurs, double sigKurs, double sig, double rueckWeg, bool start, double anteil = 1);
     Annahme baue(int kante, bool vor, double s, const Annahme* eltern) const;
     void verlaengere(Annahme& a, double bis) const;
     bool weiter(const Glied& g, double kursAn, int& kante, bool& vor, bool zurueck, const Annahme* eltern) const;
@@ -128,5 +147,7 @@ struct Bildtakt {
 Ortung& ortung();
 /** Einmal je Bild, vor Karte und 3D-Fenster. rueck: echtes Rueckwaertssignal. */
 void ortungBild(int64_t now, bool rueck);
+/** Gelerntes ueber den Neustart: Java laedt den Text beim Start und speichert ihn ab und zu. Nur Lenkrad und Tacho, kein Ort. */
+void ortungLaden(const std::string& s); std::string ortungGelernt();
 
 }  // namespace k706

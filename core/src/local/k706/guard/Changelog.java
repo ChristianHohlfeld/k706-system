@@ -18,6 +18,12 @@ final class Changelog {
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
         "@ 2.22.3 | 67 | 2027-01-02 | Alle Seiten im gewählten Design, Ort auch bei seltenem GPS richtig",
+        "- Der Ort auf Karte und in der 3D-Fahrt ist genauer: GPS vom Radio, GPS vom Handy, Tacho, Lenkrad und Straßen zählen jetzt zugleich.",
+        "- Bisher galt immer nur ein GPS, entweder das vom Radio oder das vom Handy.",
+        "- In Kurven hilft das Lenkrad, die Stelle auf der Straße zu finden. Das Auto dreht dort, wo die Straße dreht.",
+        "- Zwischen zwei Werten vom Auto rechnet das Radio Tempo und Lenkung voraus, bis das Bild auf dem Display steht.",
+        "- Was das Radio über Lenkrad und Tacho gelernt hat, gilt jetzt auch nach dem Neustart. Ein Ort wird dabei nicht gespeichert.",
+        "- In nachgestellten Fahrten lag der Ort mit allen Quellen meist 1,3 m daneben statt 2,8 m. Im Auto ist das noch nicht gemessen.",
         "- Liegt neben der Hauptstraße eine Zufahrt, die unter einer Brücke abbiegt, bleibt das Bild jetzt auf der Hauptstraße.",
         "- In 2.22.2 konnte das Bild dort quer stehen und im Stand quer bleiben. Die GPS-Meldungen berichtigten das im Stand nicht.",
         "- Kommt der Standort nur alle 5 bis 10 Sekunden, findet das Bild nach dem Abbiegen schneller auf die richtige Straße.",

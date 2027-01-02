@@ -301,7 +301,7 @@ final class Native {
         catch (RuntimeException e) { return ""; }
     }
 
-    private static String read(File f) {
+    static String read(File f) {
         if (!f.isFile()) return "";
         try (FileInputStream in = new FileInputStream(f)) {
             byte[] b = new byte[(int) Math.min(16384, f.length())];
@@ -369,7 +369,10 @@ final class Native {
     static native int onMcu(byte[] frame);
     static native void onGps(long fixT, float kmh, float acc, float bearing, float bearingAcc, float latAcc, long latAt, float speedAcc);
     /** 2.21 Minimap: juengster Fix nur im RAM des nativen Kerns (kein Log, keine Datei, keine Uebermittlung). */
-    static native void homeFix(long fixT, double lat, double lon, float kmh, float course, float acc, boolean handy);
+    static native void homeFix(long fixT, double lat, double lon, float kmh, float course, float acc, boolean handy, float kursAcc);
+    /** 2.22.3: Gelerntes der Ortung (Wirkung des Lenkrads, Abgleich des Tachos) – eine kurze Zeile ohne Ort. */
+    static native void ortungLaden(String s);
+    static native String ortungGelernt();
     static native void carState(float[] f, long[] l, int[] i, byte[] canVersion);
     static native int limitSelect(long now, long[] l, float[] f);
     static native void limitEvaluate(long now, int src, float v, long at, long ttl, int limit, int sign, boolean usable, boolean held,

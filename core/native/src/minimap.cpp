@@ -18,18 +18,28 @@ namespace {
 std::mutex posMu;
 HomePos posV;
 uint64_t posSeq = 0;
+constexpr uint64_t POS_RING = 8;
+HomePos posRing[POS_RING]; int64_t posAt[2] = {0, 0};                // 2.22.3: je Empfaenger (Radio, Handy)
 const char* const OSM_TXT = "\xC2\xA9 OpenStreetMap contributors";
 float sat(float x) { return std::max(0.f, std::min(1.f, x)); }
 }  // namespace
 
-void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy) {
+void homePosSet(int64_t fixAt, double lat, double lon, float kmh, float course, float acc, bool handy, float kursAcc) {
     if (!std::isfinite(lat) || !std::isfinite(lon) || std::fabs(lat) > 90 || std::fabs(lon) > 180) return;
     std::lock_guard<std::mutex> g(posMu);
-    if (fixAt <= posV.at) return;                                    // je Fix einmal
-    posV.at = fixAt; posV.lat = lat; posV.lon = lon; posV.kmh = kmh; posV.course = course; posV.acc = acc; posV.handy = handy; posV.seq = ++posSeq;
+    if (fixAt <= posAt[handy]) return;                               // je Fix und Empfaenger einmal
+    posAt[handy] = fixAt;
+    HomePos p; p.at = fixAt; p.lat = lat; p.lon = lon; p.kmh = kmh; p.course = course; p.acc = acc; p.handy = handy; p.kursAcc = kursAcc; p.seq = ++posSeq;
+    posRing[p.seq % POS_RING] = p; if (p.at > posV.at) posV = p;
 }
 HomePos homePos() { std::lock_guard<std::mutex> g(posMu); return posV; }
-void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); ortung().zuruecksetzen(); }   // nur Tests
+int homePosNeu(uint64_t seq, HomePos* aus, int max) {
+    std::lock_guard<std::mutex> g(posMu); int n = 0;
+    for (uint64_t k = std::max(seq + 1, posSeq >= POS_RING ? posSeq - POS_RING + 1 : 1); k <= posSeq && n < max; k++) if (posRing[k % POS_RING].seq == k) aus[n++] = posRing[k % POS_RING];
+    return n;
+}
+bool homeVomHandy(int64_t now) { std::lock_guard<std::mutex> g(posMu); return posAt[1] && now - posAt[0] > 5000 && posAt[1] > posAt[0]; }
+void homePosReset() { std::lock_guard<std::mutex> g(posMu); posV = HomePos(); posAt[0] = posAt[1] = 0; for (HomePos& p : posRing) p = HomePos(); ortung().zuruecksetzen(); }   // nur Tests
 
 // ================================================================== Kamera
 void MiniPinch::start(const MiniCam& c, double mx, double my, double d, double px, double py) {
@@ -1111,7 +1121,7 @@ void Painter::mapPage(Canvas& c) {
     hit(zx - 35, (zy0 + zy1) / 2, zx + 35, zy1, [this] { miniZoom(1.6); });
     std::string ds = MapService::get().datenstand();
     const MiniState& M = mini;
-    std::string gps = !M.hasPos ? std::string("sucht") : M.alt(nowE) ? std::string("letzter Standort") : homePos().handy ? std::string("Empfang vom Handy") : std::string("Empfang");
+    std::string gps = !M.hasPos ? std::string("sucht") : M.alt(nowE) ? std::string("letzter Standort") : homeVomHandy(nowE) ? std::string("Empfang vom Handy") : std::string("Empfang");
     const std::pair<std::string, std::string> rows[] = {
         // 2.22.1 (M1): "werden geladen" steht nur, solange wirklich etwas eingereiht oder unterwegs ist.
         {"Kartendaten", M.topDa() ? std::string(M.topMissing > 0 && M.topLaedt ? "Kartenausschnitte, weitere laden" : "Kartenausschnitte")

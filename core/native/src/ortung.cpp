@@ -1,7 +1,9 @@
-// 2.22.2 Ortung. Regeln O-1 bis O-9 in ortung.h.
+// 2.22.2 Ortung, 2.22.3 Sensorfusion. Regeln O-1 bis O-12 in ortung.h.
 #include "ortung.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <mutex>
 #include "car.h"
 #include "k706.h"
 #include "minimap.h"
@@ -17,8 +19,17 @@ double weite(const WegPunkt& a, const WegPunkt& b) { return std::hypot(b.e - a.e
 constexpr double HINTEN = 40, VORN = 90;                          // m Fahrweg hinter und vor dem Auto
 constexpr double FREI_JE = 1.6, VERGESSEN = .75, WECHSEL = .8, NEBENAN = 1.6, GEGEN = .5;   // Kosten des freien Orts je Meldung, Gedaechtnis, Hysterese (auf eine Strasse, fuer die der Kurs nicht spricht)
 constexpr double WEIT = 10;                                        // m: ab hier wird die Anzeige zuegig hinuebergezogen
+constexpr double LAENGS_R = 3, LAENGS_Q = .012, KURVE_R = 100, LENK_WARTE = .08, NEUSTREU = 25, OHNEQ = 1;                  // GPS-Fehler haengen ueber viele Meldungen zusammen; Fehler des Tachos in m^2 je m
 constexpr size_t RING = 192, HOECHSTENS = 6;
 }  // namespace
+
+void Ortung::Messwert::neu(double x, int64_t t, double traege) {
+    if (t == at) { if (!t) w = x; return; }
+    const double d = double(t - at) / 1000;
+    if (at && d > .02 && d < 1.2) rate += ((x - w) / d - rate) * (1 - std::exp(-d / traege)); else rate = 0;
+    w = x; at = t;
+}
+double Ortung::Messwert::jetzt(int64_t now) const { return at ? w + rate * klemm(double(now - at) / 1000, 0, .4) : w; }
 
 // ------------------------------------------------------------------ Fahrweg auf dem Strassennetz
 double Ortung::abgangKurs(int k, bool vor) const {
@@ -106,7 +117,8 @@ Ortung::Ziel Ortung::ziel() const {
     if (nach) return fenster(nachWeg, nachWeg.s);                 // O-10
     if (!kursDa) return {frei, freiKurs};                         // O-9
     if (beste < 0) {                                              // freier Ort von eben (O-8): dort ist die Kurve schon gemessen
-        Ring r{0, frei, freiKurs, weg, 0, 0}; const double w = weg - rest_;
+        Ring r{0, frei, freiKurs, weg, 0, 0}; const double w = weg - rest_ + v * VORHALT;
+        if (w > weg) { const double k = freiKurs + (lenkOk && std::isfinite(lenkJetzt) ? (lenkK * lenkJetzt + lenkN) * (w - weg) : 0), m = (freiKurs + k) / 2 * GR; return {{frei.e + std::sin(m) * (w - weg), frei.n + std::cos(m) * (w - weg)}, k}; }
         for (size_t k = 0; k < ring.size() && r.weg > w; k++) {
             const Ring& q = ring[(ringAn + ring.size() - 1 - k) % ring.size()]; if (q.weg >= r.weg) { if (q.weg > r.weg) break; continue; }
             if (q.weg <= w) { const double u = (w - q.weg) / (r.weg - q.weg); return {{q.p.e + (r.p.e - q.p.e) * u, q.p.n + (r.p.n - q.p.n) * u}, q.kurs + falte(r.kurs - q.kurs) * u}; }
@@ -114,7 +126,7 @@ Ortung::Ziel Ortung::ziel() const {
         }
         const double x = std::max(0.0, r.weg - w); return {{r.p.e - std::sin(r.kurs * GR) * x, r.p.n - std::cos(r.kurs * GR) * x}, r.kurs};   // davor ist nichts gemessen: gerade
     }
-    return fenster(an[beste], an[beste].s - rest_);
+    return fenster(an[beste], an[beste].s - rest_ + v * VORHALT);
 }
 
 Ortung::Ziel Ortung::fenster(const Annahme& a, double hier) const {
@@ -138,7 +150,7 @@ Ortung::Ring Ortung::damals(int64_t t) const {
 }
 
 void Ortung::setze(const V& p, double k, bool kd) {
-    frei = p; freiKurs = k; kursDa = kd; freiKosten = 0; an.clear(); beste = -1; ring.clear(); ringAn = 0; sehneDa = false; ausreisserDa = false; gegen = -1; drehBis = 0; kursVorAt = 0; hart = true; nach = false; selten = 0; fahrKurs = -1;
+    frei = p; freiKurs = k; kursDa = kd; freiKosten = 0; streu = 25; an.clear(); beste = -1; ring.clear(); ringAn = 0; sehneDa = false; ausreisserDa = false; gegen = -1; drehBis = 0; kursVorAt = 0; hart = true; nach = false; selten = 0; fahrKurs = -1;
 }
 
 void Ortung::umsetzen(const LocalPlane& n) {
@@ -162,10 +174,11 @@ void Ortung::netz(const std::shared_ptr<const Strassennetz>& n) {
 }
 
 /** Annahmen mit einem gemessenen Ort bewerten, neue bilden, die beste waehlen. rueckWeg: Weg seit der Messung. */
-void Ortung::bewerte(const V& o, double ku, double sigK, double sig, double rueckWeg, bool start) {
+void Ortung::bewerte(const V& o, double ku, double sigK, double sig, double rueckWeg, bool start, double anteil) {
     if (!net) { beste = -1; an.clear(); return; }
-    auto rest = [&](double quer, double laengs, double dk) { double r = .5 * (quer * quer + .25 * laengs * laengs) / (sig * sig); if (sigK > 0) r += .5 * dk * dk / (sigK * sigK); return std::min(12.0, r); };
+    auto rest = [&](double quer, double laengs, double dk) { double r = .5 * (quer * quer + .25 * laengs * laengs) / (sig * sig); if (sigK > 0) r += .5 * dk * dk / (sigK * sigK); return std::min(12.0, r) * anteil; };
     const double bogen = klemm(4 + .4 * v, 5, 10);                // m vor und nach der Ecke
+    const double merk = std::pow(VERGESSEN, anteil), varL = sig * sig * .45, zugL = start ? klemm(1.6 / sig, .08, .3) : streu / (streu + varL * LAENGS_R / klemm(anteil < 1 ? anteil : abstand / 1000, .1, 6));
     for (Annahme& a : an) {
         if (nach) {                                               // O-10: ohne gemessenen Weg zaehlt die Stelle, die der Meldung am naechsten liegt
             const double um = a.s - rueckWeg; double bs = um, bd = 1e9; verlaengere(a, um + 160);
@@ -174,10 +187,11 @@ void Ortung::bewerte(const V& o, double ku, double sigK, double sig, double ruec
         }
         const double sd = a.s - rueckWeg; const V p = ort(a, sd); const double k = kurs(a, sd), de = o.e - p.e, dn = o.n - p.n;
         const double l = de * std::sin(k * GR) + dn * std::cos(k * GR), q = de * std::cos(k * GR) - dn * std::sin(k * GR);
-        a.davor = a.kosten * VERGESSEN; a.kosten = a.davor + rest(q, l, sigK > 0 ? neben(a, sd, ku, bogen) : 0);
-        a.s += klemm(l * klemm(1.6 / sig, .08, .3), -25, 25);
+        a.davor = a.kosten * merk; a.kosten = a.davor + rest(q, l, sigK > 0 ? neben(a, sd, ku, bogen) : 0);
+        a.s += klemm(l * (l * l > 9 * (streu + varL) ? std::max(zugL, .3) : zugL), -25, 25);   // passt es gar nicht, stimmt die Streuung nicht
     }
-    const double freiAlt = freiKosten; freiKosten = start ? FREI_JE : freiKosten * VERGESSEN + FREI_JE;
+    if (!start) streu *= 1 - zugL;
+    const double freiAlt = freiKosten; freiKosten = start ? FREI_JE : freiKosten * merk + FREI_JE * anteil;
     // neue Annahmen: Strassen in der Naehe, deren Richtung zum Kurs passt
     if (sigK > 0) {
         std::vector<Strassennetz::Treffer> t; net->nahe(o.e, o.n, klemm(3 * sig, 15, 45), t);
@@ -189,7 +203,7 @@ void Ortung::bewerte(const V& o, double ku, double sigK, double sig, double ruec
             bool schon = false; const double sx = vor ? x.s : kt.laenge - x.s;
             for (const Annahme& a : an) for (const Glied& g : a.g) if (g.kante == x.kante && g.vor == vor && std::fabs(g.ab + sx - (a.s - rueckWeg)) < 30) schon = true;
             if (schon) continue;
-            double eltern = start ? 0 : freiAlt * VERGESSEN + .6, knoten = 0; const Annahme* von = nullptr;
+            double eltern = start ? 0 : freiAlt * merk + .6, knoten = 0; const Annahme* von = nullptr;
             if (!start) for (const Annahme& a : an) {             // zweigt die Kante von dem Weg ab, den diese Annahme gerade faehrt?
                 const double sd = a.s - rueckWeg; bool nah = false; double ecke = 0;
                 for (const Glied& g : a.g) {
@@ -241,7 +255,7 @@ void Ortung::bewerte(const V& o, double ku, double sigK, double sig, double ruec
         if (freiKosten + WECHSEL < (nimm == alt ? jetzt : an[nimm].kosten)) nimm = -1;
     }
     else if (std::min(bestK, freiKosten) + WECHSEL < jetzt) nimm = bestK < freiKosten ? b : -1;
-    if (nimm != alt) wechsel++;
+    if (nimm != alt) { wechsel++; streu = std::max(streu, NEUSTREU); }
     std::vector<Annahme> rein; int neuBest = -1; const double grenze = std::min(bestK, freiKosten) + 9;
     std::vector<int> folge((size_t)an.size()); for (int i = 0; i < (int)folge.size(); i++) folge[i] = i;
     std::sort(folge.begin(), folge.end(), [&](int x, int y) { return (x == nimm) != (y == nimm) ? x == nimm : an[x].kosten < an[y].kosten; });
@@ -314,6 +328,7 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
         if (kursDa) bewerte(frei, freiKurs, 25, klemm(acc, 4, 12) + 2, 0, true);
         return;
     }
+    const double anteil = klemm(double(p.at - vorher) / 1000, .15, 1);   // zwei Empfaenger oder 5 Meldungen je Sekunde: jede zaehlt entsprechend weniger
     alterOrt = false; abstand += (dtM - abstand) * (dtM > abstand ? .5 : .25);
     if (f.can && f.kmh > 30 && p.kmh > 30 && std::fabs(f.kmh - letztesCan) < 1.5) skala += (klemm(p.kmh / f.kmh, .85, 1.1) - skala) * .05;
     letztesCan = f.can ? f.kmh : 0;
@@ -341,11 +356,11 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
     ausreisserDa = false; if (genau) startOrt = false;
     // Kurs dieser Meldung: gemeldet ab 5 km/h, sonst die Sehne zur letzten Meldung derselben Fahrt
     double ku = -1, sigK = 0;
-    const bool gemeldet = p.course >= 0 && p.course <= 360 && p.kmh >= 5;
+    const bool gemeldet = p.course >= 0 && p.course <= 360 && p.kmh >= 5 && !(p.kursAcc > 60);
     // stuetzt der Ort den gemeldeten Kurs? (seit der letzten Meldung wirklich dorthin gefahren)
     const double gefahren = sehneDa ? std::fabs(d.weg - sehneWeg) : 0;
     const bool gestuetzt = gemeldet && gefahren >= 1 && (o.e - sehneP.e) * std::sin(p.course * GR) + (o.n - sehneP.n) * std::cos(p.course * GR) >= std::max(.5 * gefahren, .3 * acc);
-    if (gemeldet) { ku = p.course; sigK = p.kmh >= 30 ? 9 : p.kmh >= 15 ? 12 : p.kmh >= 9 ? 18 : 28; }
+    if (gemeldet) { ku = p.course; sigK = p.kmh >= 30 ? 9 : p.kmh >= 15 ? 12 : p.kmh >= 9 ? 18 : 28; if (p.kursAcc > 0) sigK = klemm(std::max(.7 * sigK, 1.2 * (double)p.kursAcc), 7, 60); }
     else if (!sehneDa || std::fabs(d.weg - sehneWeg) < .2) { if (!sehneDa) { sehneP = o; sehneWeg = d.weg; sehneDa = true; } }
     else {
         const double s = weite(sehneP, o), gef = std::fabs(d.weg - sehneWeg);
@@ -361,8 +376,9 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
     if (ku >= 0 && kursDa && std::fabs(falte(ku - d.kurs)) > 120 && p.kmh < 15 && !gestuetzt && !(f.rueck && !signalHaengt)) {
         if (gegen < 0 || std::fabs(falte(gegen - ku)) > 60) { gegen = ku; ku = -1; sigK = 0; }
     } else if (ku >= 0) gegen = -1;
-    // Lenkrad gegen GPS-Kurs (O-6)
-    if (gemeldet && p.kmh >= 12 && std::isfinite(f.lenkung) && !f.rueck) {
+    // Lenkrad gegen GPS-Kurs (O-6), immer zwei Kurse desselben Empfaengers
+    const bool gleiche = (int)p.handy == kursQuelle; if (!gleiche && (!kursVorAt || p.at - kursVorAt > 3000)) { kursQuelle = p.handy; kursVorAt = 0; lenkDa = false; }
+    if (!gleiche && (int)p.handy != kursQuelle) {} else if (gemeldet && p.kmh >= 12 && std::isfinite(f.lenkung) && !f.rueck) {
         if (kursVorAt && lenkDa && p.at - kursVorAt < 7000 && d.ls - lenkS0 > 1) {
             const double lx = d.lx - lenkX0, ls = d.ls - lenkS0;
             const double y = falte(p.course - kursVor), m = .998; if (std::fabs(y) < 120) {
@@ -373,18 +389,18 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
         }
         lenkX0 = d.lx; lenkS0 = d.ls; lenkDa = true;
     } else lenkDa = false;
-    if (gemeldet) {
+    if ((int)p.handy != kursQuelle) {} else if (gemeldet) {
         if (!lenkOk && kursVorAt && p.at - kursVorAt < 1600 && p.kmh >= 8) { const double r = falte(p.course - kursVor) / double(p.at - kursVorAt) * 1000; drehRate = std::fabs(r) > 5 && std::fabs(r) < 50 ? .5 * r : 0; drehBis = now + 1000; }
         kursVor = p.course; kursVorAt = p.at;
     } else if (now - kursVorAt > 7000) kursVorAt = 0;
     // freier Ort: Meldung mit dem Ort zur Messzeit vergleichen, Korrektur auf heute uebertragen
     double dk = 0;
     if (ku >= 0) { dk = kursDa ? falte(ku - d.kurs) * (sigK <= 14 ? .8 : sigK <= 25 ? .55 : .35) : falte(ku - d.kurs); if (kursDa && std::fabs(falte(ku - d.kurs)) > 60) dk = falte(ku - d.kurs); kursDa = true; }
-    const double g = weite(d.p, o) > std::max(40.0, 2 * acc) ? 1 : klemm(3.0 / std::max(3.0, acc), .05, .4), co = std::cos(dk * GR), si = std::sin(dk * GR);
+    const double g = weite(d.p, o) > std::max(40.0, 2 * acc) ? 1 : 1 - std::pow(1 - klemm(3.0 / std::max(3.0, acc), .05, .4), anteil), co = std::cos(dk * GR), si = std::sin(dk * GR);
     const V ve{g * (o.e - d.p.e), g * (o.n - d.p.n)};
     auto dreh = [&](V& q) { const double e = q.e - d.p.e, n = q.n - d.p.n; q = {d.p.e + ve.e + e * co + n * si, d.p.n + ve.n - e * si + n * co}; };
     dreh(frei); freiKurs = rund(freiKurs + dk); for (Ring& r : ring) { if (r.t >= d.t) dreh(r.p); else { r.p.e += ve.e; r.p.n += ve.n; } r.kurs += dk * klemm(double(r.t - nutzAt) / std::max(1.0, double(d.t - nutzAt)), 0, 1); }   // gedreht hat es seit der letzten Meldung
-    if (kursDa) bewerte(o, ku, sigK, klemm(acc, 3, 25) + 2, seit, false);
+    if (kursDa) bewerte(o, ku, sigK, klemm(acc, 3, 25) + 2, seit, false, nach ? 1 : anteil);
     if (beste < 0 && ku < 0 && !kursDa) an.clear();
     if (nachher && kursDa && zDa) nachfahren(o, seit); else nach = false;
     nutzAt = p.at; pruefAt = now;
@@ -396,8 +412,17 @@ void Ortung::rechne(double dt, const Fahrzeug& f, bool rueck) {
     if (ds == 0) return;
     weg += ds; if (!kursDa) return;                               // O-9
     double dk = 0;
-    if (std::isfinite(f.lenkung)) { lenkX += f.lenkung * ds; lenkS += ds; if (lenkOk) dk = (lenkK * f.lenkung + lenkN) * ds; }
+    if (std::isfinite(lenkJetzt)) { lenkX += lenkJetzt * ds; lenkS += ds; if (lenkOk) dk = (lenkK * lenkJetzt + lenkN) * ds; }
+    streu = std::min(400.0, streu + (f.can ? LAENGS_Q : OHNEQ) * std::fabs(ds));
     if (!lenkOk && uhr < drehBis && !rueck) dk = drehRate * dt;
+    if (beste >= 0 && lenkOk && !rueck && std::isfinite(lenkJetzt)) {   // O-12: in der Kurve sagt die Richtung, wo auf ihr das Auto ist
+        Annahme& a = an[beste]; auto bog = [&](double x) { return richtung(ort(a, x - 6), ort(a, x + 6)); };
+        const double k0 = bog(a.s), je = falte(bog(a.s + 2) - bog(a.s - 2)) / 4, ab = falte(freiKurs - k0);
+        if (std::fabs(je) > 1.5 && std::fabs(ab) < 70) {
+            const double rk = KURVE_R / std::max(.05, std::fabs(ds)), zug = streu * je / (streu * je * je + rk);
+            a.s += klemm(zug * ab, -.5 * std::fabs(ds), .5 * std::fabs(ds)); streu *= 1 - zug * je;
+        }
+    }
     if (beste >= 0) dk += falte(kurs(an[beste], an[beste].s) - freiKurs) * (1 - std::exp(-std::fabs(ds) / (lenkOk ? 40 : 12)));   // auf der Strasse gilt ihre Richtung
     freiKurs = rund(freiKurs + dk); const double r = (freiKurs - dk / 2) * GR;
     frei.e += std::sin(r) * ds; frei.n += std::cos(r) * ds;
@@ -411,27 +436,31 @@ void Ortung::rechne(double dt, const Fahrzeug& f, bool rueck) {
 }
 
 // ------------------------------------------------------------------ Ein Bild
-const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos& p, const Fahrzeug& f) {
-    if (uhr && now <= uhr && !(p.seq != seq)) return aus;
+const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, const Fahrzeug& f) {
+    static const HomePos keine; const HomePos& p = zahl > 0 ? alle[zahl - 1] : keine; const HomePos* const juengster = zahl > 0 ? &p : nullptr;
+    while (zahl > 0 && alle->seq <= seq) { alle++; zahl--; }
+    if (uhr && now <= uhr && !zahl) return aus;
     const double dtG = !uhr ? 0 : f.takt >= 0 && std::fabs(f.takt * 1000 - double(now - uhr)) < 20 ? f.takt : double(now - uhr) / 1000;
     if (!f.rueck) { signalHaengt = false; widerlegt = 0; }
     const bool rueck = f.rueck && !signalHaengt;
     // Anzeige war in Fahrt unterbrochen oder kehrt nach laengerer Pause zurueck: am juengsten Standort neu ansetzen, kein Flug.
     // Im Stand ruht die Anzeige lange zwischen zwei Bildern; das ist keine Unterbrechung.
-    if (da && (vonVorn || (dtG > 3 && (hart || !aus.steht)))) { da = false; seq = 0; }
-    vonVorn = false;
+    if (da && (vonVorn || (dtG > 3 && (hart || !aus.steht)))) { da = false; seq = 0; if (!zahl && juengster) { alle = juengster; zahl = 1; } }
+    vonVorn = false; const bool neuDa = zahl > 0;
     // Tempo: CAN gemessen; ohne CAN das GPS-Tempo, bis die naechste Meldung deutlich ueberfaellig ist
     auto sollTempo = [&] {
         if (!da || alterOrt) return 0.0;
         const double still = double(now - meldungAt);
         gefuehrt = f.can && beste >= 0;
-        if (f.can) return still < (beste >= 0 ? STRASSE_MS : ALT_MS) ? f.kmh / 3.6 * skala : 0.0;
+        if (f.can) return still < (beste >= 0 ? STRASSE_MS : ALT_MS) && f.kmh > 0 ? std::max(0.0, canV.jetzt(now + 20)) / 3.6 * skala : 0.0;
         return still < std::min(7000.0, 1.8 * abstand + 700) ? gpsV : 0.0;
     };
     // O-8: so weit liegt die Anzeige hinter dem heutigen Ort
-    auto warte = [&] { const double lang = klemm((15.5 - v) / 7, 0, 1); return (beste >= 0 ? .7 * lang : .5 + .4 * lang) * (lenkOk ? .4 : 1) * v; };
+    auto warte = [&] { const double lang = klemm((15.5 - v) / 7, 0, 1); return (beste >= 0 ? .7 * lang : .5 + .4 * lang) * (lenkOk ? LENK_WARTE : 1) * v; };
+    if (f.can) canV.neu(f.kmh, f.canAt, .3); else canV = Messwert();
+    if (std::isfinite(f.lenkung)) { canL.neu(f.lenkung, f.lenkAt ? f.lenkAt : f.canAt, .15); lenkJetzt = canL.jetzt(now); } else { canL = Messwert(); lenkJetzt = NAN; }
     const double soll = sollTempo();
-    const double tau = f.can && soll > 0 && now - meldungAt < ALT_MS ? .12 : f.can && f.kmh == 0 ? .08 : .3;
+    const double tau = f.can && soll > 0 && now - meldungAt < ALT_MS ? (f.canAt ? .1 : .12) : f.can && f.kmh == 0 ? .08 : .3;
     if (f.can) { nach = false; selten = 0; }
     const Ziel vorher = ziel();
     for (double rest = std::min(dtG, aus.steht ? .05 : 3.0); rest > 1e-6;) {
@@ -445,11 +474,13 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos& p, const Fahrzeu
     }
     uhr = now;
     const Ziel gefahren = ziel();
-    const bool steht = f.can ? f.kmh == 0 && v < .3 : gpsV == 0 && v < .3 && !(p.seq != seq && p.kmh >= 3);
+    const bool steht = f.can ? f.kmh == 0 && v < .3 : gpsV == 0 && v < .3 && !(neuDa && p.kmh >= 3);
     if (da && dtG > 0) { Ring r{now, frei, freiKurs, weg, lenkX, lenkS}; if (ring.size() < RING) { ring.push_back(r); ringAn = 0; } else { ring[ringAn] = r; ringAn = (ringAn + 1) % RING; } }
-    if (p.seq != seq && p.at && std::isfinite(p.lat) && std::isfinite(p.lon)) { seq = p.seq; meldung(now, p, f, steht); if (neuAn) { neuAn = false; v = vFenster = sollTempo(); rest_ = warte(); restV = 0; } }
-    else if (lenkOk && beste >= 0 && kursDa && net && now - pruefAt > 250 && v > 1 && !rueck && std::fabs(falte(freiKurs - kurs(an[beste], an[beste].s))) > 28) {
-        pruefAt = now; bewerte(ort(an[beste], an[beste].s), freiKurs, 16, 7, 0, false);  // O-6: das Lenkrad zeigt das Abbiegen, bevor das GPS es meldet
+    bool gemeldet = false;
+    for (int i = 0; i < zahl; i++) { const HomePos& q = alle[i]; if (!q.at || !std::isfinite(q.lat) || !std::isfinite(q.lon)) continue; gemeldet = true; seq = q.seq; meldung(now, q, f, steht); if (neuAn) { neuAn = false; v = vFenster = sollTempo(); rest_ = warte(); restV = 0; } }
+    if (gemeldet) {}
+    else if (lenkOk && beste >= 0 && kursDa && net && now - pruefAt > 250 && v > 1 && !rueck && std::fabs(falte(freiKurs - kurs(an[beste], an[beste].s))) > 22) {
+        pruefAt = now; bewerte(ort(an[beste], an[beste].s), freiKurs, 12, 7, 0, false);  // O-6: das Lenkrad zeigt das Abbiegen, bevor das GPS es meldet
     }
     if (!da) { aus = Lage(); return aus; }
     // Anzeige
@@ -476,7 +507,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos& p, const Fahrzeu
             const double me = gefahren.p.e - vorher.p.e, mn = gefahren.p.n - vorher.p.n;
             const double schwenk = std::fabs(dKurs), minV = schwenk > 90 ? .05 : .4;
             const double l = klemm(me * si + mn * co + uLaengs * dt, minV * fahr, 2 * fahr);
-            const double qg = std::max(.03, std::min(.35, .05 + .035 * std::fabs(fq))) * fahr + 1e-4;
+            const double qg = std::max(.03, std::min(.35, .045 + .035 * std::fabs(fq))) * fahr + 1e-4;
             const double q = klemm(me * co - mn * si + uQuer * dt, -qg, qg);
             z.e += l * si + q * co; z.n += l * co - q * si;
             // Weit daneben (abgebogen zwischen zwei seltenen Meldungen, falscher Zweig einer Gabelung): zuegig hinueber statt sekundenlang durch Haeuser
@@ -492,17 +523,38 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos& p, const Fahrzeu
     return aus;
 }
 
+// ------------------------------------------------------------------ Gelerntes
+std::string Ortung::gelernt() const {
+    if (!lenkOk && std::fabs(skala - 1) < .002) return "";
+    char b[96]; snprintf(b, sizeof b, "1 %.6f %.6f %.4f", lenkOk ? lenkK : 0.0, lenkOk ? lenkN : 0.0, skala); return b;
+}
+/** Als Vorwissen von einigen Minuten Fahrt: Neue Messungen pruefen es und setzen sich durch, wenn es nicht mehr stimmt. */
+bool Ortung::lade(const std::string& t) {
+    double k = 0, n = 0, sk = 0;
+    if (sscanf(t.c_str(), "1 %lf %lf %lf", &k, &n, &sk) != 3 || !(sk >= .85 && sk <= 1.1)) return false;
+    skala = sk; if (k == 0) return true;
+    if (!(std::fabs(k) > .008 && std::fabs(k) < .06 && std::fabs(n) < 1)) return false;
+    lenkK = k; lenkN = n; sxx = 5000 / (k * k); sss = 12000; sxs = 0; sxy = k * sxx; ssy = n * sss; syy = k * sxy + n * ssy; lenkOk = true; return true;
+}
+
 // ------------------------------------------------------------------ Cockpit
 Ortung& ortung() { static Ortung o; return o; }
+
+namespace { std::mutex lernMu; std::string lernRein, lernRaus; }
+void ortungLaden(const std::string& s) { std::lock_guard<std::mutex> g(lernMu); lernRein = s; }
+std::string ortungGelernt() { std::lock_guard<std::mutex> g(lernMu); return lernRaus; }
 
 void ortungBild(int64_t now, bool rueck) {
     Ortung& o = ortung(); const HomePos p = homePos();
     if (now - o.zuletzt() >= 0 && now - o.zuletzt() < 8 && !o.neu(p)) return;   // Karte und 3D-Fenster desselben Bilds
     const CarData c = car().snapshot();
-    Ortung::Fahrzeug f; f.can = c.g2show(now); f.kmh = f.can ? c.speed : 0; f.rueck = rueck && f.kmh < 25; f.lenkung = f.can ? c.steerDeg : NAN;
+    Ortung::Fahrzeug f; f.can = c.g2show(now); f.kmh = f.can ? c.speed : 0; f.rueck = rueck && f.kmh < 25; f.lenkung = f.can ? c.steerDeg : NAN; f.canAt = c.lastGroup2; f.lenkAt = c.lastSteer;
     if ((!p.seq && o.lage().da) || now < o.zuletzt() - 1000) o.zuruecksetzen();   // Standort geloescht, Uhr zurueckgestellt (nur Tests)
     static Bildtakt takt; f.takt = takt.schritt(now);
-    o.schritt(now, p, f);
+    { std::lock_guard<std::mutex> g(lernMu); if (!lernRein.empty()) { o.lade(lernRein); lernRein.clear(); } }
+    HomePos neue[8]; int zahl = o.lage().da ? homePosNeu(o.stand(), neue, 8) : 0;   // alle Meldungen beider Empfaenger seit dem letzten Bild
+    if (zahl) o.schritt(now, neue, zahl, f); else o.schritt(now, p, f);
+    static int64_t lernAt = 0; if (now - lernAt > 10000 || now < lernAt) { lernAt = now; std::string s = o.gelernt(); if (!s.empty()) { std::lock_guard<std::mutex> g(lernMu); lernRaus = std::move(s); } }
     if (o.lage().da) o.netz(StrassenDienst::get().um(o.ebene(), o.lage().lat, o.lage().lon, now));
 }
 

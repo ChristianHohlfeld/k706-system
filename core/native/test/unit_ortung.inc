@@ -40,30 +40,36 @@ struct Fall {
     double ab = 8;                                                // s, ab denen gemessen wird (Anfahren aus dem Stand, erster Ort neben der Strasse)
     std::function<bool(double)> zaehl;                            // nur diese Wegstellen werten den Blick
     std::function<void(Ortung&, double)> bild;
+    bool handy = false, zeiten = false; double drift = 0; const char* lern = "";   // 2.22.3: zweiter Empfaenger, Empfangszeiten der CAN-Werte, langsam wandernder GPS-Fehler (m), Gelerntes
 };
-struct Werte { int n = 0, steh = 0, rueck = 0, strasse = 0, folge = 0; double blick = 0, seit = 0, vor = 0, zurueck = 0, sprung = 0, blickEnde = 0, seitEnde = 0, drehMax = 0, stufe = 0; Ortung o; double weg = 0; };
+struct Werte { int n = 0, steh = 0, rueck = 0, strasse = 0, folge = 0; double blick = 0, seit = 0, vor = 0, zurueck = 0, sprung = 0, blickEnde = 0, seitEnde = 0, drehMax = 0, stufe = 0, fehler = 0, ruck = 0; Ortung o; double mittel() const { return n ? fehler / n : 1e9; } double weg = 0; };
 static Werte fahre(const Fall& f) {
     Werte w; const Bahn b(f.weg); const LocalPlane pl = plan(); uint32_t saat = 4711;
     auto z = [&] { double s = 0; for (int i = 0; i < 6; i++) { saat = 1664525u * saat + 1013904223u; s += double(saat >> 8) / 16777216.0 - .5; } return s * 1.41; };   // etwa normalverteilt, Streuung 1
     const auto netz = f.netz.empty() ? nullptr : Strassennetz::baue(f.netz, pl);
-    struct M { double da; HomePos p; }; std::vector<M> post; size_t an = 0; HomePos hp; uint64_t seq = 0;
-    const int64_t T0 = 9000000; double s = f.start, v = 0, naechst = 0, can = 0, canAn = 0, kAlt = 0, rate = 0; P alt; bool hat = false; int folge = 0;
+    struct M { double da; HomePos p; }; std::vector<M> post; size_t an = 0; HomePos hp; uint64_t seq = 0; std::vector<HomePos> neu; double hNaechst = 400, dr[4] = {f.drift * z(), f.drift * z(), f.drift * z(), f.drift * z()}, schrittAlt = -1; if (*f.lern) w.o.lade(f.lern);
+    const int64_t T0 = 9000000; double s = f.start, v = 0, naechst = 0, can = 0, canAn = 0, kAlt = 0, rate = 0; int64_t canAt = 0; P alt; bool hat = false; int folge = 0;
     for (double t = 0; t < f.dauer; t += .0333) {
         const double soll = f.tempo ? f.tempo(t, s) : f.kmh; v += std::max(-.3, std::min(.2, soll - v)); const bool zur = t >= f.signalAb && t < f.zurueckBis;
         s += (zur ? -v : v) / 3.6 * .0333; const P wahr = b.ort(s); const double k = b.kurs(s);
         if (t * 1000 >= naechst) {
-            naechst += f.takt;
+            naechst += f.takt; for (double& x : dr) x = .96 * x + .28 * f.drift * z();
             if (t < f.lueckeAb || t >= f.lueckeBis) {
-                const double e = wahr.e + f.quer * std::cos(k * M_PI / 180) + f.rausch * z(), n = wahr.n - f.quer * std::sin(k * M_PI / 180) + f.rausch * z();
-                HomePos h; pl.toGeo(e, n, h.lat, h.lon); h.at = T0 + (int64_t)(t * 1000); h.kmh = (float)v; h.acc = (float)f.acc; h.seq = ++seq;
+                const double e = wahr.e + dr[0] + f.quer * std::cos(k * M_PI / 180) + f.rausch * z(), n = wahr.n + dr[1] - f.quer * std::sin(k * M_PI / 180) + f.rausch * z();
+                HomePos h; pl.toGeo(e, n, h.lat, h.lon); h.at = T0 + (int64_t)(t * 1000); h.kmh = (float)v; h.acc = (float)f.acc;
                 h.course = v >= 3 ? (float)std::fmod(k + (zur ? 180 : 0) + f.kursRausch * z() + 720, 360.0) : -1; post.push_back({t + f.verzug / 1000.0, h});
             }
         }
-        while (an < post.size() && post[an].da <= t) hp = post[an++].p;
-        if (t >= canAn) { canAn = t + .12; can = v < .3 ? 0 : std::round(v * f.tacho * 10) / 10; }
+        if (f.handy && t * 1000 >= hNaechst) {
+            hNaechst += 1000; HomePos h; pl.toGeo(wahr.e + dr[2] + f.rausch * z(), wahr.n + dr[3] + f.rausch * z(), h.lat, h.lon); h.at = T0 + (int64_t)(t * 1000); h.kmh = (float)v; h.acc = (float)f.acc; h.handy = true;
+            h.course = v >= 3 ? (float)std::fmod(k + f.kursRausch * z() + 720, 360.0) : -1; post.push_back({t + .25, h});
+        }
+        neu.clear(); while (an < post.size() && post[an].da <= t) { hp = post[an++].p; hp.seq = ++seq; neu.push_back(hp); }
+        if (t >= canAn) { canAn = t + .12; canAt = T0 + (int64_t)(t * 1000); can = v < .3 ? 0 : std::round(v * f.tacho * 10) / 10; }
         Ortung::Fahrzeug z2; z2.can = f.can; z2.kmh = (float)can; z2.rueck = t >= f.signalAb && t < f.signalBis;
+        if (f.zeiten) z2.canAt = z2.lenkAt = canAt;
         if (f.lenkung) z2.lenkung = (float)(-std::remainder(b.kurs(s + .5) - b.kurs(s - .5), 360.0) / .025 + 2);
-        const int64_t now = T0 + (int64_t)(t * 1000); const Ortung::Lage& l = w.o.schritt(now, hp, z2);
+        const int64_t now = T0 + (int64_t)(t * 1000); const Ortung::Lage& l = w.o.schritt(now, neu.data(), (int)neu.size(), z2);
         if (f.bild) f.bild(w.o, t);
         if (l.da && netz) w.o.netz(netz);
         if (!l.da) continue;
@@ -74,6 +80,7 @@ static Werte fahre(const Fall& f) {
             const double de = p.e - alt.e, dn = p.n - alt.n, vo = de * si + dn * co, r = std::remainder(l.kurs - kAlt, 360.0) / .0333;
             w.n++; w.strasse += l.strasse; w.sprung = std::max(w.sprung, std::hypot(de, dn) - v / 3.6 * .0333); w.weg += std::hypot(de, dn);
             if (vo < -1e-3) w.rueck++;
+            const double sl = std::hypot(de, dn); w.fehler += std::hypot(p.e - wahr.e, p.n - wahr.n); if (schrittAlt >= 0) w.ruck = std::max(w.ruck, std::fabs(sl - schrittAlt)); schrittAlt = sl;
             if (v > 5 && std::hypot(de, dn) < .2 * v / 3.6 * .0333) { w.steh++; w.folge = std::max(w.folge, ++folge); } else folge = 0;
             if (!f.zaehl || f.zaehl(bs)) { w.blick = std::max(w.blick, bl); w.seit = std::max(w.seit, bd); }
             if (v > 5) { w.zurueck = std::max(w.zurueck, s - bs); w.vor = std::max(w.vor, bs - s); }
@@ -176,6 +183,18 @@ static void ortungTests() {
     // Lenkrad: Wirkung wird aus den GPS-Kursen gelernt (hier -0,025 Grad je Grad und Meter), verschobene Mitte stoert nicht
     { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 110; f.lenkung = true; const auto w = fahre(f); check(std::fabs(w.o.lenkWirkung() + .025) < .004, fmt("ortung Lenkrad: Wirkung gelernt (%.4f)", w.o.lenkWirkung()));
       f.lenkung = false; const auto o = fahre(f); check(o.o.lenkWirkung() == 0, "ortung Lenkrad: ohne Lenkrad nichts gelernt"); }
+    // 2.22.3 Sensorfusion (O-11, O-12): jede Quelle mehr macht den Ort genauer, und was gelernt ist, gilt nach dem Neustart sofort
+    { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 80; f.drift = 4; f.rausch = 1; f.kursRausch = 2; f.zeiten = true; const auto a = fahre(f); ruhig(a, "ortung Fusion Radio und Tacho");
+      f.handy = true; const auto b = fahre(f); ruhig(b, "ortung Fusion mit Handy"); check(b.mittel() < a.mittel(), fmt("ortung Fusion: das Handy macht den Ort genauer (%.2f statt %.2f m)", b.mittel(), a.mittel()));
+      f.lenkung = true; f.lern = "1 -0.025 0.05 0.98"; const auto c = fahre(f); ruhig(c, "ortung Fusion mit allem"); check(c.mittel() < .75 * a.mittel(), fmt("ortung Fusion: mit Handy und Lenkrad deutlich genauer (%.2f statt %.2f m)", c.mittel(), a.mittel()));
+      check(c.ruck < .12, fmt("ortung Fusion: gleichmaessige Schritte trotz Werten nur alle 120 ms (%.3f m Unterschied)", c.ruck)); }
+    { Ortung o; check(o.gelernt().empty() && !o.lade("") && !o.lade("2 -.02 0 1") && !o.lade("1 -.5 0 1") && !o.lade("1 -.02 0 3") && !o.lade("Unsinn") && o.lenkWirkung() == 0, "ortung Gelerntes: Unmoegliches wird nicht uebernommen");
+      check(o.lade("1 -0.024000 0.030000 0.9700") && std::fabs(o.lenkWirkung() + .024) < 1e-9 && std::fabs(o.faktor() - .97) < 1e-9 && o.gelernt() == "1 -0.024000 0.030000 0.9700", "ortung Gelerntes: geladen wie gespeichert"); }
+    { Fall f; f.netz = kurv; f.weg = kurve; f.kmh = 60; f.dauer = 200; f.lenkung = true; f.lern = "1 0.03 0 1"; const auto w = fahre(f); check(std::fabs(w.o.lenkWirkung() + .025) < .005 || w.o.lenkWirkung() == 0, fmt("ortung Gelerntes: falsches Vorwissen setzt sich nicht fest (%.4f)", w.o.lenkWirkung())); }
+    // beide Empfaenger kommen getrennt an: keiner verdeckt den anderen, auch wenn die aeltere Messung spaeter eintrifft
+    { homePosReset(); HomePos n[8]; homePosSet(5000, 1, 1, 30, 10, 4, false, 6); homePosSet(4800, 1.00001, 1, 30, 10, 5, true); homePosSet(4700, 1, 1, 30, 10, 4, false); const int z = homePosNeu(0, n, 8);
+      check(z == 2 && !n[0].handy && n[0].kursAcc == 6 && n[1].handy && n[1].at == 4800 && homePos().at == 5000 && homePosNeu(n[1].seq, n, 8) == 0, "ortung Meldungen: Radio und Handy zaehlen beide, jede einmal");
+      check(!homeVomHandy(5100) && !homeVomHandy(10100) && (homePosSet(10000, 1, 1, 30, 10, 5, true), homeVomHandy(10100)), "ortung Meldungen: erst ohne Radio steht dort Handy"); homePosReset(); }
     // Bildtakt: Zeichenbeginn schwankt um bis zu 5 ms, die Schritte bleiben gleich; eine laengere Pause gilt ganz
     { Bildtakt b; uint32_t z = 5; double t = 5000000, lo = 1, hi = 0, sum = 0; b.schritt((int64_t)t); for (int i = 0; i < 400; i++) { t += 100.0 / 3; z = 1664525u * z + 1013904223u; const double d = b.schritt((int64_t)(t + (z >> 8) % 6)); sum += d; if (i > 30) { lo = std::min(lo, d); hi = std::max(hi, d); } }
       check(hi - lo < .0012 && std::fabs(sum - 400 / 30.0) < .02, fmt("ortung Bildtakt: gleichmaessig (%.2f bis %.2f ms)", lo * 1000, hi * 1000));

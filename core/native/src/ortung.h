@@ -124,7 +124,7 @@ class Ortung {
     V ort(const Annahme& a, double s) const; double kurs(const Annahme& a, double s) const;
     double neben(const Annahme& a, double s, double ku, double r) const;
     Ziel ziel() const; Ziel fenster(const Annahme& a, double hier) const;
-    void nachfahren(const V& o, double seit);
+    void nachfahren(const V& o, double seit, double takt);
     void setze(const V& p, double kurs, bool kd);
     void umsetzen(const LocalPlane& n);
     Ring damals(int64_t t) const;

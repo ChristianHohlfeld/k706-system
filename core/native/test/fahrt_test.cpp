@@ -23,7 +23,7 @@
 #include <iostream>
 #include <thread>
 #include <chrono>
-namespace k706 {HomePos pos;CarC& car(){static CarC c;return c;}HomePos homePos(){return pos;}}
+namespace k706 {HomePos pos;CarC& car(){static CarC c;return c;}HomePos homePos(){return pos;}int homePosNeu(uint64_t seq,HomePos* aus,int max){if(max<1||pos.seq<=seq)return 0;aus[0]=pos;return 1;}}
 static void signal(float speed,float course=0,double north=0){static uint64_t seq=0;auto now=k706::elapsed();k706::CarData d;d.speed=speed;d.lastGroup2=now;k706::car().testInject(d,nullptr,nullptr,0);k706::pos={now,north/111319.49,0,speed,course,2,++seq};}
 static void wait(){std::this_thread::sleep_for(std::chrono::milliseconds(36));}
 static std::vector<uint8_t> pixels(welt3d::Bild b){GLuint f;glGenFramebuffers(1,&f);glBindFramebuffer(GL_FRAMEBUFFER,f);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,b.tex,0);assert(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);std::vector<uint8_t> p(b.w*b.h*4);glReadPixels(0,0,b.w,b.h,GL_RGBA,GL_UNSIGNED_BYTE,p.data());glBindFramebuffer(GL_FRAMEBUFFER,0);glDeleteFramebuffers(1,&f);return p;}

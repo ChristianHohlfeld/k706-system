@@ -271,7 +271,8 @@ void Ortung::bewerte(const V& o, double ku, double sigK, double sig, double ruec
 }
 
 /** O-10: Strecke der Anzeige bis zum Ort der juengsten Meldung verlaengern (entlang der Strasse, die gefahren wurde). */
-void Ortung::nachfahren(const V& o, double seit) {
+/** takt: s bis zur naechsten Meldung, mindestens der zuletzt gemessene Abstand (abstand lernt noch: sonst kaeme die Anzeige zu frueh an und stuende). */
+void Ortung::nachfahren(const V& o, double seit, double takt) {
     Annahme& w = nachWeg;
     auto dazu = [&](const V& q) { const double d = weite(w.p.back(), q); if (d > .5) { w.p.push_back(q); w.c.push_back(w.c.back() + d); } };
     if (!nach) {                                                  // Anfang: an der Anzeige, in ihrer Blickrichtung
@@ -290,7 +291,7 @@ void Ortung::nachfahren(const V& o, double seit) {
         if (!vorbei) { dazu(ort(a, sd)); ab = sd; }
         nachFest = w.c.back();
         // Bis zur naechsten Kreuzung ist der Weg bekannt: so weit darf die Anzeige ueber die Meldung hinaus fahren
-        double bis = sd + .6 * gpsV * abstand / 1000;
+        double bis = sd + .6 * gpsV * takt;
         for (const Glied& g : a.g) if (g.bis > sd) {
             if (g.kante < 0) { bis = std::min(bis, g.ab); break; }
             const auto& kt = net->kanten[g.kante]; int wege = 0; for (const auto& u : net->knoten[g.vor ? kt.b : kt.a]) wege += net->kanten[u.kante].klasse < 6 || net->kanten[u.kante].klasse <= kt.klasse;
@@ -298,7 +299,7 @@ void Ortung::nachfahren(const V& o, double seit) {
         }
         if (bis > ab + 1) { for (size_t i = 0; i < a.c.size(); i++) if (a.c[i] > ab + 1 && a.c[i] < bis) dazu(a.p[i]); dazu(ort(a, bis)); }
     } else { if (weite(ende, o) > 5) dazu(o); nachFest = w.c.back(); }
-    nachSoll = std::min(60.0, std::max(0.0, w.c.back() - w.s) / (1.1 * abstand / 1000));
+    nachSoll = std::min(60.0, std::max(0.0, w.c.back() - w.s) / (1.1 * takt));
     if (w.c.size() > 200) { size_t i = 0; while (i + 2 < w.c.size() && w.c[i + 1] < std::min(w.s, nachFest) - 60) i++; w.p.erase(w.p.begin(), w.p.begin() + i); w.c.erase(w.c.begin(), w.c.begin() + i); }
 }
 
@@ -402,7 +403,7 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
     dreh(frei); freiKurs = rund(freiKurs + dk); for (Ring& r : ring) { if (r.t >= d.t) dreh(r.p); else { r.p.e += ve.e; r.p.n += ve.n; } r.kurs += dk * klemm(double(r.t - nutzAt) / std::max(1.0, double(d.t - nutzAt)), 0, 1); }   // gedreht hat es seit der letzten Meldung
     if (kursDa) bewerte(o, ku, sigK, klemm(acc, 3, 25) + 2, seit, false, nach ? 1 : anteil);
     if (beste < 0 && ku < 0 && !kursDa) an.clear();
-    if (nachher && kursDa && zDa) nachfahren(o, seit); else nach = false;
+    if (nachher && kursDa && zDa) nachfahren(o, seit, std::max(abstand, dtM) / 1000); else nach = false;
     nutzAt = p.at; pruefAt = now;
 }
 

@@ -17,6 +17,14 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.7 | 71 | 2027-01-02 | Schnelle Korrektur: Flackern und schwarzes Bild nach YouTube",
+        "- Das Flackern: Das Display wechselte zwischen neuen und alten Bildern, im Stand auch mit schwarzen Kästchen.",
+        "- Vermutlich hat die Grafikeinheit Teile des Bilds nicht neu gezeichnet, die sie für unverändert hielt.",
+        "- Jetzt ist jedes Bild an jeder Stelle minimal anders, für das Auge nicht sichtbar. So wird immer alles neu gezeichnet.",
+        "- Nach der Rückkehr aus YouTube oder einer anderen App, mit Home oder Zurück, baut das Dashboard sein Bild komplett neu auf.",
+        "- Die Zeitmessung am Display aus 2.22.5 ist wieder ausgebaut, weil sie das Flackern mit ausgelöst haben kann.",
+        "- Am Rechner ist der Fehler nachgestellt und behoben. Ob er auch auf dem Radio weg ist, zeigt erst das Radio.",
+        "- Noch offen: Ort und Bewegung in Echtzeit. Das kommt mit den nächsten Updates.",
         "@ 2.22.6 | 70 | 2027-01-02 | Kurven live: der Blick dreht mit dem Auto, dazu Fahrbahnmarkierung",
         "- Hat das Radio dein Lenkrad gelernt, dreht die 3D-Fahrt im selben Moment wie das Auto, auch beim Abbiegen und in Kurven.",
         "- Bisher folgte die Drehung der Straße auf der Karte. In Kurven lag der Blick dadurch bis zu 40 Grad daneben und kam zu spät.",

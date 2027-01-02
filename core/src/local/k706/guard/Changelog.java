@@ -27,6 +27,7 @@ final class Changelog {
         "- Kommt eine GPS-Meldung verspätet an, merkt das Radio das beim Bremsen und Anfahren und rechnet es heraus.",
         "- Ohne Tempo vom Auto und mit GPS nur alle 5 Sekunden liegt das Bild noch rund 21 m zurück, vorher rund 42 m.",
         "- Nach einer langen GPS-Lücke gleitet das Bild in Fahrt zum richtigen Ort, statt zu springen.",
+        "- Hielt das Auto mitten in einer Kurve, zuckte das Bild und drehte noch weiter. Jetzt bleibt es stehen wie das Auto.",
         "- Fällt das Tempo vom Auto aus, springt ein zweiter Tempowert ein, sofern das Auto ihn liefert.",
         "- Hat das Radio einen Drehsensor, hilft er in Kurven mit. Die Diagnoseseite zeigt, ob einer da ist.",
         "- Gemessen ist das am Rechner mit nachgestellten Fahrten, noch nicht auf der Straße.",

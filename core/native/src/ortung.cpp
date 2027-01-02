@@ -556,7 +556,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
         if (std::isfinite(f.gier)) gierX += gierW.w * dt;
         if (da) rechne(dt, f, rueck);
         restV += (klemm((warte() - rest_) / .4, -.4 * v, .3 * v) - restV) * (1 - std::exp(-dt / .4)); rest_ = std::max(0.0, rest_ + restV * dt);
-        if (v == 0) rest_ = restV = 0;
+        if (v == 0) restV = 0;                                    // der Rest bleibt: Die Anzeige steht so weit hinter dem Auto, ihr Blick dreht im Stand nicht weiter
         if (nach) { const double frei_ = nachWeg.c.back() - nachWeg.s; nachV += (std::min(nachSoll, frei_ / .8) - nachV) * (1 - std::exp(-dt / .4)); if (frei_ < .1 || nachV < .05) nachV = 0; nachWeg.s += std::min(frei_, nachV * dt); }
         vFenster += ((nach ? nachV : v) - vFenster) * (1 - std::exp(-dt / 1.0));
     }
@@ -579,7 +579,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
     } else if (dt > 0) {
         // Blick: folgt dem Ziel, Unterschiede klingen kritisch gedaempft ab
         dKurs = falte(kAlt - vorher.kurs) - falte(zi.kurs - gefahren.kurs); dKurs = falte(dKurs);
-        const double om = 3.2 + 1.8 * klemm((std::fabs(dKurs) - 90) / 90, 0, 1);
+        const double om = 3.2 + 1.8 * (vA == 0 ? klemm(1.5 - std::fabs(dKurs) / 4, 0, 1) : klemm((std::fabs(dKurs) - 90) / 90, 0, 1));   // im Stand klingt ein kleiner Rest zuegig aus
         const double b = dRate + om * dKurs, ex = std::exp(-om * dt), dNeu = (dKurs + b * dt) * ex; dRate = (dRate - om * b * dt) * ex; dKurs = dNeu;
         if (std::fabs(dKurs) < .02 && std::fabs(dRate) < .05) dKurs = dRate = 0;
         if (rueck) { dKurs = falte(kAlt - zi.kurs); dRate = 0; }   // O-5: haelt ganz

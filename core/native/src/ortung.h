@@ -39,6 +39,12 @@
 //      und Verzug gelten anfangs als offen; GPS-Tempo gegen Tacho zeigt ab 9 km/h den Faktor (gleichmaessige Fahrt) und den Verzug (Bremsen,
 //      Anfahren). Jeder Empfaenger zaehlt nach seiner gemessenen Abweichung quer zur Strasse, nie nach seiner Angabe allein. Das zweite
 //      Tempo vom CAN (0x16) und ein Drehsensor, falls vorhanden, zaehlen erst, wenn sie sich an den anderen Quellen bewaehrt haben.
+//  O-13 Drehung live: Ist das Lenkrad gelernt (oder ein Drehsensor bewaehrt), dreht der Blick mit der gemessenen Drehung des Autos, auf
+//      den Anzeigezeitpunkt vorausgerechnet; Strasse und GPS-Kurs halten nur die Richtung fest: die Strasse auf gerader Strecke schnell,
+//      in Kurven und beim Abbiegen kaum. Ohne gelernte Drehung gilt weiter die Richtung der Strasse. Die Drehung des Blicks aendert sich
+//      hoechstens um 800 Grad/s^2, also springt sie auch dann nicht, wenn an einer Kreuzung erst der falsche Ast galt.
+//  O-14 Fahrspur: Die Karte kennt nur die Mitte der Strasse, gefahren wird rechts davon. Das 3D-Fenster schaut deshalb von der rechten
+//      Spur aus (ein Viertel der Breite, in Nebenstrassen mit Gegenverkehr 0,8 m). Der Versatz wechselt ueber rund 15 m Fahrweg.
 //  O-9 Anfang: Der erste Standort gilt sofort. Ist er aelter als 3 s, steht die Anzeige dort bis zur ersten frischen Meldung; ist
 //      die Richtung noch unbekannt, steht sie, bis der Kurs oder zwei Orte sie zeigen.
 //  O-10 Seltene Meldungen ohne CAN: Kommen sie in Abstaenden ueber 2,5 s und fehlt das Tempo vom Fahrzeug, weiss niemand, wie weit
@@ -65,6 +71,7 @@ class Ortung {
         float kmh2 = -1; int64_t kmh2At = 0; float gier = NAN; int64_t gierAt = 0; };   // zweites Tempo vom CAN (0x16); Drehung um die Hochachse in Grad/s, rechtsherum positiv (Drehsensor, falls vorhanden)
     struct Lage {
         bool da = false; double lat = 0, lon = 0;
+        double augeLat = 0, augeLon = 0;           // Ort der Kamera: auf der rechten Fahrspur statt auf der Strassenmitte (O-14)
         float kurs = 0; bool kursDa = false;       // Blickrichtung in Grad; kursDa: aus Fahrt, Strasse oder gemerktem Kurs bekannt
         bool strasse = false;                      // Ort laeuft auf einer Strasse der Karte
         bool steht = true;                         // die Anzeige bewegt sich nicht
@@ -110,6 +117,7 @@ class Ortung {
     V sehneP; double sehneWeg = 0; bool sehneDa = false; double gegen = -1; V ausreisser; bool ausreisserDa = false;
     V letzteP; bool startOrt = false, neuAn = false, alterOrt = false; int widerlegt = 0; bool signalAlt = false, signalHaengt = false;
     double kursVor = 0; int64_t kursVorAt = 0; double fahrKurs = -1, fahrWeg = 0;   // letzter gemeldeter Kurs der Fahrt und Weg dort
+    double kursVar = 100;                                         // Unsicherheit von freiKurs (Grad^2): waechst mit dem Weg, sinkt mit jedem gemeldeten Kurs
     double drehRate = 0; int64_t drehBis = 0;
     // Messwert vom CAN, auf jetzt vorausgerechnet (O-11)
     struct Messwert { double w = 0, rate = 0; int64_t at = 0; void neu(double x, int64_t t, double traege); double jetzt(int64_t now) const; };
@@ -134,7 +142,7 @@ class Ortung {
     // Lenkrad: Drehung = lenkK * (Lenkung * Weg) + lenkN * Weg, laufend angepasst
     double lenkX = 0, lenkS = 0, lenkX0 = 0, lenkS0 = 0, sxx = 0, sxs = 0, sss = 0, sxy = 0, ssy = 0, syy = 0, lenkK = 0, lenkN = 0, lenkZahl = 0; bool lenkOk = false, lenkDa = false; int64_t pruefAt = 0;
     // Anzeige
-    V z; double zKurs = 0, dKurs = 0, dRate = 0, uLaengs = 0, uQuer = 0, uZug = 0, vFenster = 0, rest_ = 0, restV = 0; bool zDa = false, hart = false, vonVorn = false; Lage aus;
+    V z; double zKurs = 0, dKurs = 0, dRate = 0, uLaengs = 0, uQuer = 0, uZug = 0, vFenster = 0, rest_ = 0, restV = 0, spur = 0, zRate = 0; bool zDa = false, hart = false, vonVorn = false, erstDreh = false; Lage aus;
 
   public:
     Ortung() { filterNeu(true); }
@@ -148,7 +156,7 @@ class Ortung {
     double abgangKurs(int kante, bool vor) const;
     V ort(const Annahme& a, double s) const; double kurs(const Annahme& a, double s) const;
     double neben(const Annahme& a, double s, double ku, double r) const;
-    Ziel ziel() const; Ziel fenster(const Annahme& a, double hier) const;
+    double spurZiel() const; Ziel ziel() const; Ziel fenster(const Annahme& a, double hier) const;
     void nachfahren(const V& o, double seit, double takt);
     void setze(const V& p, double kurs, bool kd);
     void umsetzen(const LocalPlane& n);

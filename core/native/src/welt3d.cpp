@@ -188,7 +188,7 @@ bool netz_erlaubt(){return netAllowed.load()&&enabled.load();}
 void test_quelle(std::function<bool(Eingang&)> q){testQuelle=std::move(q);}
 void test_textur(unsigned t){testTextur=t;}
 void lage_neu(){ort().aufsetzen(true);}
-bool lage(double& lat,double& lon,float& kurs){const auto& l=ort().lage();if(!l.da)return false;lat=l.lat;lon=l.lon;kurs=l.kurs;return true;}
+bool lage(double& lat,double& lon,float& kurs){const auto& l=ort().lage();if(!l.da)return false;lat=l.augeLat;lon=l.augeLon;kurs=l.kurs;return true;}
 void msaa(int look,int n){if(look>=0&&look<3)msaaWunsch[look]=n<2?0:n;}
 bool waerme_wechsel(float t){return std::isfinite(t)&&enabled.load()&&(warm.load()?t<=78:t>=85);}
 void verborgen(){
@@ -301,7 +301,7 @@ Bild bild(int look,bool dark,int w,int h){
  }else k706::ortungBild(now,rueckSignal);
  const auto& L=O.lage();
  if(!L.da)return no("Kein GPS",false);
- const Lage lage{L.lon,L.lat,L.kurs};
+ const Lage lage{L.augeLon,L.augeLat,L.kurs};   // O-14: Auge auf der rechten Spur
  pose={true,lage.lon,lage.lat,lage.kurs,L.steht?0:L.tempo*3.6f};
  moving=!L.steht;
 #if K706_FAHRT_FREIGEBEN

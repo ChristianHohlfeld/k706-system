@@ -1,5 +1,6 @@
 // 2.22.2 Ortung (ortung.h) auf erfundenen Strassen: gerade im Bild, Abbiegen, Nachbarstrasse, GPS-Luecke, seltene Meldungen, Stand,
 // Rueckwaerts, Lenkrad, Anfang. Alle Strecken sind ausgedacht (Ebene um 1 Grad / 1 Grad); keine echten Fahrten, keine Kartendaten.
+#include <array>
 #include <cstdarg>
 #include "../src/ortung.h"
 #include "../src/strassen.h"
@@ -43,7 +44,7 @@ struct Fall {
     bool handy = false, zeiten = false; double drift = 0; const char* lern = "";   // 2.22.3: zweiter Empfaenger, Empfangszeiten der CAN-Werte, langsam wandernder GPS-Fehler (m), Gelerntes
     double driftH = -1, canBis = 1e9, traege = 0; bool stempel = false, zwei = false, gier = false;   // 2.22.4: Fehler des Handys (m), Ausfall des Haupttempos (s), geglaettetes zweites Tempo; Radio stempelt erst beim Empfang, zweites Tempo, Drehsensor
 };
-struct Werte { int n = 0, steh = 0, rueck = 0, strasse = 0, folge = 0; double blick = 0, seit = 0, vor = 0, zurueck = 0, sprung = 0, blickEnde = 0, seitEnde = 0, drehMax = 0, stufe = 0, fehler = 0, ruck = 0; Ortung o; double mittel() const { return n ? fehler / n : 1e9; } double weg = 0; };
+struct Werte { int n = 0, steh = 0, rueck = 0, strasse = 0, folge = 0; double blick = 0, seit = 0, vor = 0, zurueck = 0, sprung = 0, blickEnde = 0, seitEnde = 0, drehMax = 0, stufe = 0, fehler = 0, ruck = 0, live = 0, auge = 0, augeEnde = 0; Ortung o; double mittel() const { return n ? fehler / n : 1e9; } double weg = 0; };
 static Werte fahre(const Fall& f) {
     Werte w; const Bahn b(f.weg); const LocalPlane pl = plan(); uint32_t saat = 4711;
     auto z = [&] { double s = 0; for (int i = 0; i < 6; i++) { saat = 1664525u * saat + 1013904223u; s += double(saat >> 8) / 16777216.0 - .5; } return s * 1.41; };   // etwa normalverteilt, Streuung 1
@@ -87,8 +88,10 @@ static Werte fahre(const Fall& f) {
             if (v > 5 && std::hypot(de, dn) < .2 * v / 3.6 * .0333) { w.steh++; w.folge = std::max(w.folge, ++folge); } else folge = 0;
             if (!f.zaehl || f.zaehl(bs)) { w.blick = std::max(w.blick, bl); w.seit = std::max(w.seit, bd); }
             if (v > 5) { w.zurueck = std::max(w.zurueck, s - bs); w.vor = std::max(w.vor, bs - s); }
-            w.drehMax = std::max(w.drehMax, std::fabs(r)); w.stufe = std::max(w.stufe, std::fabs(r - rate)); rate = r;
+            if (v > 5) w.live = std::max(w.live, winkel(l.kurs, k));   // 2.22.6: Blick gegen die Richtung des Autos in genau diesem Moment
+            w.drehMax = std::max(w.drehMax, std::fabs(r)); if (w.n > 1) w.stufe = std::max(w.stufe, std::fabs(r - rate)); rate = r;
         }
+        { P a; pl.toLocal(l.augeLat, l.augeLon, a.e, a.n); const double x = (a.e - p.e) * co - (a.n - p.n) * si, al = w.augeEnde; w.augeEnde = x; if (hat && t >= f.ab) w.auge = std::max(w.auge, std::fabs(x - al)); }   // 2.22.6: Kamera rechts der Strassenmitte (m), groesster Schritt je Bild
         w.blickEnde = bl; w.seitEnde = bd; alt = p; kAlt = l.kurs; hat = true;
     }
     return w;
@@ -127,7 +130,24 @@ static void ortungTests() {
         const auto w = fahre(f); const std::string n = sinn > 0 ? "rechts" : "links";
         check(w.blick < 12 && w.blickEnde < .5 && w.seitEnde < .3, "ortung Abbiegen " + n + ": davor und 40 m danach gerade" + satz(w)); ruhig(w, ("ortung Abbiegen " + n).c_str());
         check(w.drehMax < 200, "ortung Abbiegen " + n + ": Blick schwenkt, springt nicht" + satz(w));
+        check(w.stufe < 30, fmt("ortung Abbiegen %s: der Blick wechselt die Drehrichtung nicht schlagartig (%.1f Grad/s je Bild)", n.c_str(), w.stufe));
         f.lenkung = true; const auto l = fahre(f); ruhig(l, ("ortung Abbiegen mit Lenkrad " + n).c_str()); check(l.blickEnde < .5, "ortung Abbiegen mit Lenkrad " + n + satz(l));
+    }
+    // 2.22.6 (Chris: "Rotation auch smooth? Live!"): Mit gelerntem Lenkrad dreht der Blick mit dem Auto, auch an der Ecke und in Kurven.
+    for (const int fall : {0, 1, 2}) {
+        Fall f; f.dauer = 50; f.lenkung = f.zeiten = true; f.lern = "2 -.025 .05 1.02 .15 .15";
+        if (fall < 2) { const double x = fall ? -450 : 450; f.netz = kreuz; f.weg = {{0, -200}, {0, 0}, {x, 0}}; f.tempo = [](double, double s) { return s > 165 && s < 215 ? 20.0 : 45.0; }; }
+        else { std::vector<P> q; for (int i = 0; i <= 700; i++) q.push_back({20 * std::sin(i / 25.0), i - 100.0}); draufsicht::Linie l; for (const P& p : q) { l.en.push_back(p.e); l.en.push_back(p.n); } l.klasse = 4; f.netz = {l}; f.weg = q; f.kmh = 30; }
+        const auto w = fahre(f); const char* n = fall == 0 ? "rechts" : fall == 1 ? "links" : "Kurven"; ruhig(w, fmt("ortung Drehung live %s", n).c_str());
+        check(w.live < 5, fmt("ortung Drehung live %s: Blick zeigt, wohin das Auto jetzt zeigt (hoechstens %.1f Grad daneben, %.1f Grad/s je Bild)", n, w.live, w.stufe));
+        check(w.stufe < 12, fmt("ortung Drehung live %s: gleichmaessig (%.1f Grad/s je Bild)", n, w.stufe));
+        if (fall == 2) continue;                                  // in der sanften Kurve passt auch die Richtung der Strasse
+        f.lenkung = false; f.lern = ""; const auto o = fahre(f); check(o.live > 2 * w.live, fmt("ortung Drehung live %s, Gegenprobe ohne Lenkrad: %.1f Grad", n, o.live));
+    }
+    // 2.22.6 O-14: Kamera auf der rechten Spur, je nach Breite der Strasse; ohne Strasse und in schmalen Einbahnstrassen mittig
+    for (const auto& x : std::vector<std::array<double, 3>>{{4, 0, 2}, {0, 0, 3.5}, {5, 0, .8}, {5, 1, 0}, {-1, 0, 0}}) {
+        Fall f; if (x[0] >= 0) f.netz = {linie({{0, -300}, {0, 1500}}, (int)x[1], (int)x[0])}; f.weg = {{0, -200}, {0, 1400}}; const auto w = fahre(f);
+        check(std::fabs(w.augeEnde - x[2]) < .05 && w.auge < .1, fmt("ortung Fahrspur: Klasse %.0f, Einbahn %.0f: %.2f m rechts der Mitte (erwartet %.1f), groesster Schritt %.3f m", x[0], x[1], w.augeEnde, x[2], w.auge));
     }
     // Nachbarstrasse 14 m daneben, GPS 4 m zu ihr hin versetzt: kein Wechsel
     { Fall f; f.netz = {linie({{0, -300}, {0, 1500}}), linie({{14, -300}, {14, 1500}})}; f.weg = {{0, -200}, {0, 1400}}; f.quer = 4; f.dauer = 60;

@@ -21,6 +21,9 @@ constexpr double FREI_JE = 1.6, VERGESSEN = .75, WECHSEL = .8, NEBENAN = 1.6, GE
 constexpr double GLEITEN = 200;                                     // m: so weit gleitet die Anzeige nach einer Luecke, darueber springt sie
 constexpr double WEIT = 10;                                        // m: ab hier wird die Anzeige zuegig hinuebergezogen
 constexpr double LAENGS_R = 3, LAENGS_Q = .012, KURVE_R = 100, NF_WEIT = 1.2, NF_BREMS = 6, NF_ZEIT = 1.1, QUER_G = 1.2, NEU_U = .8, ALT_U = .4, LENK_WARTE = .08, WARTE = .056, NEUSTREU = 25, OHNEQ = 1, TACHO_Q = 1e-9;                  // GPS-Fehler haengen ueber viele Meldungen zusammen; Fehler des Tachos in m^2 je m
+// O-13: die Strasse zieht die Richtung auf ZUG_M Weg heran; ab ZUG_G Grad Abstand, ZUG_K Grad Strassenbogen (auf 2*ZUG_V m) oder ZUG_B Grad/m eigener Drehung laesst sie nach
+constexpr double ZUG_M = 12, ZUG_G = 5, ZUG_K = 6, ZUG_B = .5, ZUG_R = 8, ZUG_V = 14, KURS_Q = .1;   // KURS_Q: Grad^2 je m, um die gemessene Drehung driftet
+constexpr double LENK_T = .05, DREH_RUCK = 800;                    // s: Glaettung des Lenkwerts; Grad/s^2: schneller aendert der Blick seine Drehung nie
 constexpr double TACHO_S = .05, VERZ_S = .2, TEMPO_S = .2, VERZ_MAX = .8;   // Anfangsunsicherheit: Tacho 5 %, GPS-Verzug 0,2 s; GPS-Tempo ohne eigene Angabe auf 0,2 m/s
 constexpr size_t RING = 192, HOECHSTENS = 6;
 }  // namespace
@@ -148,6 +151,15 @@ double Ortung::neben(const Annahme& a, double s, double ku, double r) const {
     const double d = falte(ku - m); return d < lo ? falte(d - lo) : d > hi ? falte(d - hi) : .15 * std::fabs(d);
 }
 
+/** O-14: So weit rechts der Strassenmitte faehrt das Auto (m). Breiten wie in der 3D-Welt (road_width). */
+double Ortung::spurZiel() const {
+    if (beste < 0 || nach || !net) return 0;
+    const Annahme& a = an[beste]; int k = -1; for (const Glied& g : a.g) if (g.kante >= 0 && g.ab <= a.s) k = g.kante;
+    if (k < 0) return 0;
+    static const double BREITE[] = {14, 12, 11, 9, 8}; const auto& kt = net->kanten[k];
+    return kt.klasse < 5 ? BREITE[kt.klasse] / 4 : kt.klasse == 5 && !kt.einbahn ? .8 : 0;
+}
+
 /** Wo die Anzeige hingehoert: auf der Strasse das gleitende Mittel des Fahrwegs und seine Sehne, sonst der freie Ort. */
 Ortung::Ziel Ortung::ziel() const {
     if (nach) return fenster(nachWeg, nachWeg.s);                 // O-10
@@ -162,7 +174,9 @@ Ortung::Ziel Ortung::ziel() const {
         }
         const double x = std::max(0.0, r.weg - w); return {{r.p.e - std::sin(r.kurs * GR) * x, r.p.n - std::cos(r.kurs * GR) * x}, r.kurs};   // davor ist nichts gemessen: gerade
     }
-    return fenster(an[beste], an[beste].s - rest_ + v * vorhalt);
+    Ziel z = fenster(an[beste], an[beste].s - rest_ + v * vorhalt);
+    if (drehDa && std::isfinite(biegung)) z.kurs = rund(freiKurs + biegung * (v * vorhalt - rest_));   // O-13
+    return z;
 }
 
 Ortung::Ziel Ortung::fenster(const Annahme& a, double hier) const {
@@ -470,7 +484,11 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
     } else if (now - kursVorAt > 7000) kursVorAt = 0;
     // freier Ort: Meldung mit dem Ort zur Messzeit vergleichen, Korrektur auf heute uebertragen
     double dk = 0;
-    if (ku >= 0) { dk = kursDa ? falte(ku - d.kurs) * (sigK <= 14 ? .8 : sigK <= 25 ? .55 : .35) : falte(ku - d.kurs); if (kursDa && std::fabs(falte(ku - d.kurs)) > 60) dk = falte(ku - d.kurs); kursDa = true; }
+    if (ku >= 0) {
+        double g = sigK <= 14 ? .8 : sigK <= 25 ? .55 : .35;
+        if (drehDa) { g = std::min(g, kursVar / (kursVar + .16 * sigK * sigK)); kursVar *= 1 - g; } else kursVar = 25;   // O-13: gemessene Drehung haelt die Richtung, der Kurs vom GPS stuetzt sie
+        dk = kursDa ? falte(ku - d.kurs) * g : falte(ku - d.kurs); if (kursDa && std::fabs(falte(ku - d.kurs)) > 60) dk = falte(ku - d.kurs); if (!kursDa) erstDreh = true; kursDa = true;
+    }
     const double g = weite(d.p, o) > std::max(40.0, 2 * acc) ? 1 : 1 - std::pow(1 - klemm(3.0 / std::max(3.0, acc), .05, .4), anteil), co = std::cos(dk * GR), si = std::sin(dk * GR);
     const V ve{g * (o.e - d.p.e), g * (o.n - d.p.n)};
     auto dreh = [&](V& q) { const double e = q.e - d.p.e, n = q.n - d.p.n; q = {d.p.e + ve.e + e * co + n * si, d.p.n + ve.n - e * si + n * co}; };
@@ -485,7 +503,8 @@ void Ortung::meldung(int64_t now, const HomePos& p, const Fahrzeug& f, bool steh
 void Ortung::rechne(double dt, const Fahrzeug& f, bool rueck) {
     const double ds = (rueck ? -v : v) * dt;
     if (ds == 0) return;
-    weg += ds; if (!kursDa) return;                               // O-9
+    weg += ds; kursVar = std::min(900.0, kursVar + (drehDa ? KURS_Q : 40.0) * std::fabs(ds));
+    if (!kursDa) return;                                          // O-9
     double dk = 0;
     if (std::isfinite(lenkJetzt)) { lenkX += lenkJetzt * ds; lenkS += ds; } if (std::isfinite(biegung)) dk = biegung * ds;
     if (f.can) { const double w = ds / skala; K[ORT][ORT] += 2 * w * K[ORT][TACHO] + w * w * K[TACHO][TACHO]; for (int i = 1; i < 4; i++) K[i][ORT] = K[ORT][i] += w * K[TACHO][i]; K[TACHO][TACHO] += TACHO_Q * std::fabs(ds); }
@@ -499,7 +518,13 @@ void Ortung::rechne(double dt, const Fahrzeug& f, bool rueck) {
             a.s += klemm(zug * ab, -.5 * std::fabs(ds), .5 * std::fabs(ds)); K[ORT][ORT] *= bleibt; for (int i = 1; i < 4; i++) K[i][ORT] = K[ORT][i] *= bleibt;
         }
     }
-    if (beste >= 0) dk += falte(kurs(an[beste], an[beste].s) - freiKurs) * (1 - std::exp(-std::fabs(ds) / (drehDa ? 40 : 12)));   // auf der Strasse gilt ihre Richtung
+    if (beste >= 0 && !drehDa) dk += falte(kurs(an[beste], an[beste].s) - freiKurs) * (1 - std::exp(-std::fabs(ds) / 12));   // auf der Strasse gilt ihre Richtung
+    else if (beste >= 0) {                                        // O-13: ihre Richtung zieht auf gerader Strecke schnell, in der Kurve und beim Abbiegen kaum: dort zaehlt die gemessene Drehung
+        const Annahme& a = an[beste]; auto bog = [&](double x) { return richtung(ort(a, x - ZUG_R), ort(a, x + ZUG_R)); };
+        const double hier = a.s, ab = falte(bog(hier) - freiKurs), kr = falte(bog(hier + ZUG_V) - bog(hier - ZUG_V)), b = std::isfinite(biegung) ? biegung : 0;
+        const double zug = 1 - std::exp(-std::fabs(ds) / (ZUG_M * (1 + ab * ab / (ZUG_G * ZUG_G) + kr * kr / (ZUG_K * ZUG_K) + b * b / (ZUG_B * ZUG_B))));
+        dk += ab * zug; if (kursVar > 2) kursVar += (2 - kursVar) * zug;
+    }
     freiKurs = rund(freiKurs + dk); const double r = (freiKurs - dk / 2) * GR;
     frei.e += std::sin(r) * ds; frei.n += std::cos(r) * ds;
     for (Annahme& a : an) {
@@ -541,7 +566,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
     // O-8: so weit liegt die Anzeige hinter dem heutigen Ort
     auto warte = [&] { return (beste >= 0 ? WARTE * klemm((8 - v) / 2, 0, 1) : (.5 + .4 * klemm((15.5 - v) / 7, 0, 1)) * (drehDa ? LENK_WARTE : 1)) * v; };
     if (f.can) { if (!f.canAt || f.canAt >= canV.at) canV.neu(f.kmh, f.canAt, .3); } else canV = Messwert();
-    if (std::isfinite(f.lenkung)) { canL.neu(f.lenkung, f.lenkAt ? f.lenkAt : f.canAt, .15); lenkJetzt = canL.jetzt(now); } else { canL = Messwert(); lenkJetzt = NAN; }
+    if (std::isfinite(f.lenkung)) { canL.neu(f.lenkung, f.lenkAt ? f.lenkAt : f.canAt, .15); const double l = canL.jetzt(now + (int64_t)(LENK_T * 1000)); lenkJetzt = std::isfinite(lenkJetzt) ? lenkJetzt + (l - lenkJetzt) * (1 - std::exp(-dtG / LENK_T)) : l; } else { canL = Messwert(); lenkJetzt = NAN; }   // geglaettet und um dieselbe Zeit vorausgerechnet: kein Verzug, kein Schritt beim Eintreffen
     if (std::isfinite(f.gier) && now - f.gierAt < 300) gierW.neu(f.gier, f.gierAt, .05); else { gierW = Messwert(); f.gier = NAN; }
     const bool gierDa = gierOk && std::isfinite(f.gier), lenkGilt = lenkOk && std::isfinite(lenkJetzt); drehDa = gierDa || lenkOk;
     biegung = gierDa && v > 1 ? (gierK * gierW.w + gierN) / (rueck ? -v : v) : lenkGilt ? lenkK * lenkJetzt + lenkN : NAN;
@@ -575,15 +600,20 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
     const double vA = nach ? nachV : v;                           // Tempo der Anzeige
     const Ziel zi = ziel(); const V zAlt = z; const double kAlt = zKurs; const double dt = std::min(dtG, .25);
     if (!zDa || hart) {
-        z = zi.p; zKurs = rund(zi.kurs); dKurs = dRate = uLaengs = uQuer = uZug = 0; zDa = true; hart = false;
+        z = zi.p; zKurs = rund(zi.kurs); dKurs = dRate = uLaengs = uQuer = uZug = zRate = 0; zDa = true; hart = false; spur = spurZiel();
     } else if (dt > 0) {
         // Blick: folgt dem Ziel, Unterschiede klingen kritisch gedaempft ab
         dKurs = falte(kAlt - vorher.kurs) - falte(zi.kurs - gefahren.kurs); dKurs = falte(dKurs);
         const double om = 3.2 + 1.8 * (vA == 0 ? klemm(1.5 - std::fabs(dKurs) / 4, 0, 1) : klemm((std::fabs(dKurs) - 90) / 90, 0, 1));   // im Stand klingt ein kleiner Rest zuegig aus
         const double b = dRate + om * dKurs, ex = std::exp(-om * dt), dNeu = (dKurs + b * dt) * ex; dRate = (dRate - om * b * dt) * ex; dKurs = dNeu;
         if (std::fabs(dKurs) < .02 && std::fabs(dRate) < .05) dKurs = dRate = 0;
-        if (rueck) { dKurs = falte(kAlt - zi.kurs); dRate = 0; }   // O-5: haelt ganz
-        { const double sp = falte(zi.kurs + dKurs - kAlt), mx = (130 + 170 * klemm((std::fabs(dKurs) - 60) / 60, 0, 1)) * dt; if (std::fabs(sp) > mx) { dKurs = falte(kAlt + (sp > 0 ? mx : -mx) - zi.kurs); dRate = 0; } }   // schneller dreht kein Auto
+        if (rueck) { dKurs = falte(kAlt - zi.kurs); dRate = zRate = 0; }   // O-5: haelt ganz
+        else {                                                    // schneller dreht kein Auto, und keins wechselt in einem Augenblick die Drehrichtung
+            const double sp = falte(zi.kurs + dKurs - kAlt), mx = 130 + 170 * klemm((std::fabs(dKurs) - 60) / 60, 0, 1), ruck = erstDreh ? 1e9 : DREH_RUCK * dt;   // das erste Ausrichten nach dem Start geht sofort los: bis dahin steht das Bild
+            const double soll = klemm(klemm(sp / dt, zRate - ruck, zRate + ruck), -mx, mx);
+            if (std::fabs(soll * dt - sp) > 1e-9) { dKurs = falte(kAlt + soll * dt - zi.kurs); dRate = soll - falte(gefahren.kurs - vorher.kurs) / dt; }
+            zRate = soll; if (std::fabs(dKurs) < 5) erstDreh = false;
+        }
         zKurs = rund(zi.kurs + dKurs);
         if (vA > 0 && !rueck && kursDa) {
             const double m = (kAlt + falte(zKurs - kAlt) / 2) * GR, si = std::sin(m), co = std::cos(m), fahr = vA * dt;
@@ -605,6 +635,8 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos* alle, int zahl, 
     }
     aus.da = true; aus.strasse = beste >= 0; aus.kursDa = kursDa; aus.kurs = (float)zKurs;
     ebene_.toGeo(z.e, z.n, aus.lat, aus.lon);
+    if (!rueck) spur += (spurZiel() - spur) * (1 - std::exp(-vA * dt / 15));
+    ebene_.toGeo(z.e + std::cos(zKurs * GR) * spur, z.n - std::sin(zKurs * GR) * spur, aus.augeLat, aus.augeLon);
     aus.tempo = dt > 0 ? (float)(weite(zAlt, z) / dt) : 0; aus.drehung = dt > 0 ? (float)(std::fabs(falte(zKurs - kAlt)) / dt) : 0;
     if (!(aus.tempo < 200)) aus.tempo = 0;
     aus.steht = vA == 0 && dKurs == 0;

@@ -133,7 +133,7 @@ grep -q 'Native.setLines(8, Changelog.lines())' $S/GlDashView.java && grep -q 'k
 # 3D-Fahrt (2.21): bounded local measurement storage.
 # 2.21.1: Standortquelle – GPS zuerst, andere Quellen als Rueckfall, Neuanmeldung auch ohne Satelliten, letzter bekannter
 # Standort beim Start, Kartenindex ab dem Start. Rueckfall-Standorte gehen nur an die Anzeige (kein Fahrtenbuch, kein Limit).
-javac -encoding UTF-8 -d "$O" $S/Standort.java $S/StandortMerker.java StandortTest.java
+javac -encoding UTF-8 -d "$O" $S/Standort.java StandortTest.java
 java -cp "$O" local.k706.guard.StandortTest
 grep -q 'Standort.neuAnmelden(live, satsUsed, now, lastGpsKick)' $S/Car.java && ! grep -q 'satsUsed < 4' $S/Car.java \
   && grep -q 'if (fixTime == 0) letzterOrt(lm);' $S/Car.java && grep -q 'lm.getLastKnownLocation(p)' $S/Car.java \

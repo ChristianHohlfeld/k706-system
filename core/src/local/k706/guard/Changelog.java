@@ -22,7 +22,7 @@ final class Changelog {
         "- Bisher richtete sich der Blick nur nach dem GPS. Das liegt oft einige Meter und einige Grad daneben.",
         "- Dadurch standen Straßen und Gebäude schräg im Bild. Das war in 2.22.0 und in 2.22.1 so.",
         "- Jetzt erkennt das Radio die Straße aus den geladenen Kartenausschnitten und hält Karte und 3D-Fenster auf ihr.",
-        "- Karte und 3D-Fenster zeigen den Ort von jetzt. Bisher lagen sie bei 50 km/h rund 15 bis 18 m zurück, jetzt meist etwa 3 m.",
+        "- Karte und 3D-Fenster zeigen den Ort von jetzt. Bisher lagen sie bei 50 km/h rund 15 bis 18 m zurück, jetzt meist 3 bis 4 m.",
         "- Zwischen zwei GPS-Meldungen laufen beide mit dem Tempo vom Tacho weiter, in jedem Bild und ohne Ruck.",
         "- Fällt das GPS aus, etwa im Tunnel, fahren beide auf der Straße bis zu 3 Minuten weiter. Bisher blieben sie stehen.",
         "- Auch wenn der Standort nur alle 5 Sekunden kommt, bleibt die Bewegung auf gerader Strecke flüssig.",

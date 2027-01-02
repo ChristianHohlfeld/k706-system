@@ -48,6 +48,9 @@ final class Standort {
         private final long[] at = new long[2]; private final double[] takt = {1000, 1000}, acc = {99, 99};
         private boolean handy; private double rLat, rLon; private long rAt;
 
+        private static double abstand(double lat1, double lon1, double lat2, double lon2) {
+            return Math.hypot((lon2 - lon1) * Math.cos(Math.toRadians((lat1 + lat2) / 2)), lat2 - lat1) * 111_195.0;
+        }
         private double guete(int q, long now) {
             if (at[q] == 0 || now - at[q] > Math.max(STUMM_MS, 1.8 * takt[q])) return 1e9;
             return acc[q] + takt[q] / 1000 * M_JE_S;
@@ -68,7 +71,7 @@ final class Standort {
         /** Meldung des Handys anzeigen? Passt ihr Ort nicht zum letzten des Radios, gehoert sie nicht zu diesem Auto. */
         boolean handy(long t, double lat, double lon, float a, long now) {
             if (rAt != 0 && Math.abs(t - rAt) < RADIO_GILT_MS
-                    && StandortMerker.abstand(rLat, rLon, lat, lon) > 200 + Math.abs(t - rAt) / 1000.0 * 70) return false;
+                    && abstand(rLat, rLon, lat, lon) > 200 + Math.abs(t - rAt) / 1000.0 * 70) return false;
             merke(1, t, a); waehle(now); return handy;
         }
         /** Zeigt die Karte gerade das GPS des Handys? */

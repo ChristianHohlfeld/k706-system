@@ -17,6 +17,18 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.8 | 72 | 2027-01-02 | Home und Zurück, Einfrieren, volle Prozessorleistung",
+        "- Home und Zurück in den Einstellungen: Die Oberfläche wartet dort nicht mehr auf die Fahrtaufzeichnung.",
+        "- Home schließt jetzt auch offene Fenster wie 3D und Messung oder Schriftlizenzen. Bisher blieben sie vor dem Dashboard stehen.",
+        "- Beim Verlassen des Dashboards wartet die Oberfläche nicht mehr auf laufende Kartenabrufe.",
+        "- Das Dashboard bremst den Prozessor nicht mehr. Bisher senkte es dessen Höchsttakt, solange es vorn war.",
+        "- Ist vom letzten Lauf noch eine Bremse übrig, nimmt die App sie beim Start zurück, notfalls in mehreren Versuchen.",
+        "- Die 3D-Fahrt zeichnet wieder rund 30 statt 60 Bilder je Sekunde, in gleichmäßigen Schritten. Das senkt die Last deutlich.",
+        "- Das Laden der 3D-Welt hat jetzt weniger Vorrang als das Zeichnen.",
+        "- Bleibt der Anstoß für das nächste Bild aus, fordert das Dashboard ihn neu an, statt stehen zu bleiben.",
+        "- Die Drehzahl zittert im Leerlauf nicht mehr. Gasstöße siehst du weiter sofort.",
+        "- Die genaue Ursache für das Einfrieren ist am Radio noch nicht nachgewiesen. Ob es damit weg ist, zeigt erst das Radio.",
+        "- Noch offen: ob der Drehzahlwert selbst stimmt, und Ort und Bewegung in Echtzeit.",
         "@ 2.22.7 | 71 | 2027-01-02 | Schnelle Korrektur: Flackern und schwarzes Bild nach YouTube",
         "- Das Flackern: Das Display wechselte zwischen neuen und alten Bildern, im Stand auch mit schwarzen Kästchen.",
         "- Vermutlich hat die Grafikeinheit Teile des Bilds nicht neu gezeichnet, die sie für unverändert hielt.",

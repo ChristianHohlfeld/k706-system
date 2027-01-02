@@ -17,6 +17,14 @@ final class Changelog {
 
     // BEGIN-CHANGELOG
     static final String[] TEXT = {
+        "@ 2.22.9 | 73 | 2027-01-02 | Schwarzer Bildschirm nach Home aus YouTube, ruhiges Drehmoment",
+        "- Das Dashboard zeichnet jetzt, sobald es zu sehen ist. Bisher blieb es schwarz, wenn eine andere App noch im kleinen Fenster aktiv war.",
+        "- Bei der Rückkehr wartet das Radio auf das erste Bild des Dashboards, statt vorher eine leere Fläche zu zeigen.",
+        "- Nach jeder Rückkehr prüft die App, ob das Dashboard schwarz ist. Dann baut sie das Bild neu auf und wechselt notfalls auf die einfache Anzeige.",
+        "- Diese Prüfung bleibt im Radio. Es wird kein Bild gespeichert oder verschickt.",
+        "- Drehmoment und Leistung in den Einstellungen springen nicht mehr. Du siehst das Mittel der letzten Sekunden, höchstens alle 2 Sekunden neu.",
+        "- Der Fehler ließ sich am Rechner nicht nachstellen. Ob der schwarze Bildschirm weg ist, zeigt erst das Radio.",
+        "- Noch offen: ob der Drehzahlwert selbst stimmt, und Ort und Bewegung in Echtzeit.",
         "@ 2.22.8 | 72 | 2027-01-02 | Home und Zurück, Einfrieren, volle Prozessorleistung",
         "- Home und Zurück in den Einstellungen: Die Oberfläche wartet dort nicht mehr auf die Fahrtaufzeichnung.",
         "- Home schließt jetzt auch offene Fenster wie 3D und Messung oder Schriftlizenzen. Bisher blieben sie vor dem Dashboard stehen.",

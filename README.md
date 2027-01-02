@@ -23,6 +23,7 @@ Repository für das einheitliche K706-Autoradio-System (Android 10): Wächter, C
 | `docs/v2.22.2-ortung.md` | 2.22.2: Ortung für Karte und 3D-Fenster – Straße gerade im Bild, Ort von jetzt, GPS-Lücken, GPS vom Handy |
 | `docs/v2.22.7-flackern.md` | 2.22.7: Flackern, schwarze Kacheln und schwarzes Bild nach der Rückkehr aus einer anderen App; Kachelmarke, neue Ausgabefläche |
 | `docs/v2.22.8-last.md` | 2.22.8: Home und Zurück in den Einstellungen, CPU-Sparprofil aus, in Fahrt wieder rund 30 Bilder je Sekunde, verlorene Bildrückrufe, ruhige Drehzahl |
+| `docs/v2.22.9-rueckkehr.md` | 2.22.9: schwarzer Bildschirm nach Home aus einer anderen App, Bildprobe, ruhiges Drehmoment |
 | `docs/v2.22.6-drehung-markierung.md` | 2.22.6: Blick dreht mit der gemessenen Drehung des Autos, Kamera auf der rechten Spur, Fahrbahnmarkierung nach Astra, Bildvergleich mit 2.22.0 |
 | `docs/v2.22.5-bildtakt.md` | 2.22.5: ein Bild je Displaytakt, Schritte nach der Zeit des Displays, halber Takt bei Überlast oder Wärme, gemessener Verzug |
 | `docs/v2.22.3-sensorfusion.md` | 2.22.3 und 2.22.4: GPS von Radio und Handy, Tacho, Lenkrad und Straßen zugleich, vorausgerechnet bis zum Display; Messwerte |

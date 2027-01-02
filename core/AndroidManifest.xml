@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.k706.guard"
-    android:versionCode="72" android:versionName="2.22.8">
+    android:versionCode="73" android:versionName="2.22.9">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -24,7 +24,7 @@
         android:screenOrientation="landscape" android:launchMode="singleTask"
         android:stateNotNeeded="true" android:resumeWhilePausing="true" android:excludeFromRecents="true"
         android:clearTaskOnLaunch="true"
-        android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|locale">
+        android:configChanges="orientation|screenSize|smallestScreenSize|layoutDirection|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|locale">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>

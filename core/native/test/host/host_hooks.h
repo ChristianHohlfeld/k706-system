@@ -16,6 +16,7 @@ struct Faults {
     // v2.6.2 (Astra-Full-Review)
     std::atomic<int> queryHangOnce{0};  // naechste Abfrage EGL_HEIGHT: echte Abfrage, dann so lange blockiert (inSwap = 2)
     std::atomic<int> fboFailNth{0};     // der n-te naechste glCheckFramebufferStatus meldet unvollstaendig
+    std::atomic<int> kachelGpu{0};      // 2.22.7: 1 = drei Bildpuffer, gleiche Kacheln wie im vorigen Bild werden ausgelassen
     std::atomic<int> fboChecks{0};      // Zahl der glCheckFramebufferStatus-Aufrufe
 };
 Faults& faults();
@@ -28,4 +29,6 @@ int64_t violations();
 /** Offene ANativeWindow-Referenzen ueber alle Fenster. */
 int64_t openRefs();
 int64_t swaps();
+/** 2.22.7 (kachelGpu): Bilder und Bilder mit altem oder schwarzem Inhalt auf dem nachgestellten Display. */
+int64_t kachelBilder(); int64_t kachelFalsch();
 }

@@ -85,7 +85,7 @@ run crash-unbound "$W/$run_id-s-cu" crash; run after-crash-unbound "$W/$run_id-s
 for sc in gl-ok gl-initfail gl-inithang gl-swapfail gl-noframe gl-teardown gl-teardown-hung; do run $sc "$W/$run_id-s-$sc"; done
 run gl-pending-dies "$W/$run_id-s-gpd"; run gl-pending-after "$W/$run_id-s-gpd"
 echo "== v2.6.2 Astra-Full-Review: Surface-Zugriff nach Zerstoerung (Blocker A), eingefrorenes Cockpit (Blocker B), gelbe Befunde"
-for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gate-old-markers gate-install gate-install-late; do run $sc "$W/$run_id-s-$sc"; done
+for sc in gl-query-hang gl-query-hung gl-teardown-slow gl-freeze gl-steady gl-hidden-pending gl-fbo gl-status-redraw gl-kacheln gate-old-markers gate-install gate-install-late; do run $sc "$W/$run_id-s-$sc"; done
 run gate-bans-unwritable "$W/$run_id-s-bu"; run gate-bans-after "$W/$run_id-s-bu"
 echo "== v2.11 Gegencheck 11: hoechstens eine entschuldigte Startunterbrechung je Installationsgeneration"
 run gate-install "$W/$run_id-s-gi2"; run gate-install-again "$W/$run_id-s-gi2"

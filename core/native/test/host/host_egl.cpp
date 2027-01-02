@@ -8,7 +8,9 @@
 #include <GLES3/gl3.h>
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -41,6 +43,25 @@ void use(EGLSurface s) {
     auto it = surfWin.find(s);
     if (it != surfWin.end() && it->second->destroyed.load()) nViol++;
 }
+// 2.22.7: Nachbildung des Fehlers vom Radio. Die GPU vergleicht jede Kachel mit dem zuletzt gezeichneten Bild statt mit dem Inhalt des
+// Puffers, in den sie zeichnet; eine gleiche Kachel schreibt sie nicht. Neue Surface = neue, schwarze Puffer, die Pruefsummen bleiben.
+std::atomic<int64_t> nKBild{0}, nKFalsch{0};
+void kachelSwap(EGLDisplay d, EGLSurface s) {
+    static std::vector<uint32_t> puffer[3], vorher, bild; static EGLSurface an = EGL_NO_SURFACE; static int nr = 0;
+    EGLint w = 0, h = 0; eglQuerySurface(d, s, EGL_WIDTH, &w); eglQuerySurface(d, s, EGL_HEIGHT, &h);
+    const size_t n = (size_t)w * h; bild.resize(n);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, bild.data());
+    if (an != s || puffer[0].size() != n) { an = s; for (auto& p : puffer) p.assign(n, 0xFF000000u); }
+    if (vorher.size() != n) vorher.assign(n, 0);
+    std::vector<uint32_t>& ziel = puffer[nr++ % 3];
+    for (int y = 0; y < h; y += 16) for (int x = 0; x < w; x += 16) {
+        bool gleich = true;
+        for (int j = y; j < std::min(h, y + 16) && gleich; j++) gleich = !memcmp(&bild[(size_t)j * w + x], &vorher[(size_t)j * w + x], std::min(16, w - x) * 4);
+        if (!gleich) for (int j = y; j < std::min(h, y + 16); j++) memcpy(&ziel[(size_t)j * w + x], &bild[(size_t)j * w + x], std::min(16, w - x) * 4);
+    }
+    nKBild++; if (ziel != bild) nKFalsch++;
+    vorher = bild;
+}
 void sleepMs(int ms) { if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 }  // namespace
 
@@ -54,6 +75,8 @@ void destroyWindow() { std::lock_guard<std::mutex> l(mu); if (cur) cur->destroye
 int64_t violations() { return nViol.load(); }
 int64_t openRefs() { std::lock_guard<std::mutex> l(mu); int64_t n = 0; for (auto* w : wins) n += w->refs.load(); return n; }
 int64_t swaps() { return nSwaps.load(); }
+int64_t kachelBilder() { return nKBild.load(); }
+int64_t kachelFalsch() { return nKFalsch.load(); }
 }  // namespace hosttest
 
 extern "C" {
@@ -110,6 +133,7 @@ EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     sleepMs(f.swapDelayMs.load());
     sleepMs(f.swapDelayOnce.exchange(0));
     if (f.swapFail.load()) { f.inSwap.store(0); injected = EGL_BAD_ALLOC; return EGL_FALSE; }
+    if (f.kachelGpu.load()) kachelSwap(d, s);
     EGLBoolean ok = r_eglSwapBuffers(d, s);
     // Wie die Pufferschlange von Android: hoechstens ein Bild darf noch gerastert werden. Der pbuffer-Swap wartet nie; auf einem
     // ueberlasteten Rechner liefe der Software-Rasterer sonst Sekunden hinterher, und der Waechter saehe einen Stillstand.

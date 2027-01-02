@@ -120,6 +120,7 @@ public class NativeJniTest {
             case "gl-hidden-pending": glHiddenPending(c, nd); break;
             case "gl-fbo": glFbo(c, nd); break;
             case "gl-status-redraw": glStatusRedraw(c); break;
+            case "gl-kacheln": glKacheln(c); break;
             case "gl-warmup": {
                 // CI (llvmpipe auf frischem Runner): Mesa/LLVM einmal laden und Shader JIT-kompilieren, bevor die Szenarien
                 // die 2,5-s-Startfrist (Native.INIT_WAIT_MS) pruefen. Prueft selbst keine Frist.
@@ -752,6 +753,32 @@ public class NativeJniTest {
     }
 
     /** Gelber Befund GlDashView: Pause vor dem ersten Bild, dann Wiederanzeigen -> keine sofortige Fehlsperre. */
+    static void glKacheln(Context c) {
+        // 2.22.7 (Flackern auf dem Radio): Die nachgestellte GPU laesst Kacheln aus, die dem vorigen Bild gleichen. Jedes gezeigte Bild
+        // muss trotzdem ganz stimmen: in Fahrt, im Stand und nach der Rueckkehr aus einer anderen App (mit und ohne neues Fenster).
+        Native.init(c); fonts();
+        NativeTestHooks.fault("kachelGpu", 1);
+        RenderWatch w = new RenderWatch();
+        check(show(1280, 720), "Surface uebernommen");
+        check(watchUntil(w, 5000, null)[0] == RenderWatch.OK, "erstes Bild");
+        kachelLauf("Start und Fahrt", 40); kachelLauf("Stand", 0);
+        w.reset(); Native.setVisible(false); sleep(200); Native.setVisible(true);
+        kachelLauf("Rueckkehr, Fenster blieb", 0);
+        w.reset(); Native.setVisible(false); check(Native.setSurface(null), "Surface-Abbau bestaetigt"); NativeTestHooks.destroyWindow(); sleep(200);
+        check(show(1280, 720), "neues Fenster uebernommen");
+        kachelLauf("Rueckkehr, neues Fenster", 0);
+        check(Native.setSurface(null) && NativeTestHooks.openRefs() == 0 && NativeTestHooks.violations() == 0, "Fenster freigegeben, kein Zugriff nach dem Abbau");
+    }
+    /** Mindestens acht Bilder zeichnen lassen; keines davon darf alten oder schwarzen Inhalt zeigen. */
+    static long kachelB, kachelF;
+    static void kachelLauf(String name, int kmh) {
+        long t0 = now(), b0 = kachelB;
+        for (int k = 0; (k < 20 || NativeTestHooks.kachelBilder() - b0 < 8) && now() - t0 < 20000; k++) { Native.onMcu(g2(900 + k % 5 * 10, kmh, 14f, 9f, 1, 38)); sleep(40); }
+        long b = NativeTestHooks.kachelBilder(), f = NativeTestHooks.kachelFalsch();
+        check(b - b0 >= 8 && f == kachelF, name + ": " + (b - b0) + " Bilder, davon mit altem oder schwarzem Inhalt " + (f - kachelF));
+        kachelB = b; kachelF = f;
+    }
+
     static void glHiddenPending(Context c, File nd) {
         Native.init(c);
         NativeTestHooks.fault("noVsync", 1);                   // erstes Bild kommt (noch) nicht

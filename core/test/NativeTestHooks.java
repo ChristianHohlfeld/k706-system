@@ -10,6 +10,8 @@ final class NativeTestHooks {
     static native long openRefs();
     static native long swaps();
     static native long wakes();
+    static native long kachelBilder();
+    static native long kachelFalsch();
     static native int scratchAllocs();
     static native int inSwap();
     // v2.6.2

@@ -1920,9 +1920,10 @@ public class DashView extends View implements DashSurface {
         }
 
         /** v2.6: Einstellungszeilen {Drehmoment, Modell, Stand} fuer beide Renderer. */
+        private static final TorqueText drehmoment = new TorqueText();
         static String[] settingsLines() {
             return new String[]{
-                    Torque.valid() ? String.format(Locale.GERMANY, "%d Nm · %d kW", Math.round(Torque.nm), Math.round(Torque.kw)) : "— (" + Torque.why + ")",
+                    drehmoment.text(Torque.valid(), Torque.nm, Torque.kw, Torque.why, SystemClock.elapsedRealtime()),   // 2.22.9: ruhig
                     String.format(Locale.GERMANY, "%.0f kg · cw %.2f · A %.2f m²", Torque.mass + Torque.load, Torque.cw, Torque.area),
                     SpeedLimit.datenstand.isEmpty() ? "kein Index" : SpeedLimit.datenstand + " · " + SpeedLimit.abdeckung,
                     Brightness.shortText()};

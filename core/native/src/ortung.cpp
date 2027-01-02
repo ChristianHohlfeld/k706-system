@@ -481,7 +481,7 @@ const Ortung::Lage& Ortung::schritt(int64_t now, const HomePos& p, const Fahrzeu
             z.e += l * si + q * co; z.n += l * co - q * si;
             // Weit daneben (abgebogen zwischen zwei seltenen Meldungen, falscher Zweig einer Gabelung): zuegig hinueber statt sekundenlang durch Haeuser
             const double weit = std::hypot(fe, fn), zug = weit > WEIT ? (weit - .6 * WEIT) / .6 : 0; uZug += (zug - uZug) * (1 - std::exp(-dt / .2));
-            if (weit > 1) { const double w = std::min(uZug * dt, weit) / weit, zl = std::max(fl * w, .05 * fahr - l), zq = fq * w; z.e += zl * si + zq * co; z.n += zl * co - zq * si; }   // nie rueckwaerts
+            if (weit > 1) { const double w = std::min(uZug * dt, weit) / weit, zl = std::max(fl * w, std::min(0.0, minV * fahr - l)), zq = fq * w; z.e += zl * si + zq * co; z.n += zl * co - zq * si; }   // nie rueckwaerts
         } else uLaengs = uQuer = uZug = 0;
     }
     aus.da = true; aus.strasse = beste >= 0; aus.kursDa = kursDa; aus.kurs = (float)zKurs;
